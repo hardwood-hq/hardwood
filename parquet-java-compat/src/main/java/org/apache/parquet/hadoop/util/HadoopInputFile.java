@@ -9,8 +9,11 @@ package org.apache.parquet.hadoop.util;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Method;
 import java.net.URI;
+import java.nio.file.FileSystemNotFoundException;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -39,12 +42,18 @@ public final class HadoopInputFile implements InputFile {
             "com.amazonaws.auth.AnonymousAWSCredentials");
 
     private final dev.hardwood.InputFile delegate;
+    private final Path path;
+    private final Configuration conf;
+    private final long length;
 
-    private HadoopInputFile(dev.hardwood.InputFile delegate) {
+    private HadoopInputFile(dev.hardwood.InputFile delegate, Path path, Configuration conf, long length) {
         this.delegate = delegate;
+        this.path = path;
+        this.conf = conf;
+        this.length = length;
     }
 
-    /// Create an [InputFile] from a Hadoop-style Path and Configuration.
+    /// Create a [HadoopInputFile] from a Hadoop-style Path and Configuration.
     ///
     /// For local paths, the Configuration is ignored and a local file is returned.
     /// For S3 paths, the Configuration is used to construct an S3 client with properties:
@@ -57,27 +66,67 @@ public final class HadoopInputFile implements InputFile {
     ///
     /// @param path the Hadoop path
     /// @param conf the Hadoop configuration
-    /// @return an InputFile backed by the given path
-    public static InputFile fromPath(Path path, Configuration conf) {
+    /// @return an input file backed by the given path
+    /// @throws IOException if the file does not exist, its length cannot be read, or the scheme
+    ///         of the path is not supported
+    public static HadoopInputFile fromPath(Path path, Configuration conf) throws IOException {
         URI uri = path.toUri();
 
-        dev.hardwood.InputFile hardwoodFile;
-        if (isS3(uri)) {
-            hardwoodFile = createS3InputFile(uri, conf);
-        }
-        else {
-            hardwoodFile = dev.hardwood.InputFile.of(java.nio.file.Path.of(uri));
+        if (!isS3(uri)) {
+            java.nio.file.Path localPath = toLocalPath(uri);
+            long length = Files.size(localPath);
+            return new HadoopInputFile(dev.hardwood.InputFile.of(localPath), path, conf, length);
         }
 
-        return new HadoopInputFile(hardwoodFile);
+        // S3 has no equivalent: the length comes from the response to the initial fetch.
+        dev.hardwood.InputFile hardwoodFile = createS3InputFile(uri, conf);
+        try {
+            hardwoodFile.open();
+            long length = hardwoodFile.length();
+            return new HadoopInputFile(hardwoodFile, path, conf, length);
+        }
+        catch (IOException | RuntimeException e) {
+            closeQuietly(hardwoodFile, e);
+            throw e;
+        }
+    }
+
+    /// Same as [#fromPath(Path, Configuration)], but wraps an [IOException] in an
+    /// unchecked exception.
+    ///
+    /// The wrapper is an [UncheckedIOException], which preserves the cause as an
+    /// [IOException]. Upstream parquet-java wraps in a plain `RuntimeException`.
+    ///
+    /// @param path the Hadoop path
+    /// @param conf the Hadoop configuration
+    /// @return an input file backed by the given path
+    public static HadoopInputFile fromPathUnchecked(Path path, Configuration conf) {
+        try {
+            return fromPath(path, conf);
+        }
+        catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public Path getPath() {
+        return path;
+    }
+
+    public Configuration getConfiguration() {
+        return conf;
+    }
+
+    @Override
+    public String toString() {
+        return path.toString();
     }
 
     // --- org.apache.parquet.io.InputFile ---
 
     @Override
-    public long getLength() throws IOException {
-        delegate.open();
-        return delegate.length();
+    public long getLength() {
+        return length;
     }
 
     // --- package-private access for InputFiles bridge ---
@@ -87,6 +136,28 @@ public final class HadoopInputFile implements InputFile {
     }
 
     // --- internal helpers ---
+
+    /// Reports a scheme without a file system as an [IOException], which is what callers of
+    /// [#fromPath] handle, rather than the unchecked [FileSystemNotFoundException].
+    private static java.nio.file.Path toLocalPath(URI uri) throws IOException {
+        try {
+            return java.nio.file.Path.of(uri);
+        }
+        catch (FileSystemNotFoundException e) {
+            throw new IOException("No file system for scheme \"" + uri.getScheme() + "\": " + uri, e);
+        }
+    }
+
+    /// Releases a file that failed to open, attaching any close failure to the original
+    /// exception so the cause of the failure is not lost.
+    private static void closeQuietly(dev.hardwood.InputFile file, Exception failure) {
+        try {
+            file.close();
+        }
+        catch (IOException | RuntimeException e) {
+            failure.addSuppressed(e);
+        }
+    }
 
     private static boolean isS3(URI uri) {
         String scheme = uri.getScheme();

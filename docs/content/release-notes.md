@@ -38,6 +38,7 @@ Highlights of this release:
 - `S3InputFile.length()` throws `IllegalStateException` after `close()` with `RangeBacking.SPARSE_TEMPFILE`, as `readRange` does ([#2308](https://github.com/hardwood-hq/hardwood/issues/2308))
 - `ParquetFileWriter.abort()` throws `IllegalStateException` inside a batch or record filler, as `close()` does, and the output is still discarded; it left threads running that nothing stopped ([#2303](https://github.com/hardwood-hq/hardwood/issues/2303))
 - `ParquetFileWriter` refuses a record whose values in one column could take more than a page of its codec can hold, also where a dictionary would have made them fit; see [Writer Options](reference/writer.md#writer-options) ([#2294](https://github.com/hardwood-hq/hardwood/issues/2294))
+- `HadoopInputFile.fromPath()` of the parquet-java compatibility module returns `HadoopInputFile` instead of `InputFile` and declares `IOException`, as in parquet-java ([#851](https://github.com/hardwood-hq/hardwood/issues/851))
 
 **Bug fixes:**
 
