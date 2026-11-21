@@ -97,7 +97,37 @@ FileSchema schema = FileSchema.builder("event")
 
 The synthetic `list` and `key_value` groups, the root and the children of a `FILE` group carry no field id. The builder does not check that field ids are unique.
 
+
 A schema read from a file keeps its field ids, which `SchemaNode.fieldId()` and `ColumnSchema.fieldId()` return (`null` for a field without one). A file written with that schema carries the same ids.
+
+### Logical Type Factories
+
+An annotation is built with the `LogicalType` static factory of the same name. The parameterless factories return a shared instance.
+
+| Factory | Annotation |
+|---|---|
+| `LogicalType.string()` | `STRING` — UTF-8 encoded string |
+| `LogicalType.enumType()` | `ENUM` — enum stored as a UTF-8 string |
+| `LogicalType.uuid()` | `UUID` — 16-byte fixed-length byte array |
+| `LogicalType.date()` | `DATE` — days since the Unix epoch |
+| `LogicalType.json()` | `JSON` — JSON document stored as a UTF-8 string |
+| `LogicalType.bson()` | `BSON` — BSON document stored as a byte array |
+| `LogicalType.interval()` | `INTERVAL` — 12-byte fixed-length byte array (months, days, millis) |
+| `LogicalType.float16()` | `FLOAT16` — IEEE 754 half-precision, 2-byte fixed-length byte array |
+| `LogicalType.unknown()` | `UNKNOWN` — every value in the column is null |
+| `LogicalType.list()` | `LIST` |
+| `LogicalType.map()` | `MAP` |
+| `LogicalType.intType(bitWidth, isSigned)` | `INT_8` … `UINT_64` — `bitWidth` is 8, 16, 32 or 64 |
+| `LogicalType.decimal(precision, scale)` | `DECIMAL(precision, scale)` — `precision` is positive and `scale` lies in `[0, precision]`; other values throw `IllegalArgumentException` |
+| `LogicalType.time(isAdjustedToUTC, unit)` | `TIME` — `unit` is `TimeUnit.MILLIS`, `MICROS` or `NANOS` |
+| `LogicalType.timestamp(isAdjustedToUTC, unit)` | `TIMESTAMP` — same units, over an `INT64` or a `FIXED_LEN_BYTE_ARRAY(12)` |
+| `LogicalType.variant(specVersion)` | `VARIANT` — annotates a group; `specVersion` is `1`; declared with `variant(name, repetition)`, and the writer produces unshredded Variants only |
+| `LogicalType.geometry(crs)` | `GEOMETRY` — `crs` defaults to `OGC:CRS84` when `null` |
+| `LogicalType.geography(crs, edgeInterpolation)` | `GEOGRAPHY` — `edgeInterpolation` is an `EdgeInterpolationAlgorithm` |
+| `LogicalType.file()` | `FILE` — annotates a group; declared with `file(name, repetition)`, and rejected on a column |
+| `LogicalType.finiteVector(numElements)` | `FINITE_VECTOR(numElements)` — annotates a group; declared with `finiteVector(...)`, and rejected on a column; a `numElements` that is not positive throws `IllegalArgumentException` |
+
+Which Java value each annotation accepts is listed under [Logical Types and Row Setters](#logical-types-and-row-setters); a pairing of annotation and physical type the format does not define is rejected when the schema is built.
 
 ## Writer Options
 
