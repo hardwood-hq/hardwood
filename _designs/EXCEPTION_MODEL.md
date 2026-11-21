@@ -106,9 +106,10 @@ reader could not determine it. A file's fault carries all of it; a caller's erro
 file name alone, since the fix is the same wherever the reader had got to. Because the
 context names the column, the problem does not (#1158 covers the messages that still do).
 
-The Avro binding's schema conversion is the exception. It runs on the `FileSchema` alone,
+The Avro and Arrow bindings are the exceptions. Schema conversion runs on the `FileSchema` alone,
 before the underlying reader is built, and holds no file name, so the file faults it rejects
-carry no context and name the offending node by its schema path in the problem.
+carry no context and name the offending node by its schema path in the problem; `hardwood-arrow`'s
+batch-level value checks (`BatchLoader`) likewise name the column path without the file.
 
 The row group and page are the file's own indexes, not the read's: pruning drops row groups
 and a page filter drops pages before either is read. A byte offset is not carried: it is
