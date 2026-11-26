@@ -7,6 +7,7 @@
  */
 package dev.hardwood.flink;
 
+import java.util.List;
 import java.util.Set;
 
 import org.apache.flink.configuration.ConfigOption;
@@ -21,9 +22,13 @@ import org.apache.flink.table.connector.Projection;
 import org.apache.flink.table.connector.format.ProjectableDecodingFormat;
 import org.apache.flink.table.connector.source.DynamicTableSource;
 import org.apache.flink.table.data.RowData;
+import org.apache.flink.table.expressions.ResolvedExpression;
 import org.apache.flink.table.factories.DynamicTableFactory;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.RowType;
+
+import dev.hardwood.flink.internal.Filter;
+import dev.hardwood.flink.internal.FilterExpressions;
 
 /// The Flink table format `hardwood-parquet`: reads Parquet files with Hardwood in the
 /// filesystem connector.
@@ -72,8 +77,23 @@ public final class HardwoodParquetFormatFactory implements BulkReaderFormatFacto
         return new DecodingFormat(formatOptions.get(BATCH_SIZE), formatOptions.get(UTC_TIMEZONE));
     }
 
-    private record DecodingFormat(int batchSize, boolean utcTimezone)
+    /// The decoding format of a table, which Flink hands the table's filters before it creates the decoder.
+    private static final class DecodingFormat
             implements BulkDecodingFormat<RowData>, ProjectableDecodingFormat<BulkFormat<RowData, FileSourceSplit>> {
+
+        private final int batchSize;
+        private final boolean utcTimezone;
+        private List<Filter> filters = List.of();
+
+        DecodingFormat(int batchSize, boolean utcTimezone) {
+            this.batchSize = batchSize;
+            this.utcTimezone = utcTimezone;
+        }
+
+        @Override
+        public void applyFilters(List<ResolvedExpression> filters) {
+            this.filters = FilterExpressions.convert(filters);
+        }
 
         @Override
         public BulkFormat<RowData, FileSourceSplit> createRuntimeDecoder(DynamicTableSource.Context context,
@@ -82,6 +102,7 @@ public final class HardwoodParquetFormatFactory implements BulkReaderFormatFacto
             return HardwoodParquetInputFormat.builder((RowType) projected.getLogicalType(), context.createTypeInformation(projected))
                     .batchSize(batchSize)
                     .utcTimezone(utcTimezone)
+                    .filters(filters)
                     .build();
         }
 

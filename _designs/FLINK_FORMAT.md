@@ -1,6 +1,6 @@
 # Flink format
 
-Describes how the `hardwood-flink` module reads Parquet files in Apache Flink: its public surface, how a split becomes a Hardwood read, how Hardwood's column batches fill Flink's vectors, and which pairings of Flink and Parquet types it accepts.
+Describes how the `hardwood-flink` module reads Parquet files in Apache Flink: its public surface, how a split becomes a Hardwood read, how a query's filters become a Hardwood predicate, how Hardwood's column batches fill Flink's vectors, and which pairings of Flink and Parquet types it accepts.
 
 Related documents:
 
@@ -8,6 +8,7 @@ Related documents:
 - [THREADING.md](THREADING.md): contexts of zero threads
 - [INPUT_FILES.md](INPUT_FILES.md): the `InputFile` contract `FlinkInputFile` implements
 - [LOGICAL_TYPES.md](LOGICAL_TYPES.md): the Parquet annotations behind the type pairings
+- [docs/content/reference/query-controls.md](../docs/content/reference/query-controls.md): the `FilterPredicate` semantics a pushed filter is translated to
 - [docs/content/how-to/flink.md](../docs/content/how-to/flink.md) and [docs/content/reference/flink.md](../docs/content/reference/flink.md): the user-facing API
 
 ## Module surface
@@ -19,9 +20,9 @@ Related documents:
 | `HardwoodParquetFormatFactory` | `BulkReaderFormatFactory` of the table format `hardwood-parquet`, registered as a Flink `Factory` service; options `batch-size` and `utc-timezone`, named as the `parquet` format's |
 | `HardwoodParquetInputFormat` | `BulkFormat<RowData, FileSourceSplit>` for a row type, built through a builder |
 
-Everything else lives in `dev.hardwood.flink.internal`: `SplitReader` (one split's read), `FlinkInputFile` (a file read through a Flink file system), `FieldReader` (one top-level field), `Leaf` (one Parquet column into one Flink vector) and `DecimalVector`.
+Everything else lives in `dev.hardwood.flink.internal`: `SplitReader` (one split's read), `FlinkInputFile` (a file read through a Flink file system), `Filter`, `FilterExpressions` and `FilterPredicates` (a query's filters), `FieldReader` (one top-level field), `Leaf` (one Parquet column into one Flink vector) and `DecimalVector`.
 
-The factory implements no write side, no filter pushdown and no statistics reporting. Partition columns and metadata columns are added by the filesystem connector, so the format reads only the file's own fields.
+The factory implements no write side and no statistics reporting. Partition columns and metadata columns are added by the filesystem connector, so the format reads only the file's own fields.
 
 **Unsupported types fail before a job runs.** `HardwoodParquetInputFormat.builder` checks every field of the row type against the types the format reads and throws `UnsupportedOperationException` for the others, so a table of an unsupported type fails when its source is planned. A pairing of Flink and Parquet types fails when a split opens, as only the file says which Parquet type a column has.
 
@@ -39,7 +40,28 @@ The read projects the row type's top-level fields by name, through one `ColumnRe
 
 Hardwood's batch size is the Flink batch size, so one Hardwood batch fills one Flink batch. A batch of more records than that fails with `IllegalStateException`. The reader keeps a pool of Flink batches, as many as the source's element queue holds, each with its own vectors; Hardwood's arrays are copied into them, so a batch handed to Flink holds no reference into Hardwood's.
 
-A restored split carries the number of rows read before the checkpoint. The reader skips whole Hardwood batches without filling them, then skips the rest within the first batch it returns, and reports positions counted from the split's start.
+A restored split carries the number of rows read before the checkpoint. The reader skips whole Hardwood batches without filling them, then skips the rest within the first batch it returns, and reports positions counted from the split's start. Positions count the rows the read returned under its filters; a restored read applies the same filters, as they are part of the format the job graph carries, and so skips the same rows.
+
+## Filters
+
+`FileSystemTableSource` hands a query's filters, in conjunctive form, to `BulkDecodingFormat.applyFilters` and keeps every one of them as a remaining filter, which Flink evaluates on the rows the source returns. **A pushed filter may therefore keep any superset of the rows Flink keeps, never fewer**: it decides only what the read skips. This is the invariant every rule below serves.
+
+The conversion has two steps, as the planner knows the expressions and only a split knows its file:
+
+- `FilterExpressions`, on the client: each conjunct becomes a `Filter`, a serializable tree of comparisons of a field and a literal, `IS [NOT] NULL`, `AND`, `OR`, `NOT` and a bare `BOOLEAN` field, or is dropped. A literal must be of its field's type; the planner casts a field compared with another type, and a cast is not a field. The tree travels in the `BulkFormat`.
+- `FilterPredicates`, per split: the tree becomes one Hardwood `FilterPredicate` against the file's schema and the produced row type, passed to `ColumnReadersBuilder.filter` beside the split's byte range. A part this file does not allow is dropped where dropping keeps more rows (a conjunct, an operand of an `AND`), and drops what contains it otherwise (an `OR`; a `NOT`, under which every part must be exact, since keeping more under a negation keeps fewer above it).
+
+Where Hardwood's comparison differs from Flink's on the values the format produces, the literal is widened or the part dropped:
+
+| Values | Hardwood | Flink | Rule |
+| --- | --- | --- | --- |
+| `FLOAT`, `DOUBLE` | `Float.compare` / `Double.compare` order: `-0.0 < +0.0`, `NaN` largest and equal to itself | IEEE: `-0.0 = +0.0`, `NaN` unequal to everything | `= ±0` becomes `IN (+0, -0)`; an upper bound of `-0.0` becomes `+0.0`, a lower bound of `+0.0` becomes `-0.0`; `<> NaN` drops; nothing under `NOT` |
+| strings | UTF-8 bytes, unsigned | UTF-8 bytes, unsigned, for the binary strings the format produces | `VARCHAR` pushes; `CHAR` (padding) does not |
+| unsigned integers | unsigned | signed, as the format reads them | not pushed |
+| `TIMESTAMP` | the stored value | the stored value's UTC wall clock shifted to UTC or the JVM's zone | pushed, the literal shifted back, when the shift is one offset for every value (UTC, or a zone without daylight saving time) |
+| `TIME` | the stored unit | milliseconds | not pushed |
+
+Hardwood rejects an equality with a literal the column cannot store (finer than a timestamp's unit, more decimal places than a decimal's scale) when the reader is built; such an equality drops. `INT96`, `TIMESTAMP_LTZ`, binary strings, partition keys and nested fields are not pushed.
 
 ## Filling vectors
 
@@ -61,4 +83,4 @@ A collection's child vector holds the batch's element values; it is reused while
 
 `DecimalVector` holds a decimal's unscaled value in the heap vector of its physical type (`INT32`, `INT64` or bytes) and serves Flink's `getDecimal` from it, at any level of a row.
 
-Tests: `DifferentialTest` reads every core fixture through `parquet` and `hardwood-parquet` and compares the rows, as one split and as three splits of three-row batches, the latter also through a Flink file system of a scheme of its own (`StreamOnlyFileSystem`); `FlinkInputFileTest` reads ranges from eight threads at once; `FlinkNativeS3IT` and `FlinkHadoopS3IT` read a table on s3proxy through `flink-s3-fs-native` and through `flink-s3-fs-hadoop` with the `random` input policy, each loaded as a plugin, the latter on Java 21 to 23 only, as the plugin's Hadoop fails on later versions; `HardwoodParquetFormatFactoryTest` runs SQL over a partitioned table on a MiniCluster; `HardwoodParquetInputFormatTest` covers the rejections and checkpoint restore.
+Tests: `FilterPushdownTest` runs SQL with filters through `parquet` and `hardwood-parquet` over a fixture of the values in the table above and compares the rows; `FilterPredicatesTest` covers the conversion; `DifferentialTest` reads every core fixture through `parquet` and `hardwood-parquet` and compares the rows, as one split and as three splits of three-row batches, the latter also through a Flink file system of a scheme of its own (`StreamOnlyFileSystem`); `FlinkInputFileTest` reads ranges from eight threads at once; `FlinkNativeS3IT` and `FlinkHadoopS3IT` read a table on s3proxy through `flink-s3-fs-native` and through `flink-s3-fs-hadoop` with the `random` input policy, each loaded as a plugin, the latter on Java 21 to 23 only, as the plugin's Hadoop fails on later versions; `HardwoodParquetFormatFactoryTest` runs SQL over a partitioned table on a MiniCluster; `HardwoodParquetInputFormatTest` covers the rejections, a pushed filter's rows and checkpoint restore with and without one.

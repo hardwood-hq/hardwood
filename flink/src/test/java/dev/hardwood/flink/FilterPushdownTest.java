@@ -1,0 +1,87 @@
+/*
+ *  SPDX-License-Identifier: Apache-2.0
+ *
+ *  Copyright The original authors
+ *
+ *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
+ */
+package dev.hardwood.flink;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.apache.flink.table.api.EnvironmentSettings;
+import org.apache.flink.table.api.TableEnvironment;
+import org.apache.flink.test.junit5.MiniClusterExtension;
+import org.apache.flink.types.Row;
+import org.apache.flink.util.CloseableIterator;
+import org.apache.flink.util.CollectionUtil;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// SQL with filters over [FilterFixture], through Flink's `parquet` format, which pushes no
+/// filter, and through `hardwood-parquet`, which skips rows by them: both must return the same
+/// rows. The filters cover each type pushed, the values on which the two formats' comparisons
+/// differ, and the forms the format drops or must not widen (`NOT`, `OR`).
+class FilterPushdownTest {
+
+    @RegisterExtension
+    static final MiniClusterExtension CLUSTER = new MiniClusterExtension();
+
+    @TempDir
+    static Path table;
+
+    private static TableEnvironment env;
+
+    @BeforeAll
+    static void createTables() throws Exception {
+        FilterFixture.write(Files.createDirectories(table.resolve("t")).resolve("part-0.parquet"));
+        env = TableEnvironment.create(EnvironmentSettings.inBatchMode());
+        for (String format : List.of("parquet", "hardwood-parquet")) {
+            for (boolean utc : List.of(true, false)) {
+                env.executeSql("CREATE TABLE `" + format + "-" + utc + "` (" + FilterFixture.COLUMNS + ") WITH ("
+                        + "'connector' = 'filesystem', 'path' = '" + table.resolve("t").toUri() + "', 'format' = '"
+                        + format + "', '" + format + ".utc-timezone' = '" + utc + "')");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "i > 50", "i = 7", "i <> 7", "50 < i", "i IS NULL", "i IS NOT NULL", "NOT (i > 50)", "i BETWEEN 10 AND 20",
+            "i IN (1, 5, 99)", "i NOT IN (1, 5, 99)", "i > 100 OR s = 'z'", "NOT (i > 50 AND d > 0)", "i > 50 AND d > 0",
+            "l >= 1000000000000", "l < 5000000000",
+            "d = 0.0", "d = -0.0", "d < 0.0", "d <= -0.0", "d < -0.0", "d > 0.0", "d >= 0.0", "d > -0.0", "d <> 0.0",
+            "d > 10", "NOT (d > 10)", "d = CAST('NaN' AS DOUBLE)", "d <> CAST('NaN' AS DOUBLE)",
+            "d < CAST('NaN' AS DOUBLE)", "d >= CAST('NaN' AS DOUBLE)",
+            "f = CAST(0.0 AS FLOAT)", "f <= CAST(-0.0 AS FLOAT)", "f > CAST(0.0 AS FLOAT)", "f = 0.0",
+            "s = 'é'", "s > 'a'", "s < '😀'", "s >= '�'", "s = ''", "s LIKE 'a1%'",
+            "amount > 100.5", "amount = 12.5", "amount = 12.505", "amount <= 12.505", "amount = 123456789012.5",
+            "dt >= DATE '2025-02-01'", "dt = DATE '2025-01-05'", "dt < DATE '2025-01-03'",
+            "ts >= TIMESTAMP '2025-01-01 10:00:00'", "ts = TIMESTAMP '2025-01-01 00:05:00.000005'",
+            "ts = TIMESTAMP '2025-01-01 00:05:00.0000051'", "ts < TIMESTAMP '2025-01-01 05:00:00.1234567'",
+            "tsu > TIMESTAMP '2025-01-01 12:00:00'", "tsu = TIMESTAMP '2025-01-01 00:10:00'",
+            "tsu = TIMESTAMP '2025-01-01 00:10:00.0005'",
+            "b", "NOT b", "b = false", "b IS NULL", "u > 0", "u < 0"
+    })
+    void returnsTheRowsOfFlinkParquet(String filter) throws Exception {
+        for (boolean utc : List.of(true, false)) {
+            List<Row> expected = query("SELECT * FROM `parquet-" + utc + "` WHERE " + filter);
+            assertThat(query("SELECT * FROM `hardwood-parquet-" + utc + "` WHERE " + filter))
+                    .as("%s, utc-timezone %s", filter, utc)
+                    .containsExactlyInAnyOrderElementsOf(expected);
+        }
+    }
+
+    private static List<Row> query(String sql) throws Exception {
+        try (CloseableIterator<Row> rows = env.executeSql(sql).collect()) {
+            return CollectionUtil.iteratorToList(rows);
+        }
+    }
+}

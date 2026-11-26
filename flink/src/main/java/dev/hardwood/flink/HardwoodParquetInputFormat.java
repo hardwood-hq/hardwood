@@ -8,6 +8,7 @@
 package dev.hardwood.flink;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Objects;
 
 import org.apache.flink.api.common.typeinfo.TypeInformation;
@@ -20,6 +21,7 @@ import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
 
 import dev.hardwood.flink.internal.FieldReader;
+import dev.hardwood.flink.internal.Filter;
 import dev.hardwood.flink.internal.SplitReader;
 
 /// A Flink [BulkFormat] reading Parquet files into [RowData] with Hardwood.
@@ -41,12 +43,14 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
     private final TypeInformation<RowData> producedType;
     private final int batchSize;
     private final boolean utcTimezone;
+    private final List<Filter> filters;
 
     private HardwoodParquetInputFormat(Builder builder) {
         this.rowType = builder.rowType;
         this.producedType = builder.producedType;
         this.batchSize = builder.batchSize;
         this.utcTimezone = builder.utcTimezone;
+        this.filters = builder.filters;
     }
 
     /// Starts building a format producing rows of `rowType`, described to Flink by `producedType`.
@@ -63,7 +67,7 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
 
     @Override
     public Reader<RowData> createReader(Configuration config, FileSourceSplit split) throws IOException {
-        return SplitReader.open(split, rowType, batchSize, utcTimezone, poolSize(config), 0);
+        return SplitReader.open(split, rowType, filters, batchSize, utcTimezone, poolSize(config), 0);
     }
 
     @Override
@@ -73,7 +77,8 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
         if (position.getOffset() != CheckpointedPosition.NO_OFFSET) {
             throw new IllegalArgumentException("Split " + split.splitId() + " has a reader position with an offset: " + position);
         }
-        return SplitReader.open(split, rowType, batchSize, utcTimezone, poolSize(config), position.getRecordsAfterOffset());
+        return SplitReader.open(split, rowType, filters, batchSize, utcTimezone, poolSize(config),
+                position.getRecordsAfterOffset());
     }
 
     private static int poolSize(Configuration config) {
@@ -97,6 +102,7 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
         private final TypeInformation<RowData> producedType;
         private int batchSize = 2048;
         private boolean utcTimezone;
+        private List<Filter> filters = List.of();
 
         private Builder(RowType rowType, TypeInformation<RowData> producedType) {
             this.rowType = rowType;
@@ -118,6 +124,13 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
         /// or in the JVM's time zone (`false`, the default).
         public Builder utcTimezone(boolean utcTimezone) {
             this.utcTimezone = utcTimezone;
+            return this;
+        }
+
+        /// Sets the filters the read may skip rows by, which the table factory receives from
+        /// Flink. A row they do not match may still be returned.
+        Builder filters(List<Filter> filters) {
+            this.filters = List.copyOf(filters);
             return this;
         }
 

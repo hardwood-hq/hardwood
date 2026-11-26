@@ -40,7 +40,7 @@ CREATE TABLE trips (
 );
 ```
 
-A table declared with `'format' = 'parquet'` switches to Hardwood by changing that option alone. The columns select the file's top-level fields by name. A column the file does not have reads as null. The [Flink reference](../reference/flink.md) lists the format options and the Parquet types each Flink type reads.
+A table declared with `'format' = 'parquet'` switches to Hardwood by changing that option alone. The columns select the file's top-level fields by name. A column the file does not have reads as null. The `WHERE` clause of a query skips row groups, pages and rows that cannot match. The [Flink reference](../reference/flink.md) lists the format options, the Parquet types each Flink type reads and the filters used.
 
 ## In the DataStream API
 

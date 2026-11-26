@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.URI;
 import java.nio.file.Path;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -27,7 +28,9 @@ import org.apache.flink.table.types.logical.RowType;
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
 import dev.hardwood.reader.ColumnReaders;
+import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.ParquetFileReader.ColumnReadersBuilder;
 import dev.hardwood.reader.RowGroupPredicate;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
@@ -66,9 +69,11 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
         }
     }
 
-    /// Opens the split and positions the reader after its first `rowsToSkip` rows.
-    public static SplitReader open(FileSourceSplit split, RowType rowType, int batchSize, boolean utcTimestamps,
-                                   int poolSize, long rowsToSkip)
+    /// Opens the split and positions the reader after its first `rowsToSkip` rows. The read skips
+    /// rows by the part of `filters` the file allows ([FilterPredicates]); `rowsToSkip` counts
+    /// the rows a read under the same filters returned.
+    public static SplitReader open(FileSourceSplit split, RowType rowType, List<Filter> filters, int batchSize,
+                                   boolean utcTimestamps, int poolSize, long rowsToSkip)
             throws IOException {
         HardwoodContext context = HardwoodContext.create(0);
         ParquetFileReader fileReader = null;
@@ -92,10 +97,15 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
             }
             long start = split.offset();
             long end = split.length() > Long.MAX_VALUE - start ? Long.MAX_VALUE : start + split.length();
-            columnReaders = fileReader.buildColumnReaders(ColumnProjection.columns(projected.toArray(new String[0])))
+            ColumnReadersBuilder builder = fileReader.buildColumnReaders(ColumnProjection.columns(projected.toArray(new String[0])))
                     .filter(RowGroupPredicate.byteRange(start, end))
-                    .batchSize(batchSize)
-                    .build();
+                    .batchSize(batchSize);
+            FilterPredicate predicate = FilterPredicates.toPredicate(filters, schema.getRootNode(), rowType,
+                    FilterPredicates.timestampOffset(utcTimestamps, ZoneId.systemDefault()));
+            if (predicate != null) {
+                builder.filter(predicate);
+            }
+            columnReaders = builder.build();
             FieldReader[] fieldReaders = new FieldReader[nodes.length];
             for (int i = 0; i < nodes.length; i++) {
                 fieldReaders[i] = FieldReader.create(columnReaders, rowType.getTypeAt(i), nodes[i], utcTimestamps);

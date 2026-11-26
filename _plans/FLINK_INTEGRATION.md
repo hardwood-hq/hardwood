@@ -3,7 +3,7 @@
 Tracking issue: #2237.
 
 The `hardwood-flink` module gives Flink jobs a Parquet source backed by Hardwood's column
-reader: the table format `hardwood-parquet` and a `BulkFormat` for `FileSource`. Stages 1 to 3
+reader: the table format `hardwood-parquet` and a `BulkFormat` for `FileSource`. Stages 1 to 4
 are done, the module as [FLINK_FORMAT.md](../_designs/FLINK_FORMAT.md) describes it; this
 plan orders the work after them.
 
@@ -72,6 +72,26 @@ the file and aborts the one before, losing the connection; Toxiproxy cannot serv
 reads the rest of every aborted response into memory. S3A's default `normal` policy does the
 same for `hardwood-parquet`, whose pooled streams never seek backward and so stay sequential;
 `random` is what makes S3A request ranges exactly.
+
+## Measured (stage 4)
+
+Filter pushdown as [FLINK_FORMAT.md](../_designs/FLINK_FORMAT.md#filters) describes it. Flink's
+`parquet` pushes no filter from SQL. `run-flink.sh`, taxi 2025-01 to 2025-03, parallelism 1,
+`narrow`'s three sums under a filter: `window` one week of pickups (833,653 of 11.2 M rows;
+8 of the 12 row groups skipped by their statistics, the files have no page index), `location` pickups at JFK (no row group skipped, about 5 % of the rows),
+`positive` fares above zero (most rows).
+
+| Query | Local `parquet` | Local `hardwood-parquet` | S3A `parquet` | S3A `hardwood-parquet` |
+| --- | --- | --- | --- | --- |
+| `narrow` (no filter) | 762 ms | 544 ms (1.40x) | 4436 ms | 1368 ms (3.24x) |
+| `window` | 1466 ms | 327 ms (4.48x) | 5952 ms | 1138 ms (5.23x) |
+| `location` | 776 ms | 453 ms (1.71x) | 5977 ms | 1349 ms (4.43x) |
+| `positive` | 878 ms | 651 ms (1.35x) | 4245 ms | 1460 ms (2.91x) |
+
+`parquet` returns every row for Flink to filter; `hardwood-parquet` skips 8 of 12 row groups for
+`window` and returns the matching rows only. Where nothing is skipped (`positive`) the gap stays
+that of `narrow` locally and narrows on S3A (3.24x to 2.91x); where the read decodes
+`location`'s matching rows only is not measured.
 
 ## Open
 

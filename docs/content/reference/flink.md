@@ -60,6 +60,23 @@ What a range read requests from S3 depends on the file system plugin:
 
 The `flink-s3-fs-hadoop` plugin of Flink 2.3 runs on Java 21 to 23.
 
+## Filters
+
+The filters of a query's `WHERE` clause skip what cannot match: row groups and pages whose statistics, dictionary or Bloom filter rule a value out, and rows that do not match. Flink applies every filter again to the rows the format returns, so a filter the format cannot use reads more but returns the same result.
+
+A filter is used when it compares a top-level column of the table with a literal of the column's type (`=`, `<>`, `<`, `<=`, `>`, `>=`, `BETWEEN`, `IN`), tests it with `IS NULL` or `IS NOT NULL`, is a `BOOLEAN` column, or combines such filters with `AND`, `OR` and `NOT`. Of an `AND`, the parts that can be used are; an `OR` or a `NOT` is used only whole.
+
+| Flink type | Used when |
+| --- | --- |
+| `BOOLEAN`, `TINYINT`, `SMALLINT`, `INT`, `BIGINT` | the column is not an unsigned integer |
+| `FLOAT`, `DOUBLE` | not under a `NOT`; `<> NaN` is not used |
+| `VARCHAR`, `STRING` | always |
+| `DECIMAL` | always; `=` and `<>` not with a literal of more decimal places than the column |
+| `DATE` | the column is a `DATE` |
+| `TIMESTAMP` | `utc-timezone` is set, or the JVM's time zone has one offset; `=` and `<>` not with a literal finer than the column; not on an `INT96` column |
+
+A filter on another type, a partition key, a nested field, or a cast column is not used.
+
 ## Splits
 
-A split of a file reads the row groups whose midpoint lies in the split's byte range, so the splits of one file read each row group once. A job restored from a checkpoint reopens the split and skips the rows read before the checkpoint.
+A split of a file reads the row groups whose midpoint lies in the split's byte range, so the splits of one file read each row group once. A job restored from a checkpoint reopens the split and skips the rows read before the checkpoint, counted under the same filters.

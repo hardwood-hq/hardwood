@@ -8,6 +8,8 @@
 package dev.hardwood.flink;
 
 import java.io.File;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.apache.flink.configuration.Configuration;
@@ -20,6 +22,9 @@ import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.runtime.typeutils.InternalTypeInfo;
 import org.apache.flink.table.types.logical.RowType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import dev.hardwood.flink.internal.Filter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -90,6 +95,36 @@ class HardwoodParquetInputFormatTest {
             assertThat(rows).isEqualTo(1000 - 456);
             assertThat(last).isEqualTo(999L);
         }
+    }
+
+    @Test
+    void returnsOnlyTheRowsOfAPushedFilter(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("filters.parquet");
+        FilterFixture.write(file);
+        RowType rowType = rowType(DataTypes.FIELD("id", DataTypes.BIGINT()), DataTypes.FIELD("i", DataTypes.INT()));
+        HardwoodParquetInputFormat format = HardwoodParquetInputFormat.builder(rowType, InternalTypeInfo.of(rowType))
+                .filters(List.of(new Filter.Comparison("i", Filter.Op.GT, 50)))
+                .build();
+        List<String> expected = new ArrayList<>();
+        for (int id = 0; id < FilterFixture.ROWS; id++) {
+            if (id % 17 != 0 && id / 10 > 50) {
+                expected.add("(" + id + ", " + id / 10 + ")");
+            }
+        }
+        assertThat(Rows.read(format, rowType, Rows.splits(file.toFile(), 3))).isEqualTo(expected);
+
+        FileSourceSplit split = Rows.splits(file.toFile(), 1).get(0)
+                .updateWithCheckpointedPosition(new CheckpointedPosition(CheckpointedPosition.NO_OFFSET, 100));
+        List<String> restored = new ArrayList<>();
+        try (BulkFormat.Reader<RowData> reader = format.restoreReader(new Configuration(), split)) {
+            for (BulkFormat.RecordIterator<RowData> batch = reader.readBatch(); batch != null; batch = reader.readBatch()) {
+                for (RecordAndPosition<RowData> record = batch.next(); record != null; record = batch.next()) {
+                    restored.add(Rows.toString(record.getRecord(), rowType));
+                }
+                batch.releaseBatch();
+            }
+        }
+        assertThat(restored).isEqualTo(expected.subList(100, expected.size()));
     }
 
     private static List<String> read(RowType rowType, String fixture) throws Exception {
