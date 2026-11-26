@@ -1,0 +1,293 @@
+/*
+ *  SPDX-License-Identifier: Apache-2.0
+ *
+ *  Copyright The original authors
+ *
+ *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
+ */
+package dev.hardwood.flink.internal;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.sql.Timestamp;
+
+import org.apache.flink.table.data.TimestampData;
+import org.apache.flink.table.data.columnar.vector.heap.HeapBooleanVector;
+import org.apache.flink.table.data.columnar.vector.heap.HeapByteVector;
+import org.apache.flink.table.data.columnar.vector.heap.HeapBytesVector;
+import org.apache.flink.table.data.columnar.vector.heap.HeapDoubleVector;
+import org.apache.flink.table.data.columnar.vector.heap.HeapFloatVector;
+import org.apache.flink.table.data.columnar.vector.heap.HeapIntVector;
+import org.apache.flink.table.data.columnar.vector.heap.HeapLongVector;
+import org.apache.flink.table.data.columnar.vector.heap.HeapShortVector;
+import org.apache.flink.table.data.columnar.vector.heap.HeapTimestampVector;
+import org.apache.flink.table.data.columnar.vector.writable.WritableColumnVector;
+import org.apache.flink.table.types.logical.LogicalType;
+
+import dev.hardwood.Validity;
+import dev.hardwood.metadata.LogicalType.DecimalType;
+import dev.hardwood.metadata.LogicalType.TimeType;
+import dev.hardwood.metadata.LogicalType.TimestampType;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.reader.BinaryValues;
+import dev.hardwood.reader.ColumnReader;
+import dev.hardwood.schema.ColumnSchema;
+
+/// One Parquet leaf column read into Flink vectors of one Flink type. The pairing of Flink
+/// type and Parquet column is checked once, when the leaf is created, and fixes the [Kind]
+/// of copy each batch takes.
+final class Leaf {
+
+    /// The copy from a Hardwood batch into a Flink vector.
+    enum Kind {
+        BOOLEAN,
+        BYTE,
+        SHORT,
+        INT,
+        LONG,
+        FLOAT,
+        DOUBLE,
+        BYTES,
+        TIME_MICROS,
+        TIME_NANOS,
+        TIMESTAMP_MILLIS,
+        TIMESTAMP_MICROS,
+        TIMESTAMP_NANOS,
+        TIMESTAMP_INT96,
+        DECIMAL_INT,
+        DECIMAL_LONG,
+        DECIMAL_BYTES
+    }
+
+    private static final long MILLIS_PER_DAY = 86_400_000L;
+    private static final long JULIAN_DAY_OF_EPOCH = 2_440_588L;
+    private static final long NANOS_PER_MILLI = 1_000_000L;
+    private static final long MICROS_PER_MILLI = 1_000L;
+    private static final int INT96_BYTES = 12;
+
+    private final ColumnReader reader;
+    private final Kind kind;
+    private final boolean utcTimestamps;
+
+    Leaf(ColumnReader reader, LogicalType flinkType, boolean utcTimestamps) {
+        this.reader = reader;
+        this.kind = kindOf(flinkType, reader.getColumnSchema());
+        this.utcTimestamps = utcTimestamps;
+    }
+
+    ColumnReader reader() {
+        return reader;
+    }
+
+    /// Returns the copy reading `column` as `flinkType`.
+    ///
+    /// @throws IllegalArgumentException if the column's physical or logical type cannot be read as `flinkType`
+    /// @throws UnsupportedOperationException if `flinkType` is not a type this format reads into
+    static Kind kindOf(LogicalType flinkType, ColumnSchema column) {
+        PhysicalType physical = column.type();
+        Kind kind = switch (flinkType.getTypeRoot()) {
+            case BOOLEAN -> physical == PhysicalType.BOOLEAN ? Kind.BOOLEAN : null;
+            case TINYINT -> physical == PhysicalType.INT32 ? Kind.BYTE : null;
+            case SMALLINT -> physical == PhysicalType.INT32 ? Kind.SHORT : null;
+            case INTEGER, DATE -> physical == PhysicalType.INT32 ? Kind.INT : null;
+            case BIGINT -> physical == PhysicalType.INT64 ? Kind.LONG : null;
+            case FLOAT -> physical == PhysicalType.FLOAT ? Kind.FLOAT : null;
+            case DOUBLE -> physical == PhysicalType.DOUBLE ? Kind.DOUBLE : null;
+            case CHAR, VARCHAR, BINARY, VARBINARY -> isBinary(physical) ? Kind.BYTES : null;
+            case TIME_WITHOUT_TIME_ZONE -> timeKind(column);
+            case TIMESTAMP_WITHOUT_TIME_ZONE, TIMESTAMP_WITH_LOCAL_TIME_ZONE -> timestampKind(column);
+            case DECIMAL -> decimalKind(column);
+            default -> throw new UnsupportedOperationException(
+                    "Flink type " + flinkType + " is not supported, column: " + column.fieldPath());
+        };
+        if (kind == null) {
+            throw new IllegalArgumentException("Column " + column.fieldPath() + " of type " + physical
+                    + (column.logicalType() == null ? "" : " (" + column.logicalType() + ")") + " cannot be read as Flink type " + flinkType);
+        }
+        return kind;
+    }
+
+    private static boolean isBinary(PhysicalType physical) {
+        return physical == PhysicalType.BYTE_ARRAY || physical == PhysicalType.FIXED_LEN_BYTE_ARRAY;
+    }
+
+    private static Kind timeKind(ColumnSchema column) {
+        if (!(column.logicalType() instanceof TimeType time)) {
+            return null;
+        }
+        PhysicalType physical = column.type();
+        return switch (time.unit()) {
+            case MILLIS -> physical == PhysicalType.INT32 ? Kind.INT : null;
+            case MICROS -> physical == PhysicalType.INT64 ? Kind.TIME_MICROS : null;
+            case NANOS -> physical == PhysicalType.INT64 ? Kind.TIME_NANOS : null;
+        };
+    }
+
+    private static Kind timestampKind(ColumnSchema column) {
+        if (column.type() == PhysicalType.INT96) {
+            return Kind.TIMESTAMP_INT96;
+        }
+        if (column.type() != PhysicalType.INT64 || !(column.logicalType() instanceof TimestampType timestamp)) {
+            return null;
+        }
+        return switch (timestamp.unit()) {
+            case MILLIS -> Kind.TIMESTAMP_MILLIS;
+            case MICROS -> Kind.TIMESTAMP_MICROS;
+            case NANOS -> Kind.TIMESTAMP_NANOS;
+        };
+    }
+
+    private static Kind decimalKind(ColumnSchema column) {
+        if (!(column.logicalType() instanceof DecimalType)) {
+            return null;
+        }
+        return switch (column.type()) {
+            case INT32 -> Kind.DECIMAL_INT;
+            case INT64 -> Kind.DECIMAL_LONG;
+            case BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY -> Kind.DECIMAL_BYTES;
+            default -> null;
+        };
+    }
+
+    /// Creates a vector of `capacity` values this leaf fills.
+    WritableColumnVector createVector(int capacity) {
+        return switch (kind) {
+            case BOOLEAN -> new HeapBooleanVector(capacity);
+            case BYTE -> new HeapByteVector(capacity);
+            case SHORT -> new HeapShortVector(capacity);
+            case INT, TIME_MICROS, TIME_NANOS -> new HeapIntVector(capacity);
+            case LONG -> new HeapLongVector(capacity);
+            case FLOAT -> new HeapFloatVector(capacity);
+            case DOUBLE -> new HeapDoubleVector(capacity);
+            case BYTES -> new HeapBytesVector(capacity);
+            case TIMESTAMP_MILLIS, TIMESTAMP_MICROS, TIMESTAMP_NANOS, TIMESTAMP_INT96 -> new HeapTimestampVector(capacity);
+            case DECIMAL_INT -> new DecimalVector(new HeapIntVector(capacity));
+            case DECIMAL_LONG -> new DecimalVector(new HeapLongVector(capacity));
+            case DECIMAL_BYTES -> new DecimalVector(new HeapBytesVector(capacity));
+        };
+    }
+
+    /// Copies `count` leaf values of the reader's current batch, starting at leaf value `base`,
+    /// into `dst` from index 0, nulls from `nulls`.
+    void fill(WritableColumnVector dst, int count, int base, Validity nulls) {
+        switch (kind) {
+            case BOOLEAN -> System.arraycopy(reader.getBooleans(), base, ((HeapBooleanVector) dst).vector, 0, count);
+            case BYTE -> fillBytes(reader.getInts(), ((HeapByteVector) dst).vector, count, base);
+            case SHORT -> fillShorts(reader.getInts(), ((HeapShortVector) dst).vector, count, base);
+            case INT -> System.arraycopy(reader.getInts(), base, ((HeapIntVector) dst).vector, 0, count);
+            case LONG -> System.arraycopy(reader.getLongs(), base, ((HeapLongVector) dst).vector, 0, count);
+            case FLOAT -> System.arraycopy(reader.getFloats(), base, ((HeapFloatVector) dst).vector, 0, count);
+            case DOUBLE -> System.arraycopy(reader.getDoubles(), base, ((HeapDoubleVector) dst).vector, 0, count);
+            case BYTES -> fillBinary((HeapBytesVector) dst, count, base, nulls);
+            case TIME_MICROS -> fillTime(((HeapIntVector) dst).vector, count, base, MICROS_PER_MILLI);
+            case TIME_NANOS -> fillTime(((HeapIntVector) dst).vector, count, base, NANOS_PER_MILLI);
+            case TIMESTAMP_MILLIS, TIMESTAMP_MICROS, TIMESTAMP_NANOS ->
+                fillTimestamps((HeapTimestampVector) dst, count, base, nulls);
+            case TIMESTAMP_INT96 -> fillInt96Timestamps((HeapTimestampVector) dst, count, base, nulls);
+            case DECIMAL_INT -> System.arraycopy(reader.getInts(), base,
+                    ((HeapIntVector) ((DecimalVector) dst).unscaled()).vector, 0, count);
+            case DECIMAL_LONG -> System.arraycopy(reader.getLongs(), base,
+                    ((HeapLongVector) ((DecimalVector) dst).unscaled()).vector, 0, count);
+            case DECIMAL_BYTES -> fillBinary((HeapBytesVector) ((DecimalVector) dst).unscaled(), count, base, nulls);
+        }
+        setNulls(dst, count, base, nulls);
+    }
+
+    private static void fillBytes(int[] values, byte[] dst, int count, int base) {
+        for (int i = 0; i < count; i++) {
+            dst[i] = (byte) values[base + i];
+        }
+    }
+
+    private static void fillShorts(int[] values, short[] dst, int count, int base) {
+        for (int i = 0; i < count; i++) {
+            dst[i] = (short) values[base + i];
+        }
+    }
+
+    private void fillTime(int[] dst, int count, int base, long perMilli) {
+        long[] values = reader.getLongs();
+        for (int i = 0; i < count; i++) {
+            dst[i] = Math.toIntExact(values[base + i] / perMilli);
+        }
+    }
+
+    /// Copies each value into the vector's own buffer: a value's bytes are a window into an
+    /// array Hardwood chooses, which need not be one array per batch.
+    private void fillBinary(HeapBytesVector dst, int count, int base, Validity nulls) {
+        BinaryValues values = reader.getBinaryValues();
+        boolean anyNull = nulls.hasNulls();
+        for (int i = 0; i < count; i++) {
+            int src = base + i;
+            if (!anyNull || !nulls.isNull(src)) {
+                int start = values.start(src);
+                dst.appendBytes(i, values.buffer(src), start, values.end(src) - start);
+            }
+        }
+    }
+
+    private void fillTimestamps(HeapTimestampVector dst, int count, int base, Validity nulls) {
+        long[] values = reader.getLongs();
+        boolean anyNull = nulls.hasNulls();
+        for (int i = 0; i < count; i++) {
+            int src = base + i;
+            if (!anyNull || !nulls.isNull(src)) {
+                dst.setTimestamp(i, toTimestamp(values[src]));
+            }
+        }
+    }
+
+    private TimestampData toTimestamp(long value) {
+        return switch (kind) {
+            case TIMESTAMP_MILLIS -> timestamp(value, 0);
+            case TIMESTAMP_MICROS -> scaledToTimestamp(value, MICROS_PER_MILLI);
+            case TIMESTAMP_NANOS -> scaledToTimestamp(value, NANOS_PER_MILLI);
+            default -> throw new IllegalStateException("Not an INT64 timestamp: " + kind);
+        };
+    }
+
+    /// Converts an epoch `value` in units of which `perMilli` make a millisecond. Floor division
+    /// keeps the sub-millisecond part of a pre-epoch value non-negative.
+    private TimestampData scaledToTimestamp(long value, long perMilli) {
+        long nanosPerUnit = NANOS_PER_MILLI / perMilli;
+        return timestamp(Math.floorDiv(value, perMilli), Math.toIntExact(Math.floorMod(value, perMilli) * nanosPerUnit));
+    }
+
+    /// A timestamp at `millis` since the epoch plus `nanoOfMilli`: in UTC, or, without
+    /// `utc-timezone`, read as local date-time through [Timestamp] like Flink's `parquet` format.
+    private TimestampData timestamp(long millis, int nanoOfMilli) {
+        if (utcTimestamps) {
+            return TimestampData.fromEpochMillis(millis, nanoOfMilli);
+        }
+        Timestamp timestamp = new Timestamp(millis);
+        timestamp.setNanos(Math.toIntExact(Math.floorMod(millis, 1_000L) * NANOS_PER_MILLI + nanoOfMilli));
+        return TimestampData.fromTimestamp(timestamp);
+    }
+
+    private void fillInt96Timestamps(HeapTimestampVector dst, int count, int base, Validity nulls) {
+        BinaryValues values = reader.getBinaryValues();
+        boolean anyNull = nulls.hasNulls();
+        for (int i = 0; i < count; i++) {
+            int src = base + i;
+            if (!anyNull || !nulls.isNull(src)) {
+                ByteBuffer bytes = ByteBuffer.wrap(values.buffer(src), values.start(src), INT96_BYTES)
+                        .order(ByteOrder.LITTLE_ENDIAN);
+                long nanosOfDay = bytes.getLong();
+                long julianDay = Integer.toUnsignedLong(bytes.getInt());
+                long millis = (julianDay - JULIAN_DAY_OF_EPOCH) * MILLIS_PER_DAY + Math.floorDiv(nanosOfDay, NANOS_PER_MILLI);
+                dst.setTimestamp(i, timestamp(millis, Math.toIntExact(Math.floorMod(nanosOfDay, NANOS_PER_MILLI))));
+            }
+        }
+    }
+
+    /// Marks the nulls among `count` values starting at `base` of `nulls` in `dst` from index 0.
+    static void setNulls(WritableColumnVector dst, int count, int base, Validity nulls) {
+        if (!nulls.hasNulls()) {
+            return;
+        }
+        int end = base + count;
+        for (int i = nulls.nextNull(base, end); i >= 0; i = nulls.nextNull(i + 1, end)) {
+            dst.setNullAt(i - base);
+        }
+    }
+}
