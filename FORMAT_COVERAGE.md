@@ -1,9 +1,10 @@
 # Parquet Format Coverage
 
 For every struct/union in the Parquet
-[`parquet.thrift`](https://github.com/apache/parquet-format/blob/master/src/main/thrift/parquet.thrift)
-metadata definition, this table records whether Hardwood reads the field, whether it acts on it,
-and whether it writes it.
+[`parquet.thrift`](https://github.com/apache/parquet-format/blob/apache-parquet-format-2.14.0/src/main/thrift/parquet.thrift)
+metadata definition of parquet-format 2.14.0, this table records whether Hardwood reads the field, whether it
+acts on it, and whether it writes it. `FINITE_VECTOR` and `FiniteVectorType` come from the parquet-format
+`master` branch and are in no release yet.
 
 It tracks *metadata fields*. Capabilities (types, encodings, codecs, metadata
 structures, storage) and whether each is read or written are in
