@@ -161,6 +161,11 @@
       </exclusions>
     </dependency>
     <dependency>
+      <groupId>dev.hardwood</groupId>
+      <artifactId>hardwood-test-support</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
@@ -189,6 +194,38 @@
 
   <build>
     <plugins>
+      <!-- Flink's S3 file systems for the S3 ITs, each as a plugin under a root of its own, as both
+           serve s3://; Flink loads a plugin in a class loader apart from the test classpath, as a
+           deployment does -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>flink-s3-plugin</id>
+            <phase>process-test-resources</phase>
+            <goals>
+              <goal>copy</goal>
+            </goals>
+            <configuration>
+              <artifactItems>
+                <artifactItem>
+                  <groupId>org.apache.flink</groupId>
+                  <artifactId>flink-s3-fs-native</artifactId>
+                  <version>${flink.version}</version>
+                  <outputDirectory>${project.build.directory}/flink-plugins/native/s3-fs-native</outputDirectory>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>org.apache.flink</groupId>
+                  <artifactId>flink-s3-fs-hadoop</artifactId>
+                  <version>${flink.version}</version>
+                  <outputDirectory>${project.build.directory}/flink-plugins/hadoop/s3-fs-hadoop</outputDirectory>
+                </artifactItem>
+              </artifactItems>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-jar-plugin</artifactId>

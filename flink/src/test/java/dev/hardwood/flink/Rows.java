@@ -45,6 +45,17 @@ final class Rows {
         return splits;
     }
 
+    /// The splits dividing `file` into `count` byte ranges, its path in the scheme of the
+    /// [StreamOnlyFileSystem].
+    static List<FileSourceSplit> streamOnlySplits(File file, int count) {
+        List<FileSourceSplit> splits = new ArrayList<>();
+        for (FileSourceSplit split : splits(file, count)) {
+            splits.add(new FileSourceSplit(split.splitId(), StreamOnlyFileSystem.of(split.path()), split.offset(),
+                    split.length(), split.fileModificationTime(), split.fileSize()));
+        }
+        return splits;
+    }
+
     /// Reads all rows of `splits`, in order, as strings.
     static List<String> read(BulkFormat<RowData, FileSourceSplit> format, RowType type, List<FileSourceSplit> splits)
             throws IOException {

@@ -6,6 +6,7 @@ Related documents:
 
 - [COLUMN_READER.md](COLUMN_READER.md): the `ColumnReaders` group and the layer model the format reads through
 - [THREADING.md](THREADING.md): contexts of zero threads
+- [INPUT_FILES.md](INPUT_FILES.md): the `InputFile` contract `FlinkInputFile` implements
 - [LOGICAL_TYPES.md](LOGICAL_TYPES.md): the Parquet annotations behind the type pairings
 - [docs/content/how-to/flink.md](../docs/content/how-to/flink.md) and [docs/content/reference/flink.md](../docs/content/reference/flink.md): the user-facing API
 
@@ -18,11 +19,17 @@ Related documents:
 | `HardwoodParquetFormatFactory` | `BulkReaderFormatFactory` of the table format `hardwood-parquet`, registered as a Flink `Factory` service; options `batch-size` and `utc-timezone`, named as the `parquet` format's |
 | `HardwoodParquetInputFormat` | `BulkFormat<RowData, FileSourceSplit>` for a row type, built through a builder |
 
-Everything else lives in `dev.hardwood.flink.internal`: `SplitReader` (one split's read), `FieldReader` (one top-level field), `Leaf` (one Parquet column into one Flink vector) and `DecimalVector`.
+Everything else lives in `dev.hardwood.flink.internal`: `SplitReader` (one split's read), `FlinkInputFile` (a file read through a Flink file system), `FieldReader` (one top-level field), `Leaf` (one Parquet column into one Flink vector) and `DecimalVector`.
 
 The factory implements no write side, no filter pushdown and no statistics reporting. Partition columns and metadata columns are added by the filesystem connector, so the format reads only the file's own fields.
 
 **Unsupported types fail before a job runs.** `HardwoodParquetInputFormat.builder` checks every field of the row type against the types the format reads and throws `UnsupportedOperationException` for the others, so a table of an unsupported type fails when its source is planned. A pairing of Flink and Parquet types fails when a split opens, as only the file says which Parquet type a column has.
+
+## Files
+
+A split of a local path (scheme `file`, or none) is read through `InputFile.of(Path)`, which maps the file. A split of any other scheme is read through `FlinkInputFile`, over the Flink `FileSystem` serving the path, so every file system a Flink deployment has a plugin for is readable, configured by the Flink configuration as for any other format.
+
+A Flink `FSDataInputStream` has one position and one reader at a time, while Hardwood calls `readRange` from several threads at once, virtual threads among them even on a context of zero threads ([INPUT_FILES.md](INPUT_FILES.md)). `FlinkInputFile` keeps a pool of open streams: a range takes an idle stream or opens one, seeks it, reads the range in full into a heap buffer and returns the stream; a stream whose read failed is closed instead of returned. The pool grows to the number of ranges read at once, which Hardwood's fetch planning bounds, and is closed with the file. `open()` opens no stream and makes no request: the file's length comes from the split, and its identity is the split's length and modification time.
 
 ## A split's read
 
@@ -54,4 +61,4 @@ A collection's child vector holds the batch's element values; it is reused while
 
 `DecimalVector` holds a decimal's unscaled value in the heap vector of its physical type (`INT32`, `INT64` or bytes) and serves Flink's `getDecimal` from it, at any level of a row.
 
-Tests: `DifferentialTest` reads every core fixture through `parquet` and `hardwood-parquet` and compares the rows, as one split and as three splits of three-row batches; `HardwoodParquetFormatFactoryTest` runs SQL over a partitioned table on a MiniCluster; `HardwoodParquetInputFormatTest` covers the rejections and checkpoint restore.
+Tests: `DifferentialTest` reads every core fixture through `parquet` and `hardwood-parquet` and compares the rows, as one split and as three splits of three-row batches, the latter also through a Flink file system of a scheme of its own (`StreamOnlyFileSystem`); `FlinkInputFileTest` reads ranges from eight threads at once; `FlinkNativeS3IT` and `FlinkHadoopS3IT` read a table on s3proxy through `flink-s3-fs-native` and through `flink-s3-fs-hadoop` with the `random` input policy, each loaded as a plugin, the latter on Java 21 to 23 only, as the plugin's Hadoop fails on later versions; `HardwoodParquetFormatFactoryTest` runs SQL over a partitioned table on a MiniCluster; `HardwoodParquetInputFormatTest` covers the rejections and checkpoint restore.

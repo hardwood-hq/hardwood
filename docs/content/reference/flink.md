@@ -44,6 +44,22 @@ The format `hardwood-parquet` takes these options, set as `'hardwood-parquet.<op
 
 Reading fails with an error for a column whose Parquet type the table does not pair with the Flink type, a repeated field read as a `ROW` or primitive, a collection whose elements, keys or values are groups, and a field name that more than one field of the same group has.
 
+## File systems
+
+A local path (scheme `file`, or none) is read as Hardwood reads a local file. A path of any other scheme is read through the Flink file system serving it, which takes its settings (endpoint, credentials) from the Flink configuration. A Flink file system that no installed plugin serves fails the read with an error.
+
+Reading through a Flink file system opens one input stream per range read at the same time and reuses the streams for later ranges of the same file. The file's length and modification time come from the split, so opening a file makes no request of its own.
+
+What a range read requests from S3 depends on the file system plugin:
+
+| Plugin | Request per range | Connection after the range |
+| --- | --- | --- |
+| `flink-s3-fs-hadoop`, `s3.experimental.input.fadvise: random` | the range | reused |
+| `flink-s3-fs-hadoop`, default input policy | the range's start to the end of the file | closed when the stream's next range is read |
+| `flink-s3-fs-native` | the range's start to the end of the file | closed when the stream's next range is read |
+
+The `flink-s3-fs-hadoop` plugin of Flink 2.3 runs on Java 21 to 23.
+
 ## Splits
 
 A split of a file reads the row groups whose midpoint lies in the split's byte range, so the splits of one file read each row group once. A job restored from a checkpoint reopens the split and skips the rows read before the checkpoint.

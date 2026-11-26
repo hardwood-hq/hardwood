@@ -20,7 +20,7 @@ The `hardwood-flink` module reads Parquet files in Apache Flink 2.x jobs with Ha
 </dependency>
 ```
 
-The module reads local files only, so a path with a scheme other than `file` fails with an error.
+A path of any scheme a Flink file system serves can be read: local files directly, and `s3://`, `hdfs://`, `gs://` and others through the file system plugins installed in Flink, configured as Flink configures them for any other format.
 
 ## In SQL and the Table API
 
@@ -72,3 +72,16 @@ DataStream<RowData> trips = env.fromSource(source, WatermarkStrategy.noWatermark
 ```
 
 `builder` fails with an error for a row type that has a field of a type the format does not read.
+
+## From S3
+
+Install Flink's `flink-s3-fs-hadoop` plugin and set its input policy to `random` in the Flink configuration:
+
+```yaml
+s3.experimental.input.fadvise: random
+```
+
+With this policy, each range Hardwood reads is requested exactly. With the default policy, or with Flink's native S3 file system (`flink-s3-fs-native`), each range is requested up to the end of the file and its connection closed once the range is read. The [Flink reference](../reference/flink.md#file-systems) lists what each file system requests.
+
+The `flink-s3-fs-hadoop` plugin of Flink 2.3 runs on Java 21 to 23 and fails with an error on later versions.
+

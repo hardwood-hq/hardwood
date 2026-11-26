@@ -3,9 +3,9 @@
 Tracking issue: #2237.
 
 The `hardwood-flink` module gives Flink jobs a Parquet source backed by Hardwood's column
-reader: the table format `hardwood-parquet` and a `BulkFormat` for `FileSource`. Stage 1 is
-the module as [FLINK_FORMAT.md](../_designs/FLINK_FORMAT.md) describes it; this plan orders
-the work after it.
+reader: the table format `hardwood-parquet` and a `BulkFormat` for `FileSource`. Stages 1 to 3
+are done, the module as [FLINK_FORMAT.md](../_designs/FLINK_FORMAT.md) describes it; this
+plan orders the work after them.
 
 The read path started from Martijn Visser's proof of concept, which replaced the reader inside
 `flink-parquet`. The module ports its vector filling, not its Flink-side classes.
@@ -52,7 +52,33 @@ Hardwood's share splits into decode (9%), vector fill (5%) and timestamp convers
 moves it further than how fast it reads: stage 4 is the larger lever, stage 5 a coverage
 gap.
 
+On S3 through S3A (`--storage s3a`: `flink-s3-fs-hadoop` with `s3.experimental.input.fadvise:
+random`, through `s3-env.sh`'s Toxiproxy at 30 ms and 80 MB/s per connection, Java 21):
+
+| Query | Parallelism | `parquet` | `hardwood-parquet` |
+| --- | --- | --- | --- |
+| all 20 columns | 1 | 18849 ms | 4780 ms (3.94x) |
+| 3 columns | 1 | 4133 ms | 1391 ms (2.97x) |
+| all 20 columns | 4 | 7198 ms | 2259 ms (3.19x) |
+| 3 columns | 4 | 1925 ms | 921 ms (2.09x) |
+
+Per 59 MB file (logged through a proxy), `parquet` sends one GET per column chunk or less, in
+sequence over one connection (107 for 20 columns); `hardwood-parquet` sends its 8 planned
+ranges at once, each requested exactly.
+
+Through Flink's native S3 file system (`--storage s3`, S3Proxy directly, no latency) the gap is
+1.25x to 1.52x. The native stream answers each seek with a GET of a range open to the end of
+the file and aborts the one before, losing the connection; Toxiproxy cannot serve that, as it
+reads the rest of every aborted response into memory. S3A's default `normal` policy does the
+same for `hardwood-parquet`, whose pooled streams never seek backward and so stay sequential;
+`random` is what makes S3A request ranges exactly.
+
 ## Open
 
-- Stage 2 replaces the local-only `InputFile` for every path or only for non-local ones:
-  Hardwood's local file maps the file, which a stream from Flink's `LocalFileSystem` does not.
+- `FlinkHadoopS3IT` runs on Java 21 to 23 only and is skipped by the Java 25 build. Failsafe
+  can fork the test JVM on Java 21 (`-Djvm=.../bin/java`) while Maven runs on 25; a CI step
+  doing so would run it.
+- The native file system: implement `ByteBufferReadable` in `NativeS3InputStream` with a
+  bounded GET (upstream; no Flink issue or PR asks for it as of 2026-11-26, FLINK-39603 in
+  2.4.0 only skips forward within the read buffer), and read through `ByteBufferReadable` in
+  `FlinkInputFile` where a stream implements it.

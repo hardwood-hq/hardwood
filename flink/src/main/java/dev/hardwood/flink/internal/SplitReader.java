@@ -35,8 +35,9 @@ import dev.hardwood.schema.SchemaNode;
 
 /// Reads one [FileSourceSplit] into batches of [RowData].
 ///
-/// The split reads the row groups whose midpoint lies in its byte range, so the splits of a
-/// file read each row group exactly once. Each Hardwood batch of at most `batchSize` records
+/// A local file is read as Hardwood maps it, a file of any other scheme through Flink's file
+/// system ([FlinkInputFile]). The split reads the row groups whose midpoint lies in its byte
+/// range, so the splits of a file read each row group exactly once. Each Hardwood batch of at most `batchSize` records
 /// fills one Flink batch. The read decodes on the thread calling [#readBatch()]: Flink runs
 /// one reader per source subtask, and the job's parallelism spreads the decoding.
 public final class SplitReader implements BulkFormat.Reader<RowData> {
@@ -66,8 +67,6 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
     }
 
     /// Opens the split and positions the reader after its first `rowsToSkip` rows.
-    ///
-    /// @throws UnsupportedOperationException if the split's path is not on the local file system
     public static SplitReader open(FileSourceSplit split, RowType rowType, int batchSize, boolean utcTimestamps,
                                    int poolSize, long rowsToSkip)
             throws IOException {
@@ -75,7 +74,7 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
         ParquetFileReader fileReader = null;
         ColumnReaders columnReaders = null;
         try {
-            fileReader = ParquetFileReader.open(InputFile.of(localPath(split)), context);
+            fileReader = ParquetFileReader.open(inputFile(split), context);
             FileSchema schema = fileReader.getFileSchema();
             List<String> fieldNames = rowType.getFieldNames();
             SchemaNode[] nodes = new SchemaNode[fieldNames.size()];
@@ -109,15 +108,16 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
         }
     }
 
-    private static Path localPath(FileSourceSplit split) {
+    /// The split's file: a local file as Hardwood maps it, any other through Flink's file system.
+    private static InputFile inputFile(FileSourceSplit split) {
         URI uri = split.path().toUri();
         if (uri.getScheme() == null) {
-            return Path.of(uri.getPath());
+            return InputFile.of(Path.of(uri.getPath()));
         }
-        if (!"file".equals(uri.getScheme())) {
-            throw new UnsupportedOperationException("Only files on the local file system can be read, not " + uri);
+        if ("file".equals(uri.getScheme())) {
+            return InputFile.of(Path.of(uri));
         }
-        return Path.of(uri);
+        return new FlinkInputFile(split.path(), split.fileSize(), split.fileModificationTime());
     }
 
     @Override

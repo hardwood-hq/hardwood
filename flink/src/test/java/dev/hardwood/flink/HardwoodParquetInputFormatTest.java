@@ -15,7 +15,6 @@ import org.apache.flink.connector.file.src.FileSourceSplit;
 import org.apache.flink.connector.file.src.reader.BulkFormat;
 import org.apache.flink.connector.file.src.util.CheckpointedPosition;
 import org.apache.flink.connector.file.src.util.RecordAndPosition;
-import org.apache.flink.core.fs.Path;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.runtime.typeutils.InternalTypeInfo;
@@ -67,15 +66,6 @@ class HardwoodParquetInputFormatTest {
         assertThatThrownBy(() -> read(rowType, "list_of_lists_modern_test.parquet"))
                 .isInstanceOf(UnsupportedOperationException.class)
                 .hasMessage("Field mylist nests a group in a collection, which is not supported");
-    }
-
-    @Test
-    void rejectsFilesOutsideTheLocalFileSystem() {
-        RowType rowType = rowType(DataTypes.FIELD("id", DataTypes.BIGINT()));
-        FileSourceSplit split = new FileSourceSplit("0", new Path("s3://bucket/data.parquet"), 0, 100, 0, 100);
-        assertThatThrownBy(() -> format(rowType).createReader(new Configuration(), split))
-                .isInstanceOf(UnsupportedOperationException.class)
-                .hasMessage("Only files on the local file system can be read, not s3://bucket/data.parquet");
     }
 
     @Test

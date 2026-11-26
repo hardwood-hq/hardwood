@@ -31,8 +31,8 @@ import static org.junit.jupiter.api.Assumptions.abort;
 
 /// Reads each Parquet fixture of the core module through Flink's `parquet` format and through
 /// [HardwoodParquetInputFormat], over the fields of the types both read, and compares the rows:
-/// once as one split with the default batch size, and once as three splits with batches of
-/// three rows.
+/// once as one split with the default batch size, and as three splits with batches of three
+/// rows, read as a local file and through Flink's file system ([StreamOnlyFileSystem]).
 class DifferentialTest {
 
     private static final Path FIXTURES = Path.of("../core/src/test/resources");
@@ -103,6 +103,7 @@ class DifferentialTest {
                 .batchSize(3)
                 .build();
         assertSameRows(Rows.read(smallBatches, rowType, Rows.splits(file.toFile(), 3)), expected);
+        assertSameRows(Rows.read(smallBatches, rowType, Rows.streamOnlySplits(file.toFile(), 3)), expected);
     }
 
     /// Compares row by row, reporting the first row that differs.
