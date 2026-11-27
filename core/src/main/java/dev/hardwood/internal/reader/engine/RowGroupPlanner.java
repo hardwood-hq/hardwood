@@ -591,12 +591,6 @@ final class RowGroupPlanner {
                 chargePreloaded(p, c, preloaded.values());
             }
         }
-        PageTracker.ScanInput scans = tracker.track(p, skipped);
-        for (int c = 0; c < schemas.length; c++) {
-            if (p.plan().pages()[c] == null) {
-                scanner.scan(p, c, scans.placements()[c], scans.ranges());
-            }
-        }
-        tracker.handedToScans(scans);
+        scanner.scan(p, tracker.track(p, skipped));
     }
 }

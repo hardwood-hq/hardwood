@@ -74,23 +74,23 @@ final class PageTracker {
     record ScanInput(List<RangeFetch> ranges, CellWriter.ChunkPlacement[] placements) {
     }
 
-    /// Starts tracking the pages of `u`, once it is batched: fetches its ranges, decodes its
-    /// dictionary pages, and tracks its planned pages a slice of rows at a time as the look-ahead
-    /// reaches them ([#trackSlice]); returns the ranges and the placement's chunks, for the scans
-    /// of its chunks without an OffsetIndex. A range is ordered at the sequence number of the first
-    /// row its planned pages serve, or, read by a scan, at the row as far into the chunk as it
-    /// lies. Each planned page in a range is one of its readers from here, before the page is
-    /// tracked; tracking holds each range as one more reader, so that one its pages are done with
-    /// stays until the scans hold it too ([#handedToScans]). A column in `skipped` is not read in
-    /// `u`: its chunk has no pages.
+    /// Starts tracking the pages of `u`, once it is batched: fetches each of its ranges that a
+    /// planned page or a scan reads, decodes its dictionary pages, and tracks its planned pages a
+    /// slice of rows at a time as the look-ahead reaches them ([#trackSlice]); returns the ranges
+    /// and the placement's chunks, for the scans of its chunks without an OffsetIndex. A range is
+    /// ordered at the sequence number of the first row its planned pages serve, or, read by a
+    /// scan, at the row as far into the chunk as it lies; one that neither reads, such as one only
+    /// refused pages lie in, is not fetched. Each planned page in a range is one of its readers
+    /// from here, before the page is tracked. No page or scan of `u` is done with a range before
+    /// every scan holds its own: its planned pages are tracked, and its scans walk, on jobs that run
+    /// later, and the scans take their ranges together ([HeaderScanner#scan]). A column in
+    /// `skipped` is not read in `u`: its chunk has no pages.
     ScanInput track(Unit.Batched u, BitSet skipped) {
         List<RangeFetch> ranges = new ArrayList<>();
         int n = u.plan().pages().length;
         CellWriter.ChunkPlacement[] placements = new CellWriter.ChunkPlacement[n];
         for (FileRange range : u.plan().ranges()) {
-            RangeFetch r = RangeFetch.of(u.listing().file(), range);
-            r.addReader();
-            ranges.add(r);
+            ranges.add(RangeFetch.of(u.listing().file(), range));
         }
         // the first row each range serves among the pages planned in it
         long[] sequences = new long[ranges.size()];
@@ -153,7 +153,10 @@ final class PageTracker {
             }
         }
         for (int i = 0; i < ranges.size(); i++) {
-            fetcher.fetch(u.listing().file(), ranges.get(i), sequence(u, ranges.get(i), sequences[i]));
+            long sequence = sequence(u, ranges.get(i), sequences[i]);
+            if (sequence != Long.MAX_VALUE) {
+                fetcher.fetch(u.listing().file(), ranges.get(i), sequence);
+            }
         }
         if (first != Long.MAX_VALUE) {
             for (int i = 0; i < ranges.size(); i++) {
@@ -233,14 +236,10 @@ final class PageTracker {
         }
     }
 
-    /// The scans of `input`'s chunks hold the ranges they read: tracking lets go of each, and
-    /// one that nothing reads is not fetched.
-    void handedToScans(ScanInput input) {
-        fetcher.readersDone(input.ranges());
-    }
-
     /// The sequence number of the row `r` serves first: its first page's, `pageSequence`, or for a
-    /// chunk a scan reads, the row as far into the chunk as the range lies.
+    /// chunk a scan reads, the row as far into the chunk as the range lies; `Long.MAX_VALUE` where
+    /// neither reads it. A scan reads a range where it overlaps the bytes the scan walks
+    /// ([HeaderScanner#scanStart]), so that each range fetched for a scan is one it holds.
     private static long sequence(Unit.Batched u, RangeFetch r, long pageSequence) {
         long sequence = pageSequence;
         long rows = u.listing().metaData().numRows();
@@ -248,7 +247,7 @@ final class PageTracker {
             long start = u.listing().chunks()[c].chunkStartOffset();
             long length = u.listing().chunks()[c].metaData().totalCompressedSize();
             long into = Math.max(0, r.range().start() - start);
-            if (u.plan().pages()[c] == null && r.range().overlaps(start, start + length)) {
+            if (u.plan().pages()[c] == null && r.range().overlaps(HeaderScanner.scanStart(u, c), start + length)) {
                 sequence = Math.min(sequence, u.sequence((long) (rows * (double) into / length)));
             }
         }

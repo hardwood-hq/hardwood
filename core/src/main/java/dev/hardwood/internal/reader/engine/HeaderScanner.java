@@ -245,18 +245,30 @@ final class HeaderScanner {
         this.dropLeaves = dropLeaves;
     }
 
-    /// Scans `column`'s chunk of `u`, whose bytes lie in those of `ranges` it overlaps, into
-    /// `chunk`.
-    void scan(Unit.Batched u, int column, CellWriter.ChunkPlacement placement, List<RangeFetch> ranges) {
-        ColumnChunk meta = u.listing().chunks()[column];
-        long start = meta.chunkStartOffset();
-        long end = start + CoalescingPolicy.chunkLength(meta, u.listing().rowGroup(), u.listing().file().name(), columns.schema(column));
-        ChunkDictionary dictionary = null;
-        if (u.plan().dictionaries()[column] instanceof DictionaryPlan.Preloaded preloaded) {
-            // decoded by the unit's dictionary pruning: the scan starts at the first data page
-            dictionary = ChunkDictionary.preloaded(preloaded.values());
-            start = preloaded.pageEnd();
+    /// Scans each chunk of `u` it plans no page of, whose bytes lie in those of `input`'s ranges it
+    /// overlaps, into its placement. Every scan holds its ranges before any starts, so that one
+    /// ending as it starts, as one failing does, lets go of no range another scan still reads.
+    void scan(Unit.Batched u, PageTracker.ScanInput input) {
+        List<Scan> scans = new ArrayList<>();
+        for (int c = 0; c < u.plan().pages().length; c++) {
+            if (u.plan().pages()[c] == null) {
+                scans.add(open(u, c, input.placements()[c], input.ranges()));
+            }
         }
+        for (int i = 0; i < scans.size(); i++) {
+            start(scans.get(i));
+        }
+    }
+
+    /// The scan of `column`'s chunk of `u` into `placement`, holding each of `ranges` it overlaps.
+    private Scan open(Unit.Batched u, int column, CellWriter.ChunkPlacement placement, List<RangeFetch> ranges) {
+        ColumnChunk meta = u.listing().chunks()[column];
+        long start = scanStart(u, column);
+        long end = meta.chunkStartOffset()
+                + CoalescingPolicy.chunkLength(meta, u.listing().rowGroup(), u.listing().file().name(), columns.schema(column));
+        ChunkDictionary dictionary = u.plan().dictionaries()[column] instanceof DictionaryPlan.Preloaded preloaded
+                ? ChunkDictionary.preloaded(preloaded.values())
+                : null;
         List<RangeFetch> overlapping = RangeFetch.overlapping(ranges, start, end);
         Scan s = new Scan(u, column, placement, overlapping, start, end, dictionary);
         // inline page statistics are bounds like any other: a column whose bounds this file records
@@ -272,12 +284,25 @@ final class HeaderScanner {
         for (RangeFetch r : overlapping) {
             r.addReader();
         }
+        return s;
+    }
+
+    /// Starts `s`, which fails at once where its chunk declares values past its row group.
+    private void start(Scan s) {
         ParquetReadException surplus = valuesPastItsRowGroup(s);
         if (surplus != null) {
             failed(s, surplus);
             return;
         }
         next(s);
+    }
+
+    /// Where the scan of `column`'s chunk of `u` starts walking: at the chunk's first data page
+    /// where the unit's dictionary pruning decoded its dictionary, otherwise at the chunk's start.
+    static long scanStart(Unit.Batched u, int column) {
+        return u.plan().dictionaries()[column] instanceof DictionaryPlan.Preloaded preloaded
+                ? preloaded.pageEnd()
+                : u.listing().chunks()[column].chunkStartOffset();
     }
 
     /// The failure of a scan of a column without repetition, its rows its values, whose chunk declares
