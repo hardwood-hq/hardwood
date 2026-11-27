@@ -181,6 +181,61 @@ try (Hardwood hardwood = Hardwood.create();
 file; cross-file schema validation happens when a row or column reader is planned. Leave every input
 file unchanged until the parent reader is closed.
 
+## Read a column chunk's page index
+
+!!! warning "Experimental API"
+    `ParquetFileReader.getRowGroupIndexes(...)` and `RowGroupIndexes` are annotated `@Experimental`: their shape may change in a future release.
+
+The footer gives the byte ranges of a column chunk's page index; `getRowGroupIndexes` returns a handle on a row group's indexes, whose `getColumnIndex` and `getOffsetIndex` read and parse them. A `ColumnIndex` holds each page's `min` / `max` (as plain-encoded bytes, like `Statistics`), whether it holds only nulls, and its null count; an `OffsetIndex` holds each data page's `PageLocation`: its offset in the file, its size including the page header, and the row of the row group it starts at. Both return `null` for a chunk the file records no such index for.
+
+A chunk is addressed by its row group's index in `FileMetaData.rowGroups()` and its position in that row group's `columns()`. Find a column there by its chunk's `metaData().pathInSchema()`:
+
+```java
+import dev.hardwood.InputFile;
+import dev.hardwood.metadata.ColumnChunk;
+import dev.hardwood.metadata.ColumnIndex;
+import dev.hardwood.metadata.FieldPath;
+import dev.hardwood.metadata.OffsetIndex;
+import dev.hardwood.metadata.PageLocation;
+import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.RowGroupIndexes;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
+
+try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path))) {
+    List<ColumnChunk> chunks = reader.getFileMetaData().rowGroups().get(0).columns();
+    int column = 0;
+    while (!chunks.get(column).metaData().pathInSchema().equals(FieldPath.of("id"))) { // an INT64 column
+        column++;
+    }
+    RowGroupIndexes indexes = reader.getRowGroupIndexes(0);
+    ColumnIndex columnIndex = indexes.getColumnIndex(column);
+    OffsetIndex offsetIndex = indexes.getOffsetIndex(column);
+    if (columnIndex != null && offsetIndex != null
+            && columnIndex.getPageCount() == offsetIndex.pageLocations().size()) {
+        for (int page = 0; page < columnIndex.getPageCount(); page++) {
+            PageLocation location = offsetIndex.pageLocations().get(page);
+            if (columnIndex.nullPages()[page]) {
+                System.out.println("page " + page + " from row " + location.firstRowIndex() + ": all null");
+                continue;
+            }
+            long min = ByteBuffer.wrap(columnIndex.minValues().get(page)).order(ByteOrder.LITTLE_ENDIAN).getLong();
+            long max = ByteBuffer.wrap(columnIndex.maxValues().get(page)).order(ByteOrder.LITTLE_ENDIAN).getLong();
+            System.out.println("page " + page + " from row " + location.firstRowIndex()
+                + " at offset " + location.offset() + ": [" + min + ", " + max + "]");
+        }
+    }
+}
+```
+
+A page that holds only nulls has empty `min` / `max` bytes, so check `nullPages()` before decoding them. The two structures are read and checked independently; compare their page counts, as above, before walking them together.
+
+On a multi-file reader, `getRowGroupIndexes(fileIndex, rowGroupIndex)` addresses a row group of any file, numbered as `getFileMetaData(int)` numbers them; `getRowGroupIndexes(rowGroupIndex)` addresses the first file. The files may list their columns in different orders, so find a column of a later file by path in that file's own row group, not by its number in `getFileSchema()` or `columnReader(int)`.
+
+The handle reads each structure on first access and keeps it; the reader keeps no indexes, so drop the handle to release them. A handle is safe to use from any thread, also while row and column readers of the same reader are open. For a file such a read has not reached yet, `getRowGroupIndexes` waits for the footer the read is loading, as `getFileMetaData(int)` does; on a context of zero threads, only the read's own thread loads it, so that thread should advance the read before asking for such a file. Indexes already returned stay valid after the reader is closed; the handle itself then throws `IllegalStateException`. A malformed index fails with a `ParquetReadException` naming the file, row group and column.
+
 ## Size statistics and level histograms
 
 `ColumnMetaData.sizeStatistics()` reports how much data a column chunk holds, without reading any of it:

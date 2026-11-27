@@ -101,7 +101,8 @@ A read of local files, or of files in memory, starts no thread. A read of other 
   column's pages, parse the footer of every file after the first and the page indexes of each row
   group, and scan a row group's dictionaries for a filter's values. The bytes of a file not in
   memory are fetched on the JVM's virtual threads. The first file's footer is parsed on the thread
-  that opens the reader. With `n = 0`, all of that work runs on your loop's thread instead
+  that opens the reader, and a `RowGroupIndexes` request fetches and parses its index on the thread
+  that makes it. With `n = 0`, all of that work runs on your loop's thread instead
   ([A context of zero threads](#a-context-of-zero-threads)).
 
 ## Further reading
