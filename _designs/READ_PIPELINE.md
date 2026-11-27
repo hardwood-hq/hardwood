@@ -136,7 +136,7 @@ Fetch and decode are bounded apart because their delays differ. A request has a 
 
 | Held | Readers | Returned |
 |---|---|---|
-| A range's bytes | its unit's tracking until its scans hold it; the pages that lie in it, a planned page from its unit's batching and a scanned one from its scan finding it, until it is decoded or fails, in its decode or in a range, dictionary or placement it waits for; a scan until it has passed it; the batch of a flat page's last cell until every column has published it | once the last is done; a range whose last reader is done before its fetch starts is not fetched |
+| A range's bytes | the pages that lie in it, a planned page from its unit's batching and a scanned one from its scan finding it, until it is decoded or fails, in its decode or in a range, dictionary or placement it waits for; a scan until it has passed it; the batch of a flat page's last cell until every column has published it | once the last is done; a range of a batched unit is fetched only where a planned page or a scan reads it, and its scans take their ranges together before any starts, while its pages are tracked on later jobs, so none of them is done with a range before every scan holds its own; a range whose last reader is done before its fetch starts is not fetched |
 | A footer read ahead | its file | once the consumer passes the file |
 | A decode's task buffers, or the dictionary parses of a pruning evaluation, above `DecodeBuffers.RETAINED_BYTES` | its job | as the job ends, with its value or its failure |
 
