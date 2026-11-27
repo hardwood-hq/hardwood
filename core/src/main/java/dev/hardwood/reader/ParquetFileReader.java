@@ -9,6 +9,8 @@ package dev.hardwood.reader;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -19,13 +21,18 @@ import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.UnaryOperator;
 
+import dev.hardwood.Experimental;
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
+import dev.hardwood.MetadataSource;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.Failures;
+import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.InputFileCloser;
+import dev.hardwood.internal.io.ReadRanges;
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
+import dev.hardwood.internal.predicate.PageFilterEvaluator;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
@@ -45,7 +52,9 @@ import dev.hardwood.internal.util.Lazy;
 import dev.hardwood.jfr.FileOpenedEvent;
 import dev.hardwood.jfr.RowGroupByteRangeFilterEvent;
 import dev.hardwood.metadata.ColumnChunk;
+import dev.hardwood.metadata.ColumnIndex;
 import dev.hardwood.metadata.FileMetaData;
+import dev.hardwood.metadata.OffsetIndex;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.ColumnSchema;
@@ -77,7 +86,8 @@ import dev.hardwood.schema.SchemaNode;
 ///
 /// **After close:** the metadata accessors split on whether they can read from
 /// disk. [#getFileMetaData(int)] may have to load a footer, so it throws
-/// [IllegalStateException] once the reader is closed. [#getFileCount()],
+/// [IllegalStateException] once the reader is closed, as do
+/// [#getRowGroupIndexes(int, int)] and the requests of a [RowGroupIndexes] handle. [#getFileCount()],
 /// [#getFileMetaData()] and [#getFileSchema()] are served from state already in
 /// memory and stay usable. Building a row or column reader throws
 /// [IllegalStateException] once the reader is closed, and so does a build that
@@ -370,10 +380,7 @@ public class ParquetFileReader implements Closeable {
     /// @throws IllegalStateException if this reader is closed
     /// @throws IOException if the file cannot be opened or its footer cannot be read
     public FileMetaData getFileMetaData(int fileIndex) throws IOException {
-        if (closed) {
-            throw closedFailure();
-        }
-        return fileMetadataCache.getFileMetaData(fileIndex);
+        return preparedFile(fileIndex).metaData();
     }
 
     public FileSchema getFileSchema() {
@@ -383,6 +390,185 @@ public class ParquetFileReader implements Closeable {
     /// `true` when this reader was opened over more than one input file.
     public boolean isMultiFile() {
         return inputFiles.size() > 1;
+    }
+
+    // ============================================================
+    // Row-group indexes
+    // ============================================================
+
+    /// Returns a handle on the indexes of a row group of the first file, the one
+    /// [#getRowGroupIndexes(int, int)] returns for file `0`.
+    ///
+    /// @param rowGroupIndex the row group's index in [FileMetaData#rowGroups()] of
+    ///        [#getFileMetaData()]
+    /// @return a handle on the row group's indexes
+    /// @throws IndexOutOfBoundsException if `rowGroupIndex` is out of range
+    /// @throws IllegalStateException if this reader is closed
+    /// @throws IOException if the file cannot be opened or its footer cannot be read
+    @Experimental
+    public RowGroupIndexes getRowGroupIndexes(int rowGroupIndex) throws IOException {
+        return getRowGroupIndexes(0, rowGroupIndex);
+    }
+
+    /// Returns a handle on the indexes a file stores for the column chunks of one of its row
+    /// groups: each chunk's [ColumnIndex] and [OffsetIndex].
+    ///
+    /// Files are numbered as [#getFileMetaData(int)] numbers them, and the row group is the one at
+    /// `rowGroupIndex` of that file's [FileMetaData#rowGroups()]. The call may read the file's
+    /// footer, as [#getFileMetaData(int)] does, but reads no index; the handle reads each index
+    /// when it is first asked for. See [RowGroupIndexes] for how its columns are numbered.
+    ///
+    /// The call may be made while row and column readers of this reader are open. For a file such
+    /// a read is due to reach but has not, the call waits for the footer that read is loading, as
+    /// [#getFileMetaData(int)] does. On a context of zero threads only the read's own thread loads
+    /// it, so that thread must not make the call for such a file before advancing the read: the
+    /// call would not return.
+    ///
+    /// @param fileIndex zero-based physical input file index, in `[0, getFileCount())`
+    /// @param rowGroupIndex the row group's index in that file's [FileMetaData#rowGroups()]
+    /// @return a handle on the row group's indexes
+    /// @throws IndexOutOfBoundsException if either index is out of range
+    /// @throws IllegalStateException if this reader is closed
+    /// @throws IOException if the file cannot be opened or its footer cannot be read
+    @Experimental
+    public RowGroupIndexes getRowGroupIndexes(int fileIndex, int rowGroupIndex) throws IOException {
+        FileMetadataCache.PreparedFile file = preparedFile(fileIndex);
+        InputFile input = file.inputFile();
+        RowGroup rowGroup = file.rowGroups().get(checkIndex(input.name(), "file", "row group", rowGroupIndex,
+                file.rowGroups().size()));
+        return new RowGroupIndexes(this, input, rowGroupIndex, rowGroup);
+    }
+
+    /// One of a chunk's two page-index structures, of type `T`: the name a failure gives it, where
+    /// the chunk's footer entry locates it, and how its bytes parse.
+    static final class PageIndexStructure<T> {
+
+        static final PageIndexStructure<ColumnIndex> COLUMN_INDEX = new PageIndexStructure<>("column index", false,
+                (bytes, chunk, rowGroup) -> PageFilterEvaluator.parseColumnIndex(bytes));
+        static final PageIndexStructure<OffsetIndex> OFFSET_INDEX = new PageIndexStructure<>("offset index", true,
+                (bytes, chunk, rowGroup) -> PageFilterEvaluator.parseOffsetIndex(bytes, chunk, rowGroup.numRows(),
+                        true));
+
+        private final String label;
+        private final boolean offsetIndex;
+        private final Parser<T> parser;
+
+        private PageIndexStructure(String label, boolean offsetIndex, Parser<T> parser) {
+            this.label = label;
+            this.offsetIndex = offsetIndex;
+            this.parser = parser;
+        }
+
+        boolean presentIn(ColumnChunk chunk) {
+            return (offsetIndex ? chunk.offsetIndexOffset() : chunk.columnIndexOffset()) != null;
+        }
+
+        long offset(ColumnChunk chunk) {
+            return offsetIndex ? chunk.offsetIndexOffset() : chunk.columnIndexOffset();
+        }
+
+        int length(ColumnChunk chunk) {
+            return offsetIndex ? chunk.offsetIndexLength() : chunk.columnIndexLength();
+        }
+
+        /// Parses the bytes of one such structure of `chunk`, a chunk of `rowGroup`.
+        @FunctionalInterface
+        interface Parser<T> {
+            T parse(ByteBuffer bytes, ColumnChunk chunk, RowGroup rowGroup);
+        }
+    }
+
+    /// Reads one page-index structure of `chunk`, of row group `rowGroupIndex` of `input`, and
+    /// parses it; `null` where the chunk's footer entry locates no such structure.
+    ///
+    /// Runs under the shared side of [#lifecycleLock], as a child build does, so a [#close()]
+    /// waits for the read before closing the file. A failure of the file is placed at the chunk's
+    /// row group and column, and says that the footer came from the context's
+    /// [MetadataSource] where it did.
+    ///
+    /// @throws IllegalStateException if this reader is closed
+    <T> T readPageIndex(InputFile input, int rowGroupIndex, RowGroup rowGroup, ColumnChunk chunk,
+                        PageIndexStructure<T> structure) throws IOException {
+        if (!structure.presentIn(chunk)) {
+            return null;
+        }
+        return buildChild(() -> {
+            String column = chunk.metaData().pathInSchema().toString();
+            ByteBuffer bytes;
+            try (FetchReason.Scope ignored = FetchReason.set("rg=" + rowGroupIndex + " indexes")) {
+                long offset = structure.offset(chunk);
+                int length = structure.length(chunk);
+                ReadRanges.requireInFile(input.name(), rowGroupIndex, column, structure.label, offset,
+                        offset + length, input.length());
+                bytes = ReadRanges.read(input, offset, length);
+            }
+            catch (InterruptedIOException e) {
+                // an interrupt says nothing about the file, and leaves as raised
+                throw e;
+            }
+            catch (IOException e) {
+                throw ExceptionContext.addReadContext(input.name(), rowGroupIndex, column,
+                        ExceptionContext.UNKNOWN_PAGE, e);
+            }
+            catch (ParquetReadException e) {
+                throw withFooterHint(e);
+            }
+            catch (RuntimeException e) {
+                throw withFooterHint(ExceptionContext.readFailureAt(input.name(), rowGroupIndex, column, e));
+            }
+            try {
+                return structure.parser.parse(bytes, chunk, rowGroup);
+            }
+            catch (RuntimeException e) {
+                throw withFooterHint(ExceptionContext.readFailureAt(input.name(), rowGroupIndex, column, e));
+            }
+        });
+    }
+
+    /// The prepared file `fileIndex`, from the per-file cache, which may load its footer. Resolved
+    /// outside [#lifecycleLock]: the load may be one a read claimed, which a close abandons only
+    /// once it holds the lock.
+    ///
+    /// @throws IndexOutOfBoundsException if `fileIndex` is outside `[0, getFileCount())`
+    /// @throws IllegalStateException if this reader is closed, also while the footer is resolved
+    private FileMetadataCache.PreparedFile preparedFile(int fileIndex) throws IOException {
+        ensureOpen();
+        checkIndex(null, "reader", "file", fileIndex, inputFiles.size());
+        try {
+            return fileMetadataCache.getFile(fileIndex);
+        }
+        catch (IllegalStateException e) {
+            ensureOpen();
+            throw e;
+        }
+    }
+
+    /// @throws IllegalStateException if this reader is closed
+    void ensureOpen() {
+        if (closed) {
+            throw closedFailure();
+        }
+    }
+
+    /// `index`, checked to lie in `[0, size)`, where `size` is the number of files of the reader,
+    /// row groups of a file or columns of a row group.
+    ///
+    /// @param fileName the file the items belong to, for the message; `null` for the reader's files
+    /// @param container what holds the `size` items, for the message: `reader`, `file` or `row group`
+    /// @param item what the items are, for the message: `file`, `row group` or `column`
+    /// @throws IndexOutOfBoundsException if `index` lies outside `[0, size)`
+    static int checkIndex(String fileName, String container, String item, int index, int size) {
+        if (index < 0 || index >= size) {
+            throw new IndexOutOfBoundsException(ExceptionContext.filePrefix(fileName) + "No " + item + " "
+                    + index + ": the " + container + " has " + size + " " + item + (size == 1 ? "" : "s"));
+        }
+        return index;
+    }
+
+    /// `e`, saying that the footer came from the context's [MetadataSource] where it did,
+    /// so a caller knows evicting it may help.
+    private RuntimeException withFooterHint(RuntimeException e) {
+        return fileMetadataCache.footersSupplied() ? ExceptionContext.addSuppliedFooterHint(e) : e;
     }
 
     // ============================================================
@@ -808,17 +994,15 @@ public class ParquetFileReader implements Closeable {
         return child;
     }
 
-    /// Runs one child build under the shared side of [#lifecycleLock], so [#close()] waits
-    /// for it before closing anything.
+    /// Runs one child build, or a row group's index read ([#readPageIndex]), under the shared side of
+    /// [#lifecycleLock], so [#close()] waits for it before closing anything.
     ///
     /// @throws IllegalStateException if this reader is closed
     private <C> C buildChild(ChildBuild<C> build) throws IOException {
         Lock lock = lifecycleLock.readLock();
         lock.lock();
         try {
-            if (closed) {
-                throw closedFailure();
-            }
+            ensureOpen();
             return build.run();
         }
         finally {
