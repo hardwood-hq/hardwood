@@ -72,7 +72,7 @@ FileSchema schema = FileSchema.builder("event")
 - A schema has at least one column.
 - A field is `REQUIRED` or `OPTIONAL`; `list` and `map` express repetition. A map key is always `REQUIRED`.
 - An annotation on a physical type the format does not define it for is rejected when the schema is built.
-- The builder has no method for a `VARIANT` group.
+- A `VARIANT` group is declared with `variant(name, repetition)`, which adds its required `metadata` and `value` children.
 
 ### Field ids
 
@@ -263,17 +263,20 @@ The row-oriented layer converts logical-type values to the column's physical rep
 | any | any primitive | `setNull` | — |
 | none / `LIST` or `FINITE_VECTOR` / `MAP` | group | `setStruct` / `setList` / `setMap` | a filler over `StructBuilder` / `ListBuilder` / `MapBuilder` |
 | `FILE` | group | `setFile` | `PqFile` |
+| `VARIANT` | group | `setVariant` | `PqVariant` |
 | any | any | `setValue` | the form `getValue` returns for the field's type |
 
 Every setter also takes a field index in place of the name. The setter must fit the column: for a `TIMESTAMP`, `isAdjustedToUTC` decides between `setTimestamp` and `setLocalTimestamp`, as it does on the reader.
 
 - [`ListBuilder`](/api/latest/dev/hardwood/writer/ListBuilder.html) has the same set as `addInt`, `addString`, `addStruct`, …, `addValue`. `addInts`, `addLongs`, `addFloats`, `addDoubles` and `addBooleans` append a whole primitive array, which holds no nulls.
 - [`MapBuilder`](/api/latest/dev/hardwood/writer/MapBuilder.html) writes an entry as an `addXKey` call followed by one `setXValue` call, for the same types. A `null` key fails the record.
-- [`setValue`](/api/latest/dev/hardwood/writer/StructBuilder.html) converts nothing: a value in another form than `getValue` returns for the type is rejected. It copies a `PqStruct` by field name, and a `PqList` or `PqMap` in order. A `PqVariant` is rejected.
+- [`setValue`](/api/latest/dev/hardwood/writer/StructBuilder.html) converts nothing: a value in another form than `getValue` returns for the type is rejected. It copies a `PqStruct` by field name, and a `PqList` or `PqMap` in order. A `PqVariant` is written as it is.
 
 A `byte[]` handed to the row writer is referenced, not copied: do not modify it until `endRowGroup()` or `close()` returns. The bulk list appends copy their arrays.
 
 A `FILE` group is set only through `setFile` / `addFile`. The columnar API writes its children as ordinary columns, addressed as `photo.uri`, `photo.offset` and so on. Both reject a value that is not valid under the rules in [FILE groups](accessors.md#file-groups).
+
+A `VARIANT` group is set only through `setVariant` / `addVariant`; `setStruct` / `addStruct` on one throws. The writer writes a Variant's `metadata` and `value` bytes as they are, so the output is unshredded: it never writes a `typed_value` column. The columnar API writes its children as ordinary columns, addressed as `payload.metadata` and `payload.value`.
 
 A `FINITE_VECTOR(n)` is set like any `LIST`. A non-null vector must hold exactly `n` elements. The columnar API also takes it through `vector(...)` without offsets: every vector, a null one included, then takes `n` consecutive values of the element column, and the values of a null vector must be ones the column accepts, such as zeros.
 
