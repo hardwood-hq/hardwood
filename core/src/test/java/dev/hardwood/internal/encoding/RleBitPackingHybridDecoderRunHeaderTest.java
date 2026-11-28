@@ -95,6 +95,36 @@ class RleBitPackingHybridDecoderRunHeaderTest {
                 .hasMessage("Invalid RLE/Bit-Packing run: header varint longer than 64 bits");
     }
 
+    @Test
+    void dataEndingInsideTheFirstRunHeaderFails() {
+        // The continuation bit is set, and the data ends
+        byte[] data = { (byte) 0x81 };
+
+        assertThatThrownBy(() -> new RleBitPackingHybridDecoder(data, 8).readInts(new int[1], 0, 1))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Invalid RLE/Bit-Packing run: the data ends inside a run header");
+    }
+
+    @Test
+    void dataEndingInsideALaterRunHeaderFails() {
+        // An RLE run of two 5s, then a second header cut short
+        byte[] data = { 0x04, 0x05, (byte) 0x90 };
+
+        assertThatThrownBy(() -> new RleBitPackingHybridDecoder(data, 8).readInts(new int[3], 0, 3))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Invalid RLE/Bit-Packing run: the data ends inside a run header");
+    }
+
+    @Test
+    void headerVarintWithPaddingBytesIsRead() {
+        // 0x86 0x80 0x00 is 6 over three bytes, an RLE run of 3
+        byte[] data = { (byte) 0x86, (byte) 0x80, 0x00, 0x01 };
+        int[] values = new int[3];
+        new RleBitPackingHybridDecoder(data, 1).readInts(values, 0, 3);
+
+        assertThat(values).containsExactly(1, 1, 1);
+    }
+
     /// One run at bit width 1: its header, `count` shifted past the kind bit, then for an RLE run
     /// `value` in one byte, or for a bit-packed one a byte of `value` per group.
     private static byte[] run(long count, boolean bitPacked, int value) {

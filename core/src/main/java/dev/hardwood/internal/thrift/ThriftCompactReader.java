@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import dev.hardwood.internal.encoding.Uleb128;
 import dev.hardwood.internal.thrift.ThriftCompactConstants.FieldType.Codes;
 import dev.hardwood.internal.util.Lazy;
 import dev.hardwood.reader.ParquetReadException;
@@ -69,11 +70,6 @@ public class ThriftCompactReader {
 
     /// Element type occupies the low byte of a packed list header, the count the rest.
     private static final int ELEMENT_TYPE_BITS = 8;
-
-    /// Bytes a varint may occupy: seven bits each, for a 64-bit value.
-    private static final int MAX_VARINT_BYTES = 10;
-    /// Shift the last of those bytes contributes at, and so the largest a shift may reach.
-    private static final int MAX_VARINT_SHIFT = 7 * (MAX_VARINT_BYTES - 1);
 
     /// Bits a [#pushFieldIdContext] token gives the enclosing field id, the rest
     /// carrying the enclosing struct.
@@ -194,11 +190,11 @@ public class ThriftCompactReader {
 
     /// Read an unsigned varint from the buffer.
     ///
-    /// Ten bytes carry the 64 bits a varint can hold, and an eleventh is rejected: Java applies a
-    /// `long` shift modulo 64, so its payload would land back over the low bits of the result and
-    /// the read would answer with a wrong number instead of failing.
+    /// A byte carrying bits past a `long` is refused ([Uleb128#overflowsLong]): Java applies a
+    /// `long` shift modulo 64, so those bits would be lost or land back over the low bits of the
+    /// result, and the read would answer with a wrong number instead of failing.
     ///
-    /// @throws ParquetReadException if the varint runs past ten bytes
+    /// @throws ParquetReadException if the varint carries bits past a `long`
     public long readVarint() {
         if (!buffer.hasRemaining()) {
             throw new ThriftTruncatedException("Unexpected EOF while reading varint");
@@ -214,15 +210,14 @@ public class ThriftCompactReader {
         int shift = 7;
         while (buffer.hasRemaining()) {
             int b = buffer.get() & 0xFF;
+            if (Uleb128.overflowsLong(shift, b)) {
+                throw new ParquetReadException(inStruct("Malformed varint: longer than 64 bits"));
+            }
             result |= (long) (b & 0x7F) << shift;
             if ((b & 0x80) == 0) {
                 return result;
             }
             shift += 7;
-            if (shift > MAX_VARINT_SHIFT) {
-                throw new ParquetReadException(inStruct(
-                        "Malformed varint: more than " + MAX_VARINT_BYTES + " bytes"));
-            }
         }
         throw new ThriftTruncatedException("Unexpected EOF while reading varint");
     }
