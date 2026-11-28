@@ -139,14 +139,14 @@ public class DeltaBinaryPackedDecoder {
         return pos;
     }
 
-    /// Read a single INT32 value from the stream.
-    public int readInt() {
-        return (int) readLongValue();
-    }
-
-    /// Read a single INT64 value from the stream.
+    /// Reads the next value. An INT32 column's value is this narrowed to `int`, the wrap-around
+    /// modulo 2^32 the format calls for.
     public long readLong() {
-        return readLongValue();
+        if (bufferPos >= bufferFill) {
+            bufferFill = fillInto(buffer, 0);
+            bufferPos = 0;
+        }
+        return buffer[bufferPos++];
     }
 
     /// Reads the next `count` values into `output[offset, offset + count)`.
@@ -207,15 +207,6 @@ public class DeltaBinaryPackedDecoder {
             bufferPos += taken;
             count -= taken;
         }
-    }
-
-    /// Read a single value as a primitive long (no boxing).
-    private long readLongValue() {
-        if (bufferPos >= bufferFill) {
-            bufferFill = fillInto(buffer, 0);
-            bufferPos = 0;
-        }
-        return buffer[bufferPos++];
     }
 
     /// Decode the next whole block, writing where the caller wants it.

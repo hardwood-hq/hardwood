@@ -76,7 +76,7 @@ class DeltaBinaryPackedDecoderWidthSweepTest {
         DeltaBinaryPackedDecoder oneAtATime = new DeltaBinaryPackedDecoder(encoded, 0, encoded.length);
         int[] single = new int[VALUE_COUNT];
         for (int i = 0; i < VALUE_COUNT; i++) {
-            single[i] = oneAtATime.readInt();
+            single[i] = (int) oneAtATime.readLong();
         }
         assertThat(single).as("INT32 width %d, read one value at a time", w).containsExactly(values);
     }
