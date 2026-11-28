@@ -27,11 +27,12 @@ import dev.hardwood.internal.encoding.RleBitPackingHybridEncoder;
 
 /// Measures bit-packed index decode throughput across bit widths.
 ///
-/// This is the dictionary-index and definition-level path. `decodeBitPacked` has bulk paths for
-/// a bit width of 1, for widths up to 8, for each width from 9 to 16 and for widths above 16, so
-/// the sweep covers every one of them. Dictionaries of more than 256 entries need 9 bits or more.
-/// `chunk` decodes the values in calls of the size a dictionary fill makes, or of a size that ends
-/// inside a group of eight; `data` sets whether they form one long bit-packed run or short
+/// This is the dictionary-index and definition-level path. How a group of eight values is
+/// extracted depends on the bit width, so the sweep takes every width up to 16 and a spread of
+/// those above it. Dictionaries of more than 256 entries need 9 bits or more, and of more than
+/// 65536 entries 17 or more. `chunk` decodes the values in calls of the size a dictionary fill
+/// makes, or of a size that is not a multiple of eight, so that a call ends inside a group and the
+/// next one starts there; `data` sets whether they form one long bit-packed run or short
 /// bit-packed runs between RLE runs, where the cost of entering each run counts.
 ///
 /// Run with:
@@ -50,12 +51,13 @@ public class BitUnpackBenchmark {
     @Param({ "4096" })
     private int size;
 
-    @Param({ "1", "4", "8", "9", "10", "11", "12", "13", "14", "15", "16", "20", "24", "32" })
+    @Param({ "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "20",
+            "24", "25", "31", "32" })
     private int bitWidth;
 
     /// Values decoded per `readInts` call: the chunks a dictionary fill decodes, or chunks that
     /// end inside a group of eight, as a batch's bounds can.
-    @Param({ "1024", "1000" })
+    @Param({ "1024", "1003" })
     private int chunk;
 
     /// `random` draws every value independently, so the encoder writes one bit-packed run.
