@@ -188,7 +188,7 @@ class DeltaBinaryPackedDecoderHeaderTest {
         assertThatThrownBy(() -> decode(page, 1))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("No more values to read");
-        assertThatThrownBy(() -> new DeltaBinaryPackedDecoder(page, 0, page.length).readInt())
+        assertThatThrownBy(() -> new DeltaBinaryPackedDecoder(page, 0, page.length).readLong())
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("No more values to read");
     }
