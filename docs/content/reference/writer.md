@@ -403,9 +403,11 @@ A map whose `key_value` group holds only a key completes an entry with its key, 
 
 A `FILE` group is set only through `setFile` / `addFile`; `setStruct` / `addStruct` on one throws. A group read from an existing file may declare fewer children, and a value setting a field the group has no child for is rejected. The columnar API writes a `FILE` group's children as ordinary columns, addressed as `photo.uri`, `photo.offset` and so on, and rejects a batch holding a present value that is not valid under the rules in [FILE groups](accessors.md#file-groups).
 
-A `FINITE_VECTOR` is set like any `LIST`. A non-null vector holding another number of elements than its length, an empty one included, is rejected, and so is an element of type `FLOAT`, `DOUBLE` or `FLOAT16` that is NaN or infinite. The row-oriented layer rejects the record; the columnar API rejects the batch.
+A `VARIANT` group is set only through `setVariant` / `addVariant`; ... (yours)
 
-The columnar API also takes a `FINITE_VECTOR` without offsets, through `vector(path)` or `vector(path, nulls)`. Every vector then takes `n` consecutive values of the element column, a null one included, so vector `i` is the values `[i * n, (i + 1) * n)`. The values of a null vector are not written, but are checked like the others, so they hold values the column accepts, such as zeros. An element column whose value count is not a multiple of `n` is rejected.
+A `FINITE_VECTOR` is set like any `LIST`. ... (main's first paragraph)
+
+The columnar API also takes a `FINITE_VECTOR` without offsets, ... (main's second paragraph)
 
 Timestamp columns split by `isAdjustedToUTC`, mirroring the reader's split between `getTimestamp` and `getLocalTimestamp`: using the wrong setter throws. Both APIs also accept every setter by field index; see [Addressing fields by index](../how-to/write-row-by-row.md#addressing-fields-by-index).
 
@@ -421,9 +423,10 @@ Timestamp columns split by `isAdjustedToUTC`, mirroring the reader's split betwe
 | `FLOAT16` | `Float`, written as `setFloat` writes it |
 | other `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` | `byte[]` |
 | `FILE` group | `PqFile` |
+| `VARIANT` group | `PqVariant` |
 | struct group, `LIST` or `FINITE_VECTOR`, `MAP` | `PqStruct`, `PqList`, `PqMap` |
 
-A `PqStruct` is copied by name: each field the target struct declares takes the source's field of that name, a field the source lacks stays unset, and a source field the target does not declare is not written. A `PqList`'s elements and a `PqMap`'s entries are copied in order the same way. A `PqVariant` is rejected.
+A `PqStruct` is copied by name: each field the target struct declares takes the source's field of that name, a field the source lacks stays unset, and a source field the target does not declare is not written. A `PqList`'s elements and a `PqMap`'s entries are copied in order the same way. A `PqVariant` is accepted for a `VARIANT` group and written as it is.
 
 `ListBuilder.addValue(Object)` appends one element in the form `PqList.get` returns for the element type, which is the form `setValue` takes for a field of that type, and writes it through that type's `addX`, with its checks. A `null` appends a null element, as `addNull()` does; a value of any other Java type fails with `IllegalArgumentException`.
 

@@ -18,6 +18,7 @@ import java.util.function.Consumer;
 import dev.hardwood.Experimental;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
+import dev.hardwood.row.PqVariant;
 
 /// Appends the entries of one `MAP` instance.
 ///
@@ -298,6 +299,13 @@ public interface MapBuilder {
         /// @see #setIntValue(int)
         /// @see StructBuilder#setFile(String, PqFile)
         MapBuilder setFileValue(PqFile value);
+
+        /// Completes the entry with a `VARIANT` value, writing its `metadata()` and `value()`
+        /// bytes as they are. A `null` value writes a null value. The output is unshredded.
+        ///
+        /// @see #setIntValue(int)
+        /// @see StructBuilder#setVariant(String, PqVariant)
+        MapBuilder setVariantValue(PqVariant value);
 
         /// Completes the entry with a null value, which fails the record if the value is
         /// `REQUIRED`.
