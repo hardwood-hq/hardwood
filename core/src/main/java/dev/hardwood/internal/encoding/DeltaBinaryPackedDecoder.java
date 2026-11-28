@@ -103,10 +103,6 @@ public class DeltaBinaryPackedDecoder {
     /// trailing miniblock the encoder pads out with values the caller never asked for.
     private int valuesProduced;
 
-    // Current block state
-    private long minDelta;
-    private final int[] bitWidths;
-
     // One whole block of decoded values, plus the header's first value ahead of them
     private final long[] buffer;
     private int bufferPos;
@@ -128,7 +124,6 @@ public class DeltaBinaryPackedDecoder {
         this.limit = limit;
         this.pos = offset;
         this.header = readHeader();
-        this.bitWidths = new int[header.miniblockCount()];
         // Both fields are file-controlled and neither bounds the buffer on its own, so both bound it:
         // the declared total can be Integer.MAX_VALUE on a five-byte page, and the block size is
         // capped by Header rather than by anything the page has to make good on. The cap is also
@@ -241,10 +236,11 @@ public class DeltaBinaryPackedDecoder {
         if (valuesProduced >= header.totalValueCount()) {
             return produced;
         }
-        readBlockHeader();
+        long minDelta = readZigzagUleb128();
+        int widths = readBitWidths();
         for (int miniblock = 0; miniblock < header.miniblockCount() && valuesProduced < header.totalValueCount(); miniblock++) {
             int count = Math.min(header.valuesPerMiniblock(), header.totalValueCount() - valuesProduced);
-            decodeMiniblock(miniblock, dest, destOffset + produced, count);
+            decodeMiniblock(data[widths + miniblock] & 0xFF, minDelta, dest, destOffset + produced, count);
             produced += count;
             valuesProduced += count;
         }
@@ -259,10 +255,11 @@ public class DeltaBinaryPackedDecoder {
         if (valuesProduced >= header.totalValueCount()) {
             return produced;
         }
-        readBlockHeader();
+        long minDelta = readZigzagUleb128();
+        int widths = readBitWidths();
         for (int miniblock = 0; miniblock < header.miniblockCount() && valuesProduced < header.totalValueCount(); miniblock++) {
             int count = Math.min(header.valuesPerMiniblock(), header.totalValueCount() - valuesProduced);
-            decodeMiniblock(miniblock, dest, destOffset + produced, count);
+            decodeMiniblock(data[widths + miniblock] & 0xFF, minDelta, dest, destOffset + produced, count);
             produced += count;
             valuesProduced += count;
         }
@@ -319,10 +316,14 @@ public class DeltaBinaryPackedDecoder {
         }
     }
 
-    private void readBlockHeader() {
-        minDelta = readZigzagUleb128();
-
-        // Read bit widths for all miniblocks in this block
+    /// Checks the block's miniblock bit widths and steps over them.
+    ///
+    /// The widths stay where they are in `data` rather than being copied out: once checked here,
+    /// [#fillInto(long[],int)] reads miniblock `m`'s width from the returned position plus `m`.
+    ///
+    /// @return the position of the first width
+    private int readBitWidths() {
+        int widths = pos;
         for (int i = 0; i < header.miniblockCount(); i++) {
             if (pos >= limit) {
                 throw new ParquetReadException("Unexpected EOF reading bitwidths");
@@ -331,8 +332,8 @@ public class DeltaBinaryPackedDecoder {
             if (bw > 64) {
                 throw new ParquetReadException("Invalid bit width: " + bw);
             }
-            bitWidths[i] = bw;
         }
+        return widths;
     }
 
     /// Decode one miniblock onto the end of the buffer.
@@ -340,8 +341,7 @@ public class DeltaBinaryPackedDecoder {
     /// `pos` advances by the bytes the miniblock occupies in full, which is not the same as the
     /// bytes `count` values need: the encoder pads a partly-filled miniblock and those bytes are
     /// still there to step over.
-    private void decodeMiniblock(int miniblock, long[] dest, int destOffset, int count) {
-        int bitWidth = bitWidths[miniblock];
+    private void decodeMiniblock(int bitWidth, long minDelta, long[] dest, int destOffset, int count) {
         if (bitWidth == 0) {
             long value = lastValue;
             for (int i = 0; i < count; i++) {
@@ -352,12 +352,11 @@ public class DeltaBinaryPackedDecoder {
             return;
         }
         int bytes = miniblockBytes(bitWidth);
-        unpack(dest, destOffset, bitWidth, count);
+        unpack(dest, destOffset, bitWidth, minDelta, count);
         pos += bytes;
     }
 
-    private void decodeMiniblock(int miniblock, int[] dest, int destOffset, int count) {
-        int bitWidth = bitWidths[miniblock];
+    private void decodeMiniblock(int bitWidth, long minDelta, int[] dest, int destOffset, int count) {
         if (bitWidth == 0) {
             long value = lastValue;
             for (int i = 0; i < count; i++) {
@@ -368,7 +367,7 @@ public class DeltaBinaryPackedDecoder {
             return;
         }
         int bytes = miniblockBytes(bitWidth);
-        unpack(dest, destOffset, bitWidth, count);
+        unpack(dest, destOffset, bitWidth, minDelta, count);
         pos += bytes;
     }
 
@@ -394,21 +393,20 @@ public class DeltaBinaryPackedDecoder {
     /// read makes it branchless: at a bit offset of zero, where no second read is wanted, it
     /// shifts the byte out entirely. The width is fixed per miniblock, so the choice between the
     /// two loops is made once per miniblock rather than per value.
-    private void unpack(long[] dest, int destOffset, int bitWidth, int count) {
+    private void unpack(long[] dest, int destOffset, int bitWidth, long minDelta, int count) {
         byte[] src = sourceFor(bitWidth, count);
         int base = src == data ? pos : 0;
         long mask = bitWidth == Long.SIZE ? -1L : (1L << bitWidth) - 1;
-        // Carried in locals across the loop and written back once. As fields they are stored on
+        // Carried in a local across the loop and written back once. As a field it is stored on
         // every value, because nothing tells the compiler `dest` cannot alias `this`.
         long value = lastValue;
-        long delta = minDelta;
         // A long: the page's own size bounds count * bitWidth only to about 2^34, so an int cursor
         // would wrap on a large enough page and read from the wrong byte.
         long bitPos = 0;
         if (bitWidth <= ONE_WORD_MAX_WIDTH) {
             for (int i = 0; i < count; i++) {
                 long word = (long) LONG_LE.get(src, base + (int) (bitPos >>> 3));
-                value += delta + ((word >>> (bitPos & 7)) & mask);
+                value += minDelta + ((word >>> (bitPos & 7)) & mask);
                 dest[destOffset + i] = value;
                 bitPos += bitWidth;
             }
@@ -419,7 +417,7 @@ public class DeltaBinaryPackedDecoder {
                 int shift = (int) (bitPos & 7);
                 long low = (long) LONG_LE.get(src, byteOffset);
                 long high = src[byteOffset + Long.BYTES] & 0xFFL;
-                value += delta + (((low >>> shift) | ((high << (63 - shift)) << 1)) & mask);
+                value += minDelta + (((low >>> shift) | ((high << (63 - shift)) << 1)) & mask);
                 dest[destOffset + i] = value;
                 bitPos += bitWidth;
             }
@@ -427,24 +425,23 @@ public class DeltaBinaryPackedDecoder {
         lastValue = value;
     }
 
-    /// The `int[]` form of [#unpack(long[],int,int,int)], with one read per value at every width.
+    /// The `int[]` form of [#unpack(long[],int,int,long,int)], with one read per value at every width.
     ///
     /// Only a value's low 32 bits reach an `int`, and a sum's low bits never depend on its high
     /// ones. The bits a read of eight bytes can miss are those past its 64th, which a value
     /// starting at most 7 bits into its first byte has from bit 57 up, so they cannot change what
     /// is stored and the ninth byte is never needed here.
-    private void unpack(int[] dest, int destOffset, int bitWidth, int count) {
+    private void unpack(int[] dest, int destOffset, int bitWidth, long minDelta, int count) {
         byte[] src = sourceFor(bitWidth, count);
         int base = src == data ? pos : 0;
         long mask = bitWidth == Long.SIZE ? -1L : (1L << bitWidth) - 1;
         long value = lastValue;
-        long delta = minDelta;
         // A long: the page's own size bounds count * bitWidth only to about 2^34, so an int cursor
         // would wrap on a large enough page and read from the wrong byte.
         long bitPos = 0;
         for (int i = 0; i < count; i++) {
             long word = (long) LONG_LE.get(src, base + (int) (bitPos >>> 3));
-            value += delta + ((word >>> (bitPos & 7)) & mask);
+            value += minDelta + ((word >>> (bitPos & 7)) & mask);
             dest[destOffset + i] = (int) value;
             bitPos += bitWidth;
         }
