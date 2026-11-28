@@ -28,9 +28,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// Sweeps every bit width — 0–32 for INT32, 0–64 for INT64 — and both ways of draining the decoder,
 /// in bulk and one value at a time.
 ///
-/// One loop unpacks every width, so there is no band of widths a sweep can afford to sample rather
-/// than walk: nothing about width 21 follows from width 20 working. Only width 0 branches, and it
-/// branches away from the loop entirely.
+/// Every width is tested rather than a sample, because a width that decodes correctly says nothing
+/// about its neighbours: the bit offsets at which values start differ from one width to the next,
+/// and with them the bytes the decoder has to read. Width 58 fits one eight-byte read per value,
+/// for instance, and width 59 does not.
 ///
 /// parquet-java writes the bytes. A round trip against Hardwood's own encoder cannot see the two
 /// implementations agreeing on a bit layout that the format does not have, and the layout is what
@@ -161,10 +162,38 @@ class DeltaBinaryPackedDecoderWidthSweepTest {
         return values;
     }
 
+    static IntStream widthsPastInt32() {
+        return IntStream.rangeClosed(33, 64);
+    }
+
+    /// A stream whose residuals are wider than 32 bits, read into an `int[]`.
+    ///
+    /// The `int[]` form of the unpack has a loop of its own, and the INT32 sweep reaches it only
+    /// up to width 32. Each value comes out narrowed to `int`, the wrap-around modulo 2^32 that
+    /// [DeltaBinaryPackedDecoder#readInts] applies at every width.
+    @ParameterizedTest(name = "INT64 width {0}, read into int[]")
+    @MethodSource("widthsPastInt32")
+    void readsResidualsWiderThan32BitsIntoInts(int w) throws IOException {
+        long[] values = int64ValuesForWidth(w);
+        byte[] encoded = encode(values);
+
+        assertThat(declaredBitWidths(encoded)).as("width %d: widths the encoder chose", w)
+                .startsWith(w, w);
+
+        int[] expected = new int[VALUE_COUNT];
+        for (int i = 0; i < VALUE_COUNT; i++) {
+            expected[i] = (int) values[i];
+        }
+        int[] decoded = new int[VALUE_COUNT];
+        new DeltaBinaryPackedDecoder(encoded, 0, encoded.length).readInts(decoded, 0, decoded.length);
+        assertThat(decoded).as("width %d, read into int[]", w).containsExactly(expected);
+    }
+
     /// Value counts that land the page's last miniblock in different places relative to the end of
     /// the byte array, which is what decides whether the unpack reads the page directly or a padded
     /// copy of its tail. 33 ends on a full miniblock and always forces the copy; 50 leaves a partial
-    /// one and mostly does not; 129 and 1000 span several blocks and do both.
+    /// one and mostly does not; 129 and 1000 span several blocks and do both. Widths 56 to 58 sit
+    /// either side of the width where the unpack stops reading one word per value.
     @ParameterizedTest(name = "INT64 width {1}, {0} values")
     @MethodSource("tailShapes")
     void decodesEveryTailShape(int count, int w) throws IOException {
@@ -184,7 +213,7 @@ class DeltaBinaryPackedDecoderWidthSweepTest {
 
     static Stream<Arguments> tailShapes() {
         return Stream.of(33, 50, 129, 1000)
-                .flatMap(count -> Stream.of(1, 8, 21, 57, 64)
+                .flatMap(count -> Stream.of(1, 8, 21, 56, 57, 58, 64)
                         .map(w -> Arguments.of(count, w)));
     }
 
