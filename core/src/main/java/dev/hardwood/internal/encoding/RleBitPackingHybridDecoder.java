@@ -9,7 +9,6 @@ package dev.hardwood.internal.encoding;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 
@@ -22,7 +21,6 @@ public class RleBitPackingHybridDecoder {
     private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     private final byte[] data;
-    private final ByteBuffer dataBuffer;
     private final int dataEnd;
     private final int bitWidth;
     private final int bitMask;
@@ -49,7 +47,6 @@ public class RleBitPackingHybridDecoder {
                     + ". Must be between 0 and 32");
         }
         this.data = data;
-        this.dataBuffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
         this.dataEnd = offset + length;
         this.pos = offset;
         this.bitWidth = bitWidth;
@@ -498,6 +495,250 @@ public class RleBitPackingHybridDecoder {
         return n;
     }
 
+    /// Extracts up to `groups` groups of eight 17-bit values, starting at byte `pos`, into `out`
+    /// from `o`, reading one little-endian word per value. Stops early where the last value's read
+    /// would pass `dataEnd`, and returns the number of groups extracted. `unpack18` to `unpack32`
+    /// are the same for their own width.
+    private static int unpack17(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 17, 22);
+        for (int g = 0; g < n; g++, pos += 17, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x1ffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 2) >>> 1) & 0x1ffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 4) >>> 2) & 0x1ffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 6) >>> 3) & 0x1ffff);
+            out[o + 4] = (int) (((long) LONG_LE.get(data, pos + 8) >>> 4) & 0x1ffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 10) >>> 5) & 0x1ffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 12) >>> 6) & 0x1ffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 14) >>> 7) & 0x1ffff);
+        }
+        return n;
+    }
+
+    private static int unpack18(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 18, 23);
+        for (int g = 0; g < n; g++, pos += 18, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x3ffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 2) >>> 2) & 0x3ffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 4) >>> 4) & 0x3ffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 6) >>> 6) & 0x3ffff);
+            out[o + 4] = (int) ((long) LONG_LE.get(data, pos + 9) & 0x3ffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 11) >>> 2) & 0x3ffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 13) >>> 4) & 0x3ffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 15) >>> 6) & 0x3ffff);
+        }
+        return n;
+    }
+
+    private static int unpack19(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 19, 24);
+        for (int g = 0; g < n; g++, pos += 19, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x7ffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 2) >>> 3) & 0x7ffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 4) >>> 6) & 0x7ffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 7) >>> 1) & 0x7ffff);
+            out[o + 4] = (int) (((long) LONG_LE.get(data, pos + 9) >>> 4) & 0x7ffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 11) >>> 7) & 0x7ffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 14) >>> 2) & 0x7ffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 16) >>> 5) & 0x7ffff);
+        }
+        return n;
+    }
+
+    private static int unpack20(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 20, 25);
+        for (int g = 0; g < n; g++, pos += 20, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0xfffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 2) >>> 4) & 0xfffff);
+            out[o + 2] = (int) ((long) LONG_LE.get(data, pos + 5) & 0xfffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 7) >>> 4) & 0xfffff);
+            out[o + 4] = (int) ((long) LONG_LE.get(data, pos + 10) & 0xfffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 12) >>> 4) & 0xfffff);
+            out[o + 6] = (int) ((long) LONG_LE.get(data, pos + 15) & 0xfffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 17) >>> 4) & 0xfffff);
+        }
+        return n;
+    }
+
+    private static int unpack21(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 21, 26);
+        for (int g = 0; g < n; g++, pos += 21, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x1fffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 2) >>> 5) & 0x1fffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 5) >>> 2) & 0x1fffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 7) >>> 7) & 0x1fffff);
+            out[o + 4] = (int) (((long) LONG_LE.get(data, pos + 10) >>> 4) & 0x1fffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 13) >>> 1) & 0x1fffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 15) >>> 6) & 0x1fffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 18) >>> 3) & 0x1fffff);
+        }
+        return n;
+    }
+
+    private static int unpack22(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 22, 27);
+        for (int g = 0; g < n; g++, pos += 22, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x3fffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 2) >>> 6) & 0x3fffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 5) >>> 4) & 0x3fffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 8) >>> 2) & 0x3fffff);
+            out[o + 4] = (int) ((long) LONG_LE.get(data, pos + 11) & 0x3fffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 13) >>> 6) & 0x3fffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 16) >>> 4) & 0x3fffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 19) >>> 2) & 0x3fffff);
+        }
+        return n;
+    }
+
+    private static int unpack23(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 23, 28);
+        for (int g = 0; g < n; g++, pos += 23, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x7fffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 2) >>> 7) & 0x7fffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 5) >>> 6) & 0x7fffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 8) >>> 5) & 0x7fffff);
+            out[o + 4] = (int) (((long) LONG_LE.get(data, pos + 11) >>> 4) & 0x7fffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 14) >>> 3) & 0x7fffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 17) >>> 2) & 0x7fffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 20) >>> 1) & 0x7fffff);
+        }
+        return n;
+    }
+
+    private static int unpack24(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 24, 29);
+        for (int g = 0; g < n; g++, pos += 24, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0xffffff);
+            out[o + 1] = (int) ((long) LONG_LE.get(data, pos + 3) & 0xffffff);
+            out[o + 2] = (int) ((long) LONG_LE.get(data, pos + 6) & 0xffffff);
+            out[o + 3] = (int) ((long) LONG_LE.get(data, pos + 9) & 0xffffff);
+            out[o + 4] = (int) ((long) LONG_LE.get(data, pos + 12) & 0xffffff);
+            out[o + 5] = (int) ((long) LONG_LE.get(data, pos + 15) & 0xffffff);
+            out[o + 6] = (int) ((long) LONG_LE.get(data, pos + 18) & 0xffffff);
+            out[o + 7] = (int) ((long) LONG_LE.get(data, pos + 21) & 0xffffff);
+        }
+        return n;
+    }
+
+    private static int unpack25(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 25, 29);
+        for (int g = 0; g < n; g++, pos += 25, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x1ffffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 3) >>> 1) & 0x1ffffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 6) >>> 2) & 0x1ffffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 9) >>> 3) & 0x1ffffff);
+            out[o + 4] = (int) (((long) LONG_LE.get(data, pos + 12) >>> 4) & 0x1ffffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 15) >>> 5) & 0x1ffffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 18) >>> 6) & 0x1ffffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 21) >>> 7) & 0x1ffffff);
+        }
+        return n;
+    }
+
+    private static int unpack26(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 26, 30);
+        for (int g = 0; g < n; g++, pos += 26, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x3ffffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 3) >>> 2) & 0x3ffffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 6) >>> 4) & 0x3ffffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 9) >>> 6) & 0x3ffffff);
+            out[o + 4] = (int) ((long) LONG_LE.get(data, pos + 13) & 0x3ffffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 16) >>> 2) & 0x3ffffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 19) >>> 4) & 0x3ffffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 22) >>> 6) & 0x3ffffff);
+        }
+        return n;
+    }
+
+    private static int unpack27(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 27, 31);
+        for (int g = 0; g < n; g++, pos += 27, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x7ffffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 3) >>> 3) & 0x7ffffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 6) >>> 6) & 0x7ffffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 10) >>> 1) & 0x7ffffff);
+            out[o + 4] = (int) (((long) LONG_LE.get(data, pos + 13) >>> 4) & 0x7ffffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 16) >>> 7) & 0x7ffffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 20) >>> 2) & 0x7ffffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 23) >>> 5) & 0x7ffffff);
+        }
+        return n;
+    }
+
+    private static int unpack28(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 28, 32);
+        for (int g = 0; g < n; g++, pos += 28, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0xfffffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 3) >>> 4) & 0xfffffff);
+            out[o + 2] = (int) ((long) LONG_LE.get(data, pos + 7) & 0xfffffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 10) >>> 4) & 0xfffffff);
+            out[o + 4] = (int) ((long) LONG_LE.get(data, pos + 14) & 0xfffffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 17) >>> 4) & 0xfffffff);
+            out[o + 6] = (int) ((long) LONG_LE.get(data, pos + 21) & 0xfffffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 24) >>> 4) & 0xfffffff);
+        }
+        return n;
+    }
+
+    private static int unpack29(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 29, 33);
+        for (int g = 0; g < n; g++, pos += 29, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x1fffffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 3) >>> 5) & 0x1fffffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 7) >>> 2) & 0x1fffffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 10) >>> 7) & 0x1fffffff);
+            out[o + 4] = (int) (((long) LONG_LE.get(data, pos + 14) >>> 4) & 0x1fffffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 18) >>> 1) & 0x1fffffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 21) >>> 6) & 0x1fffffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 25) >>> 3) & 0x1fffffff);
+        }
+        return n;
+    }
+
+    private static int unpack30(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 30, 34);
+        for (int g = 0; g < n; g++, pos += 30, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x3fffffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 3) >>> 6) & 0x3fffffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 7) >>> 4) & 0x3fffffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 11) >>> 2) & 0x3fffffff);
+            out[o + 4] = (int) ((long) LONG_LE.get(data, pos + 15) & 0x3fffffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 18) >>> 6) & 0x3fffffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 22) >>> 4) & 0x3fffffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 26) >>> 2) & 0x3fffffff);
+        }
+        return n;
+    }
+
+    private static int unpack31(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 31, 35);
+        for (int g = 0; g < n; g++, pos += 31, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0x7fffffff);
+            out[o + 1] = (int) (((long) LONG_LE.get(data, pos + 3) >>> 7) & 0x7fffffff);
+            out[o + 2] = (int) (((long) LONG_LE.get(data, pos + 7) >>> 6) & 0x7fffffff);
+            out[o + 3] = (int) (((long) LONG_LE.get(data, pos + 11) >>> 5) & 0x7fffffff);
+            out[o + 4] = (int) (((long) LONG_LE.get(data, pos + 15) >>> 4) & 0x7fffffff);
+            out[o + 5] = (int) (((long) LONG_LE.get(data, pos + 19) >>> 3) & 0x7fffffff);
+            out[o + 6] = (int) (((long) LONG_LE.get(data, pos + 23) >>> 2) & 0x7fffffff);
+            out[o + 7] = (int) (((long) LONG_LE.get(data, pos + 27) >>> 1) & 0x7fffffff);
+        }
+        return n;
+    }
+
+    private static int unpack32(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 32, 36);
+        for (int g = 0; g < n; g++, pos += 32, o += 8) {
+            out[o + 0] = (int) ((long) LONG_LE.get(data, pos) & 0xffffffffL);
+            out[o + 1] = (int) ((long) LONG_LE.get(data, pos + 4) & 0xffffffffL);
+            out[o + 2] = (int) ((long) LONG_LE.get(data, pos + 8) & 0xffffffffL);
+            out[o + 3] = (int) ((long) LONG_LE.get(data, pos + 12) & 0xffffffffL);
+            out[o + 4] = (int) ((long) LONG_LE.get(data, pos + 16) & 0xffffffffL);
+            out[o + 5] = (int) ((long) LONG_LE.get(data, pos + 20) & 0xffffffffL);
+            out[o + 6] = (int) ((long) LONG_LE.get(data, pos + 24) & 0xffffffffL);
+            out[o + 7] = (int) ((long) LONG_LE.get(data, pos + 28) & 0xffffffffL);
+        }
+        return n;
+    }
+
     private void readNextRun() {
         if (pos >= dataEnd) {
             remainingInRun = 0;
@@ -627,8 +868,8 @@ public class RleBitPackingHybridDecoder {
 
         // 9 to 16: a group of eight spans `width` bytes, at most 16, so two little-endian words
         // read from the group start hold all eight values. Each width has its own extractor whose
-        // shifts and mask are constants; with the width a parameter the shifts become variable
-        // and the extraction is no faster than the one-read-per-value path below.
+        // shifts and mask are constants. With the width a parameter the shifts become variable,
+        // and the extraction loop competes for registers with the rest of this method.
         //
         // Only while the buffer is empty, because this bypasses it, and only while 16 bytes
         // remain: the second word runs up to 7 bytes past the group, and the data may end where
@@ -650,26 +891,37 @@ public class RleBitPackingHybridDecoder {
             count -= done * 8;
         }
 
-        // Above 16 a group of eight no longer fits two 64-bit words, so it is read a value at a
-        // time instead: the offset inside a byte is at most 7 and the constructor caps the width
-        // at 32, so a value reaches 39 bits and one eight-byte read still covers it whole.
-        // Nothing is carried between values, which is what the bit buffer below cannot do.
+        // 17 to 32: a group of eight no longer fits two 64-bit words, so each value is read on its
+        // own: it starts at most 7 bits into a byte and the constructor caps the width at 32, so
+        // it reaches at most bit 39 and one word read from its first byte covers it whole. Each
+        // width has its own extractor, for the same reason as from 9 to 16 above.
         //
-        // Only while the buffer is empty, because this bypasses it, and only while the reads stay
-        // inside the data: they run past the bytes the group owns, and the data may end where its
-        // array does. The bits read past a value are masked off.
-        else if (width <= 32) {
-            int groupSpan = ((7 * width) >>> 3) + Long.BYTES;
-            while (count >= 8 && bitsInBuffer == 0 && pos + groupSpan <= dataEnd) {
-                for (int i = 0; i < 8; i++) {
-                    int bitOffset = i * width;
-                    long word = dataBuffer.getLong(pos + (bitOffset >>> 3));
-                    output[outPos + i] = (int) ((word >>> (bitOffset & 7)) & mask);
-                }
-                outPos += 8;
-                count -= 8;
-                pos += width;
-            }
+        // Only while the buffer is empty, because this bypasses it, and only while the last
+        // value's read stays inside the data: the reads run past the bytes the group owns, and the
+        // data may end where its array does. The bits read past a value are masked off.
+        else if (bitsInBuffer == 0) {
+            int groups = count >>> 3;
+            int done = switch (width) {
+                case 17 -> unpack17(data, pos, dataEnd, output, outPos, groups);
+                case 18 -> unpack18(data, pos, dataEnd, output, outPos, groups);
+                case 19 -> unpack19(data, pos, dataEnd, output, outPos, groups);
+                case 20 -> unpack20(data, pos, dataEnd, output, outPos, groups);
+                case 21 -> unpack21(data, pos, dataEnd, output, outPos, groups);
+                case 22 -> unpack22(data, pos, dataEnd, output, outPos, groups);
+                case 23 -> unpack23(data, pos, dataEnd, output, outPos, groups);
+                case 24 -> unpack24(data, pos, dataEnd, output, outPos, groups);
+                case 25 -> unpack25(data, pos, dataEnd, output, outPos, groups);
+                case 26 -> unpack26(data, pos, dataEnd, output, outPos, groups);
+                case 27 -> unpack27(data, pos, dataEnd, output, outPos, groups);
+                case 28 -> unpack28(data, pos, dataEnd, output, outPos, groups);
+                case 29 -> unpack29(data, pos, dataEnd, output, outPos, groups);
+                case 30 -> unpack30(data, pos, dataEnd, output, outPos, groups);
+                case 31 -> unpack31(data, pos, dataEnd, output, outPos, groups);
+                default -> unpack32(data, pos, dataEnd, output, outPos, groups);
+            };
+            pos += done * width;
+            outPos += done * 8;
+            count -= done * 8;
         }
 
         // Handle remaining values
