@@ -55,6 +55,29 @@ try (RowReader rowReader = fileReader.rowReader()) {
 
 **Shredded Variants:** some writers store part of the payload in a typed sibling column, `typed_value`. Such a Variant reads like any other, and `metadata()` and `value()` return its canonical bytes. A group or value that violates the [shredding specification](https://github.com/apache/parquet-format/blob/master/VariantShredding.md) fails with an error; the file's other columns stay readable.
 
+## Write a Variant
+
+Declare the column with `variant`, and set a value with `setVariant`:
+
+```java
+FileSchema schema = FileSchema.builder("schema")
+        .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
+        .variant("payload", RepetitionType.OPTIONAL)
+        .list("events", RepetitionType.OPTIONAL, element -> element.variant(RepetitionType.OPTIONAL))
+        .build();
+
+try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(path), schema)) {
+    writer.rowWriter().writeRow(row -> row
+            .setLong("id", 1)
+            .setVariant("payload", variant)
+            .setList("events", list -> list
+                    .addVariant(first)
+                    .addVariant(second)));
+}
+```
+
+A `PqVariant` is written as it is: its `metadata()` and `value()` bytes go into the two children unchanged, so a Variant read from a file can be written back losslessly. The output is unshredded; the writer never writes a `typed_value` column. A `VARIANT` group is set only through `setVariant` / `addVariant`, and `setStruct` / `addStruct` on one throws. See [Logical Types and Row Setters](../reference/writer.md#logical-types-and-row-setters).
+
 ## Current limitations
 
 - **No predicate on a value inside a Variant.** Filter on the Variant column for presence (`isNull` / `isNotNull`), and test values per row on the `PqVariant` you read. Tracked as [#309](https://github.com/hardwood-hq/hardwood/issues/309).
