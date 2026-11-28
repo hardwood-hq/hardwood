@@ -113,6 +113,31 @@ class RleBitPackingHybridDecoderSkipTest {
                         + "ends after 11 of them");
     }
 
+    /// A run whose data ends inside a value: two groups at width 5, cut 2 bytes into the second,
+    /// which leaves three of its values whole and the fourth with 1 of its 5 bits. A read and a
+    /// skip each start inside the first group and must stop at the last whole value.
+    @Test
+    void refusesAReadAndASkipThatRunOutInsideAValue() {
+        int[] values = random(16, 5);
+        byte[] encoded = concat(new byte[] { 0x05 }, Arrays.copyOf(pack(values, 5), 7));
+
+        RleBitPackingHybridDecoder reader = new RleBitPackingHybridDecoder(encoded, 5);
+        int[] head = new int[3];
+        reader.readInts(head, 0, 3);
+        assertThat(head).containsExactly(values[0], values[1], values[2]);
+        assertThatThrownBy(() -> reader.readInts(new int[10], 0, 10))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Insufficient RLE/Bit-Packing data: a bit-packed run declares 16 values, but the data "
+                        + "ends after 11 of them; decoded 8 of 10 requested values");
+
+        RleBitPackingHybridDecoder skipper = new RleBitPackingHybridDecoder(encoded, 5);
+        skipper.readInts(new int[3], 0, 3);
+        assertThatThrownBy(() -> skipper.skip(10))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Insufficient RLE/Bit-Packing data: a bit-packed run declares 16 values, but the data "
+                        + "ends after 11 of them");
+    }
+
     /// Random values, a long run of one value the encoder writes as an RLE run, then more random
     /// values.
     private static int[] mixedRuns(int bitWidth) {
