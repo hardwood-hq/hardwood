@@ -7,9 +7,10 @@
  */
 package dev.hardwood.internal.conversion;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
@@ -35,6 +36,13 @@ import dev.hardwood.row.PqInterval;
 public final class LogicalTypeConverter {
 
     private static final long NANOS_PER_DAY = 86_400_000_000_000L;
+
+    // The fixed-width payloads read in one load each: `INTERVAL` fields, `INT96` words and
+    // `FLOAT16` are little-endian, a `UUID` is big-endian
+    private static final VarHandle SHORT_LE = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle INT_LE = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle LONG_BE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
 
     /// Whether a column is the legacy `INT96` timestamp: an `INT96` with no annotation, whose
     /// twelve bytes are nanoseconds of the day and a Julian day. Every reader of such a column
@@ -287,13 +295,7 @@ public final class LogicalTypeConverter {
 
     /// The [UUID] a 16-byte `UUID` payload stands for, most significant half first.
     public static UUID bytesToUuid(byte[] bytes) {
-        if (bytes.length != FixedWidths.UUID) {
-            throw new ParquetReadException("UUID requires exactly " + FixedWidths.UUID + " bytes, got " + bytes.length);
-        }
-        ByteBuffer bb = ByteBuffer.wrap(bytes);
-        long mostSigBits = bb.getLong();
-        long leastSigBits = bb.getLong();
-        return new UUID(mostSigBits, leastSigBits);
+        return bytesToUuid(bytes, 0, bytes.length);
     }
 
     /// The [UUID] the 16-byte `UUID` payload at `offset` stands for, for a caller
@@ -302,31 +304,13 @@ public final class LogicalTypeConverter {
         if (length != FixedWidths.UUID) {
             throw new ParquetReadException("UUID requires exactly " + FixedWidths.UUID + " bytes, got " + length);
         }
-        return new UUID(longAt(bytes, offset), longAt(bytes, offset + 8));
-    }
-
-    /// The big-endian `long` at `offset`. `& 0xFF` blocks sign extension on each
-    /// byte's promotion to `long`.
-    private static long longAt(byte[] bytes, int offset) {
-        long value = 0;
-        for (int i = 0; i < 8; i++) {
-            value = (value << 8) | (bytes[offset + i] & 0xFFL);
-        }
-        return value;
+        return new UUID((long) LONG_BE.get(bytes, offset), (long) LONG_BE.get(bytes, offset + 8));
     }
 
     /// The [PqInterval] a 12-byte `INTERVAL` payload stands for: months, days and millis
     /// as little-endian unsigned 4-byte fields.
     public static PqInterval bytesToInterval(byte[] bytes) {
-        if (bytes.length != FixedWidths.INTERVAL) {
-            throw new ParquetReadException(
-                    "INTERVAL requires exactly " + FixedWidths.INTERVAL + " bytes, got " + bytes.length);
-        }
-        ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        long months = Integer.toUnsignedLong(buffer.getInt(0));
-        long days = Integer.toUnsignedLong(buffer.getInt(4));
-        long millis = Integer.toUnsignedLong(buffer.getInt(8));
-        return new PqInterval(months, days, millis);
+        return bytesToInterval(bytes, 0, bytes.length);
     }
 
     /// The [PqInterval] the 12-byte `INTERVAL` payload at `offset` stands for, for a
@@ -342,13 +326,10 @@ public final class LogicalTypeConverter {
                 Integer.toUnsignedLong(intAt(bytes, offset + 8)));
     }
 
-    /// The little-endian `int` at `offset`, the byte order `INTERVAL` fields and the words of an
-    /// `INT96` timestamp are stored in. `& 0xFF` blocks sign extension on each byte's promotion.
+    /// The little-endian `int` at `offset`, the byte order `INTERVAL` fields and the Julian day
+    /// of an `INT96` timestamp are stored in.
     private static int intAt(byte[] bytes, int offset) {
-        return (bytes[offset] & 0xFF)
-                | ((bytes[offset + 1] & 0xFF) << 8)
-                | ((bytes[offset + 2] & 0xFF) << 16)
-                | ((bytes[offset + 3] & 0xFF) << 24);
+        return (int) INT_LE.get(bytes, offset);
     }
 
     /// The single-precision value a 2-byte `FLOAT16` payload stands for.
@@ -369,9 +350,7 @@ public final class LogicalTypeConverter {
     /// The single-precision value of the two little-endian bytes of a `FLOAT16` at `offset`, for a
     /// caller that has established the payload's width and words its own refusal of another.
     public static float float16At(byte[] bytes, int offset) {
-        // `& 0xFF` blocks sign extension on the byte→int promotion.
-        short raw = (short) ((bytes[offset] & 0xFF) | ((bytes[offset + 1] & 0xFF) << 8));
-        return Float.float16ToFloat(raw);
+        return Float.float16ToFloat((short) SHORT_LE.get(bytes, offset));
     }
 
     /// Convert a legacy INT96 timestamp (12 bytes, little-endian: 8 bytes nanos-of-day,
@@ -386,7 +365,7 @@ public final class LogicalTypeConverter {
         if (length != FixedWidths.INT96) {
             throw new ParquetReadException("INT96 requires exactly " + FixedWidths.INT96 + " bytes, got " + length);
         }
-        long nanosOfDay = Integer.toUnsignedLong(intAt(bytes, offset)) | (long) intAt(bytes, offset + 4) << 32;
+        long nanosOfDay = (long) LONG_LE.get(bytes, offset);
         int julianDay = intAt(bytes, offset + 8);
         long epochDay = julianDay - JULIAN_EPOCH_OFFSET_DAYS;
         long epochSecond = epochDay * 86400L + nanosOfDay / 1_000_000_000L;
