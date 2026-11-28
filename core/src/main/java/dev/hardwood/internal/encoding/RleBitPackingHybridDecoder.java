@@ -215,12 +215,147 @@ public class RleBitPackingHybridDecoder {
     /// Where [#skipBitPacked] decodes the values it passes over inside a group; made on first use.
     private int[] discard;
 
-    /// The leading groups of `groups`, each `width` bytes from `pos`, whose two-word read of 16
-    /// bytes from the group start ends at `dataEnd` or before. Computed once so that the extraction
-    /// loop has a single exit and counts its iterations up front.
-    private static int fittingGroups(int pos, int dataEnd, int groups, int width) {
-        int room = dataEnd - pos - 16;
+    /// The leading groups of `groups`, each `width` bytes from `pos`, whose read of `span` bytes
+    /// from the group start ends at `dataEnd` or before. Computed once so that the extraction loop
+    /// has a single exit and counts its iterations up front.
+    private static int fittingGroups(int pos, int dataEnd, int groups, int width, int span) {
+        int room = dataEnd - pos - span;
         return room < 0 ? 0 : Math.min(groups, room / width + 1);
+    }
+
+    /// Extracts up to `groups` groups of eight 1-bit values, starting at byte `pos`, into `out` from
+    /// `o`, reading one byte per group. Stops early where the data ends, and returns the number of
+    /// groups extracted.
+    private static int unpack1(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = Math.min(groups, dataEnd - pos);
+        for (int g = 0; g < n; g++, pos++, o += 8) {
+            int b = data[pos] & 0xFF;
+            out[o + 0] = b & 1;
+            out[o + 1] = (b >>> 1) & 1;
+            out[o + 2] = (b >>> 2) & 1;
+            out[o + 3] = (b >>> 3) & 1;
+            out[o + 4] = (b >>> 4) & 1;
+            out[o + 5] = (b >>> 5) & 1;
+            out[o + 6] = (b >>> 6) & 1;
+            out[o + 7] = (b >>> 7) & 1;
+        }
+        return n;
+    }
+
+    /// Extracts up to `groups` groups of eight 2-bit values, starting at byte `pos`, into `out` from
+    /// `o`, reading one little-endian word per group. Stops early when fewer than 8 bytes remain
+    /// before `dataEnd`, and returns the number of groups extracted. `unpack3` to `unpack8` are the
+    /// same for their own width.
+    private static int unpack2(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 2, Long.BYTES);
+        for (int g = 0; g < n; g++, pos += 2, o += 8) {
+            long bits = (long) LONG_LE.get(data, pos);
+            out[o + 0] = (int) (bits & 0x3);
+            out[o + 1] = (int) ((bits >>> 2) & 0x3);
+            out[o + 2] = (int) ((bits >>> 4) & 0x3);
+            out[o + 3] = (int) ((bits >>> 6) & 0x3);
+            out[o + 4] = (int) ((bits >>> 8) & 0x3);
+            out[o + 5] = (int) ((bits >>> 10) & 0x3);
+            out[o + 6] = (int) ((bits >>> 12) & 0x3);
+            out[o + 7] = (int) ((bits >>> 14) & 0x3);
+        }
+        return n;
+    }
+
+    private static int unpack3(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 3, Long.BYTES);
+        for (int g = 0; g < n; g++, pos += 3, o += 8) {
+            long bits = (long) LONG_LE.get(data, pos);
+            out[o + 0] = (int) (bits & 0x7);
+            out[o + 1] = (int) ((bits >>> 3) & 0x7);
+            out[o + 2] = (int) ((bits >>> 6) & 0x7);
+            out[o + 3] = (int) ((bits >>> 9) & 0x7);
+            out[o + 4] = (int) ((bits >>> 12) & 0x7);
+            out[o + 5] = (int) ((bits >>> 15) & 0x7);
+            out[o + 6] = (int) ((bits >>> 18) & 0x7);
+            out[o + 7] = (int) ((bits >>> 21) & 0x7);
+        }
+        return n;
+    }
+
+    private static int unpack4(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 4, Long.BYTES);
+        for (int g = 0; g < n; g++, pos += 4, o += 8) {
+            long bits = (long) LONG_LE.get(data, pos);
+            out[o + 0] = (int) (bits & 0xf);
+            out[o + 1] = (int) ((bits >>> 4) & 0xf);
+            out[o + 2] = (int) ((bits >>> 8) & 0xf);
+            out[o + 3] = (int) ((bits >>> 12) & 0xf);
+            out[o + 4] = (int) ((bits >>> 16) & 0xf);
+            out[o + 5] = (int) ((bits >>> 20) & 0xf);
+            out[o + 6] = (int) ((bits >>> 24) & 0xf);
+            out[o + 7] = (int) ((bits >>> 28) & 0xf);
+        }
+        return n;
+    }
+
+    private static int unpack5(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 5, Long.BYTES);
+        for (int g = 0; g < n; g++, pos += 5, o += 8) {
+            long bits = (long) LONG_LE.get(data, pos);
+            out[o + 0] = (int) (bits & 0x1f);
+            out[o + 1] = (int) ((bits >>> 5) & 0x1f);
+            out[o + 2] = (int) ((bits >>> 10) & 0x1f);
+            out[o + 3] = (int) ((bits >>> 15) & 0x1f);
+            out[o + 4] = (int) ((bits >>> 20) & 0x1f);
+            out[o + 5] = (int) ((bits >>> 25) & 0x1f);
+            out[o + 6] = (int) ((bits >>> 30) & 0x1f);
+            out[o + 7] = (int) ((bits >>> 35) & 0x1f);
+        }
+        return n;
+    }
+
+    private static int unpack6(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 6, Long.BYTES);
+        for (int g = 0; g < n; g++, pos += 6, o += 8) {
+            long bits = (long) LONG_LE.get(data, pos);
+            out[o + 0] = (int) (bits & 0x3f);
+            out[o + 1] = (int) ((bits >>> 6) & 0x3f);
+            out[o + 2] = (int) ((bits >>> 12) & 0x3f);
+            out[o + 3] = (int) ((bits >>> 18) & 0x3f);
+            out[o + 4] = (int) ((bits >>> 24) & 0x3f);
+            out[o + 5] = (int) ((bits >>> 30) & 0x3f);
+            out[o + 6] = (int) ((bits >>> 36) & 0x3f);
+            out[o + 7] = (int) ((bits >>> 42) & 0x3f);
+        }
+        return n;
+    }
+
+    private static int unpack7(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 7, Long.BYTES);
+        for (int g = 0; g < n; g++, pos += 7, o += 8) {
+            long bits = (long) LONG_LE.get(data, pos);
+            out[o + 0] = (int) (bits & 0x7f);
+            out[o + 1] = (int) ((bits >>> 7) & 0x7f);
+            out[o + 2] = (int) ((bits >>> 14) & 0x7f);
+            out[o + 3] = (int) ((bits >>> 21) & 0x7f);
+            out[o + 4] = (int) ((bits >>> 28) & 0x7f);
+            out[o + 5] = (int) ((bits >>> 35) & 0x7f);
+            out[o + 6] = (int) ((bits >>> 42) & 0x7f);
+            out[o + 7] = (int) ((bits >>> 49) & 0x7f);
+        }
+        return n;
+    }
+
+    private static int unpack8(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        int n = fittingGroups(pos, dataEnd, groups, 8, Long.BYTES);
+        for (int g = 0; g < n; g++, pos += 8, o += 8) {
+            long bits = (long) LONG_LE.get(data, pos);
+            out[o + 0] = (int) (bits & 0xff);
+            out[o + 1] = (int) ((bits >>> 8) & 0xff);
+            out[o + 2] = (int) ((bits >>> 16) & 0xff);
+            out[o + 3] = (int) ((bits >>> 24) & 0xff);
+            out[o + 4] = (int) ((bits >>> 32) & 0xff);
+            out[o + 5] = (int) ((bits >>> 40) & 0xff);
+            out[o + 6] = (int) ((bits >>> 48) & 0xff);
+            out[o + 7] = (int) ((bits >>> 56) & 0xff);
+        }
+        return n;
     }
 
     /// Extracts up to `groups` groups of eight 9-bit values, starting at byte `pos`, into `out`
@@ -228,7 +363,7 @@ public class RleBitPackingHybridDecoder {
     /// remain before `dataEnd`, and returns the number of groups extracted. `unpack10` to
     /// `unpack16` are the same for their own width.
     private static int unpack9(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
-        int n = fittingGroups(pos, dataEnd, groups, 9);
+        int n = fittingGroups(pos, dataEnd, groups, 9, 2 * Long.BYTES);
         for (int g = 0; g < n; g++, pos += 9, o += 8) {
             long lo = (long) LONG_LE.get(data, pos);
             long hi = (long) LONG_LE.get(data, pos + 8);
@@ -245,7 +380,7 @@ public class RleBitPackingHybridDecoder {
     }
 
     private static int unpack10(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
-        int n = fittingGroups(pos, dataEnd, groups, 10);
+        int n = fittingGroups(pos, dataEnd, groups, 10, 2 * Long.BYTES);
         for (int g = 0; g < n; g++, pos += 10, o += 8) {
             long lo = (long) LONG_LE.get(data, pos);
             long hi = (long) LONG_LE.get(data, pos + 8);
@@ -262,7 +397,7 @@ public class RleBitPackingHybridDecoder {
     }
 
     private static int unpack11(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
-        int n = fittingGroups(pos, dataEnd, groups, 11);
+        int n = fittingGroups(pos, dataEnd, groups, 11, 2 * Long.BYTES);
         for (int g = 0; g < n; g++, pos += 11, o += 8) {
             long lo = (long) LONG_LE.get(data, pos);
             long hi = (long) LONG_LE.get(data, pos + 8);
@@ -279,7 +414,7 @@ public class RleBitPackingHybridDecoder {
     }
 
     private static int unpack12(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
-        int n = fittingGroups(pos, dataEnd, groups, 12);
+        int n = fittingGroups(pos, dataEnd, groups, 12, 2 * Long.BYTES);
         for (int g = 0; g < n; g++, pos += 12, o += 8) {
             long lo = (long) LONG_LE.get(data, pos);
             long hi = (long) LONG_LE.get(data, pos + 8);
@@ -296,7 +431,7 @@ public class RleBitPackingHybridDecoder {
     }
 
     private static int unpack13(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
-        int n = fittingGroups(pos, dataEnd, groups, 13);
+        int n = fittingGroups(pos, dataEnd, groups, 13, 2 * Long.BYTES);
         for (int g = 0; g < n; g++, pos += 13, o += 8) {
             long lo = (long) LONG_LE.get(data, pos);
             long hi = (long) LONG_LE.get(data, pos + 8);
@@ -313,7 +448,7 @@ public class RleBitPackingHybridDecoder {
     }
 
     private static int unpack14(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
-        int n = fittingGroups(pos, dataEnd, groups, 14);
+        int n = fittingGroups(pos, dataEnd, groups, 14, 2 * Long.BYTES);
         for (int g = 0; g < n; g++, pos += 14, o += 8) {
             long lo = (long) LONG_LE.get(data, pos);
             long hi = (long) LONG_LE.get(data, pos + 8);
@@ -330,7 +465,7 @@ public class RleBitPackingHybridDecoder {
     }
 
     private static int unpack15(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
-        int n = fittingGroups(pos, dataEnd, groups, 15);
+        int n = fittingGroups(pos, dataEnd, groups, 15, 2 * Long.BYTES);
         for (int g = 0; g < n; g++, pos += 15, o += 8) {
             long lo = (long) LONG_LE.get(data, pos);
             long hi = (long) LONG_LE.get(data, pos + 8);
@@ -347,7 +482,7 @@ public class RleBitPackingHybridDecoder {
     }
 
     private static int unpack16(byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
-        int n = fittingGroups(pos, dataEnd, groups, 16);
+        int n = fittingGroups(pos, dataEnd, groups, 16, 2 * Long.BYTES);
         for (int g = 0; g < n; g++, pos += 16, o += 8) {
             long lo = (long) LONG_LE.get(data, pos);
             long hi = (long) LONG_LE.get(data, pos + 8);
@@ -438,39 +573,38 @@ public class RleBitPackingHybridDecoder {
         outPos += buffered;
         count -= buffered;
 
-        // Fast path for bit width 1 (common for definition levels)
+        // 1: a group of eight is one byte. Like the other widths, it has an extractor of its own,
+        // which works on a local position rather than this decoder's field
         if (width == 1) {
-            while (count >= 8 && bitsInBuffer == 0 && pos < dataEnd) {
-                int b = data[pos++] & 0xFF;
-                output[outPos]     = b & 1;
-                output[outPos + 1] = (b >> 1) & 1;
-                output[outPos + 2] = (b >> 2) & 1;
-                output[outPos + 3] = (b >> 3) & 1;
-                output[outPos + 4] = (b >> 4) & 1;
-                output[outPos + 5] = (b >> 5) & 1;
-                output[outPos + 6] = (b >> 6) & 1;
-                output[outPos + 7] = (b >> 7) & 1;
-                outPos += 8;
-                count -= 8;
+            if (bitsInBuffer == 0) {
+                int done = unpack1(data, pos, dataEnd, output, outPos, count >>> 3);
+                pos += done;
+                outPos += done * 8;
+                count -= done * 8;
             }
         }
-        // For widths 2-8: read 8 bytes at once when possible, extract 8 values
+        // 2 to 8: a group of eight spans `width` bytes, at most 8, so one little-endian word read
+        // from the group start holds all eight values. Each width has its own extractor, for the
+        // same reason as from 9 to 16 below.
+        //
+        // Only while the buffer is empty, because this bypasses it, and only while 8 bytes remain:
+        // the word runs past a group narrower than 8 bytes, and the data may end where its array
+        // does. The bits read past the group are masked off.
         else if (width <= 8) {
-            // Process 8 values at a time using bulk long reads when we have enough data
-            while (count >= 8 && bitsInBuffer == 0 && pos + 8 <= dataEnd) {
-                long bits = dataBuffer.getLong(pos);
-                pos += width; // Only consume 'width' bytes for 8 values
-
-                output[outPos]     = (int) (bits & mask); bits >>>= width;
-                output[outPos + 1] = (int) (bits & mask); bits >>>= width;
-                output[outPos + 2] = (int) (bits & mask); bits >>>= width;
-                output[outPos + 3] = (int) (bits & mask); bits >>>= width;
-                output[outPos + 4] = (int) (bits & mask); bits >>>= width;
-                output[outPos + 5] = (int) (bits & mask); bits >>>= width;
-                output[outPos + 6] = (int) (bits & mask); bits >>>= width;
-                output[outPos + 7] = (int) (bits & mask);
-                outPos += 8;
-                count -= 8;
+            if (bitsInBuffer == 0) {
+                int groups = count >>> 3;
+                int done = switch (width) {
+                    case 2 -> unpack2(data, pos, dataEnd, output, outPos, groups);
+                    case 3 -> unpack3(data, pos, dataEnd, output, outPos, groups);
+                    case 4 -> unpack4(data, pos, dataEnd, output, outPos, groups);
+                    case 5 -> unpack5(data, pos, dataEnd, output, outPos, groups);
+                    case 6 -> unpack6(data, pos, dataEnd, output, outPos, groups);
+                    case 7 -> unpack7(data, pos, dataEnd, output, outPos, groups);
+                    default -> unpack8(data, pos, dataEnd, output, outPos, groups);
+                };
+                pos += done * width;
+                outPos += done * 8;
+                count -= done * 8;
             }
             // Fallback when near end of buffer
             while (count >= 8 && bitsInBuffer == 0 && pos + width <= dataEnd) {
