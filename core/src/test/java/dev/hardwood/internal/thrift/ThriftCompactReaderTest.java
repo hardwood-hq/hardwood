@@ -230,14 +230,26 @@ class ThriftCompactReaderTest {
     /// answer with a wrong number rather than fail — the one outcome a decoder must never have.
     @Test
     void varintRejectsMoreThanTenBytes() {
-        // Eleven continuation bytes followed by a terminator: shift reaches 70, which Java
-        // applies as 70 & 63 = 6.
+        // Ten continuation bytes followed by a terminator. The tenth, at bit 63, carries its
+        // continuation bit past a long, so the read is refused there, before an eleventh byte.
         ThriftCompactReader reader = reader(
                 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01);
 
         assertThatThrownBy(reader::readVarint)
                 .isInstanceOf(ParquetReadException.class)
-                .hasMessage("Malformed varint: more than 10 bytes");
+                .hasMessage("Malformed varint: longer than 64 bits");
+    }
+
+    /// The tenth byte lands at bit 63 and holds only its lowest bit; any other would be dropped.
+    @Test
+    void varintRejectsTenthByteCarryingBitsPastALong() {
+        // Nine 0xFF bytes and 0x02: 65 bits, which would read as 0x7fffffffffffffff
+        ThriftCompactReader reader = reader(
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x02);
+
+        assertThatThrownBy(reader::readVarint)
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Malformed varint: longer than 64 bits");
     }
 
     /// The widest varint the format can carry is still read in full.

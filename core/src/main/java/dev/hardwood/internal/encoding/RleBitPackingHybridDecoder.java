@@ -745,7 +745,7 @@ public class RleBitPackingHybridDecoder {
             return;
         }
 
-        long header = readUnsignedVarInt();
+        long header = readRunHeader();
         remainingInRun = runValues(header);
         // A run of no values would read as the end of the data on some paths and be passed over on
         // others, so it is refused wherever it is reached
@@ -985,7 +985,7 @@ public class RleBitPackingHybridDecoder {
         return match;
     }
 
-    private long readUnsignedVarInt() {
+    private long readRunHeader() {
         long result = 0;
         int shift = 0;
         while (pos < dataEnd) {
@@ -995,10 +995,10 @@ public class RleBitPackingHybridDecoder {
             }
             result |= (long) (b & 0x7F) << shift;
             if ((b & 0x80) == 0) {
-                break;
+                return result;
             }
             shift += 7;
         }
-        return result;
+        throw new ParquetReadException("Invalid RLE/Bit-Packing run: the data ends inside a run header");
     }
 }

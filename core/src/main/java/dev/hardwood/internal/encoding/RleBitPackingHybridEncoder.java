@@ -288,12 +288,8 @@ public final class RleBitPackingHybridEncoder {
     }
 
     private void writeUnsignedVarInt(int value) {
-        int v = value;
-        while ((v & ~0x7F) != 0) {
-            write((v & 0x7F) | 0x80);
-            v >>>= 7;
-        }
-        write(v);
+        ensureCapacity(Uleb128.MAX_BYTES);
+        length = Uleb128.write(Integer.toUnsignedLong(value), buffer, length);
     }
 
     private void write(int b) {

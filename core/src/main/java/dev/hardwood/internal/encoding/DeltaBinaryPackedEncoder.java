@@ -188,12 +188,8 @@ public final class DeltaBinaryPackedEncoder {
         }
 
         void writeUleb128(long value) {
-            long v = value;
-            while ((v & ~0x7FL) != 0) {
-                write((int) ((v & 0x7F) | 0x80));
-                v >>>= 7;
-            }
-            write((int) v);
+            ensure(Uleb128.MAX_BYTES);
+            length = Uleb128.write(value, buffer, length);
         }
 
         void writeZigzag(long value) {

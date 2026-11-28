@@ -256,18 +256,20 @@ public final class FixedSizeListDetector {
             }
             long header = 0;
             int shift = 0;
-            while (pos < end) {
-                int b = data[pos++] & 0xFF;
-                if (Uleb128.overflowsLong(shift, b)) {
+            int headerByte;
+            do {
+                if (pos >= end) {
+                    // Cut short inside the header; the decode refuses it
+                    return FixedSizeListShape.NOT_APPLICABLE;
+                }
+                headerByte = data[pos++] & 0xFF;
+                if (Uleb128.overflowsLong(shift, headerByte)) {
                     // Longer than any count a run can hold; the decode refuses it
                     return FixedSizeListShape.NOT_APPLICABLE;
                 }
-                header |= (long) (b & 0x7F) << shift;
-                if ((b & 0x80) == 0) {
-                    break;
-                }
+                header |= (long) (headerByte & 0x7F) << shift;
                 shift += 7;
-            }
+            } while ((headerByte & 0x80) != 0);
             if ((header & 1) == 0) {
                 // An RLE run: at the very start this is k == 1 or the large-k
                 // boundary-then-RLE shape (defer to the large-k / scalar paths);
@@ -345,18 +347,20 @@ public final class FixedSizeListDetector {
             int runStart = pos;
             long header = 0;
             int shift = 0;
-            while (pos < end) {
-                int b = data[pos++] & 0xFF;
-                if (Uleb128.overflowsLong(shift, b)) {
+            int headerByte;
+            do {
+                if (pos >= end) {
+                    // Cut short inside the header; the decode refuses it
+                    return FixedSizeListShape.NOT_APPLICABLE;
+                }
+                headerByte = data[pos++] & 0xFF;
+                if (Uleb128.overflowsLong(shift, headerByte)) {
                     // Longer than any count a run can hold; the decode refuses it
                     return FixedSizeListShape.NOT_APPLICABLE;
                 }
-                header |= (long) (b & 0x7F) << shift;
-                if ((b & 0x80) == 0) {
-                    break;
-                }
+                header |= (long) (headerByte & 0x7F) << shift;
                 shift += 7;
-            }
+            } while ((headerByte & 0x80) != 0);
             if ((header & 1) == 1) {
                 int groups = groupCount(header);
                 if (groups < 0 || groups > end - pos) {
@@ -442,18 +446,20 @@ public final class FixedSizeListDetector {
 
             long header = 0;
             int shift = 0;
-            while (pos < end) {
-                int b = data[pos++] & 0xFF;
-                if (Uleb128.overflowsLong(shift, b)) {
+            int headerByte;
+            do {
+                if (pos >= end) {
+                    // Cut short inside the header; the decode refuses it
+                    return FixedSizeListShape.NOT_APPLICABLE;
+                }
+                headerByte = data[pos++] & 0xFF;
+                if (Uleb128.overflowsLong(shift, headerByte)) {
                     // Longer than any count a run can hold; the decode refuses it
                     return FixedSizeListShape.NOT_APPLICABLE;
                 }
-                header |= (long) (b & 0x7F) << shift;
-                if ((b & 0x80) == 0) {
-                    break;
-                }
+                header |= (long) (headerByte & 0x7F) << shift;
                 shift += 7;
-            }
+            } while ((headerByte & 0x80) != 0);
 
             if ((header & 1) == 1) {
                 // Bit-packed run: (header >> 1) groups of 8 values, one byte each.
