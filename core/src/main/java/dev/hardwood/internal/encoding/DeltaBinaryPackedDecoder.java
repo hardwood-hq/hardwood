@@ -37,6 +37,10 @@ public class DeltaBinaryPackedDecoder {
     private static final VarHandle LONG_LE =
             MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
+    /// The widest residual [#unpack] reads with one eight-byte read: a value starting 7 bits into
+    /// its first byte still ends inside the 64 bits read from there.
+    private static final int ONE_WORD_MAX_WIDTH = Long.SIZE - 7;
+
     /// The stream header, which every bound in this class comes from.
     ///
     /// [#of] is where the header is checked, so a `Header` that exists is one the rest of the
@@ -383,11 +387,13 @@ public class DeltaBinaryPackedDecoder {
 
     /// Unpack `count` residuals and run the prefix sum through them.
     ///
-    /// Value `i` starts at bit `i * bitWidth` and is at most 64 bits long, so beginning at most 7
-    /// bits into a byte it reaches at most 71 — two overlapping reads cover every width the format
-    /// allows, and one shape of loop serves all of them. The doubled shift on the second read is
-    /// what makes that branchless: at a bit offset of zero, where no second read is wanted, it
-    /// shifts the byte out entirely.
+    /// Value `i` starts at bit `i * bitWidth`, at most 7 bits into its first byte. Up to
+    /// [#ONE_WORD_MAX_WIDTH] bits it therefore ends inside the eight bytes read from that byte, and
+    /// one read per value suffices. A wider value reaches at most bit 71, so a second read of the
+    /// byte after those eight covers every width the format allows. The doubled shift on that
+    /// read makes it branchless: at a bit offset of zero, where no second read is wanted, it
+    /// shifts the byte out entirely. The width is fixed per miniblock, so the choice between the
+    /// two loops is made once per miniblock rather than per value.
     private void unpack(long[] dest, int destOffset, int bitWidth, int count) {
         byte[] src = sourceFor(bitWidth, count);
         int base = src == data ? pos : 0;
@@ -399,19 +405,34 @@ public class DeltaBinaryPackedDecoder {
         // A long: the page's own size bounds count * bitWidth only to about 2^34, so an int cursor
         // would wrap on a large enough page and read from the wrong byte.
         long bitPos = 0;
-        for (int i = 0; i < count; i++) {
-            int byteOffset = base + (int) (bitPos >>> 3);
-            int shift = (int) (bitPos & 7);
-            long low = (long) LONG_LE.get(src, byteOffset);
-            long high = src[byteOffset + Long.BYTES] & 0xFFL;
-            value += delta + (((low >>> shift) | ((high << (63 - shift)) << 1)) & mask);
-            dest[destOffset + i] = value;
-            bitPos += bitWidth;
+        if (bitWidth <= ONE_WORD_MAX_WIDTH) {
+            for (int i = 0; i < count; i++) {
+                long word = (long) LONG_LE.get(src, base + (int) (bitPos >>> 3));
+                value += delta + ((word >>> (bitPos & 7)) & mask);
+                dest[destOffset + i] = value;
+                bitPos += bitWidth;
+            }
+        }
+        else {
+            for (int i = 0; i < count; i++) {
+                int byteOffset = base + (int) (bitPos >>> 3);
+                int shift = (int) (bitPos & 7);
+                long low = (long) LONG_LE.get(src, byteOffset);
+                long high = src[byteOffset + Long.BYTES] & 0xFFL;
+                value += delta + (((low >>> shift) | ((high << (63 - shift)) << 1)) & mask);
+                dest[destOffset + i] = value;
+                bitPos += bitWidth;
+            }
         }
         lastValue = value;
     }
 
-    /// The `int[]` form of [#unpack(long[],int,int,int)]. The two differ only in where they store.
+    /// The `int[]` form of [#unpack(long[],int,int,int)], with one read per value at every width.
+    ///
+    /// Only a value's low 32 bits reach an `int`, and a sum's low bits never depend on its high
+    /// ones. The bits a read of eight bytes can miss are those past its 64th, which a value
+    /// starting at most 7 bits into its first byte has from bit 57 up, so they cannot change what
+    /// is stored and the ninth byte is never needed here.
     private void unpack(int[] dest, int destOffset, int bitWidth, int count) {
         byte[] src = sourceFor(bitWidth, count);
         int base = src == data ? pos : 0;
@@ -422,11 +443,8 @@ public class DeltaBinaryPackedDecoder {
         // would wrap on a large enough page and read from the wrong byte.
         long bitPos = 0;
         for (int i = 0; i < count; i++) {
-            int byteOffset = base + (int) (bitPos >>> 3);
-            int shift = (int) (bitPos & 7);
-            long low = (long) LONG_LE.get(src, byteOffset);
-            long high = src[byteOffset + Long.BYTES] & 0xFFL;
-            value += delta + (((low >>> shift) | ((high << (63 - shift)) << 1)) & mask);
+            long word = (long) LONG_LE.get(src, base + (int) (bitPos >>> 3));
+            value += delta + ((word >>> (bitPos & 7)) & mask);
             dest[destOffset + i] = (int) value;
             bitPos += bitWidth;
         }
