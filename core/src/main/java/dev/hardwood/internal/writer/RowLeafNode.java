@@ -155,23 +155,23 @@ final class RowLeafNode extends RowNode {
             throw wrongValue(value, "a " + valueForm.type.getSimpleName());
         }
         switch (valueForm) {
-            case BOOLEAN -> setBoolean((Boolean) value);
-            case BYTE -> setInt((Byte) value);
-            case SHORT -> setInt((Short) value);
-            case INT -> setInt((Integer) value);
-            case LONG -> setLong((Long) value);
-            case FLOAT -> setFloat((Float) value);
-            case DOUBLE -> setDouble((Double) value);
+            case BOOLEAN -> setBoolean("setValue", (Boolean) value);
+            case BYTE -> setInt("setValue", (Byte) value);
+            case SHORT -> setInt("setValue", (Short) value);
+            case INT -> setInt("setValue", (Integer) value);
+            case LONG -> setLong("setValue", (Long) value);
+            case FLOAT -> setFloat("setValue", (Float) value);
+            case DOUBLE -> setDouble("setValue", (Double) value);
             case FLOAT16 -> setFloat16((Float) value);
-            case STRING -> setString((String) value);
-            case BINARY -> setBinary((byte[]) value);
-            case DATE -> setDate((LocalDate) value);
-            case TIME -> setTime((LocalTime) value);
-            case TIMESTAMP -> setTimestamp((Instant) value);
-            case LOCAL_TIMESTAMP -> setLocalTimestamp((LocalDateTime) value);
-            case DECIMAL -> setDecimal((BigDecimal) value);
-            case UUID_VALUE -> setUuid((UUID) value);
-            case INTERVAL -> setInterval((PqInterval) value);
+            case STRING -> setString("setValue", (String) value);
+            case BINARY -> setBinary("setValue", (byte[]) value);
+            case DATE -> setDate("setValue", (LocalDate) value);
+            case TIME -> setTime("setValue", (LocalTime) value);
+            case TIMESTAMP -> setTimestamp("setValue", (Instant) value);
+            case LOCAL_TIMESTAMP -> setLocalTimestamp("setValue", (LocalDateTime) value);
+            case DECIMAL -> setDecimal("setValue", (BigDecimal) value);
+            case UUID_VALUE -> setUuid("setValue", (UUID) value);
+            case INTERVAL -> setInterval("setValue", (PqInterval) value);
             case NONE -> throw new IllegalStateException("UNKNOWN admits no value: " + path);
         }
     }
@@ -184,7 +184,7 @@ final class RowLeafNode extends RowNode {
             throw new RejectedRecordException(path, "Field " + path + ": " + value
                     + " has no exact FLOAT16 representation");
         }
-        appendBinary(new byte[] { (byte) half, (byte) (half >>> 8) });
+        appendBinary("setValue", new byte[] { (byte) half, (byte) (half >>> 8) });
     }
 
     @Override
@@ -194,63 +194,158 @@ final class RowLeafNode extends RowNode {
 
     // ==================== Physical setters ====================
 
-    void setInt(int value) {
-        require(physicalType == PhysicalType.INT32, "setInt", "an INT32 column");
-        requireValueAllowed("setInt");
+    void setInt(String verb, int value) {
+        requireInt(verb);
+        appendInt(value);
+    }
+
+    /// Stages every value of `values` in order, each through the path [#setInt] stages one by,
+    /// with the column's type checked once.
+    void setInts(String verb, int[] values) {
+        requireInt(verb);
+        for (int value : values) {
+            appendInt(value);
+        }
+    }
+
+    private void requireInt(String verb) {
+        require(physicalType == PhysicalType.INT32, verb, "an INT32 column");
+        requireValueAllowed(verb);
+    }
+
+    /// Stages one value of a column [#requireInt] has admitted. A check of the value itself
+    /// belongs here, where the single and the bulk setter share it.
+    private void appendInt(int value) {
         checkRange(value);
         ((LeafStage.IntStage) stage).append(value);
     }
 
-    void setLong(long value) {
-        require(physicalType == PhysicalType.INT64, "setLong", "an INT64 column");
-        requireValueAllowed("setLong");
+    void setLong(String verb, long value) {
+        requireLong(verb);
+        appendLong(value);
+    }
+
+    /// Stages every value of `values` in order, each through the path [#setLong] stages one by,
+    /// with the column's type checked once.
+    void setLongs(String verb, long[] values) {
+        requireLong(verb);
+        for (long value : values) {
+            appendLong(value);
+        }
+    }
+
+    private void requireLong(String verb) {
+        require(physicalType == PhysicalType.INT64, verb, "an INT64 column");
+        requireValueAllowed(verb);
+    }
+
+    /// Stages one value of a column [#requireLong] has admitted. A check of the value itself
+    /// belongs here, where the single and the bulk setter share it.
+    private void appendLong(long value) {
         checkRange(value);
         ((LeafStage.LongStage) stage).append(value);
     }
 
-    void setFloat(float value) {
-        require(physicalType == PhysicalType.FLOAT, "setFloat", "a FLOAT column");
-        requireValueAllowed("setFloat");
+    void setFloat(String verb, float value) {
+        requireFloat(verb);
+        appendFloat(value);
+    }
+
+    /// Stages every value of `values` in order, each through the path [#setFloat] stages one by,
+    /// with the column's type checked once.
+    void setFloats(String verb, float[] values) {
+        requireFloat(verb);
+        for (float value : values) {
+            appendFloat(value);
+        }
+    }
+
+    private void requireFloat(String verb) {
+        require(physicalType == PhysicalType.FLOAT, verb, "a FLOAT column");
+        requireValueAllowed(verb);
+    }
+
+    /// Stages one value of a column [#requireFloat] has admitted. A check of the value itself
+    /// belongs here, where the single and the bulk setter share it.
+    private void appendFloat(float value) {
         ((LeafStage.FloatStage) stage).append(value);
     }
 
-    void setDouble(double value) {
-        require(physicalType == PhysicalType.DOUBLE, "setDouble", "a DOUBLE column");
-        requireValueAllowed("setDouble");
+    void setDouble(String verb, double value) {
+        requireDouble(verb);
+        appendDouble(value);
+    }
+
+    /// Stages every value of `values` in order, each through the path [#setDouble] stages one by,
+    /// with the column's type checked once.
+    void setDoubles(String verb, double[] values) {
+        requireDouble(verb);
+        for (double value : values) {
+            appendDouble(value);
+        }
+    }
+
+    private void requireDouble(String verb) {
+        require(physicalType == PhysicalType.DOUBLE, verb, "a DOUBLE column");
+        requireValueAllowed(verb);
+    }
+
+    /// Stages one value of a column [#requireDouble] has admitted. A check of the value itself
+    /// belongs here, where the single and the bulk setter share it.
+    private void appendDouble(double value) {
         ((LeafStage.DoubleStage) stage).append(value);
     }
 
-    void setBoolean(boolean value) {
-        require(physicalType == PhysicalType.BOOLEAN, "setBoolean", "a BOOLEAN column");
-        requireValueAllowed("setBoolean");
+    void setBoolean(String verb, boolean value) {
+        requireBoolean(verb);
+        appendBoolean(value);
+    }
+
+    /// Stages every value of `values` in order, each through the path [#setBoolean] stages one by,
+    /// with the column's type checked once.
+    void setBooleans(String verb, boolean[] values) {
+        requireBoolean(verb);
+        for (boolean value : values) {
+            appendBoolean(value);
+        }
+    }
+
+    private void requireBoolean(String verb) {
+        require(physicalType == PhysicalType.BOOLEAN, verb, "a BOOLEAN column");
+        requireValueAllowed(verb);
+    }
+
+    /// Stages one value of a column [#requireBoolean] has admitted. A check of the value itself
+    /// belongs here, where the single and the bulk setter share it.
+    private void appendBoolean(boolean value) {
         ((LeafStage.BooleanStage) stage).append(value);
     }
 
-    void setBinary(byte[] value) {
+    void setBinary(String verb, byte[] value) {
         require(physicalType == PhysicalType.BYTE_ARRAY || physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY,
-                "setBinary", "a BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY column");
+                verb, "a BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY column");
         if (value == null) {
             setNull();
             return;
         }
-        appendBinary(value);
+        appendBinary(verb, value);
     }
 
-    void setString(String value) {
+    void setString(String verb, String value) {
         require(TextColumns.isAnnotatedText(physicalType, logicalType),
-                "setString", "a BYTE_ARRAY column annotated STRING, ENUM or JSON; an unannotated column takes setBinary");
+                verb, "a BYTE_ARRAY column annotated STRING, ENUM or JSON; an unannotated column takes setBinary");
         if (value == null) {
             setNull();
             return;
         }
-        appendBinary(PhysicalValueConverter.stringToBytes(value));
+        appendBinary(verb, PhysicalValueConverter.stringToBytes(value));
     }
 
     // ==================== Logical setters ====================
 
-    void setDate(LocalDate value) {
+    void setDate(String verb, LocalDate value) {
         require(physicalType == PhysicalType.INT32 && logicalType instanceof LogicalType.DateType,
-                "setDate", "an INT32 column annotated DATE");
+                verb, "an INT32 column annotated DATE");
         if (value == null) {
             setNull();
             return;
@@ -258,25 +353,25 @@ final class RowLeafNode extends RowNode {
         ((LeafStage.IntStage) stage).append(PhysicalValueConverter.dateToInt(path, value));
     }
 
-    void setTime(LocalTime value) {
-        require(logicalType instanceof LogicalType.TimeType, "setTime", "a column annotated TIME");
+    void setTime(String verb, LocalTime value) {
+        require(logicalType instanceof LogicalType.TimeType, verb, "a column annotated TIME");
         if (value == null) {
             setNull();
             return;
         }
         LogicalType.TimeType timeType = (LogicalType.TimeType) logicalType;
         long units = PhysicalValueConverter.timeToLong(path, value, timeType.unit(), precisionLossPolicy);
-        appendTimeUnits(units);
+        appendTimeUnits(verb, units);
     }
 
-    void setTimestamp(Instant value) {
-        LogicalType.TimestampType timestampType = requireTimestamp("setTimestamp", true);
+    void setTimestamp(String verb, Instant value) {
+        LogicalType.TimestampType timestampType = requireTimestamp(verb, true);
         if (value == null) {
             setNull();
             return;
         }
         if (physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY) {
-            appendBinary(PhysicalValueConverter.timestampToFixed12(path, value, timestampType.unit(),
+            appendBinary(verb, PhysicalValueConverter.timestampToFixed12(path, value, timestampType.unit(),
                     precisionLossPolicy));
             return;
         }
@@ -284,14 +379,14 @@ final class RowLeafNode extends RowNode {
                 PhysicalValueConverter.timestampToLong(path, value, timestampType.unit(), precisionLossPolicy));
     }
 
-    void setLocalTimestamp(LocalDateTime value) {
-        LogicalType.TimestampType timestampType = requireTimestamp("setLocalTimestamp", false);
+    void setLocalTimestamp(String verb, LocalDateTime value) {
+        LogicalType.TimestampType timestampType = requireTimestamp(verb, false);
         if (value == null) {
             setNull();
             return;
         }
         if (physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY) {
-            appendBinary(PhysicalValueConverter.localTimestampToFixed12(path, value, timestampType.unit(),
+            appendBinary(verb, PhysicalValueConverter.localTimestampToFixed12(path, value, timestampType.unit(),
                     precisionLossPolicy));
             return;
         }
@@ -299,8 +394,8 @@ final class RowLeafNode extends RowNode {
                 PhysicalValueConverter.localTimestampToLong(path, value, timestampType.unit(), precisionLossPolicy));
     }
 
-    void setDecimal(BigDecimal value) {
-        require(logicalType instanceof LogicalType.DecimalType, "setDecimal", "a column annotated DECIMAL");
+    void setDecimal(String verb, BigDecimal value) {
+        require(logicalType instanceof LogicalType.DecimalType, verb, "a column annotated DECIMAL");
         if (value == null) {
             setNull();
             return;
@@ -311,33 +406,33 @@ final class RowLeafNode extends RowNode {
                     .append(PhysicalValueConverter.decimalToInt(path, value, decimalType, precisionLossPolicy));
             case INT64 -> ((LeafStage.LongStage) stage)
                     .append(PhysicalValueConverter.decimalToLong(path, value, decimalType, precisionLossPolicy));
-            case BYTE_ARRAY -> appendBinary(PhysicalValueConverter.decimalToBytes(path, value, decimalType, -1, precisionLossPolicy));
-            case FIXED_LEN_BYTE_ARRAY -> appendBinary(
+            case BYTE_ARRAY -> appendBinary(verb, PhysicalValueConverter.decimalToBytes(path, value, decimalType, -1, precisionLossPolicy));
+            case FIXED_LEN_BYTE_ARRAY -> appendBinary(verb,
                     PhysicalValueConverter.decimalToBytes(path, value, decimalType, typeLength,
                             precisionLossPolicy));
-            default -> throw wrongType("setDecimal", "an INT32, INT64, BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY column");
+            default -> throw wrongType(verb, "an INT32, INT64, BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY column");
         }
     }
 
-    void setUuid(UUID value) {
+    void setUuid(String verb, UUID value) {
         require(physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY && logicalType instanceof LogicalType.UuidType,
-                "setUuid", "a FIXED_LEN_BYTE_ARRAY column annotated UUID");
+                verb, "a FIXED_LEN_BYTE_ARRAY column annotated UUID");
         if (value == null) {
             setNull();
             return;
         }
-        appendBinary(PhysicalValueConverter.uuidToBytes(value));
+        appendBinary(verb, PhysicalValueConverter.uuidToBytes(value));
     }
 
-    void setInterval(PqInterval value) {
+    void setInterval(String verb, PqInterval value) {
         require(physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY
                         && logicalType instanceof LogicalType.IntervalType,
-                "setInterval", "a FIXED_LEN_BYTE_ARRAY column annotated INTERVAL");
+                verb, "a FIXED_LEN_BYTE_ARRAY column annotated INTERVAL");
         if (value == null) {
             setNull();
             return;
         }
-        appendBinary(PhysicalValueConverter.intervalToBytes(path, value));
+        appendBinary(verb, PhysicalValueConverter.intervalToBytes(path, value));
     }
 
     void setNull() {
@@ -388,8 +483,8 @@ final class RowLeafNode extends RowNode {
 
     /// Appends a binary value, checking it against a fixed-width column's declared length and,
     /// under a `DECIMAL` annotation, against the unscaled values that annotation can hold.
-    private void appendBinary(byte[] value) {
-        requireValueAllowed("setBinary");
+    private void appendBinary(String verb, byte[] value) {
+        requireValueAllowed(verb);
         if (physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY && value.length != typeLength) {
             throw new RejectedRecordException(path, "Field " + path + ": value is " + value.length
                     + " bytes but the column is FIXED_LEN_BYTE_ARRAY(" + typeLength + ")");
@@ -424,7 +519,7 @@ final class RowLeafNode extends RowNode {
 
     /// Stages a `TIME` value, which is stored in an `INT32` at `MILLIS` and in an `INT64`
     /// at the finer units.
-    private void appendTimeUnits(long units) {
+    private void appendTimeUnits(String verb, long units) {
         if (physicalType == PhysicalType.INT32) {
             ((LeafStage.IntStage) stage).append(Math.toIntExact(units));
         }
@@ -432,7 +527,7 @@ final class RowLeafNode extends RowNode {
             ((LeafStage.LongStage) stage).append(units);
         }
         else {
-            throw wrongType("setTime", "an INT32 or INT64 column");
+            throw wrongType(verb, "an INT32 or INT64 column");
         }
     }
 

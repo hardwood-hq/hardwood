@@ -444,7 +444,7 @@ class WriterAnnotationRangeTest {
             }
         })
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Field v.list.element is annotated UNKNOWN, which holds only nulls; setInt "
+                .hasMessage("Field v.list.element is annotated UNKNOWN, which holds only nulls; addInt "
                          + "cannot set a value on it");
     }
 

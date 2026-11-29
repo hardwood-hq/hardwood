@@ -207,22 +207,22 @@ final class RowStructNode extends RowNode implements StructBuilder {
         int inline = fileChild(FileReferences.Child.INLINE, inlineBytes != null);
         beginScope();
         if (uri >= 0) {
-            fileLeaf(uri).setString(uriValue);
+            fileLeaf(uri).setString("setFile", uriValue);
         }
         if (offset >= 0) {
-            fileLeaf(offset).setLong(offsetValue);
+            fileLeaf(offset).setLong("setFile", offsetValue);
         }
         if (size >= 0) {
-            fileLeaf(size).setLong(sizeValue);
+            fileLeaf(size).setLong("setFile", sizeValue);
         }
         if (contentType >= 0) {
-            fileLeaf(contentType).setString(contentTypeValue);
+            fileLeaf(contentType).setString("setFile", contentTypeValue);
         }
         if (checksum >= 0) {
-            fileLeaf(checksum).setString(checksumValue);
+            fileLeaf(checksum).setString("setFile", checksumValue);
         }
         if (inline >= 0) {
-            fileLeaf(inline).setBinary(inlineBytes);
+            fileLeaf(inline).setBinary("setFile", inlineBytes);
         }
         endScope();
     }
@@ -252,85 +252,85 @@ final class RowStructNode extends RowNode implements StructBuilder {
 
     @Override
     public StructBuilder setInt(String name, int value) {
-        leaf(name, "setInt").setInt(value);
+        leaf(name, "setInt").setInt("setInt", value);
         return this;
     }
 
     @Override
     public StructBuilder setLong(String name, long value) {
-        leaf(name, "setLong").setLong(value);
+        leaf(name, "setLong").setLong("setLong", value);
         return this;
     }
 
     @Override
     public StructBuilder setFloat(String name, float value) {
-        leaf(name, "setFloat").setFloat(value);
+        leaf(name, "setFloat").setFloat("setFloat", value);
         return this;
     }
 
     @Override
     public StructBuilder setDouble(String name, double value) {
-        leaf(name, "setDouble").setDouble(value);
+        leaf(name, "setDouble").setDouble("setDouble", value);
         return this;
     }
 
     @Override
     public StructBuilder setBoolean(String name, boolean value) {
-        leaf(name, "setBoolean").setBoolean(value);
+        leaf(name, "setBoolean").setBoolean("setBoolean", value);
         return this;
     }
 
     @Override
     public StructBuilder setString(String name, String value) {
-        leaf(name, "setString").setString(value);
+        leaf(name, "setString").setString("setString", value);
         return this;
     }
 
     @Override
     public StructBuilder setBinary(String name, byte[] value) {
-        leaf(name, "setBinary").setBinary(value);
+        leaf(name, "setBinary").setBinary("setBinary", value);
         return this;
     }
 
     @Override
     public StructBuilder setDate(String name, LocalDate value) {
-        leaf(name, "setDate").setDate(value);
+        leaf(name, "setDate").setDate("setDate", value);
         return this;
     }
 
     @Override
     public StructBuilder setTime(String name, LocalTime value) {
-        leaf(name, "setTime").setTime(value);
+        leaf(name, "setTime").setTime("setTime", value);
         return this;
     }
 
     @Override
     public StructBuilder setTimestamp(String name, Instant value) {
-        leaf(name, "setTimestamp").setTimestamp(value);
+        leaf(name, "setTimestamp").setTimestamp("setTimestamp", value);
         return this;
     }
 
     @Override
     public StructBuilder setLocalTimestamp(String name, LocalDateTime value) {
-        leaf(name, "setLocalTimestamp").setLocalTimestamp(value);
+        leaf(name, "setLocalTimestamp").setLocalTimestamp("setLocalTimestamp", value);
         return this;
     }
 
     @Override
     public StructBuilder setDecimal(String name, BigDecimal value) {
-        leaf(name, "setDecimal").setDecimal(value);
+        leaf(name, "setDecimal").setDecimal("setDecimal", value);
         return this;
     }
 
     @Override
     public StructBuilder setUuid(String name, UUID value) {
-        leaf(name, "setUuid").setUuid(value);
+        leaf(name, "setUuid").setUuid("setUuid", value);
         return this;
     }
 
     @Override
     public StructBuilder setInterval(String name, PqInterval value) {
-        leaf(name, "setInterval").setInterval(value);
+        leaf(name, "setInterval").setInterval("setInterval", value);
         return this;
     }
 
@@ -382,85 +382,85 @@ final class RowStructNode extends RowNode implements StructBuilder {
 
     @Override
     public StructBuilder setInt(int fieldIndex, int value) {
-        leaf(fieldIndex, "setInt").setInt(value);
+        leaf(fieldIndex, "setInt").setInt("setInt", value);
         return this;
     }
 
     @Override
     public StructBuilder setLong(int fieldIndex, long value) {
-        leaf(fieldIndex, "setLong").setLong(value);
+        leaf(fieldIndex, "setLong").setLong("setLong", value);
         return this;
     }
 
     @Override
     public StructBuilder setFloat(int fieldIndex, float value) {
-        leaf(fieldIndex, "setFloat").setFloat(value);
+        leaf(fieldIndex, "setFloat").setFloat("setFloat", value);
         return this;
     }
 
     @Override
     public StructBuilder setDouble(int fieldIndex, double value) {
-        leaf(fieldIndex, "setDouble").setDouble(value);
+        leaf(fieldIndex, "setDouble").setDouble("setDouble", value);
         return this;
     }
 
     @Override
     public StructBuilder setBoolean(int fieldIndex, boolean value) {
-        leaf(fieldIndex, "setBoolean").setBoolean(value);
+        leaf(fieldIndex, "setBoolean").setBoolean("setBoolean", value);
         return this;
     }
 
     @Override
     public StructBuilder setString(int fieldIndex, String value) {
-        leaf(fieldIndex, "setString").setString(value);
+        leaf(fieldIndex, "setString").setString("setString", value);
         return this;
     }
 
     @Override
     public StructBuilder setBinary(int fieldIndex, byte[] value) {
-        leaf(fieldIndex, "setBinary").setBinary(value);
+        leaf(fieldIndex, "setBinary").setBinary("setBinary", value);
         return this;
     }
 
     @Override
     public StructBuilder setDate(int fieldIndex, LocalDate value) {
-        leaf(fieldIndex, "setDate").setDate(value);
+        leaf(fieldIndex, "setDate").setDate("setDate", value);
         return this;
     }
 
     @Override
     public StructBuilder setTime(int fieldIndex, LocalTime value) {
-        leaf(fieldIndex, "setTime").setTime(value);
+        leaf(fieldIndex, "setTime").setTime("setTime", value);
         return this;
     }
 
     @Override
     public StructBuilder setTimestamp(int fieldIndex, Instant value) {
-        leaf(fieldIndex, "setTimestamp").setTimestamp(value);
+        leaf(fieldIndex, "setTimestamp").setTimestamp("setTimestamp", value);
         return this;
     }
 
     @Override
     public StructBuilder setLocalTimestamp(int fieldIndex, LocalDateTime value) {
-        leaf(fieldIndex, "setLocalTimestamp").setLocalTimestamp(value);
+        leaf(fieldIndex, "setLocalTimestamp").setLocalTimestamp("setLocalTimestamp", value);
         return this;
     }
 
     @Override
     public StructBuilder setDecimal(int fieldIndex, BigDecimal value) {
-        leaf(fieldIndex, "setDecimal").setDecimal(value);
+        leaf(fieldIndex, "setDecimal").setDecimal("setDecimal", value);
         return this;
     }
 
     @Override
     public StructBuilder setUuid(int fieldIndex, UUID value) {
-        leaf(fieldIndex, "setUuid").setUuid(value);
+        leaf(fieldIndex, "setUuid").setUuid("setUuid", value);
         return this;
     }
 
     @Override
     public StructBuilder setInterval(int fieldIndex, PqInterval value) {
-        leaf(fieldIndex, "setInterval").setInterval(value);
+        leaf(fieldIndex, "setInterval").setInterval("setInterval", value);
         return this;
     }
 

@@ -335,6 +335,16 @@ The row-oriented layer takes physical values through the setter named for the ty
 
 `ListBuilder` has the same set as `addInt`, `addString`, `addStruct`, `addFile`, `addNull`, … and `MapBuilder` has `addEntry`, whose entry struct declares the two fields `key` and `value`.
 
+`ListBuilder` also appends a whole array of primitives in one call. Each element of the array is appended in order, with the checks of the single-element form; an empty array appends nothing, and a `null` array fails with `IllegalArgumentException`. An array holds no null entry; `addNull()` appends one.
+
+| Element | `ListBuilder` bulk append | Java type |
+|---|---|---|
+| `BOOLEAN` | `addBooleans` | `boolean...` |
+| `INT32`, any annotation | `addInts` | `int...` |
+| `INT64`, any annotation | `addLongs` | `long...` |
+| `FLOAT` | `addFloats` | `float...` |
+| `DOUBLE` | `addDoubles` | `double...` |
+
 A `FILE` group is set only through `setFile` / `addFile`; `setStruct` / `addStruct` on one throws. A group read from an existing file may declare fewer children, and a value setting a field the group has no child for is rejected. The columnar API writes a `FILE` group's children as ordinary columns, addressed as `photo.uri`, `photo.offset` and so on, and rejects a batch holding a present value that is not valid under the rules in [FILE groups](accessors.md#file-groups).
 
 Timestamp columns split by `isAdjustedToUTC`, mirroring the reader's split between `getTimestamp` and `getLocalTimestamp`: using the wrong setter throws. Both APIs also accept every setter by field index; see [Addressing fields by index](../how-to/write-row-by-row.md#addressing-fields-by-index).

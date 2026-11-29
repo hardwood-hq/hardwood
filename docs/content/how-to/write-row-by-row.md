@@ -173,6 +173,15 @@ rows.writeRow(row -> row
                 .addList(inner -> inner.addInt(3))));
 ```
 
+A list of primitives also takes a whole array in one call, through `addInts`, `addLongs`, `addFloats`, `addDoubles` or `addBooleans` ([bulk appends](../reference/writer.md#logical-types-and-row-setters)):
+
+```java
+float[] embedding = model.embed(text);
+rows.writeRow(row -> row
+        .setLong("id", 1)
+        .setList("embedding", values -> values.addFloats(embedding)));
+```
+
 `rowWriter()` rejects the legacy two-level lists, naming the group; [Column by Column](write-column-by-column.md) writes them. See [Schema Shapes](../reference/writer.md#schema-shapes).
 
 A builder is valid only inside the filler it was handed to. Retaining one and using it after its scope has ended is rejected rather than writing into a later record.

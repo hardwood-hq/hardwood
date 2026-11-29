@@ -295,6 +295,8 @@ A row is a struct, so the top-level builder is a `StructBuilder`, the same type 
 
 The builders are interfaces implemented by the plan nodes in `internal.writer` (`RowStructNode`, `RowListNode`, `RowMapNode`), so the public surface is a contract with no visible construction. A builder is valid only for the duration of the filler it is passed to; using a retained one later, or re-entering a scope that is still open, throws `IllegalStateException` rather than corrupting a later record.
 
+A list of `BOOLEAN`, `INT32`, `INT64`, `FLOAT` or `DOUBLE` elements also takes a whole array (`addBooleans`, `addInts`, `addLongs`, `addFloats`, `addDoubles`). A bulk append checks the builder's scope, the element's shape and its type once, then stages each value through the same per-value method of `RowLeafNode` the single-element form uses (`appendInt` and its siblings). A check of the value itself (an annotation's range) lives in that method, so the single and the bulk form cannot diverge. A value rejected part-way through an array leaves earlier values staged on the leaf only until the record's rollback truncates them, as for a rejection after earlier single appends. Tests: `ListBuilderBulkAppendTest`.
+
 A `MAP`'s entries are a repeated struct of `key` and `value`, so `MapBuilder` reuses `StructBuilder` rather than a key/value vocabulary. That composes with every key and value type, including struct, list and map values, at the cost of naming the two fields as strings; typed `put` methods would be combinatorial in key type × value type.
 
 ### Field addressing
@@ -367,9 +369,9 @@ Producibility is settled by `ParquetFileWriter.create` before either view exists
 
 ### Reserved surface
 
-Two extensions are foreseen, and the surface is shaped so they can be added without a breaking change or a boxing penalty: bulk primitive entries (`setList("scores", int[])` and the other primitive arrays, distinct erasures that compose with the filler form) and string-keyed map sugar (`MapBuilder.putString(String, String)`, `putLong(String, long)`, …, linear rather than combinatorial).
+One extension is foreseen, and the surface is shaped so it can be added without a breaking change or a boxing penalty: string-keyed map sugar (`MapBuilder.putString(String, String)`, `putLong(String, long)`, …, linear rather than combinatorial).
 
-One rule keeps both open: **no unqualified `Object`-typed setter.** There is no `set(String, Object)`, no `ListBuilder.add(Object)`, and no `Collection<?>` overload. Any of them would make the boxing path the one that binds by default (`addInt(1)` and `add(1)` are not the same program) and would create overload ambiguity against primitive forms added later. The rule bites on the name, an unqualified `set` or `add` competing with typed siblings, not on the parameter type: `StructBuilder.setValue(String | int, Object)`, mirroring the reader's `getValue`, is outside it, since no call to `setInt` can resolve to it by accident.
+One rule keeps it open, and keeps the bulk list appends unambiguous: **no unqualified `Object`-typed setter.** There is no `set(String, Object)`, no `ListBuilder.add(Object)`, and no `Collection<?>` overload. Any of them would make the boxing path the one that binds by default (`addInt(1)` and `add(1)` are not the same program) and would create overload ambiguity against primitive forms added later. The rule bites on the name, an unqualified `set` or `add` competing with typed siblings, not on the parameter type: `StructBuilder.setValue(String | int, Object)`, mirroring the reader's `getValue`, is outside it, since no call to `setInt` can resolve to it by accident.
 
 ### Runtime-typed values
 
