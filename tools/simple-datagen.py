@@ -8002,3 +8002,28 @@ smoke_table = pa.table({
 })
 pq.write_table(smoke_table, 'tools/release/smoke-test/smoke.parquet', compression='zstd', row_group_size=50)
 print("\nGenerated tools/release/smoke-test/smoke.parquet")
+
+# MAPs whose key is a group: a struct, a LIST, a LIST key with a LIST value, MAPs with a LIST key
+# inside a LIST, and a struct key whose first field is a LIST.
+group_key_map_path = 'core/src/test/resources/map_group_keys_test.parquet'
+pq.write_table(pa.table({
+    'id': [0, 1, 2, 3],
+    'struct_keyed': [[({'a': 1, 'b': 2}, 'x'), ({'a': 3, 'b': 4}, 'y')], [({'a': 5, 'b': 6}, 'z')], [], None],
+    'list_keyed': [[([1, 2, 9], 'x'), ([3], 'y')], [([5, 6], 'z')], [], None],
+    'list_keyed_list_valued': [[([1, 2], [10, 20, 30]), ([3], None)], [([4, 5, 6], [40])], [], None],
+    'listed_list_keyed': [[[([1, 2], 'x'), ([3], 'y')], [], None], [[([4], 'z')]], [], None],
+    'struct_list_keyed': [[({'a': [1, 2], 'b': 1}, 'x'), ({'a': [], 'b': 2}, 'y')],
+                          [({'a': None, 'b': 3}, 'z')], [], None],
+}, schema=pa.schema([
+    ('id', pa.int32(), False),
+    ('struct_keyed', pa.map_(pa.struct([pa.field('a', pa.int32(), nullable=False),
+                                        pa.field('b', pa.int32(), nullable=False)]), pa.string())),
+    ('list_keyed', pa.map_(pa.list_(pa.int64()), pa.string())),
+    ('list_keyed_list_valued', pa.map_(pa.list_(pa.int64()), pa.list_(pa.int64()))),
+    ('listed_list_keyed', pa.list_(pa.map_(pa.list_(pa.int64()), pa.string()))),
+    ('struct_list_keyed', pa.map_(pa.struct([pa.field('a', pa.list_(pa.int64())),
+                                             pa.field('b', pa.int32(), nullable=False)]), pa.string())),
+])), group_key_map_path)
+print("\nGenerated map_group_keys_test.parquet:")
+print("  - MAPs keyed by a struct, a LIST, a LIST with a LIST value, a LIST inside a LIST of maps,")
+print("    and a struct whose first field is a LIST; each with an empty and a null map")
