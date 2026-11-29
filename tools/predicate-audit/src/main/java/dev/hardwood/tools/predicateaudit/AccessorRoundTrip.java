@@ -171,6 +171,8 @@ final class AccessorRoundTrip {
             }
             case LogicalType.FileType ignored -> {
             }
+            case LogicalType.FiniteVectorType ignored -> {
+            }
         }
     }
 

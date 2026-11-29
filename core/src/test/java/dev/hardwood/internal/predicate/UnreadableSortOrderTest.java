@@ -412,7 +412,7 @@ class UnreadableSortOrderTest {
             assertThat(values).containsExactly(littleEndian(300));
         }
         assertThat(warnings.messages()).containsExactly(
-                "Ignoring unrecognized LogicalType union field 20; the column will be read as its "
+                "Ignoring unrecognized LogicalType union field 21; the column will be read as its "
                         + "physical type. The file may have been written against a newer version of the "
                         + "format.",
                 "[unrecognized-type.parquet: column 'ts'] " + UNREADABLE_BOUNDS_WARNING);
@@ -447,7 +447,7 @@ class UnreadableSortOrderTest {
     @Test
     void boundsUnderAnUnrecognizedLogicalTypeAreNotRead() {
         byte[] unknownMember = new ThriftStructBuilder()
-                .field(20, FieldType.STRUCT).nested(new ThriftStructBuilder().stop().build())
+                .field(21, FieldType.STRUCT).nested(new ThriftStructBuilder().stop().build())
                 .stop().build();
         byte[] unknown = new ThriftStructBuilder()
                 .field(1, FieldType.I32).i32(7) // FIXED_LEN_BYTE_ARRAY
@@ -542,12 +542,12 @@ class UnreadableSortOrderTest {
                 : element;
     }
 
-    /// Renumbers the footer's one `UUID` union member, field 14, to field 20, which no version
+    /// Renumbers the footer's one `UUID` union member, field 14, to field 21, which no version
     /// of parquet-format defines. Its compact header grows from the short form `EC` to the long
-    /// form `0C 28`, so the footer length is rewritten with it.
+    /// form `0C 2A`, so the footer length is rewritten with it.
     private static byte[] withUnrecognizedLogicalType(byte[] file) {
         byte[] uuidMember = { (byte) 0xEC, 0x00, 0x00 };
-        byte[] unknownMember = { 0x0C, 0x28, 0x00, 0x00 };
+        byte[] unknownMember = { 0x0C, 0x2A, 0x00, 0x00 };
         int footerLength = ByteBuffer.wrap(file, file.length - 8, Integer.BYTES)
                 .order(ByteOrder.LITTLE_ENDIAN).getInt();
         int footerStart = file.length - 8 - footerLength;

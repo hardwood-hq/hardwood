@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.internal.schema.AnnotationKind;
 import dev.hardwood.internal.schema.FileReferences;
+import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.internal.schema.LeafAnnotation;
 import dev.hardwood.internal.schema.LogicalTypeAnnotations;
 import dev.hardwood.internal.schema.LogicalTypeValidator;
@@ -353,7 +354,7 @@ public class FileSchema {
             currentPath.addAll(parentPath);
             currentPath.add(name);
 
-            String fault = UnreadableAnnotations.fault(element);
+            String fault = UnreadableAnnotations.fault(elements, cursor[0]);
             if (fault != null) {
                 throw new IllegalArgumentException("Schema element '" + String.join(".", currentPath) + "': " + fault
                         + "; a schema carries no annotation its field cannot carry");

@@ -319,6 +319,8 @@ public final class AvroSchemaConverter {
                     "VariantType is a group-level annotation; encountered on primitive column " + prim.name());
             case LogicalType.FileType f -> throw new IllegalStateException(
                     "FileType is a group-level annotation; encountered on primitive column " + prim.name());
+            case LogicalType.FiniteVectorType v -> throw new IllegalStateException(
+                    "FiniteVectorType is a group-level annotation; encountered on primitive column " + prim.name());
             // Avro has no geospatial type — round-trip the raw WKB payload as bytes.
             case LogicalType.GeometryType g -> binary(prim);
             case LogicalType.GeographyType g -> binary(prim);

@@ -119,10 +119,12 @@ public sealed interface SchemaNode {
             int maxRepetitionLevel,
             Integer fieldId) implements SchemaNode {
 
-    /// Returns true if this is a LIST group.
+    /// Returns true if this is a LIST group, which includes a group annotated
+    /// [LogicalType.FiniteVectorType].
         public boolean isList() {
             return convertedType == ConvertedType.LIST
-                    || logicalType instanceof LogicalType.ListType;
+                    || logicalType instanceof LogicalType.ListType
+                    || logicalType instanceof LogicalType.FiniteVectorType;
         }
 
     /// Returns true if this is a MAP group.
@@ -162,6 +164,8 @@ public sealed interface SchemaNode {
     ///    single-field wrapper (legacy 2-level encoding of a list whose element is itself a list).
     /// 4. If the repeated field is a group with one field and is named either `array` or uses
     ///    the LIST-annotated group's name with `_tuple` appended, the repeated group is the element.
+    ///    A group annotated [LogicalType.FiniteVectorType] skips this rule: it always has the
+    ///    three-level structure, whatever its repeated group is named.
     /// 5. Otherwise, the repeated field is a wrapper and its single child is the element — the
     ///    standard `list`/`element` structure and any other single-field 3-level shape not matched
     ///    by rules 1–4 (the child need not be named `element`).
@@ -203,8 +207,12 @@ public sealed interface SchemaNode {
                 return innerGroup;
             }
             // Rule 4: repeated group with one field named 'array' or '<listName>_tuple' —
-            // the repeated group is the element (legacy 2-level encoding).
+            // the repeated group is the element (legacy 2-level encoding). A FINITE_VECTOR always
+            // has the three-level structure, whatever its repeated group is named.
             String innerName = innerGroup.name();
+            if (logicalType instanceof LogicalType.FiniteVectorType) {
+                return innerGroup.children().get(0);
+            }
             if ("array".equals(innerName) || (name() + "_tuple").equals(innerName)) {
                 return innerGroup;
             }

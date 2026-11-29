@@ -22,6 +22,7 @@ import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.FlatPageValues;
 import dev.hardwood.internal.reader.decode.KeptRuns;
 import dev.hardwood.internal.reader.decode.PageDecoder;
+import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.schema.ColumnSchema;
 
 /// Fills a sealed [NestedCell]: allocates its batch's arrays at their final size from its
@@ -98,6 +99,10 @@ final class NestedFill {
         for (int i = 0; i < segments.size(); i++) {
             copyLevels(segments.get(i), definitionLevels, repetitionLevels, maxDefinitionLevel);
         }
+        if (layers.vectorLength() != FiniteVectors.NONE) {
+            requireVectorLength(segments, layers.vectorLength(), fixedWidth ? k : 0, definitionLevels,
+                    repetitionLevels, values, maxDefinitionLevel, column.maxRepetitionLevel());
+        }
         NestedLevelComputer.RealView realView = keepLevels ? null
                 : NestedIndex.realView(definitionLevels, repetitionLevels, values, records, fixedWidth ? k : 0,
                         allPresent, maxDefinitionLevel, layers);
@@ -145,6 +150,26 @@ final class NestedFill {
             viewLevels.trim();
         }
         return batch;
+    }
+
+    /// Refuses a batch of a `FINITE_VECTOR` column holding a vector of another length, naming the
+    /// page the vector starts on: a vector spanning pages lies in several of the batch's
+    /// segments, and the failure of the fill would otherwise name the batch's last page.
+    private static void requireVectorLength(List<NestedSegment> segments, int length, int fixedListK,
+                                            int[] definitionLevels, int[] repetitionLevels, int values,
+                                            int maxDefinitionLevel, int maxRepetitionLevel) {
+        FiniteVectors.WrongLength wrong = FiniteVectors.findWrongLength(length, fixedListK, definitionLevels,
+                repetitionLevels, values, maxDefinitionLevel, maxRepetitionLevel);
+        if (wrong == null) {
+            return;
+        }
+        for (int i = 0; i < segments.size(); i++) {
+            NestedSegment segment = segments.get(i);
+            if (wrong.position() < segment.cellValueOffset + segment.values()) {
+                throw new SegmentFillException(segment.page, wrong.failure());
+            }
+        }
+        throw new IllegalStateException("No segment holds level position " + wrong.position() + " of " + values);
     }
 
     /// Checks that the segments wrote a value to every one of the batch's `slots`.

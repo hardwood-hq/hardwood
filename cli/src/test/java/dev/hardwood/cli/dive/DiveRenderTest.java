@@ -1445,6 +1445,19 @@ class DiveRenderTest {
     }
 
     @Test
+    void schemaShowsTheLengthOfAFiniteVector() throws Exception {
+        Path file = TestResources.path("/finite_vector.parquet");
+        try (ParquetModel m = ParquetModel.open(InputFile.of(file), file.toString())) {
+            RenderHarness.RenderedFrame frame = RenderHarness.render(
+                    new Rect(0, 0, 120, 12), ScreenState.Schema.initial(), m);
+
+            assertThat(frame.contains("embedding  (FINITE_VECTOR(3))")).isTrue();
+            assertThat(frame.contains("counts     (FINITE_VECTOR(2))")).isTrue();
+            assertThat(frame.contains("pairs      (LIST)")).isTrue();
+        }
+    }
+
+    @Test
     void schemaKeepsTheCursorOnScreen() throws Exception {
         // The schema tree moved its cursor and rendered from row zero, so on
         // any file with more columns than the viewport the cursor left the

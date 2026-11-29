@@ -25,6 +25,7 @@ from parquet_annotators import (
     annotate_group_as_variant,
     annotate_group_at_path,
     annotate_group_at_path_as_variant,
+    annotate_group_at_path_as_finite_vector,
     annotate_column_as_interval,
     annotate_element_at_path_as_float16,
     annotate_element_at_path_as_geometry,
@@ -8004,7 +8005,7 @@ pq.write_table(smoke_table, 'tools/release/smoke-test/smoke.parquet', compressio
 print("\nGenerated tools/release/smoke-test/smoke.parquet")
 
 # MAPs whose key is a group: a struct, a LIST, a LIST key with a LIST value, MAPs with a LIST key
-# inside a LIST, and a struct key whose first field is a LIST.
+# inside a LIST, a struct key whose first field is a LIST, and a FINITE_VECTOR key.
 group_key_map_path = 'core/src/test/resources/map_group_keys_test.parquet'
 pq.write_table(pa.table({
     'id': [0, 1, 2, 3],
@@ -8014,6 +8015,7 @@ pq.write_table(pa.table({
     'listed_list_keyed': [[[([1, 2], 'x'), ([3], 'y')], [], None], [[([4], 'z')]], [], None],
     'struct_list_keyed': [[({'a': [1, 2], 'b': 1}, 'x'), ({'a': [], 'b': 2}, 'y')],
                           [({'a': None, 'b': 3}, 'z')], [], None],
+    'vector_keyed': [[([1.0, 2.0], 1.0), ([3.0, 4.0], 2.0)], [([5.0, 6.0], 3.0)], [], None],
 }, schema=pa.schema([
     ('id', pa.int32(), False),
     ('struct_keyed', pa.map_(pa.struct([pa.field('a', pa.int32(), nullable=False),
@@ -8023,7 +8025,155 @@ pq.write_table(pa.table({
     ('listed_list_keyed', pa.list_(pa.map_(pa.list_(pa.int64()), pa.string()))),
     ('struct_list_keyed', pa.map_(pa.struct([pa.field('a', pa.list_(pa.int64())),
                                              pa.field('b', pa.int32(), nullable=False)]), pa.string())),
+    ('vector_keyed', pa.map_(pa.list_(pa.field('element', pa.float32(), nullable=False)), pa.float64())),
 ])), group_key_map_path)
+annotate_group_at_path_as_finite_vector(group_key_map_path, ['vector_keyed', 'key_value', 'key'], 2)
 print("\nGenerated map_group_keys_test.parquet:")
 print("  - MAPs keyed by a struct, a LIST, a LIST with a LIST value, a LIST inside a LIST of maps,")
-print("    and a struct whose first field is a LIST; each with an empty and a null map")
+print("    a struct whose first field is a LIST, and a FINITE_VECTOR(2); each with an empty and a null map")
+
+# FINITE_VECTOR (parquet-format GH-430): PyArrow writes the three-level LIST structure, and the
+# footer is stamped with the union member beside the LIST converted type. The valid fixture holds
+# a nullable vector, a required one, and nullable vectors as list elements; the others each break
+# the declared length in one way.
+FINITE_VECTOR_ROWS = 20
+
+
+def finite_vector_pairs(i):
+    if i % 7 == 2:
+        return None
+    if i % 7 == 4:
+        return []
+    if i % 7 == 5:
+        return [None, [1.0, 2.0]]
+    return [[float(i), 1.0], [2.0, float(i)]]
+
+
+finite_vector_schema = pa.schema([
+    ('id', pa.int32(), False),
+    ('embedding', pa.list_(pa.field('element', pa.float32(), nullable=False))),
+    ('counts', pa.list_(pa.field('element', pa.int64(), nullable=False)), False),
+    ('pairs', pa.list_(pa.field('element', pa.list_(pa.field('element', pa.float64(), nullable=False))))),
+])
+finite_vector_table = pa.table({
+    'id': list(range(FINITE_VECTOR_ROWS)),
+    'embedding': [None if i % 5 == 3 else [float(i), i + 0.5, i + 0.25] for i in range(FINITE_VECTOR_ROWS)],
+    'counts': [[i, -i] for i in range(FINITE_VECTOR_ROWS)],
+    'pairs': [finite_vector_pairs(i) for i in range(FINITE_VECTOR_ROWS)],
+}, schema=finite_vector_schema)
+finite_vector_as_list_path = 'core/src/test/resources/finite_vector_as_list.parquet'
+pq.write_table(finite_vector_table, finite_vector_as_list_path)
+finite_vector_path = 'core/src/test/resources/finite_vector.parquet'
+pq.write_table(finite_vector_table, finite_vector_path)
+annotate_group_at_path_as_finite_vector(finite_vector_path, ['embedding'], 3)
+annotate_group_at_path_as_finite_vector(finite_vector_path, ['counts'], 2)
+annotate_group_at_path_as_finite_vector(finite_vector_path, ['pairs', 'list', 'element'], 2)
+print("\nGenerated finite_vector.parquet and finite_vector_as_list.parquet:")
+print("  - embedding FINITE_VECTOR(3) of float, null every 5th row; counts FINITE_VECTOR(2) of int64, required;")
+print("    pairs a list of FINITE_VECTOR(2) of double; the _as_list file holds the same data as plain LISTs")
+
+
+def write_finite_vector(path, rows, num_elements, element_type=pa.float32(), nullable=True):
+    schema = pa.schema([('vector', pa.list_(pa.field('element', element_type, nullable=False)), nullable)])
+    pq.write_table(pa.table({'vector': rows}, schema=schema), path, use_dictionary=False,
+                   compression='NONE', data_page_version='1.0', write_statistics=False,
+                   write_page_index=False)
+    annotate_group_at_path_as_finite_vector(path, ['vector'], num_elements)
+
+
+write_finite_vector('core/src/test/resources/finite_vector_wrong_length.parquet',
+                    [[1.0, 2.0, 3.0], None, [4.0, 5.0], [6.0, 7.0, 8.0]], 3)
+write_finite_vector('core/src/test/resources/finite_vector_empty.parquet',
+                    [[1.0, 2.0], [], [3.0, 4.0]], 2)
+write_finite_vector('core/src/test/resources/finite_vector_uniform_wrong_length.parquet',
+                    [[float(i), float(i)] for i in range(64)], 3, nullable=False)
+print("\nGenerated finite_vector_wrong_length.parquet, finite_vector_empty.parquet and"
+      " finite_vector_uniform_wrong_length.parquet:")
+print("  - FINITE_VECTOR(3) whose third row holds 2 elements; FINITE_VECTOR(2) whose second row is empty;")
+print("    FINITE_VECTOR(3) whose every row holds 2 elements, the shape the fixed-size-list fast path reads")
+
+spanning_path = 'core/src/test/resources/finite_vector_spanning_pages.parquet'
+write_finite_vector(spanning_path,
+                    [None if i % 6 == 1 else [float(i * 5 + j) for j in range(5)] for i in range(24)], 5)
+recut_v1_pages(spanning_path, 'vector.list.element', max_rep=1, max_def=2, levels_per_page=3)
+spanning_wrong_path = 'core/src/test/resources/finite_vector_spanning_pages_wrong_length.parquet'
+write_finite_vector(spanning_wrong_path,
+                    [[float(i * 5 + j) for j in range(6 if i == 3 else 5)] for i in range(24)], 5)
+recut_v1_pages(spanning_wrong_path, 'vector.list.element', max_rep=1, max_def=2, levels_per_page=3)
+print("\nGenerated finite_vector_spanning_pages.parquet and finite_vector_spanning_pages_wrong_length.parquet:")
+print("  - FINITE_VECTOR(5) cut into V1 pages of 3 level positions, so vectors span pages;")
+print("    the second holds one vector of 6 elements")
+
+# Wrong lengths below the top level: vectors as list elements, where a vector starts at repetition
+# level 1, and a vector inside an optional struct, whose null rows sit below the vector's own level.
+nested_vector_schema = pa.schema([
+    ('pairs', pa.list_(pa.field('element', pa.list_(pa.field('element', pa.float64(), nullable=False))))),
+])
+for name, rows in [
+    ('finite_vector_nested_wrong_length', [[[1.0, 2.0]], None, [[3.0, 4.0], None, [5.0, 6.0, 7.0]]]),
+    ('finite_vector_nested_empty', [[[1.0, 2.0]], [], [[3.0, 4.0], []]]),
+]:
+    nested_path = f'core/src/test/resources/{name}.parquet'
+    pq.write_table(pa.table({'pairs': rows}, schema=nested_vector_schema), nested_path)
+    annotate_group_at_path_as_finite_vector(nested_path, ['pairs', 'list', 'element'], 2)
+struct_vector_schema = pa.schema([
+    ('s', pa.struct([('v', pa.list_(pa.field('element', pa.int32(), nullable=False)), False)])),
+])
+struct_vector_path = 'core/src/test/resources/finite_vector_in_struct_wrong_length.parquet'
+pq.write_table(pa.table({'s': [{'v': [1, 2]}, None, {'v': [3]}]}, schema=struct_vector_schema),
+               struct_vector_path)
+annotate_group_at_path_as_finite_vector(struct_vector_path, ['s', 'v'], 2)
+print("\nGenerated finite_vector_nested_wrong_length.parquet, finite_vector_nested_empty.parquet and"
+      " finite_vector_in_struct_wrong_length.parquet:")
+print("  - lists of FINITE_VECTOR(2) holding a vector of 3 elements, and an empty vector;")
+print("    a FINITE_VECTOR(2) in an optional struct, null in the second row, of 1 element in the third")
+
+# FINITE_VECTOR groups the format does not define, beside a valid one. The reader drops their
+# annotation and reads these as lists: one whose element is optional, one whose element is a string,
+# one of structs, one whose FLOAT16 element is three bytes wide, one whose INT32 element carries
+# INT(64) (judged before the element's annotation is dropped, so the vector goes with it), and one
+# with an optional element whose footer leaves out the LIST converted type. A struct annotated
+# FINITE_VECTOR reads as a struct.
+malformed_vector_schema = pa.schema([
+    ('id', pa.int32(), False),
+    ('optional_element', pa.list_(pa.field('element', pa.float32(), nullable=True))),
+    ('strings', pa.list_(pa.field('element', pa.string(), nullable=False))),
+    ('structs', pa.list_(pa.field('element', pa.struct([('x', pa.float32(), False)]), nullable=False))),
+    ('halves', pa.list_(pa.field('element', pa.binary(3), nullable=False))),
+    ('wide_ints', pa.list_(pa.field('element', pa.int32(), nullable=False))),
+    ('unlisted', pa.list_(pa.field('element', pa.float32(), nullable=True))),
+    ('pair', pa.struct([('a', pa.float32(), False), ('b', pa.float32(), False)])),
+    ('embedding', pa.list_(pa.field('element', pa.float32(), nullable=False))),
+])
+malformed_vector_path = 'core/src/test/resources/finite_vector_malformed.parquet'
+pq.write_table(pa.table({
+    'id': [0, 1, 2],
+    'optional_element': [[1.0, None], None, [2.0, 3.0]],
+    'strings': [['a', 'b'], ['c', 'd'], None],
+    'structs': [[{'x': 1.0}, {'x': 2.0}], None, [{'x': 3.0}, {'x': 4.0}]],
+    'halves': [[b'abc', b'def'], [b'ghi', b'jkl'], None],
+    'wide_ints': [[1, 2], [3, 4], [5, 6]],
+    'unlisted': [[1.0, None], None, [3.0, 4.0]],
+    'pair': [{'a': 1.0, 'b': 2.0}, None, {'a': 3.0, 'b': 4.0}],
+    'embedding': [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]],
+}, schema=malformed_vector_schema), malformed_vector_path)
+for column in ['optional_element', 'strings', 'structs', 'halves', 'wide_ints', 'pair', 'embedding']:
+    annotate_group_at_path_as_finite_vector(malformed_vector_path, [column], 2)
+annotate_element_at_path_as_float16(malformed_vector_path, ['halves', 'list', 'element'])
+annotate_element_at_path_as_int(malformed_vector_path, ['wide_ints', 'list', 'element'], bit_width=64, is_signed=True)
+annotate_group_at_path_as_finite_vector(malformed_vector_path, ['unlisted'], 2, converted_type=False)
+print("\nGenerated finite_vector_malformed.parquet:")
+print("  - FINITE_VECTOR(2) groups with an optional float element, a string element, struct elements,")
+print("    a three-byte FLOAT16 element, an INT32 element annotated INT(64), an optional element and no LIST converted type, a struct, and a valid one")
+
+# A FINITE_VECTOR group as the value of each entry of a MAP.
+map_value_vector_path = 'core/src/test/resources/finite_vector_map_value.parquet'
+pq.write_table(pa.table({
+    'id': [0, 1, 2],
+    'vectors': [[('x', [1.0, 2.0]), ('y', None)], [], None],
+}, schema=pa.schema([('id', pa.int32(), False),
+                     ('vectors', pa.map_(pa.string(), pa.list_(pa.field('element', pa.float32(), nullable=False))))])),
+    map_value_vector_path)
+annotate_group_at_path_as_finite_vector(map_value_vector_path, ['vectors', 'key_value', 'value'], 2)
+print("\nGenerated finite_vector_map_value.parquet:")
+print("  - a MAP of string to FINITE_VECTOR(2) of float, with a null value, an empty map and a null map")

@@ -55,6 +55,7 @@ final class CoverageWaivers {
         brotli(waivers);
         fixedTimestamps(waivers);
         fileGroups(waivers);
+        finiteVectorGroups(waivers);
         return waivers;
     }
 
@@ -94,6 +95,19 @@ final class CoverageWaivers {
                 "no parquet-java release up to 1.18.1 models FILE; its children are read back by"
                         + " WriterNestedInteropTest.fileGroupReadsAsAPlainGroupOfItsChildren, which pins the"
                         + " reason"));
+    }
+
+    /// A `FINITE_VECTOR` group reaches no cell of this module. parquet-format added the
+    /// annotation after 2.14.0, and no parquet-java release up to 1.18.2 models it: the pinned one
+    /// reads the group through its `LIST` converted type, so it observes a `LIST`.
+    ///
+    /// The annotation is covered by core's `FiniteVectorLogicalTypeTest` and
+    /// `LogicalTypeReferenceCodecTest`.
+    private static void finiteVectorGroups(List<Waiver> waivers) {
+        waivers.add(new Waiver(Coverage.annotationStorage(LogicalTypeKey.of(LogicalType.finiteVector(1)),
+                Coverage.StorageForm.GROUP.name(), Coverage.StorageForm.GROUP),
+                "no parquet-java release up to 1.18.2 models FINITE_VECTOR; the pinned one reads the group"
+                        + " through its LIST converted type"));
     }
 
     /// `BROTLI` reaches no cell of this module. parquet-java resolves a codec by name through

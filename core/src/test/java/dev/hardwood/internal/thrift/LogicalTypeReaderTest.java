@@ -27,9 +27,9 @@ class LogicalTypeReaderTest {
     @Test
     void unknownUnionMemberDecodesToNull() throws Exception {
         ThriftCompactWriter writer = new ThriftCompactWriter();
-        // Unrecognized field id 20, one past the last member parquet-format defines,
+        // Unrecognized field id 21, one past the last member parquet-format defines,
         // carrying an empty marker struct, the shape most known logical types take.
-        writer.writeFieldBegin(20, FieldType.STRUCT);
+        writer.writeFieldBegin(21, FieldType.STRUCT);
         writer.writeFieldStop(); // empty member struct
         writer.writeFieldStop(); // union STOP
 
@@ -53,10 +53,10 @@ class LogicalTypeReaderTest {
     @Test
     void unknownParameterizedUnionMemberSkippedCleanly() throws Exception {
         ThriftCompactWriter writer = new ThriftCompactWriter();
-        // Unknown member (field id 20) whose struct carries a parameter, the
+        // Unknown member (field id 21) whose struct carries a parameter, the
         // shape a future parameterized logical type would take. The reader must
         // skip the whole nested struct without desyncing the surrounding parse.
-        writer.writeFieldBegin(20, FieldType.STRUCT);
+        writer.writeFieldBegin(21, FieldType.STRUCT);
         short savedMember = writer.pushFieldIdContext();
         writer.writeFieldBegin(1, FieldType.I32);
         writer.writeI32(42);
@@ -128,6 +128,36 @@ class LogicalTypeReaderTest {
         assertThat(read(timeType(8, 2))).isEqualTo(LogicalType.timestamp(true, LogicalType.TimeUnit.MICROS));
     }
 
+    /// "`num_elements` ... MUST be greater than zero": a footer declaring any other length
+    /// describes an annotation the format does not define, which is the file's fault.
+    @Test
+    void aNonPositiveVectorLengthIsAReadFailure() throws Exception {
+        assertThatThrownBy(() -> read(finiteVectorType(0)))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Invalid FiniteVectorType: num_elements=0");
+        assertThatThrownBy(() -> read(finiteVectorType(-3)))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Invalid FiniteVectorType: num_elements=-3");
+    }
+
+    @Test
+    void anAbsentVectorLengthIsAReadFailure() throws Exception {
+        ThriftCompactWriter writer = new ThriftCompactWriter();
+        writer.writeFieldBegin(20, FieldType.STRUCT);
+        writer.writeFieldStop(); // member struct STOP
+        writer.writeFieldStop(); // union STOP
+
+        assertThatThrownBy(() -> read(writer))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("FiniteVectorType is missing required field: num_elements");
+    }
+
+    @Test
+    void aPositiveVectorLengthDecodes() throws Exception {
+        assertThat(read(finiteVectorType(1))).isEqualTo(LogicalType.finiteVector(1));
+        assertThat(read(finiteVectorType(768))).isEqualTo(LogicalType.finiteVector(768));
+    }
+
     @Test
     void invalidVariantSpecVersionIsAReadFailure() throws Exception {
         assertThatThrownBy(() -> read(variantType(0)))
@@ -140,6 +170,19 @@ class LogicalTypeReaderTest {
         assertThat(read(variantType(1))).isEqualTo(LogicalType.variant(1));
         assertThat(read(variantType(2))).isEqualTo(LogicalType.variant(2));
         assertThat(read(variantType(null))).isEqualTo(LogicalType.variant(1));
+    }
+
+    /// The `FINITE_VECTOR` union member (field id 20) declaring `numElements`.
+    private static ThriftCompactWriter finiteVectorType(int numElements) {
+        ThriftCompactWriter writer = new ThriftCompactWriter();
+        writer.writeFieldBegin(20, FieldType.STRUCT);
+        short savedMember = writer.pushFieldIdContext();
+        writer.writeFieldBegin(1, FieldType.I32);
+        writer.writeI32(numElements);
+        writer.writeFieldStop();
+        writer.popFieldIdContext(savedMember);
+        writer.writeFieldStop();
+        return writer;
     }
 
     private static ThriftCompactWriter variantType(Integer specVersion) {

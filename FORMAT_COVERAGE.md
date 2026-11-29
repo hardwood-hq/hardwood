@@ -219,13 +219,12 @@ All fields (offset, compressed_page_size, first_row_index) ✅.
 ## Logical types
 
 ### LogicalType (union)
-All variants up to FILE (19) recognized ✅: STRING (1), MAP (2), LIST (3), ENUM (4), DECIMAL (5),
+All variants up to FINITE_VECTOR (20) recognized ✅: STRING (1), MAP (2), LIST (3), ENUM (4), DECIMAL (5),
 DATE (6), TIME (7), TIMESTAMP (8), INTERVAL (9, also via `ConvertedType` 21),
 INTEGER (10), UNKNOWN/NULL (11), JSON (12), BSON (13), UUID (14), FLOAT16 (15),
-VARIANT (16), GEOMETRY (17), GEOGRAPHY (18), FILE (19).
+VARIANT (16), GEOMETRY (17), GEOGRAPHY (18), FILE (19), FINITE_VECTOR (20).
 
-FINITE_VECTOR (20) ❌ — skipped as an unknown member with a warning; such a column reads as a list
-through its `LIST` converted type, without `num_elements` (#1804). Not written (#1837).
+No release of parquet-format-structures has `FiniteVectorType` yet, and it is not written (#1837).
 
 `FileType` is read and written as an empty struct; a `FILE` group's children are validated when the
 schema is built and its values when they are read as a `PqFile` or written. No release of
@@ -238,7 +237,7 @@ Statistics on the latter compare in that signed order.
 Parameterized sub-structs — all fields ✅: `DecimalType` (scale, precision),
 `TimeType` (isAdjustedToUTC, unit), `TimestampType` (isAdjustedToUTC, unit),
 `IntType` (bitWidth, isSigned), `VariantType` (specification_version),
-`GeometryType` (crs), `GeographyType` (crs, algorithm), `TimeUnit` union
+`GeometryType` (crs), `GeographyType` (crs, algorithm), `FiniteVectorType` (num_elements), `TimeUnit` union
 (MILLIS/MICROS/NANOS). An `EdgeInterpolationAlgorithm` this version does not recognize is
 reported as `UNKNOWN`.
 

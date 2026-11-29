@@ -126,10 +126,15 @@ public final class BareRepeatedGroups {
     /// Whether the group at `index` reads as a `LIST` or `MAP`, as [FileSchema#fromSchemaElements]
     /// decides it: by its own annotation, or, carrying no logical type, by a sole repeated
     /// `MAP_KEY_VALUE` child. Both read a group's annotations as [AnnotationPairings] keeps them,
-    /// so an annotation only a primitive carries is no annotation here either.
+    /// so an annotation only a primitive carries is no annotation here either. A `FINITE_VECTOR`
+    /// group is a `LIST` exactly where it reads as one, whether `UnreadableAnnotations` keeps its
+    /// annotation or drops it ([FiniteVectors#readsAsList]), whatever its converted type.
     private static boolean isListOrMap(List<SchemaElement> elements, int index) {
         SchemaElement group = elements.get(index);
         LogicalType logical = AnnotationPairings.readableGroupAnnotation(group.logicalType());
+        if (logical instanceof LogicalType.FiniteVectorType) {
+            return FiniteVectors.readsAsList(elements, index);
+        }
         ConvertedType converted = AnnotationPairings.readableGroupConvertedType(logical, group.convertedType());
         if (converted == ConvertedType.LIST || converted == ConvertedType.MAP
                 || logical instanceof LogicalType.ListType || logical instanceof LogicalType.MapType) {

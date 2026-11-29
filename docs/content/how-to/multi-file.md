@@ -50,7 +50,9 @@ validate it. Columns are matched by field path, in any order. Where sibling fiel
 several columns share a path: the n-th of them in the first file matches the n-th in a later file,
 and a later file holding another number of them fails the read. Every projected or filtered column
 must exist with a matching physical type, logical type, repetition type, and fixed byte length, and
-its enclosing groups must match in nullability and repeatedness, otherwise a
+its enclosing groups must match in nullability and repeatedness; a column that is the element of a
+`FINITE_VECTOR` group in one file must be the element of one of the same length in every file, and
+a column that is not must not be in any. Otherwise a
 `SchemaIncompatibleException` is thrown. The check runs as the read reaches a file, so a mismatch
 surfaces from the reading loop, after every row of the files before it and before any row of that
 file is returned. Other columns are not
