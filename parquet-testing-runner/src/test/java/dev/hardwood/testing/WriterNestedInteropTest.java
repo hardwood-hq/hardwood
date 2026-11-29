@@ -19,6 +19,7 @@ import java.util.function.Consumer;
 
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
@@ -749,6 +750,30 @@ class WriterNestedInteropTest {
         assertThat(count(inline, "uri")).isZero();
 
         assertThat(count(rows.get(2), "photo")).isZero();
+    }
+
+    // ==================== FINITE_VECTOR ====================
+
+    /// A `FINITE_VECTOR` group read by a parquet-java release that predates the annotation. The
+    /// writer sets the `LIST` converted type beside it, as the format asks, so parquet-java reads
+    /// the group as a `LIST` holding each vector's elements. It observes no `FINITE_VECTOR`, which
+    /// is why [CoverageWaivers] waives that group cell; a parquet-java that reads the annotation
+    /// fails the first assertion, and the waiver comes off.
+    @Test
+    void finiteVectorReadsAsAList(@TempDir Path dir) throws IOException {
+        FileSchema schema = FileSchema.builder("nested")
+                .finiteVector("v", RepetitionType.OPTIONAL, 3, element -> element.primitive(PhysicalType.INT32))
+                .build();
+
+        List<Group> rows = writeRowsAndRead(dir, schema, writer -> {
+            writer.writeRow(row -> row.setList("v", v -> v.addInt(1).addInt(2).addInt(3)));
+            writer.writeRow(row -> row.setNull("v"));
+            writer.writeRow(row -> row.setList("v", v -> v.addInt(4).addInt(5).addInt(6)));
+        });
+
+        assertThat(rows.get(0).getType().getType("v").getLogicalTypeAnnotation())
+                .isEqualTo(LogicalTypeAnnotation.listType());
+        assertThat(intLists(rows, "v")).containsExactly(List.of(1, 2, 3), null, List.of(4, 5, 6));
     }
 
     // ==================== Helpers ====================

@@ -72,6 +72,11 @@ abstract class RowRepeatedNode extends RowNode {
         pending = 0;
     }
 
+    /// Entries appended in the scope currently open.
+    final int pendingEntries() {
+        return pending;
+    }
+
     /// Counts one appended entry. Called after the entry has been staged, so a rejected value
     /// leaves the offsets untouched.
     final void countEntry() {

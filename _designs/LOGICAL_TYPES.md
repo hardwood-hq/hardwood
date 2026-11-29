@@ -188,9 +188,11 @@ Tests: `FileLogicalTypeTest`, `FileReferenceValidationTest`, `PqFileTest`, `File
 - *Length from levels.* The structure makes the element the vector's only leaf and its repeated group the leaf's innermost repeated layer, so the leaf's levels alone delimit each vector. `NestedFill` checks every batch once its levels are assembled, on every read route, and fails the read with `ParquetReadException` naming the page the vector starts on. A batch holds whole records, so a vector spanning pages is counted whole. A batch read through the fixed-size-list fast path has no levels; its uniform `k` is compared instead.
 - *Files of a read.* The length comes from the reference schema, so `SchemaCompatibility` requires each later file to declare the same length for a touched column, or none where the reference declares none.
 
-**Finiteness is not checked on read.** The reader returns a NaN or infinite element as stored, as it returns a `STRING` without validating its UTF-8: checking would scan every element, where the length check reads levels already in hand.
+**Writing.** Both write APIs check each vector's length and the finiteness of its elements, the row writer rejecting the record and the columnar writer the batch ([WRITER_INPUT.md](WRITER_INPUT.md#batch-validation)).
 
-Tests: `FiniteVectorLogicalTypeTest`, `LogicalTypeReaderTest`, `LogicalTypeReferenceCodecTest`, `DiveRenderTest` (cli).
+**Finiteness is checked on write only.** The format leaves enforcing it to implementations. The reader returns a NaN or infinite element as stored, as it returns a `STRING` without validating its UTF-8: checking would scan every element, where the length check reads levels already in hand.
+
+Tests: `FiniteVectorLogicalTypeTest`, `FiniteVectorWriteTest`, `LogicalTypeReaderTest`, `LogicalTypeReferenceCodecTest`, `DiveRenderTest` (cli).
 
 ## Geospatial
 
@@ -229,6 +231,7 @@ A leaf declared through `FileSchema.Builder` with a `LogicalType` is validated b
 | `JSON`, `BSON` | `JSON`, `BSON` | 12, 13 |
 | `INTERVAL` | `INTERVAL` | none |
 | `TIME` / `TIMESTAMP` at `NANOS`, `TIMESTAMP` on `FIXED_LEN_BYTE_ARRAY(12)`, `UNKNOWN`, `UUID`, `FLOAT16`, `VARIANT`, `GEOMETRY`, `GEOGRAPHY`, `FILE` | none | 7 / 8, 8, 11, 14, 15, 16, 17, 18, 19 |
+| `FINITE_VECTOR(n)` | `LIST` | 20, `num_elements = n` |
 
 - **The legacy `TIME` / `TIMESTAMP` form ignores `isAdjustedToUTC`.** The legacy annotations denoted UTC-normalized values, but parquet-format requires writers to annotate local values with them too, for compatibility with libraries that did so before the union existed. A pre-union reader therefore reads a local timestamp as UTC; a union-aware reader takes the union and is exact.
 - **`INTERVAL` is `converted_type` only.** Union field 9 is reserved for it and never defined, so `LogicalTypeWriter` refuses to write it, and `LogicalTypeReader` treats field 9 as an unrecognized member: it promises no layout, and a column that is an `INTERVAL` says so through its `converted_type`.

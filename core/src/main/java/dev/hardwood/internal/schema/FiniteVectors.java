@@ -32,6 +32,9 @@ public final class FiniteVectors {
     /// The length a column with no `FINITE_VECTOR` declares, as [#declaredLengths] gives it.
     public static final int NONE = 0;
 
+    /// The exponent bits of a half-precision float, all ones for an infinity or a NaN.
+    private static final int FLOAT16_EXPONENT = 0x7C00;
+
     /// The element types [#admitsElement] admits, as a refusal names them.
     public static final String ADMITTED_ELEMENTS = "BOOLEAN, FLOAT or DOUBLE, INT32 or INT64 unannotated or "
             + "annotated INT or DECIMAL, or FIXED_LEN_BYTE_ARRAY annotated FLOAT16 or DECIMAL";
@@ -109,6 +112,19 @@ public final class FiniteVectors {
                     || annotation instanceof LogicalType.DecimalType;
             case INT96, BYTE_ARRAY -> false;
         };
+    }
+
+    /// Whether the little-endian `FLOAT16` `value` is finite: its exponent, bits 10 to 14, is not
+    /// all ones, which marks an infinity or a NaN.
+    ///
+    /// @param value two bytes, as a `FIXED_LEN_BYTE_ARRAY(2)` annotated `FLOAT16` stores the half
+    public static boolean isFiniteFloat16(byte[] value) {
+        return (float16Bits(value) & FLOAT16_EXPONENT) != FLOAT16_EXPONENT;
+    }
+
+    /// The half-precision bits of the little-endian `FLOAT16` `value`.
+    public static short float16Bits(byte[] value) {
+        return (short) ((value[0] & 0xFF) | (value[1] & 0xFF) << 8);
     }
 
     /// The length each leaf column of `schema` declares, indexed by column index: the

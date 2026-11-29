@@ -12,9 +12,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import dev.hardwood.Validity;
 import dev.hardwood.internal.schema.FileReferences;
+import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.schema.ColumnSchema;
@@ -72,6 +74,10 @@ public final class RecordShredder {
         private final int contentDefInc;
         private final int repLevel;
 
+        /// The length of each vector of a `FINITE_VECTOR` group, [FiniteVectors#NONE] for any
+        /// other layer.
+        private final int vectorLength;
+
         /// This layer's per-instance nulls for the bound batch, or `null` when the group is
         /// `REQUIRED` or the caller supplied none.
         private Validity validity;
@@ -79,13 +85,20 @@ public final class RecordShredder {
         /// This layer's entry offsets for the bound batch; `null` for a `STRUCT` layer.
         private int[] offsets;
 
-        Layer(Kind kind, String key, boolean nullable, int presentDefInc, int contentDefInc, int repLevel) {
+        /// Whether the bound batch lays this `FINITE_VECTOR` layer out densely: every instance,
+        /// absent or not, takes [#vectorLength] leaf slots, and [#offsets] are derived from
+        /// the leaf's value count.
+        private boolean dense;
+
+        Layer(Kind kind, String key, boolean nullable, int presentDefInc, int contentDefInc, int repLevel,
+              int vectorLength) {
             this.kind = kind;
             this.key = key;
             this.nullable = nullable;
             this.presentDefInc = presentDefInc;
             this.contentDefInc = contentDefInc;
             this.repLevel = repLevel;
+            this.vectorLength = vectorLength;
         }
 
         Kind kind() {
@@ -130,7 +143,6 @@ public final class RecordShredder {
     private Validity[] leafValidities;
     private Map<String, Validity> structValidities;
     private Map<String, Validity> listValidities;
-    private Map<String, int[]> listOffsets;
     private ColumnSource[] sources;
     private int recordCount;
 
@@ -196,13 +208,16 @@ public final class RecordShredder {
                     repDepth++;
                 }
             }
-            return new Layer(Layer.Kind.REPEATED, path, nullable, nullable ? 1 : 0, 1, repDepth);
+            int vectorLength = group.logicalType() instanceof LogicalType.FiniteVectorType vector
+                    ? vector.numElements()
+                    : FiniteVectors.NONE;
+            return new Layer(Layer.Kind.REPEATED, path, nullable, nullable ? 1 : 0, 1, repDepth, vectorLength);
         }
         if (insideRepeatedScaffolding && group.repetitionType() == RepetitionType.REPEATED) {
             return null; // synthetic `repeated group` inside a LIST (list) or MAP (key_value) — no layer
         }
         if (group.repetitionType() == RepetitionType.OPTIONAL) {
-            return new Layer(Layer.Kind.STRUCT, path, true, 1, 0, 0);
+            return new Layer(Layer.Kind.STRUCT, path, true, 1, 0, 0, FiniteVectors.NONE);
         }
         if (group.repetitionType() == RepetitionType.REQUIRED) {
             return null; // required struct — no layer, no level contribution
@@ -212,24 +227,35 @@ public final class RecordShredder {
 
     /// Binds the shredder to one batch's inputs, validates them, and derives the record
     /// count. Each column's value window is reset to the batch's source.
+    ///
+    /// @param denseVectors the paths of the `FINITE_VECTOR` groups the batch lays out densely,
+    ///        which take no entry in `listOffsets`
     public void bind(ColumnSource[] sources, Validity[] leafValidities,
                      Map<String, Validity> structValidities, Map<String, Validity> listValidities,
-                     Map<String, int[]> listOffsets) {
+                     Map<String, int[]> listOffsets, Set<String> denseVectors) {
         this.sources = sources;
         this.leafValidities = leafValidities;
         this.structValidities = structValidities;
         this.listValidities = listValidities;
-        this.listOffsets = listOffsets;
         for (Layer layer : distinctLayers) {
             layer.validity = layer.kind == Layer.Kind.STRUCT
                     ? structValidities.get(layer.key)
                     : listValidities.get(layer.key);
             layer.offsets = layer.kind == Layer.Kind.REPEATED ? listOffsets.get(layer.key) : null;
+            layer.dense = denseVectors.contains(layer.key);
+        }
+        for (int c = 0; c < layers.length; c++) {
+            Layer[] path = layers[c];
+            // A vector's element is its only leaf, directly beneath it
+            if (path.length > 0 && path[path.length - 1].dense) {
+                path[path.length - 1].offsets = denseOffsets(path[path.length - 1], sources[c].size());
+            }
         }
         this.recordCount = validateAndDeriveRecordCount();
         for (FileGroup group : fileGroups) {
             checkFileValues(group);
         }
+        checkVectorLengths();
         this.presence = new Validity[layers.length];
         for (int c = 0; c < layers.length; c++) {
             if (maxRep[c] == 0) {
@@ -302,6 +328,44 @@ public final class RecordShredder {
 
     private static int wordsFor(int count) {
         return (count + Long.SIZE - 1) >>> 6;
+    }
+
+    /// Rejects the batch if a present vector of a `FINITE_VECTOR` group holds another number of
+    /// elements than its length. The group's element is its only leaf, so each such group is
+    /// the `REPEATED` layer of one column, and checked once.
+    private void checkVectorLengths() {
+        for (Layer[] path : layers) {
+            for (int k = 0; k < path.length; k++) {
+                if (path[k].vectorLength != FiniteVectors.NONE) {
+                    checkVectorLength(path, k);
+                }
+            }
+        }
+    }
+
+    /// Checks the vectors of the `FINITE_VECTOR` layer `path[k]`. An instance with no entries
+    /// is a vector only where it is present: neither the group's own nulls nor a `STRUCT` layer
+    /// between it and the next `REPEATED` layer above mark it null, those indexing the same items
+    /// ([#validateAbsentStructsEmpty]).
+    private void checkVectorLength(Layer[] path, int k) {
+        Layer layer = path[k];
+        int[] offsets = layer.offsets;
+        for (int i = 0; i + 1 < offsets.length; i++) {
+            int entries = offsets[i + 1] - offsets[i];
+            if (entries != layer.vectorLength && (entries != 0 || !isInstanceAbsent(path, k, i))) {
+                throw new IllegalArgumentException("FINITE_VECTOR group " + layer.key + " holds " + entries
+                        + " elements at index " + i + "; every non-null vector holds exactly " + layer.vectorLength);
+            }
+        }
+    }
+
+    private static boolean isInstanceAbsent(Layer[] path, int k, int index) {
+        for (int j = k; j >= 0 && (j == k || path[j].kind() != Layer.Kind.REPEATED); j--) {
+            if (isNull(path[j].validity, index)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// Rejects the batch if a present value of `group` is not a valid reference. The group's
@@ -487,8 +551,10 @@ public final class RecordShredder {
             if (layer.kind() == Layer.Kind.REPEATED) {
                 int[] offsets = offsetsFor(layer);
                 validateOffsets(offsets, count, layer.key());
-                validateNullListsEmpty(offsets, layer.key());
-                validateAbsentStructsEmpty(path, k, offsets, layer.key());
+                if (!layer.dense) {
+                    validateNullListsEmpty(offsets, layer.key());
+                    validateAbsentStructsEmpty(path, k, offsets, layer.key());
+                }
                 count = offsets.length - 1;
             }
         }
@@ -570,8 +636,23 @@ public final class RecordShredder {
         return -1;
     }
 
+    /// The offsets of a densely laid out vector layer: vector `i` takes the leaf slots
+    /// `[i * n, (i + 1) * n)`, whether it is present or not.
+    private static int[] denseOffsets(Layer layer, int valueCount) {
+        int length = layer.vectorLength;
+        if (valueCount % length != 0) {
+            throw new IllegalArgumentException("FINITE_VECTOR group " + layer.key + " has " + valueCount
+                    + " element values, not a multiple of its length " + length);
+        }
+        int[] offsets = new int[valueCount / length + 1];
+        for (int i = 1; i < offsets.length; i++) {
+            offsets[i] = offsets[i - 1] + length;
+        }
+        return offsets;
+    }
+
     private int[] offsetsFor(Layer layer) {
-        int[] offsets = listOffsets.get(layer.key());
+        int[] offsets = layer.offsets;
         if (offsets == null) {
             throw new IllegalArgumentException("Missing offsets for list " + layer.key());
         }

@@ -101,13 +101,14 @@ final class CoverageWaivers {
     /// annotation after 2.14.0, and no parquet-java release up to 1.18.2 models it: the pinned one
     /// reads the group through its `LIST` converted type, so it observes a `LIST`.
     ///
-    /// The annotation is covered by core's `FiniteVectorLogicalTypeTest` and
+    /// The vectors are read back by parquet-java in `WriterNestedInteropTest.finiteVectorReadsAsAList`,
+    /// which pins the reason, and the annotation by core's `FiniteVectorWriteTest` and
     /// `LogicalTypeReferenceCodecTest`.
     private static void finiteVectorGroups(List<Waiver> waivers) {
         waivers.add(new Waiver(Coverage.annotationStorage(LogicalTypeKey.of(LogicalType.finiteVector(1)),
                 Coverage.StorageForm.GROUP.name(), Coverage.StorageForm.GROUP),
-                "no parquet-java release up to 1.18.2 models FINITE_VECTOR; the pinned one reads the group"
-                        + " through its LIST converted type"));
+                "no parquet-java release up to 1.18.2 models FINITE_VECTOR; its vectors are read back as a LIST"
+                        + " by WriterNestedInteropTest.finiteVectorReadsAsAList, which pins the reason"));
     }
 
     /// `BROTLI` reaches no cell of this module. parquet-java resolves a codec by name through

@@ -66,6 +66,7 @@ A file's schema is declared with `FileSchema.builder(String)` and built once; th
 | `file(name, repetition)` | a `FILE` group with all six children, each `OPTIONAL`, in the order `uri`, `offset`, `size`, `content_type`, `checksum`, `inline` (see [FILE groups](accessors.md#file-groups)) |
 | `file(name, repetition, group)` | the same `FILE` group, whose own attributes `group` sets on a `FileSchema.GroupBuilder` |
 | `list(name, repetition[, group], element)` | a `LIST` group whose own attributes `group` sets, and whose element `element` declares |
+| `finiteVector(name, repetition, numElements[, group], element)` | a `FINITE_VECTOR(numElements)` group: a `LIST` whose `REQUIRED` primitive element, named `element`, `element` declares on a `FileSchema.VectorElementBuilder` (see [FINITE_VECTOR groups](accessors.md#finite_vector-groups)) |
 | `map(name, repetition[, group], key, value)` | a `MAP` group whose own attributes `group` sets, whose key `key` declares and whose value `value` declares |
 | `build()` | the `FileSchema` |
 
@@ -80,7 +81,7 @@ An annotated column is declared by its annotation alone, and takes the physical 
 | `DECIMAL(precision, scale)` | `INT32` for a precision up to 9, `INT64` up to 18, `FIXED_LEN_BYTE_ARRAY` beyond |
 | `UNKNOWN` | none: the column's lambda sets one with `physicalType` |
 
-`LIST`, `MAP`, `VARIANT` and `FILE` annotate a group and are rejected in a primitive's type position; `list`, `map` and `file` declare their groups, and the writer does not build a `VARIANT` group.
+`LIST`, `MAP`, `FINITE_VECTOR`, `VARIANT` and `FILE` annotate a group and are rejected in a primitive's type position; `list`, `map`, `finiteVector` and `file` declare their groups, and the writer does not build a `VARIANT` group.
 
 A `FileSchema.PrimitiveBuilder` sets the optional attributes of one unannotated primitive leaf, and a `FileSchema.AnnotatedPrimitiveBuilder` those of one annotated leaf. Each attribute can be set one time; a second call throws `IllegalArgumentException`.
 
@@ -90,7 +91,7 @@ A `FileSchema.PrimitiveBuilder` sets the optional attributes of one unannotated 
 | `typeLength(typeLength)` | the byte length of a `FIXED_LEN_BYTE_ARRAY` leaf | both |
 | `fieldId(fieldId)` | the field id (`field_id` in the footer) | both |
 
-A `FileSchema.GroupBuilder` sets the optional attributes of a `LIST`, `MAP` or `FILE` group itself, with the same one-time rule. Its only method is `fieldId(fieldId)`.
+A `FileSchema.GroupBuilder` sets the optional attributes of a `LIST`, `FINITE_VECTOR`, `MAP` or `FILE` group itself, with the same one-time rule. Its only method is `fieldId(fieldId)`.
 
 The writer requires at least one column: `build()` rejects a schema with no fields, and `ParquetFileWriter.create` rejects one built another way, such as the childless root a file that declares no columns is read as, both with `UnsupportedOperationException`.
 
@@ -121,7 +122,7 @@ FileSchema schema = FileSchema.builder("event")
         .build();
 ```
 
-Inside a `struct` filler the same methods appear on `FileSchema.StructBuilder`; a list element and a map value are declared on `FileSchema.ElementBuilder`, whose `primitive(type, repetition[, column])`, `struct`, `file`, `list` and `map` carry no name, the surrounding layout supplying it. `type` is a physical type or an annotation, as for a column. A map key is declared on `FileSchema.KeyBuilder`, whose `primitive(type[, column])`, `struct(filler)`, `file([group])`, `list([group, ]element)` and `map([group, ]key, value)` take no repetition and declare the key `REQUIRED`, as the format requires. A key can be a primitive or a group, such as a `struct`:
+Inside a `struct` filler the same methods appear on `FileSchema.StructBuilder`; a list element and a map value are declared on `FileSchema.ElementBuilder`, whose `primitive(type, repetition[, column])`, `struct`, `file`, `list`, `finiteVector` and `map` carry no name, the surrounding layout supplying it. `type` is a physical type or an annotation, as for a column. A map key is declared on `FileSchema.KeyBuilder`, whose `primitive(type[, column])`, `struct(filler)`, `file([group])`, `list([group, ]element)`, `finiteVector(numElements[, group], element)` and `map([group, ]key, value)` take no repetition and declare the key `REQUIRED`, as the format requires. A key can be a primitive or a group, such as a `struct`:
 
 ```java
 FileSchema schema = FileSchema.builder("shape")
@@ -136,6 +137,17 @@ FileSchema schema = FileSchema.builder("shape")
         .build();
 ```
 
+The element of a `FINITE_VECTOR` is declared on a `FileSchema.VectorElementBuilder`, whose `primitive(type[, column])` takes a physical type or an annotation and declares the element `REQUIRED`; the lambda declares it exactly once.
+
+`finiteVector` throws `IllegalArgumentException` for a `numElements` that is not positive, for an `element` lambda that declares no element or declares it twice, and for an element type the annotation does not admit, such as a `BYTE_ARRAY` or a `DATE`:
+
+```java
+FileSchema schema = FileSchema.builder("item")
+        .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
+        .finiteVector("embedding", RepetitionType.OPTIONAL, 768, element -> element.primitive(PhysicalType.FLOAT))
+        .finiteVector("compact", RepetitionType.OPTIONAL, 768, element -> element.primitive(LogicalType.float16()))
+        .build();
+```
 
 ### Field ids
 
@@ -143,9 +155,9 @@ A field id identifies a field independently of its name. Table formats such as I
 
 | Field | Set with |
 |---|---|
-| a primitive column, list element, map key or map value | `PrimitiveBuilder.fieldId(int)` or `AnnotatedPrimitiveBuilder.fieldId(int)` |
+| a primitive column, list element, vector element, map key or map value | `PrimitiveBuilder.fieldId(int)` or `AnnotatedPrimitiveBuilder.fieldId(int)` |
 | a `struct` group, also as a list element, map key or map value | `StructBuilder.fieldId(int)` in its filler |
-| a `LIST`, `MAP` or `FILE` group | `GroupBuilder.fieldId(int)` in its `group` lambda |
+| a `LIST`, `FINITE_VECTOR`, `MAP` or `FILE` group | `GroupBuilder.fieldId(int)` in its `group` lambda |
 
 The synthetic `list` and `key_value` groups, the root and the children of a `FILE` group carry no field id; `fieldId` on the `StructBuilder` that declares the root's fields throws `IllegalArgumentException`. The builder does not check that field ids are unique.
 
@@ -193,6 +205,7 @@ An annotation is built with the `LogicalType` static factory of the same name. T
 | `LogicalType.geometry(crs)` | `GEOMETRY` — `crs` defaults to `OGC:CRS84` when `null` |
 | `LogicalType.geography(crs, edgeInterpolation)` | `GEOGRAPHY` — `edgeInterpolation` is an `EdgeInterpolationAlgorithm` |
 | `LogicalType.file()` | `FILE` — annotates a group; declared with `file(name, repetition)`, and rejected on a column |
+| `LogicalType.finiteVector(numElements)` | `FINITE_VECTOR(numElements)` — annotates a group; declared with `finiteVector(...)`, and rejected on a column; a `numElements` that is not positive throws `IllegalArgumentException` |
 
 Which Java value each annotation accepts is listed under [Logical Types and Row Setters](#logical-types-and-row-setters); a pairing of annotation and physical type the format does not define is rejected when the schema is built.
 
@@ -360,7 +373,7 @@ The row-oriented layer takes physical values through the setter named for the ty
 | `UUID` | `FIXED_LEN_BYTE_ARRAY(16)` | `setUuid` | `UUID` |
 | `INTERVAL` | `FIXED_LEN_BYTE_ARRAY(12)` | `setInterval` | `PqInterval` |
 | any | any primitive | `setNull` | — |
-| none / `LIST` / `MAP` | group | `setStruct` / `setList` / `setMap` | a filler over `StructBuilder` / `ListBuilder` / `MapBuilder` |
+| none / `LIST` or `FINITE_VECTOR` / `MAP` | group | `setStruct` / `setList` / `setMap` | a filler over `StructBuilder` / `ListBuilder` / `MapBuilder` |
 | `FILE` | group | `setFile` | `PqFile` |
 | any | any | `setValue` | the form `getValue` returns, below |
 
@@ -389,6 +402,10 @@ A map whose `key_value` group holds only a key completes an entry with its key, 
 
 A `FILE` group is set only through `setFile` / `addFile`; `setStruct` / `addStruct` on one throws. A group read from an existing file may declare fewer children, and a value setting a field the group has no child for is rejected. The columnar API writes a `FILE` group's children as ordinary columns, addressed as `photo.uri`, `photo.offset` and so on, and rejects a batch holding a present value that is not valid under the rules in [FILE groups](accessors.md#file-groups).
 
+A `FINITE_VECTOR` is set like any `LIST`. A non-null vector holding another number of elements than its length, an empty one included, is rejected, and so is an element of type `FLOAT`, `DOUBLE` or `FLOAT16` that is NaN or infinite. The row-oriented layer rejects the record; the columnar API rejects the batch.
+
+The columnar API also takes a `FINITE_VECTOR` without offsets, through `vector(path)` or `vector(path, nulls)`. Every vector then takes `n` consecutive values of the element column, a null one included, so vector `i` is the values `[i * n, (i + 1) * n)`. The values of a null vector are not written, but are checked like the others, so they hold values the column accepts, such as zeros. An element column whose value count is not a multiple of `n` is rejected.
+
 Timestamp columns split by `isAdjustedToUTC`, mirroring the reader's split between `getTimestamp` and `getLocalTimestamp`: using the wrong setter throws. Both APIs also accept every setter by field index; see [Addressing fields by index](../how-to/write-row-by-row.md#addressing-fields-by-index).
 
 `setValue(String, Object)` and `setValue(int, Object)` take the value in the form `getValue` returns for the field's type and write it through that type's setter, with its checks. A `null` sets the field null; a value of any other Java type fails with `IllegalArgumentException`, and nothing is converted.
@@ -403,7 +420,7 @@ Timestamp columns split by `isAdjustedToUTC`, mirroring the reader's split betwe
 | `FLOAT16` | `Float`; a value without an exact half-precision representation is rejected |
 | other `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` | `byte[]` |
 | `FILE` group | `PqFile` |
-| struct group, `LIST`, `MAP` | `PqStruct`, `PqList`, `PqMap` |
+| struct group, `LIST` or `FINITE_VECTOR`, `MAP` | `PqStruct`, `PqList`, `PqMap` |
 
 A `PqStruct` is copied by name: each field the target struct declares takes the source's field of that name, a field the source lacks stays unset, and a source field the target does not declare is not written. A `PqList`'s elements and a `PqMap`'s entries are copied in order the same way. A `PqVariant` is rejected.
 
@@ -430,6 +447,7 @@ Some annotations narrow what their physical type may hold. Where one does, both 
 | `TIME(unit, _)` | `[0, one day in unit)` — the annotation defines the value as elapsed time after midnight |
 | `DECIMAL(p, s)` | an unscaled value of at most `p` digits |
 | `UNKNOWN` | no value at all; every row must be null, so a column given values is set through a setter taking a null mask |
+| `FLOAT`, `DOUBLE` or `FLOAT16` element of a `FINITE_VECTOR` | finite values: no NaN and no infinity |
 
 Every other annotation, `DATE`, `TIMESTAMP`, `INT(32)` and `INT(64)` included, admits every value of its physical type, and its column is not scanned per value. A large unsigned value is spelled as a negative, which is also how the reader returns it.
 

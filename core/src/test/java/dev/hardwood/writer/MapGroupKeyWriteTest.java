@@ -30,7 +30,7 @@ import dev.hardwood.schema.FileSchema;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Maps whose key is a group, a struct, a `LIST`, a `MAP` and a `FILE`, written by the row
+/// Maps whose key is a group, a struct, a `LIST`, a `FINITE_VECTOR`, a `MAP` and a `FILE`, written by the row
 /// writer and read back by the row reader.
 class MapGroupKeyWriteTest {
 
@@ -43,6 +43,9 @@ class MapGroupKeyWriteTest {
             .map("by_path", RepetitionType.OPTIONAL,
                     k -> k.list(e -> e.primitive(PhysicalType.INT64, RepetitionType.REQUIRED)),
                     v -> v.primitive(PhysicalType.DOUBLE, RepetitionType.OPTIONAL))
+            .map("by_vector", RepetitionType.OPTIONAL,
+                    k -> k.finiteVector(2, e -> e.primitive(PhysicalType.FLOAT)),
+                    v -> v.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
             .map("by_tags", RepetitionType.OPTIONAL,
                     k -> k.map(kk -> kk.primitive(LogicalType.string()),
                             kv -> kv.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)),
@@ -63,6 +66,9 @@ class MapGroupKeyWriteTest {
                     .setMap("by_path", m -> m
                             .addListKey(l -> l.addLong(1L).addLong(2L)).setDoubleValue(0.5)
                             .addListKey(l -> { }).setDoubleValue(1.5))
+                    .setMap("by_vector", m -> m
+                            .addListKey(l -> l.addFloats(1f, 2f)).setIntValue(3)
+                            .addListKey(l -> l.addFloat(-1f).addFloat(0.5f)).setNullValue())
                     .setMap("by_tags", m -> m
                             .addMapKey(tags -> tags
                                             .addStringKey("a").setIntValue(1)
@@ -81,15 +87,16 @@ class MapGroupKeyWriteTest {
             while (rowReader.hasNext()) {
                 rowReader.next();
                 rows.add(describe(rowReader.getMap("by_point")) + " | " + describe(rowReader.getMap("by_path"))
+                        + " | " + describe(rowReader.getMap("by_vector"))
                         + " | " + describe(rowReader.getMap("by_tags")) + " | "
                         + describe(rowReader.getMap("by_file")));
             }
         }
 
         assertThat(rows).containsExactly(
-                "{(1,2)=a, (3,4)=null} | {[1, 2]=0.5, []=1.5} | {{a=1, b=null}=7, {}=8}"
+                "{(1,2)=a, (3,4)=null} | {[1, 2]=0.5, []=1.5} | {[1.0, 2.0]=3, [-1.0, 0.5]=null} | {{a=1, b=null}=7, {}=8}"
                         + " | {s3://bucket/a.bin@4+16=1, inline[1, 2]=2}",
-                "{} | null | null | null");
+                "{} | null | null | null | null");
     }
 
     private static String describe(PqMap map) {

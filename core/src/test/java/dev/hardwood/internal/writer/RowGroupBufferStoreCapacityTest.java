@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -186,7 +187,7 @@ class RowGroupBufferStoreCapacityTest {
 
         Buffered buffered = new Buffered(schema, 10, 1000);
         ColumnSource[] sources = { new IntArrayColumnSource(new int[25]) };
-        buffered.shredder.bind(sources, new Validity[1], Map.of(), Map.of(), Map.of());
+        buffered.shredder.bind(sources, new Validity[1], Map.of(), Map.of(), Map.of(), Set.of());
 
         // A flush that does not reset would otherwise have the row target cut the group again
         // and again without the append ever advancing.
@@ -235,7 +236,7 @@ class RowGroupBufferStoreCapacityTest {
         /// Appends one batch of a single-column schema, whose repeated layers take `listOffsets`.
         void append(Map<String, int[]> listOffsets, ColumnSource source) throws IOException {
             ColumnSource[] sources = { source };
-            shredder.bind(sources, new Validity[1], Map.of(), Map.of(), listOffsets);
+            shredder.bind(sources, new Validity[1], Map.of(), Map.of(), listOffsets, Set.of());
             buffer.append(shredder, sources, null, this::flush);
         }
 
