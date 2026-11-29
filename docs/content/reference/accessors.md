@@ -40,7 +40,7 @@ All accessors are available in two forms — name-based (`getInt("column_name")`
 | `getUuid` | `FIXED_LEN_BYTE_ARRAY(16)` | `UUID` | `UUID` |
 | `getInterval` | `FIXED_LEN_BYTE_ARRAY(12)` | `INTERVAL` | `PqInterval` |
 | `getStruct` | group | none, or `FILE` | `PqStruct` |
-| `getList` | group | `LIST` | `PqList` |
+| `getList` | group | `LIST`, or `FINITE_VECTOR` (see [FINITE_VECTOR groups](#finite_vector-groups)) | `PqList` |
 | `getMap` | group | `MAP` | `PqMap` |
 | `getVariant` | group of two `BYTE_ARRAY` | `VARIANT` | `PqVariant` |
 | `getFile` | group of up to six children (see [FILE groups](#file-groups)) | `FILE` | `PqFile` |
@@ -190,6 +190,30 @@ match the table fails when the file is opened.
 digest is lowercase hex of 32, 8, 8 and 64 characters; an `ETAG` digest, and the digest of any other
 algorithm, is taken as given. The reader returns the stored token whatever it holds; the writer
 refuses one that does not follow these rules.
+
+## FINITE_VECTOR groups
+
+A group annotated `FINITE_VECTOR(n)` is a `LIST` whose every non-null value holds exactly `n`
+elements. It reads as a list through `getList` and the `ColumnReader` like any other `LIST`, and its
+schema node carries the annotation: `((LogicalType.FiniteVectorType) group.logicalType()).numElements()`
+is `n`.
+
+The group has the three-level `LIST` structure, with a `REQUIRED` element of one of these types:
+
+| Element physical type | Element annotation |
+|---|---|
+| `BOOLEAN`, `FLOAT`, `DOUBLE` | none |
+| `INT32`, `INT64` | none, `INT` or `DECIMAL` |
+| `FIXED_LEN_BYTE_ARRAY` | `FLOAT16` or `DECIMAL` |
+
+Hardwood drops a `FINITE_VECTOR` annotation from a group of another structure or element type, as
+it drops other annotations a field cannot carry (see [Type mismatches](#type-mismatches)). The
+group then reads as a plain list with no declared length where its only child is repeated, and
+`getFileSchema()` reports it with the `LIST` converted type alone; any other group reads as a plain
+group. The file's other columns read as declared. A non-null vector of
+another number of elements, an empty one included, fails the read with a `ParquetReadException`.
+The format also requires every element to be finite; the reader does not check this, and returns a
+NaN or infinite element as stored.
 
 ## Text columns
 

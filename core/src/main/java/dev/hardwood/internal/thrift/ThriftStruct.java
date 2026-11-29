@@ -151,7 +151,8 @@ enum ThriftStruct {
             "VARIANT",
             "GEOMETRY",
             "GEOGRAPHY",
-            "FILE"),
+            "FILE",
+            "FINITE_VECTOR"),
     OFFSET_INDEX("OffsetIndex",
             "page_locations",
             "unencoded_byte_array_data_bytes"),
@@ -217,7 +218,9 @@ enum ThriftStruct {
             "isAdjustedToUTC",
             "unit"),
     VARIANT_TYPE("VariantType",
-            "specification_version");
+            "specification_version"),
+    FINITE_VECTOR_TYPE("FiniteVectorType",
+            "num_elements");
 
     /// Held because [ThriftCompactReader#popFieldIdContext] resolves an ordinal back to a
     /// constant once per struct on the page-header path, and `values()` clones its array

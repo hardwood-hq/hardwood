@@ -19,6 +19,7 @@ import dev.hardwood.cli.dive.ParquetModel;
 import dev.hardwood.cli.dive.ScreenState;
 import dev.hardwood.cli.internal.Fmt;
 import dev.hardwood.cli.internal.Strings;
+import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
 import dev.tamboui.buffer.Buffer;
@@ -388,7 +389,10 @@ public final class SchemaScreen {
         }
         SchemaNode.GroupNode g = (SchemaNode.GroupNode) node;
         String tag;
-        if (g.isList()) {
+        if (g.logicalType() instanceof LogicalType.FiniteVectorType vector) {
+            tag = "(" + vector + ")";
+        }
+        else if (g.isList()) {
             tag = "(LIST)";
         }
         else if (g.isMap()) {

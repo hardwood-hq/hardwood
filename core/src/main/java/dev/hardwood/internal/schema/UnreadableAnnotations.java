@@ -20,8 +20,10 @@ import dev.hardwood.schema.FileSchema;
 
 /// Annotations a footer gives a field that cannot carry them, which the reader drops rather
 /// than refusing the file: a primitive annotation whose physical type cannot hold it, an
-/// annotation only a primitive carries on a group, and a group's `converted_type` that names
-/// another structure than its `logicalType`.
+/// annotation only a primitive carries on a group, a group's `converted_type` that names
+/// another structure than its `logicalType`, and a `FINITE_VECTOR` on a group of another
+/// structure or element type than the format defines ([FiniteVectors#fault]), which then reads
+/// as the list its `LIST` converted type makes it.
 ///
 /// `FLOAT16` is defined as a two-byte payload, so a column annotated `FLOAT16` that declares
 /// twelve bytes is invalid, and no reading of it produces the value the annotation promises.
@@ -75,9 +77,13 @@ public final class UnreadableAnnotations {
         return result;
     }
 
-    /// Why the element's field cannot carry its annotation, which [#drop] then clears; `null`
-    /// where it carries every annotation it has.
-    public static String fault(SchemaElement element) {
+    /// Why the field of the element at `index` of `elements` cannot carry its annotation, which
+    /// [#drop] then clears; `null` where it carries every annotation it has.
+    ///
+    /// @param elements schema elements, root first
+    /// @param index the element's index; a group's children are the elements that follow it
+    public static String fault(List<SchemaElement> elements, int index) {
+        SchemaElement element = elements.get(index);
         if (element.isPrimitive()) {
             return LeafAnnotation.dropFault(element);
         }
@@ -92,7 +98,7 @@ public final class UnreadableAnnotations {
                     ? " contradicts the group's " + readable
                     : " annotates a primitive, but the field is a group");
         }
-        return null;
+        return readable instanceof LogicalType.FiniteVectorType ? FiniteVectors.fault(elements, index) : null;
     }
 
     private static void walkChildren(List<SchemaElement> elements, int[] cursor, int numChildren,
@@ -101,10 +107,10 @@ public final class UnreadableAnnotations {
             int index = cursor[0]++;
             SchemaElement element = elements.get(index);
             path.addLast(element.name());
-            String fault = fault(element);
+            String fault = fault(elements, index);
             if (fault != null) {
                 dropped.add(String.join(".", path) + " (" + fault + ")");
-                element = readable(element);
+                element = readable(elements, index);
                 elements.set(index, element);
             }
             if (!element.isPrimitive()) {
@@ -116,14 +122,25 @@ public final class UnreadableAnnotations {
     }
 
     /// The element less the annotation [#fault] names: a primitive keeps no annotation, a group
-    /// the annotation and converted type it can carry.
-    private static SchemaElement readable(SchemaElement element) {
+    /// the annotation and converted type it can carry. A `FINITE_VECTOR` group the format does not
+    /// define reads as what it is in structure: a `LIST` where [FiniteVectors#readsAsList] holds,
+    /// whatever converted type the footer gives it, and a plain group otherwise, the `LIST` the
+    /// format pairs with the annotation dropped along with it.
+    private static SchemaElement readable(List<SchemaElement> elements, int index) {
+        SchemaElement element = elements.get(index);
         if (element.isPrimitive()) {
             return new SchemaElement(element.name(), element.type(), element.typeLength(), element.repetitionType(),
                     element.numChildren(), null, element.scale(), element.precision(), element.fieldId(), null);
         }
         LogicalType annotation = AnnotationPairings.readableGroupAnnotation(element.logicalType());
-        ConvertedType converted = AnnotationPairings.readableGroupConvertedType(annotation, element.convertedType());
+        boolean droppedVector = annotation instanceof LogicalType.FiniteVectorType
+                && FiniteVectors.fault(elements, index) != null;
+        if (droppedVector) {
+            annotation = null;
+        }
+        ConvertedType converted = droppedVector
+                ? FiniteVectors.readsAsList(elements, index) ? ConvertedType.LIST : null
+                : AnnotationPairings.readableGroupConvertedType(annotation, element.convertedType());
         return new SchemaElement(element.name(), element.type(), element.typeLength(), element.repetitionType(),
                 element.numChildren(), converted, element.scale(), element.precision(), element.fieldId(), annotation);
     }

@@ -58,13 +58,22 @@ class ThriftStructOracleTest {
             "ColumnOrder field 3",  // Int96TimestampOrder, parsed by ColumnOrderReader
             "ColumnIndex field 8",  // nan_counts, parsed by ColumnIndexReader
             "LogicalType field 19", // FILE, parsed by LogicalTypeReader
+            "LogicalType field 20", // FINITE_VECTOR, parsed by LogicalTypeReader
             "Statistics field 9");  // nan_count, parsed by StatisticsReader
+
+    /// Structs the readers parse that the pinned parquet-format predates altogether, so it
+    /// generates no class to check them against.
+    private static final Set<String> STRUCTS_AHEAD_OF_THE_ORACLE = Set.of(
+            "FiniteVectorType"); // FINITE_VECTOR's member, parsed by LogicalTypeReader
 
     @Test
     void everyNameMatchesParquetFormatAndNoneIsInvented() throws Exception {
         List<String> wrong = new ArrayList<>();
 
         for (ThriftStruct struct : ThriftStruct.values()) {
+            if (STRUCTS_AHEAD_OF_THE_ORACLE.contains(struct.structName())) {
+                continue;
+            }
             Class<?> generated = Class.forName(GENERATED_PACKAGE + struct.structName());
             for (int id = 0; id <= MAX_FIELD_ID; id++) {
                 if (AHEAD_OF_THE_ORACLE.contains(struct.structName() + " field " + id)) {

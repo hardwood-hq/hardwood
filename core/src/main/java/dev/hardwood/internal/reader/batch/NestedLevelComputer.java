@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetReadException;
@@ -186,10 +187,19 @@ public final class NestedLevelComputer {
     ///   advances; `itemDefThresholds[count] == 0` for chains with no
     ///   `REPEATED` layer means "every position is a real leaf slot," i.e.
     ///   the leaf array is sized to `recordCount`.
+    ///
+    /// `vectorLength` is the length the column declares as the element of a `FINITE_VECTOR`
+    /// group, whose repeated group is then the innermost `REPEATED` layer, and
+    /// [FiniteVectors#NONE] for any other column.
     public record Layers(LayerKind[] kinds, int[] defThresholds,
-                         int[] itemDefThresholds, int[] itemRepThresholds) {
+                         int[] itemDefThresholds, int[] itemRepThresholds, int vectorLength) {
         public int count() {
             return kinds.length;
+        }
+
+        /// These layers, of the element of a `FINITE_VECTOR` group of `length` elements.
+        Layers withVectorLength(int length) {
+            return new Layers(kinds, defThresholds, itemDefThresholds, itemRepThresholds, length);
         }
 
         public static Layers of(LayerKind[] kinds, int[] defThresholds) {
@@ -223,7 +233,7 @@ public final class NestedLevelComputer {
                 itemDef[n] = innermost == LayerKind.STRUCT
                         ? itemDef[n - 1] : innermostDef + 1;
             }
-            return new Layers(kinds, defThresholds, itemDef, itemRep);
+            return new Layers(kinds, defThresholds, itemDef, itemRep, FiniteVectors.NONE);
         }
     }
 
@@ -280,6 +290,12 @@ public final class NestedLevelComputer {
     public static Layers[] computeLayers(FileSchema schema) {
         Layers[] result = new Layers[schema.getColumnCount()];
         walkLayers(schema.getRootNode(), new ArrayList<>(), new ArrayList<>(), false, result);
+        int[] vectorLengths = FiniteVectors.declaredLengths(schema);
+        for (int c = 0; c < result.length; c++) {
+            if (vectorLengths[c] != FiniteVectors.NONE) {
+                result[c] = result[c].withVectorLength(vectorLengths[c]);
+            }
+        }
         return result;
     }
 

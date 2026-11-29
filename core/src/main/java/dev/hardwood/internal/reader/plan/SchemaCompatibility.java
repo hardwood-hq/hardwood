@@ -17,6 +17,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
+import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.internal.schema.FixedWidthValidator;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.UnreadableGroups;
@@ -43,9 +44,26 @@ public final class SchemaCompatibility {
     /// is validated per file and that [FileColumnOrdinals] resolves an ordinal for.
     private final BitSet touchedColumns;
 
+    /// The length each reference leaf declares as the element of a `FINITE_VECTOR` group
+    /// ([FiniteVectors#declaredLengths]); `null` when no touched column is repeated, as a vector's
+    /// element is, so that a read of unrepeated columns does not walk the whole schema.
+    private final int[] vectorLengths;
+
     public SchemaCompatibility(FileSchema referenceSchema, ProjectedSchema projected, ResolvedPredicate filter) {
         this.referenceSchema = referenceSchema;
         this.touchedColumns = touchedColumns(projected, filter, referenceSchema.getColumnCount());
+        this.vectorLengths = touchesRepeated(referenceSchema, touchedColumns)
+                ? FiniteVectors.declaredLengths(referenceSchema)
+                : null;
+    }
+
+    private static boolean touchesRepeated(FileSchema schema, BitSet touched) {
+        for (int c = touched.nextSetBit(0); c >= 0; c = touched.nextSetBit(c + 1)) {
+            if (schema.getColumn(c).maxRepetitionLevel() > 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// Whether another leaf of the reference schema has `refColumn`'s path, which sibling fields of
@@ -130,13 +148,38 @@ public final class SchemaCompatibility {
         Arrays.fill(fileOrdinals, -1);
 
         BitSet touchedInFile = new BitSet(fileSchema.getColumnCount());
+        // A counterpart's repetition level matches its reference column's (#validateColumn), so
+        // without a touched repeated column no counterpart is a vector's element either
+        int[] fileVectorLengths = vectorLengths != null ? FiniteVectors.declaredLengths(fileSchema) : null;
         for (int originalIndex = touchedColumns.nextSetBit(0); originalIndex >= 0;
                 originalIndex = touchedColumns.nextSetBit(originalIndex + 1)) {
             fileOrdinals[originalIndex] = validateColumn(inputFile, fileSchema, originalIndex);
             touchedInFile.set(fileOrdinals[originalIndex]);
+            if (fileVectorLengths != null) {
+                requireVectorLength(inputFile, originalIndex, fileVectorLengths[fileOrdinals[originalIndex]]);
+            }
         }
         file.unreadableGroups().refuseTouched(inputFile.name(), touchedInFile);
         return fileOrdinals;
+    }
+
+    /// Refuses a file whose counterpart of a reference column declares another `FINITE_VECTOR`
+    /// length, or none where the reference declares one, or one where it declares none. The read
+    /// checks every vector of a column against the length the reference schema declares, which
+    /// would refuse a valid file's vectors or let an invalid file's through.
+    private void requireVectorLength(InputFile inputFile, int originalIndex, int fileLength) {
+        int refLength = vectorLengths[originalIndex];
+        if (refLength != fileLength) {
+            throw new SchemaIncompatibleException(
+                    ExceptionContext.filePrefix(inputFile.name())
+                            + "Column '" + referenceSchema.getColumn(originalIndex).fieldPath()
+                            + "' has incompatible FINITE_VECTOR length"
+                            + ": expected " + describeLength(refLength) + " but found " + describeLength(fileLength));
+        }
+    }
+
+    private static String describeLength(int length) {
+        return length == FiniteVectors.NONE ? "none" : Integer.toString(length);
     }
 
     /// The counterpart of `refColumn` in `fileSchema` when sibling fields of one name give its path

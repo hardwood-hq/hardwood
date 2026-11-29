@@ -39,7 +39,7 @@ class SchemaElementReaderTest {
         // encoding matches: SchemaElement -> union -> member struct.
         writer.writeFieldBegin(10, FieldType.STRUCT);
         short savedUnion = writer.pushFieldIdContext();
-        writer.writeFieldBegin(20, FieldType.STRUCT);
+        writer.writeFieldBegin(21, FieldType.STRUCT);
         short savedMember = writer.pushFieldIdContext();
         writer.writeFieldBegin(1, FieldType.I32);
         writer.writeI32(99);

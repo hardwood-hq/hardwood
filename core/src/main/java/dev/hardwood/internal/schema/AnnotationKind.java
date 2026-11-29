@@ -184,6 +184,14 @@ public enum AnnotationKind {
             (type, typeLength, annotation) -> AnnotationPairings.groupAnnotation(),
             annotation -> null,
             annotation -> null,
+            annotation -> null),
+
+    /// Annotates the outer group of a `LIST` structure, beside the legacy `LIST`; the format
+    /// defines no order over its values.
+    FINITE_VECTOR(20, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE,
+            (type, typeLength, annotation) -> AnnotationPairings.groupAnnotation(),
+            annotation -> ConvertedType.LIST,
+            annotation -> null,
             annotation -> null);
 
     /// The [#unionField] of an annotation the `LogicalType` union has no member for.
@@ -295,6 +303,7 @@ public enum AnnotationKind {
             case LogicalType.GeometryType ignored -> GEOMETRY;
             case LogicalType.GeographyType ignored -> GEOGRAPHY;
             case LogicalType.FileType ignored -> FILE;
+            case LogicalType.FiniteVectorType ignored -> FINITE_VECTOR;
         };
     }
 
@@ -319,10 +328,9 @@ public enum AnnotationKind {
         return unionField;
     }
 
-    /// Whether the format defines this annotation over a group: `LIST` and `MAP` annotate the
-    /// outer group of their structure, `VARIANT` "must annotate a group" and `FILE` "annotates a
-    /// group"; every other
-    /// annotation is defined over a primitive alone.
+    /// Whether the format defines this annotation over a group: `LIST`, `MAP` and `FINITE_VECTOR`
+    /// annotate the outer group of their structure, `VARIANT` "must annotate a group" and `FILE`
+    /// "annotates a group"; every other annotation is defined over a primitive alone.
     public boolean annotatesGroup() {
         return target == Target.GROUP;
     }
@@ -334,7 +342,7 @@ public enum AnnotationKind {
 
     /// Whether parquet-format defines an order over the values of a column carrying this
     /// annotation. It defines none for `INTERVAL`, `UNKNOWN`, `VARIANT`, `GEOMETRY`, `GEOGRAPHY`,
-    /// `FILE`, `LIST` and `MAP`.
+    /// `FILE`, `FINITE_VECTOR`, `LIST` and `MAP`.
     public boolean namesAnOrder() {
         return byteOrder != ByteColumnOrder.NONE;
     }

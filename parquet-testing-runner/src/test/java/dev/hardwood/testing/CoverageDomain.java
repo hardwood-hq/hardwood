@@ -254,7 +254,7 @@ final class CoverageDomain {
 
     /// The annotations that sit on a group node rather than on a column.
     static List<LogicalType> groupAnnotations() {
-        return List.of(LogicalType.list(), LogicalType.map(), LogicalType.file());
+        return List.of(LogicalType.list(), LogicalType.map(), LogicalType.file(), LogicalType.finiteVector(1));
     }
 
     /// One annotation the writer refuses outright, and the part of its refusal that names the

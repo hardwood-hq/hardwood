@@ -160,6 +160,25 @@ class LogicalTypeReferenceCodecTest {
                 .isEqualTo(dev.hardwood.metadata.LogicalType.file());
     }
 
+    /// `FINITE_VECTOR` is union field 20, `struct FiniteVectorType { 1: required i32 num_elements }`,
+    /// which no release of the reference has yet (parquet-format added it after 2.14.0), so its
+    /// bytes are pinned by hand: a long-form compact field header (struct type `0x0C`, zigzag field
+    /// id `0x28`), a short-form `i32` header for field 1 (`0x15`), the zigzag varint of 768
+    /// (`0x80 0x0C`), the member's stop byte, and the union's stop byte. Once the reference has the
+    /// member, the first assertion fails and `FINITE_VECTOR` joins [#unionMembers].
+    @Test
+    void finiteVectorIsAStructOfNumElementsAtField20() throws Exception {
+        assertThat(LogicalType._Fields.findByThriftId(20)).isNull();
+        byte[] expected = {0x0C, 0x28, 0x15, (byte) 0x80, 0x0C, 0x00, 0x00};
+
+        ThriftCompactWriter writer = new ThriftCompactWriter();
+        LogicalTypeWriter.write(writer, dev.hardwood.metadata.LogicalType.finiteVector(768));
+
+        assertThat(writer.toByteArray()).isEqualTo(expected);
+        assertThat(LogicalTypeReader.read(new ThriftCompactReader(ByteBuffer.wrap(expected))))
+                .isEqualTo(dev.hardwood.metadata.LogicalType.finiteVector(768));
+    }
+
     private static Stream<dev.hardwood.metadata.LogicalType> samples(AnnotationKind kind) {
         return switch (kind) {
             case STRING -> Stream.of(dev.hardwood.metadata.LogicalType.string());
@@ -193,6 +212,8 @@ class LogicalTypeReferenceCodecTest {
                     .map(algorithm -> dev.hardwood.metadata.LogicalType.geography("EPSG:4326", algorithm));
             // No reference member yet: see fileIsAnEmptyStructAtField19.
             case FILE -> Stream.empty();
+            // No reference member yet: see finiteVectorIsAStructOfNumElementsAtField20.
+            case FINITE_VECTOR -> Stream.empty();
         };
     }
 
@@ -238,6 +259,8 @@ class LogicalTypeReferenceCodecTest {
             }
             case dev.hardwood.metadata.LogicalType.FileType ignored ->
                     throw new IllegalArgumentException("The reference has no FILE member");
+            case dev.hardwood.metadata.LogicalType.FiniteVectorType ignored ->
+                    throw new IllegalArgumentException("The reference has no FINITE_VECTOR member");
         };
     }
 

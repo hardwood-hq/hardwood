@@ -22,7 +22,7 @@ package dev.hardwood.metadata;
 /// @see <a href="https://github.com/apache/parquet-format/blob/master/src/main/thrift/parquet.thrift">parquet.thrift</a>
 public sealed
 interface LogicalType
-permits LogicalType.StringType,LogicalType.EnumType,LogicalType.UuidType,LogicalType.IntType,LogicalType.DecimalType,LogicalType.DateType,LogicalType.TimeType,LogicalType.TimestampType,LogicalType.IntervalType,LogicalType.JsonType,LogicalType.BsonType,LogicalType.ListType,LogicalType.MapType,LogicalType.VariantType,LogicalType.GeometryType,LogicalType.GeographyType,LogicalType.Float16Type,LogicalType.FileType,LogicalType.NullType
+permits LogicalType.StringType,LogicalType.EnumType,LogicalType.UuidType,LogicalType.IntType,LogicalType.DecimalType,LogicalType.DateType,LogicalType.TimeType,LogicalType.TimestampType,LogicalType.IntervalType,LogicalType.JsonType,LogicalType.BsonType,LogicalType.ListType,LogicalType.MapType,LogicalType.VariantType,LogicalType.GeometryType,LogicalType.GeographyType,LogicalType.Float16Type,LogicalType.FileType,LogicalType.FiniteVectorType,LogicalType.NullType
 {
 
     /// The `STRING` annotation, for a UTF-8 encoded string.
@@ -125,6 +125,14 @@ permits LogicalType.StringType,LogicalType.EnumType,LogicalType.UuidType,Logical
     /// inline in the value or in an external file.
     static FileType file() {
         return FileType.INSTANCE;
+    }
+
+    /// The `FINITE_VECTOR` annotation, for a list group whose every non-null value holds exactly
+    /// `numElements` finite, non-null elements.
+    ///
+    /// @param numElements the number of elements of each non-null vector (must be positive)
+    static FiniteVectorType finiteVector(int numElements) {
+        return new FiniteVectorType(numElements);
     }
 
     /// The `GEOMETRY` annotation, for planar geospatial values in a given CRS.
@@ -367,6 +375,26 @@ permits LogicalType.StringType,LogicalType.EnumType,LogicalType.UuidType,Logical
         @Override
         public String toString() {
             return "FILE";
+        }
+    }
+
+    /// Fixed-length vector logical type. Annotates a group of the three-level `LIST` structure
+    /// whose element is a `required` primitive: `BOOLEAN`, `FLOAT` or `DOUBLE` unannotated,
+    /// `INT32` or `INT64` unannotated or annotated `INT` or `DECIMAL`, or `FIXED_LEN_BYTE_ARRAY`
+    /// annotated `FLOAT16` or `DECIMAL`. Every non-null vector holds exactly `numElements`
+    /// elements, each of them finite.
+    ///
+    /// @param numElements the number of elements of each non-null vector (must be positive)
+    record FiniteVectorType(int numElements) implements LogicalType {
+        public FiniteVectorType {
+            if (numElements <= 0) {
+                throw new IllegalArgumentException("FINITE_VECTOR length must be positive: " + numElements);
+            }
+        }
+
+        @Override
+        public String toString() {
+            return "FINITE_VECTOR(" + numElements + ")";
         }
     }
 

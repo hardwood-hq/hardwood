@@ -25,6 +25,9 @@ public class LogicalTypeReader {
     /// `TimestampType` and `IntType` — which are fields 1 and 2 of each.
     private static final int[] BOTH_FIELDS = { 1, 2 };
 
+    /// The one required field of `FiniteVectorType`, `num_elements`.
+    private static final int[] FIRST_FIELD = { 1 };
+
     public static LogicalType read(ThriftCompactReader reader) {
         int saved = reader.pushFieldIdContext(ThriftStruct.LOGICAL_TYPE);
         try {
@@ -93,6 +96,7 @@ public class LogicalTypeReader {
             case GEOMETRY -> readGeometryType(reader, header);
             case GEOGRAPHY -> readGeographyType(reader, header);
             case FILE -> emptyArm(reader, header, LogicalType.file());
+            case FINITE_VECTOR -> readFiniteVectorType(reader, header);
             case INTERVAL -> throw new IllegalStateException(kind + " has no union member to read");
         };
     }
@@ -341,6 +345,47 @@ public class LogicalTypeReader {
             throw new ParquetReadException("Invalid VariantType: specVersion=" + specVersion);
         }
         return LogicalType.variant(specVersion);
+    }
+
+    private static LogicalType.FiniteVectorType readFiniteVectorType(ThriftCompactReader reader, int header) {
+        reader.requireField(header, Codes.STRUCT);
+        int saved = reader.pushFieldIdContext(ThriftStruct.FINITE_VECTOR_TYPE);
+        try {
+            return readFiniteVectorTypeInternal(reader);
+        }
+        finally {
+            reader.popFieldIdContext(saved);
+        }
+    }
+
+    private static LogicalType.FiniteVectorType readFiniteVectorTypeInternal(ThriftCompactReader reader) {
+        int numElements = 0;
+        long seen = 0;
+
+        while (true) {
+            int header = reader.readFieldHeader();
+            if (header == ThriftCompactReader.STOP_FIELD) {
+                break;
+            }
+
+            int fieldId = ThriftCompactReader.fieldId(header);
+            if (fieldId == 1) { // num_elements (required)
+                reader.requireField(header, Codes.I32);
+                numElements = reader.readI32();
+                seen |= 1L << fieldId;
+            }
+            else {
+                reader.skipField(ThriftCompactReader.fieldType(header));
+            }
+        }
+
+        ThriftCompactReader.requireFields(ThriftStruct.FINITE_VECTOR_TYPE, seen, FIRST_FIELD);
+        // "num_elements ... MUST be greater than zero"; the record rejects any other as a caller
+        // error, which a file carrying one is not.
+        if (numElements <= 0) {
+            throw new ParquetReadException("Invalid FiniteVectorType: num_elements=" + numElements);
+        }
+        return LogicalType.finiteVector(numElements);
     }
 
     /// The unit a `TIME` or `TIMESTAMP` counts, or `null` for one this version does not know.

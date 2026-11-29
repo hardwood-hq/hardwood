@@ -118,6 +118,7 @@ final class RowLeafNode extends RowNode {
                 case LogicalType.MapType t -> throw notALeafAnnotation(logicalType);
                 case LogicalType.VariantType t -> throw notALeafAnnotation(logicalType);
                 case LogicalType.FileType t -> throw notALeafAnnotation(logicalType);
+                case LogicalType.FiniteVectorType t -> throw notALeafAnnotation(logicalType);
             };
         }
 

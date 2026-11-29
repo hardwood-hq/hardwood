@@ -175,6 +175,7 @@ public final class LogicalTypeConverter {
             case LogicalType.MapType m -> throw structuralReached(logicalType);
             case LogicalType.VariantType v -> throw structuralReached(logicalType);
             case LogicalType.FileType f -> throw structuralReached(logicalType);
+            case LogicalType.FiniteVectorType v -> throw structuralReached(logicalType);
         };
     }
 

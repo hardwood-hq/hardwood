@@ -22,6 +22,7 @@ Supported annotations:
 - TIMESTAMP  — `annotate_element_at_path_as_timestamp` (FIXED_LEN_BYTE_ARRAY(12) carrier)
 - VARIANT    — `annotate_group_as_variant`
 - Group annotations (`converted_type` / LIST / MAP) — `annotate_group_at_path`
+- FINITE_VECTOR — `annotate_group_at_path_as_finite_vector`
 
 Modern-only fixture helpers (strip legacy annotations so only `logicalType` remains):
 - `strip_converted_type` — for LIST / MAP outer groups.
@@ -96,6 +97,7 @@ struct BsonType {}
 struct VariantType { 1: optional byte specification_version; }
 struct GeometryType {}
 struct GeographyType {}
+struct FiniteVectorType { 1: required i32 num_elements; }
 union LogicalType {
   1:  StringType STRING
   2:  MapType MAP
@@ -115,6 +117,7 @@ union LogicalType {
   16: VariantType VARIANT
   17: GeometryType GEOMETRY
   18: GeographyType GEOGRAPHY
+  20: FiniteVectorType FINITE_VECTOR
 }
 struct SchemaElement {
   1: optional Type type;
@@ -770,10 +773,21 @@ def _level_section(levels, bit_width: int) -> bytes:
     return struct.pack('<I', len(runs)) + bytes(runs)
 
 
+_PLAIN_WIDTHS = {
+    _parquet.Type.INT32: 4,
+    _parquet.Type.INT64: 8,
+    _parquet.Type.FLOAT: 4,
+    _parquet.Type.DOUBLE: 8,
+}
+
+
 def _read_plain_values(physical_type, body: bytes, position: int, count: int):
     """Splits `count` PLAIN values at `position` into their encoded bytes, one item per value."""
+    width = _PLAIN_WIDTHS.get(physical_type)
+    if width is not None:
+        return [body[position + i * width:position + (i + 1) * width] for i in range(count)]
     if physical_type != _parquet.Type.BYTE_ARRAY:
-        raise ValueError(f"only BYTE_ARRAY values are supported, not type {physical_type}")
+        raise ValueError(f"only BYTE_ARRAY and fixed-width numeric values are supported, not type {physical_type}")
     values = []
     for _ in range(count):
         length = struct.unpack_from('<I', body, position)[0]
@@ -1030,6 +1044,26 @@ def annotate_group_at_path(path: str, name_path, *, converted_type: str = None,
     }
     factory = logical_types[logical_type]
     el.logicalType = factory() if factory is not None else None
+    _write_parquet_footer(path, data_before_footer, file_metadata)
+
+
+def annotate_group_at_path_as_finite_vector(path: str, name_path, num_elements: int,
+                                            converted_type: bool = True) -> None:
+    """Annotate the LIST group SchemaElement at `name_path` as FINITE_VECTOR(num_elements).
+
+    PyArrow writes a fixed-size list as a three-level LIST; this stamps the
+    union member beside the `LIST` converted type the format asks writers to
+    keep, or, with `converted_type=False`, clears that converted type, as a
+    writer that does not follow the format would. Only the annotations change,
+    so the levels and pages stay valid.
+    """
+    data_before_footer, file_metadata = _read_parquet_footer(path)
+    el = _find_schema_element_by_path(file_metadata, list(name_path))
+    if el.num_children is None:
+        raise ValueError(f"Path {name_path!r} resolves to a leaf, expected a group")
+    el.converted_type = _parquet.ConvertedType.LIST if converted_type else None
+    el.logicalType = _parquet.LogicalType(
+        FINITE_VECTOR=_parquet.FiniteVectorType(num_elements=num_elements))
     _write_parquet_footer(path, data_before_footer, file_metadata)
 
 

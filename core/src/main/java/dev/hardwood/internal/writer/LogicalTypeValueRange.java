@@ -129,6 +129,7 @@ public final class LogicalTypeValueRange {
             case LogicalType.MapType ignored -> throw notOver(type, column.typeLength(), logicalType);
             case LogicalType.VariantType ignored -> throw notOver(type, column.typeLength(), logicalType);
             case LogicalType.FileType ignored -> throw notOver(type, column.typeLength(), logicalType);
+            case LogicalType.FiniteVectorType ignored -> throw notOver(type, column.typeLength(), logicalType);
         };
     }
 

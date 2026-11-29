@@ -28,7 +28,7 @@ import dev.hardwood.row.PqStruct;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// Maps whose key is a group: a struct and a `LIST`, at the top level and
+/// Maps whose key is a group: a struct, a `LIST` and a `FINITE_VECTOR`, at the top level and
 /// inside a list. Each column holds two entries in its first row, one in its second, an empty map
 /// and a null map.
 class MapGroupKeyTest {
@@ -72,6 +72,17 @@ class MapGroupKeyTest {
         assertThat(rows).containsExactly(
                 map(List.of(1L, 2L), List.of(10L, 20L, 30L), List.of(3L), null),
                 map(List.of(4L, 5L, 6L), List.of(40L)),
+                Map.of(),
+                null);
+    }
+
+    @Test
+    void vectorKeysRead() throws IOException {
+        List<Map<Object, Object>> rows = readAll("vector_keyed",
+                key -> ((PqList) key).floats().toArray(), PqMap.Entry::getValue);
+        assertThat(rows).containsExactly(
+                map(List.of(1f, 2f), 1.0, List.of(3f, 4f), 2.0),
+                map(List.of(5f, 6f), 3.0),
                 Map.of(),
                 null);
     }
@@ -262,6 +273,13 @@ class MapGroupKeyTest {
             List<Long> list = new ArrayList<>();
             for (long l : longs) {
                 list.add(l);
+            }
+            return list;
+        }
+        if (value instanceof float[] floats) {
+            List<Float> list = new ArrayList<>();
+            for (float f : floats) {
+                list.add(f);
             }
             return list;
         }

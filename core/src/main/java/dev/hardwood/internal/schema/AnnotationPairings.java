@@ -159,8 +159,14 @@ public final class AnnotationPairings {
     /// one a writer writes beside it. Where they differ, the annotation decides, as it does on a
     /// primitive, and the converted type is dropped.
     public static boolean convertedAgrees(LogicalType annotation, ConvertedType converted) {
-        return annotation instanceof LogicalType.ListType && converted == ConvertedType.LIST
+        return annotatesList(annotation) && converted == ConvertedType.LIST
                 || annotation instanceof LogicalType.MapType && converted == ConvertedType.MAP;
+    }
+
+    /// Whether `annotation` annotates the outer group of a `LIST` structure: `LIST` itself, and
+    /// `FINITE_VECTOR`, a list of a declared length.
+    private static boolean annotatesList(LogicalType annotation) {
+        return annotation instanceof LogicalType.ListType || annotation instanceof LogicalType.FiniteVectorType;
     }
 
     /// A group's annotation as the reader keeps it: `annotation` where

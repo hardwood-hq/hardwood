@@ -79,6 +79,7 @@ final class LogicalTypeKey {
             case LogicalType.GeographyType ignored -> "GEOGRAPHY";
             case LogicalType.Float16Type ignored -> "FLOAT16";
             case LogicalType.FileType ignored -> "FILE";
+            case LogicalType.FiniteVectorType ignored -> "FINITE_VECTOR";
             case LogicalType.NullType ignored -> "UNKNOWN";
         };
     }
