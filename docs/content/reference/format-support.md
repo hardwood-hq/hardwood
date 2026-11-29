@@ -42,9 +42,9 @@ The Java types each annotation reads as and writes from are in [Typed Accessors]
 | `DELTA_LENGTH_BYTE_ARRAY` | Yes | Yes |
 | `DELTA_BYTE_ARRAY` | Yes | Yes |
 | `BYTE_STREAM_SPLIT` | Yes | Yes |
-| `ALP` | Yes | Yes |
+| `ALP` (Preview) | Yes | Yes |
 
-See [Encodings](writer.md#encodings) for the writer's choice of encoding and the encodings each physical type takes.
+The format specification marks `ALP` as Preview: its layout is final, and readers other than Hardwood may not read it yet. The writer's `AUTO` policy never chooses it. See [Encodings](writer.md#encodings) for the writer's choice of encoding and the encodings each physical type takes.
 
 ## Compression Codecs
 
