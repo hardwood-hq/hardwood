@@ -13,6 +13,14 @@
 
 See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for downloads and more information.
 
+## 1.1.0.CR2 (unreleased)
+
+**Breaking Changes:**
+
+- `PqList.floats()` returns a `PqFloatList` and `PqList.booleans()` a `PqBooleanList` instead of a `List<Float>` / `List<Boolean>`, reading the elements without boxing ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
+- `get(int)` and `toArray()` of `PqList.floats()` and `booleans()` throw `NullPointerException` on a null element, which the boxed `List` returned as `null`; `PqList.values()` still returns `null` for it ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
+- The typed views of a `PqList` throw `IllegalArgumentException` for an element they do not read: the primitive views for an element of another physical type, and every leaf view for a group element, where `ints()`, `longs()`, `doubles()` and `binaries()` on a list of lists or of structs returned wrong values ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
+
 ## 1.1.0.CR1 (2026-11-24)
 
 [Announcement blog post](https://www.morling.dev/blog/s3-writes-parallel-encoding-alp-hardwood-1-1-0-cr1/) ·

@@ -71,7 +71,7 @@ final class PqIntListImpl implements PqIntList {
                     throw new NoSuchElementException();
                 }
                 if (batch.isElementNull(projectedCol, pos)) {
-                    throw new NullPointerException("Element is null");
+                    throw new NullPointerException("Element at index " + (pos - start) + " is null");
                 }
                 return ((int[]) batch.valueArrays[projectedCol])[pos++];
             }

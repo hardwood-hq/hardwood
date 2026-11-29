@@ -97,7 +97,7 @@ which reads whatever values they hold.
 ## Typed accessors on PqList and PqMap.Entry
 
 `PqList` has `strings()` / `dates()` / `times()` / `timestamps()` / `decimals()` / `uuids()` /
-`intervals()` / `floats()` / `booleans()` / `files()`, each returning `List<T>`, and `PqMap.Entry`
+`intervals()` / `files()`, each returning `List<T>`, and `PqMap.Entry`
 the matching `getStringValue()` / `getDateValue()` / `getIntervalValue()` / `getFileValue()` /
 etc., which avoid the boxed `Object` return of `getValue()`.
 
@@ -108,10 +108,24 @@ lookup (`containsKey`, `getValue(key)`, `getRawValue(key)`), throws `IllegalArgu
 key of another physical type or a group key; the message names the key's type and the accessor that
 reads it.
 
-`PqList.ints()` / `longs()` / `doubles()` return `PqIntList` / `PqLongList` / `PqDoubleList`, which
-expose `PrimitiveIterator.OfInt` / `OfLong` / `OfDouble`, `int get(int)`, and `int[] toArray()`
-without boxing. For nested `list<list<int>>` (or `<long>` / `<double>`), iterate the outer list via
-`lists()` and call `ints()` / `longs()` / `doubles()` on each inner `PqList`.
+A list of primitives reads without boxing through these views:
+
+| Accessor | Element | Returns |
+|---|---|---|
+| `ints()` | `INT32`, any annotation | `PqIntList` |
+| `longs()` | `INT64`, any annotation | `PqLongList` |
+| `floats()` | `FLOAT`, or `FIXED_LEN_BYTE_ARRAY(2)` annotated `FLOAT16` (widened to `float`) | `PqFloatList` |
+| `doubles()` | `DOUBLE` | `PqDoubleList` |
+| `booleans()` | `BOOLEAN` | `PqBooleanList` |
+
+Each view has `size()`, `isEmpty()`, `isNull(int)`, a primitive `get(int)`, and `toArray()`, which
+returns a new primitive array. `PqIntList`, `PqLongList` and `PqDoubleList` also have a
+`PrimitiveIterator.OfInt` / `OfLong` / `OfDouble` and `forEach`. A view returns the stored value of
+an annotated element (the days of a `DATE`, the unscaled value of a `DECIMAL`); `floats()` alone
+converts. On a null element `get(int)`, `toArray()`, the iterator and `forEach` throw
+`NullPointerException`; `values()` returns `null` for it. A view of an element it does not read,
+a group element included, throws `IllegalArgumentException`. For nested `list<list<int>>`, iterate
+the outer list via `lists()` and call `ints()` on each inner `PqList`.
 
 ## Value lifetime
 
@@ -123,7 +137,7 @@ batch their row was read from, and while such a value is reachable, that batch s
 |---|---|---|
 | `byte[]` | `getBinary`, `binaries()`, `getBinaryKey()`, `getBinaryValue()`, and every generic and raw accessor (`getValue`, `getRawValue`, `get`, `getRaw`, `values()`, `rawValues()`, `getKey()`, `getRawKey()`) that returns a value as bytes | the array alone: each call returns a new array, which the caller owns and may modify |
 | `String`, `BigDecimal`, `UUID`, `Instant` and the other decoded values | the typed and generic accessors | the value alone |
-| `PqStruct`, `PqList`, `PqMap`, `PqMap.Entry`, `PqIntList`, `PqLongList`, `PqDoubleList`, the `List` views of the typed `PqList` accessors | `getStruct`, `getList`, `getMap`, `getEntries()`, `structs()`, `lists()`, `maps()`, `ints()`, `strings()` and the other typed views | the values of every projected column in the row's batch |
+| `PqStruct`, `PqList`, `PqMap`, `PqMap.Entry`, `PqIntList`, `PqLongList`, `PqFloatList`, `PqDoubleList`, `PqBooleanList`, the `List` views of the typed `PqList` accessors | `getStruct`, `getList`, `getMap`, `getEntries()`, `structs()`, `lists()`, `maps()`, `ints()`, `strings()` and the other typed views | the values of every projected column in the row's batch |
 | `PqFile` | `getFile`, `files()`, `getFileValue()` | the inline bytes of every value in the row's batch |
 | `PqVariant` | `getVariant`, `variants()`, `getVariantValue()` | its own copy of the stored bytes; `metadata()` and `value()` return a new copy on each call |
 
@@ -231,7 +245,11 @@ specific exception type is unspecified and may change between releases — do no
 normal control flow. Reading a column that does not hold text as a string is specified: the string
 accessors listed under [Text columns](#text-columns) throw `IllegalArgumentException`, as their
 `@throws` records, and so do `PqMap.Entry`'s typed key accessors and the `PqMap` key lookups on a
-key of another type or a group key. If the column type isn't known statically, check it up front via
+key of another type or a group key. So does a typed view of a `PqList` whose element it does not
+read: every typed view of a list of groups (structs, lists, maps), other than `structs()`,
+`lists()`, `maps()`, `variants()` and `files()`, throws `IllegalArgumentException`, and so does a
+primitive view (`ints()`, `longs()`, `floats()`, `doubles()`, `booleans()`) of an element of another
+physical type. If the column type isn't known statically, check it up front via
 `reader.getFileSchema().getColumn(name)` and inspect the returned `ColumnSchema`'s `type()` /
 `logicalType()` — see [Inspect File Metadata](../how-to/metadata.md).
 

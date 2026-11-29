@@ -27,6 +27,7 @@ import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetFileReader.RowReaderBuilder;
 import dev.hardwood.reader.ReaderConfig;
 import dev.hardwood.reader.RowReader;
+import dev.hardwood.row.PqFloatList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -158,10 +159,10 @@ class DifferentialFixedSizeListTest {
     }
 
     private static void assertFloatVector(RowReader rows, String column, Object[] oracle, long row) {
-        List<Float> actual = rows.getList(column).floats();
-        assertThat(actual).as("%s length @%d", column, row).hasSize(oracle.length);
+        PqFloatList actual = rows.getList(column).floats();
+        assertThat(actual.size()).as("%s length @%d", column, row).isEqualTo(oracle.length);
         for (int i = 0; i < oracle.length; i++) {
-            assertThat(actual.get(i).floatValue())
+            assertThat(actual.get(i))
                     .as("%s[%d] @%d", column, i, row)
                     .isEqualTo(((Number) oracle[i]).floatValue());
         }

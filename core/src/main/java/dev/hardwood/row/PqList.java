@@ -18,9 +18,15 @@ import java.util.UUID;
 /// Type-safe list interface for reading Parquet list values.
 ///
 /// Provides type-specific accessor methods for iterating over list elements.
-/// Primitive int/long/double element lists surface as the dedicated
-/// [PqIntList] / [PqLongList] / [PqDoubleList] types (with `PrimitiveIterator.OfInt`
-/// and friends — no boxing). All other typed accessors return [List].
+/// A list of `INT32`, `INT64`, `FLOAT` (or `FLOAT16`), `DOUBLE` or `BOOLEAN` elements is read
+/// without boxing through [#ints()], [#longs()], [#floats()], [#doubles()] or [#booleans()],
+/// which return [PqIntList], [PqLongList], [PqFloatList], [PqDoubleList] and [PqBooleanList].
+/// Each of these views reads its element by physical type and returns the stored value,
+/// whatever the element's annotation; only [#floats()] converts, widening a `FLOAT16` to
+/// `float`. All other typed accessors return [List].
+///
+/// A typed view of a list whose element is a group throws [IllegalArgumentException], except
+/// the views of nested types ([#structs()], [#lists()], [#maps()], [#variants()], [#files()]).
 ///
 /// A `PqList` is a flyweight over the batch of rows it was read from: its `get(int)` and
 /// the lazy [List] views returned by the typed accessors read the column data on each
@@ -45,15 +51,18 @@ import java.util.UUID;
 /// // Primitive int list — no boxing
 /// PqList scores = rowReader.getList("scores");
 /// PqIntList ints = scores.ints();
-/// for (var it = ints.iterator(); it.hasNext(); ) {
+/// for (PrimitiveIterator.OfInt it = ints.iterator(); it.hasNext(); ) {
 ///     int v = it.nextInt();
 /// }
+///
+/// // Float vector, handed over as an array
+/// float[] embedding = rowReader.getList("embedding").floats().toArray();
 ///
 /// // Nested list (2D matrix)
 /// PqList matrix = rowReader.getList("matrix");
 /// for (PqList row : matrix.lists()) {
 ///     PqIntList ints = row.ints();
-///     for (var it = ints.iterator(); it.hasNext(); ) {
+///     for (PrimitiveIterator.OfInt it = ints.iterator(); it.hasNext(); ) {
 ///         int value = it.nextInt();
 ///     }
 /// }
@@ -67,6 +76,8 @@ import java.util.UUID;
 ///     }
 /// }
 /// ```
+///
+/// This interface is not meant to be implemented outside Hardwood.
 public interface PqList {
 
     /// Get the number of elements in this list.
@@ -131,19 +142,31 @@ public interface PqList {
     // ==================== Primitive Type Accessors ====================
 
     /// View the elements as a [PqIntList] (no boxing).
+    ///
+    /// @throws IllegalArgumentException if the element is not an `INT32` column
     PqIntList ints();
 
     /// View the elements as a [PqLongList] (no boxing).
+    ///
+    /// @throws IllegalArgumentException if the element is not an `INT64` column
     PqLongList longs();
 
-    /// View the elements as a [List] of float values.
-    List<Float> floats();
+    /// View the elements as a [PqFloatList] (no boxing), widening a `FLOAT16` element to
+    /// `float`.
+    ///
+    /// @throws IllegalArgumentException if the element is neither a `FLOAT` nor a `FLOAT16`
+    ///         column
+    PqFloatList floats();
 
     /// View the elements as a [PqDoubleList] (no boxing).
+    ///
+    /// @throws IllegalArgumentException if the element is not a `DOUBLE` column
     PqDoubleList doubles();
 
-    /// View the elements as a [List] of boolean values.
-    List<Boolean> booleans();
+    /// View the elements as a [PqBooleanList] (no boxing).
+    ///
+    /// @throws IllegalArgumentException if the element is not a `BOOLEAN` column
+    PqBooleanList booleans();
 
     // ==================== Object Type Accessors ====================
 
@@ -193,8 +216,8 @@ public interface PqList {
     List<PqStruct> structs();
 
     /// View the elements as a [List] of nested lists.
-    /// Use this for list-of-list structures; call [#ints] / [#longs] / [#doubles]
-    /// on the inner [PqList] for primitive-typed inner lists.
+    /// Use this for list-of-list structures; call [#ints] / [#longs] / [#floats] /
+    /// [#doubles] / [#booleans] on the inner [PqList] for primitive-typed inner lists.
     List<PqList> lists();
 
     /// View the elements as a [List] of nested maps.

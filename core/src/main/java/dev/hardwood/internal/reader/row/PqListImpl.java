@@ -18,14 +18,17 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.IntFunction;
 
+import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.row.TopLevelFieldMap.FieldDesc.ListOf;
 import dev.hardwood.internal.variant.PqVariantImpl;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.row.PqBooleanList;
 import dev.hardwood.row.PqDoubleList;
 import dev.hardwood.row.PqFile;
+import dev.hardwood.row.PqFloatList;
 import dev.hardwood.row.PqIntList;
 import dev.hardwood.row.PqInterval;
 import dev.hardwood.row.PqList;
@@ -167,39 +170,70 @@ final class PqListImpl implements PqList {
 
     @Override
     public PqIntList ints() {
-        return new PqIntListImpl(batch, listDesc.firstLeafProjCol(), start, end);
+        return new PqIntListImpl(batch, primitiveViewColumn(PhysicalType.INT32, "an int"), start, end);
     }
 
     @Override
     public PqLongList longs() {
-        return new PqLongListImpl(batch, listDesc.firstLeafProjCol(), start, end);
+        return new PqLongListImpl(batch, primitiveViewColumn(PhysicalType.INT64, "a long"), start, end);
     }
 
     @Override
-    public List<Float> floats() {
+    public PqFloatList floats() {
         // FLOAT16 (FLBA(2) + Float16Type) is read two bytes at a time out of the binary
-        // slot; plain FLOAT comes straight off a float[]. Ruling out FLOAT first lets the
-        // shared guard name an element that is neither, rather than leaving it to the cast
-        // below — and it decides once per view, as the element's annotation is decided once.
-        int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveElement();
-        if (leaf.type() != PhysicalType.FLOAT) {
-            LogicalAccessorKind.requireFloat16(batch.fileName, leaf);
-            return new LeafList<>(pos ->
-                    LeafDecoder.float16At(batch.valueArrays[projCol], pos));
+        // slot; plain FLOAT comes straight off a float[]. The element's annotation decides
+        // which, once per view.
+        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a float");
+        boolean float16 = leaf.type() != PhysicalType.FLOAT;
+        if (float16 && !(leaf.logicalType() instanceof LogicalType.Float16Type)) {
+            throw notReadableAs(leaf, "a float");
         }
-        return new LeafList<>(pos -> ((float[]) batch.valueArrays[projCol])[pos]);
+        return new PqFloatListImpl(batch, listDesc.firstLeafProjCol(), start, end, float16);
     }
 
     @Override
     public PqDoubleList doubles() {
-        return new PqDoubleListImpl(batch, listDesc.firstLeafProjCol(), start, end);
+        return new PqDoubleListImpl(batch, primitiveViewColumn(PhysicalType.DOUBLE, "a double"), start, end);
     }
 
     @Override
-    public List<Boolean> booleans() {
-        int projCol = listDesc.firstLeafProjCol();
-        return new LeafList<>(pos -> ((boolean[]) batch.valueArrays[projCol])[pos]);
+    public PqBooleanList booleans() {
+        return new PqBooleanListImpl(batch, primitiveViewColumn(PhysicalType.BOOLEAN, "a boolean"), start,
+                end);
+    }
+
+    /// The element column of a primitive list view that reads `type`.
+    ///
+    /// The view indexes the element column's values by its own positions, which only a leaf
+    /// element of that physical type stores: for a group element its positions count inner
+    /// lists or structs rather than values, and the column is only the group's first leaf.
+    private int primitiveViewColumn(PhysicalType type, String wanted) {
+        SchemaNode.PrimitiveNode leaf = primitiveViewElement(wanted);
+        if (leaf.type() != type) {
+            throw notReadableAs(leaf, wanted);
+        }
+        return listDesc.firstLeafProjCol();
+    }
+
+    /// The element column's leaf schema, for a view that reads the element as `wanted`.
+    ///
+    /// A list whose elements are a group has no such leaf. A view reading it anyway would
+    /// read the group's first leaf column, by positions that count the group's instances
+    /// rather than that column's values.
+    private SchemaNode.PrimitiveNode primitiveViewElement(String wanted) {
+        if (!(elementSchema instanceof SchemaNode.PrimitiveNode leaf)) {
+            throw new IllegalArgumentException(ExceptionContext.filePrefix(batch.fileName)
+                    + "The element of list '" + listDesc.schema().name()
+                    + "' is a group, which cannot be read as " + wanted);
+        }
+        return leaf;
+    }
+
+    private IllegalArgumentException notReadableAs(SchemaNode.PrimitiveNode leaf, String wanted) {
+        return new IllegalArgumentException(ExceptionContext.filePrefix(batch.fileName)
+                + "The element of list '" + listDesc.schema().name() + "' is " + leaf.type()
+                + (leaf.logicalType() == null ? "" : " annotated " + leaf.logicalType())
+                + ", which cannot be read as " + wanted);
     }
 
     // ==================== Object Type Accessors ====================
@@ -207,12 +241,13 @@ final class PqListImpl implements PqList {
     @Override
     public List<String> strings() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireText(batch.fileName, requirePrimitiveElement());
+        LogicalAccessorKind.requireText(batch.fileName, primitiveViewElement("a string"));
         return new LeafList<>(pos -> batch.getString(projCol, pos));
     }
 
     @Override
     public List<byte[]> binaries() {
+        primitiveViewElement("bytes");
         int projCol = listDesc.firstLeafProjCol();
         return new LeafList<>(pos -> batch.getBinary(projCol, pos));
     }
@@ -220,14 +255,14 @@ final class PqListImpl implements PqList {
     @Override
     public List<LocalDate> dates() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireDate(batch.fileName, requirePrimitiveElement());
+        LogicalAccessorKind.requireDate(batch.fileName, primitiveViewElement("a date"));
         return new LeafList<>(pos -> LeafDecoder.dateAt(batch.valueArrays[projCol], pos));
     }
 
     @Override
     public List<LocalTime> times() {
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveElement();
+        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a time");
         PhysicalType type = leaf.type();
         LogicalType.TimeUnit unit = ((LogicalType.TimeType) leaf.logicalType()).unit();
         return new LeafList<>(pos -> LeafDecoder.timeAt(batch.valueArrays[projCol], pos, type, unit));
@@ -237,7 +272,7 @@ final class PqListImpl implements PqList {
     public List<Instant> timestamps() {
         TimestampAccessorKind.require(elementSchema, true);
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveElement();
+        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a timestamp");
         if (LogicalTypeConverter.isLegacyInt96Timestamp(leaf.type(), leaf.logicalType())) {
             return new LeafList<>(pos -> LeafDecoder.int96TimestampAt(batch.valueArrays[projCol], pos));
         }
@@ -250,7 +285,7 @@ final class PqListImpl implements PqList {
     public List<LocalDateTime> localTimestamps() {
         TimestampAccessorKind.require(elementSchema, false);
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveElement();
+        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a timestamp");
         PhysicalType type = leaf.type();
         LogicalType.TimeUnit unit = ((LogicalType.TimestampType) leaf.logicalType()).unit();
         return new LeafList<>(pos -> LeafDecoder.localTimestampAt(batch.valueArrays[projCol], pos, type, unit));
@@ -259,7 +294,7 @@ final class PqListImpl implements PqList {
     @Override
     public List<BigDecimal> decimals() {
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveElement();
+        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a decimal");
         PhysicalType type = leaf.type();
         int scale = ((LogicalType.DecimalType) leaf.logicalType()).scale();
         return new LeafList<>(pos -> LeafDecoder.decimalAt(batch.valueArrays[projCol], pos, type, scale));
@@ -268,14 +303,14 @@ final class PqListImpl implements PqList {
     @Override
     public List<UUID> uuids() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireUuid(batch.fileName, requirePrimitiveElement());
+        LogicalAccessorKind.requireUuid(batch.fileName, primitiveViewElement("a UUID"));
         return new LeafList<>(pos -> LeafDecoder.uuidAt(batch.valueArrays[projCol], pos));
     }
 
     @Override
     public List<PqInterval> intervals() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireInterval(batch.fileName, requirePrimitiveElement());
+        LogicalAccessorKind.requireInterval(batch.fileName, primitiveViewElement("an interval"));
         return new LeafList<>(pos -> LeafDecoder.intervalAt(batch.valueArrays[projCol], pos));
     }
 
@@ -578,16 +613,6 @@ final class PqListImpl implements PqList {
         if (index < 0 || index >= size()) {
             throw new IndexOutOfBoundsException("Index " + index + " out of range [0, " + size() + ")");
         }
-    }
-
-    /// The element column's leaf schema, for the accessors that decode a logical
-    /// type from it.
-    ///
-    /// A list whose elements are a group has no such leaf, and every one of those
-    /// accessors would otherwise read the group's first leaf column and decode
-    /// whatever it holds. The cast is what stops that.
-    private SchemaNode.PrimitiveNode requirePrimitiveElement() {
-        return (SchemaNode.PrimitiveNode) elementSchema;
     }
 
     // ==================== Internal: Lazy List Views ====================

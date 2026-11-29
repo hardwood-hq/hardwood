@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.math.BigDecimal;
+import java.util.PrimitiveIterator;
 import java.util.UUID;
 
 try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
@@ -88,11 +89,18 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
             if (matrix != null) {
                 for (PqList row : matrix.lists()) {
                     PqIntList innerList = row.ints();
-                    for (var it = innerList.iterator(); it.hasNext(); ) {
+                    for (PrimitiveIterator.OfInt it = innerList.iterator(); it.hasNext(); ) {
                         int val = it.nextInt();
                         System.out.println("Value: " + val);
                     }
                 }
+            }
+
+            // Read a vector (list<float>) as a float[]: ints(), longs(), floats(), doubles()
+            // and booleans() read a list of primitives without boxing
+            PqList embedding = rowReader.getList("embedding");
+            if (embedding != null) {
+                float[] vector = embedding.floats().toArray();
             }
 
             // Access maps (map<string, int>) — iterate all entries

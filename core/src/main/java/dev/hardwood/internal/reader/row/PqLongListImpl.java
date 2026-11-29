@@ -70,7 +70,7 @@ final class PqLongListImpl implements PqLongList {
                     throw new NoSuchElementException();
                 }
                 if (batch.isElementNull(projectedCol, pos)) {
-                    throw new NullPointerException("Element is null");
+                    throw new NullPointerException("Element at index " + (pos - start) + " is null");
                 }
                 return ((long[]) batch.valueArrays[projectedCol])[pos++];
             }

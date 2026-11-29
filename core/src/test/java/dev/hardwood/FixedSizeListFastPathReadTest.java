@@ -21,6 +21,7 @@ import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ReaderConfig;
 import dev.hardwood.reader.RowReader;
+import dev.hardwood.row.PqFloatList;
 import dev.hardwood.row.PqList;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -108,7 +109,7 @@ class FixedSizeListFastPathReadTest {
                 rows.next();
                 PqList vec = rows.getList("vec");
                 assertThat(vec.size()).as("record %d length", r).isEqualTo(k);
-                List<Float> values = vec.floats();
+                PqFloatList values = vec.floats();
                 for (int i = 0; i < k; i++) {
                     float expected = (r * k + i) * 1.5f + 0.25f;
                     assertThat(values.get(i)).as("row %d element %d", r, i).isEqualTo(expected);
