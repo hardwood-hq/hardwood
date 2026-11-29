@@ -102,6 +102,24 @@ class ByteStreamSplitDecoderTest {
                 .isEqualTo(Arrays.copyOfRange(values, start, count));
     }
 
+    @ParameterizedTest(name = "{0} values from {1}")
+    @MethodSource("runs")
+    void decodesFixedWidth(int count, int start) {
+        int width = 3;
+        byte[] plain = new byte[count * width];
+        for (int i = 0; i < plain.length; i++) {
+            plain[i] = (byte) (i * 29 + 7);
+        }
+        byte[] data = new byte[OFFSET + plain.length];
+        ByteStreamSplitEncoder.encode(plain, 0, count, width, data, OFFSET);
+
+        byte[] out = new byte[DEST_POS + plain.length];
+        ByteStreamSplitDecoder.decodeFixed(data, OFFSET + start, count, width, count - start, out, DEST_POS);
+
+        assertThat(Arrays.copyOfRange(out, DEST_POS, DEST_POS + (count - start) * width))
+                .isEqualTo(Arrays.copyOfRange(plain, start * width, plain.length));
+    }
+
     /// Eight distinct bytes for value `i`, distinct from every other value's, so that a byte taken
     /// from the wrong stream or the wrong value changes the result. A floating-point caller clears its
     /// exponent's top bit so that no value is a `NaN`, which would compare by its payload.
