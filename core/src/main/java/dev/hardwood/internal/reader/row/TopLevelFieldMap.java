@@ -120,12 +120,14 @@ final class TopLevelFieldMap {
                       int nullDefLevel, int elementDefLevel,
                       FieldDesc elementDesc) implements FieldDesc {}
 
+        /// @param keyProjCol     projected column of the key's first leaf, whose levels count the entries
         /// @param nullDefLevel   def level below which the map itself is null
         /// @param entryDefLevel  def level at or above which an actual entry exists
+        /// @param keyDesc        pre-built descriptor for a group key, null for a primitive one
         /// @param valueDesc      pre-built descriptor for struct/list/map values, null for primitives
         record MapOf(SchemaNode.GroupNode schema, int keyProjCol, int valueProjCol,
                      int nullDefLevel, int entryDefLevel,
-                     FieldDesc valueDesc) implements FieldDesc {
+                     FieldDesc keyDesc, FieldDesc valueDesc) implements FieldDesc {
 
             @Override
             public SchemaNode field() {
@@ -376,13 +378,18 @@ final class TopLevelFieldMap {
         int keyProjCol = findFirstLeafProjCol(keyNode, projectedSchema);
         int valueProjCol = (valueNode != null) ? findFirstLeafProjCol(valueNode, projectedSchema) : -1;
 
-        // Pre-build value descriptor for nested types
+        // Pre-build key and value descriptors for nested types
+        FieldDesc keyDesc = null;
+        if (keyNode instanceof SchemaNode.GroupNode) {
+            keyDesc = buildDescForChild(keyNode, schema, projectedSchema);
+        }
         FieldDesc valueDesc = null;
         if (valueNode instanceof SchemaNode.GroupNode) {
             valueDesc = buildDescForChild(valueNode, schema, projectedSchema);
         }
 
-        return new FieldDesc.MapOf(mapGroup, keyProjCol, valueProjCol, nullDefLevel, entryDefLevel, valueDesc);
+        return new FieldDesc.MapOf(mapGroup, keyProjCol, valueProjCol, nullDefLevel, entryDefLevel,
+                keyDesc, valueDesc);
     }
 
     private static FieldDesc buildDescForChild(SchemaNode node, FileSchema schema,

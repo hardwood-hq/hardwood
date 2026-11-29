@@ -57,24 +57,31 @@ public interface PqMap {
     // mandates that the last value wins; all lookups honor that and surface
     // the value of the last matching entry. `getValue` returns `null` for an
     // absent key *or* a present-but-null value — use [#containsKey] to disambiguate.
-    // Long-tail key types (DATE / TIME / TIMESTAMP / DECIMAL / UUID) are
-    // reachable via [#getEntries] and `Entry.getKey()` for ad-hoc matching.
+    // Long-tail key types (DATE / TIME / TIMESTAMP / DECIMAL / UUID) and group
+    // keys are reachable via [#getEntries] and `Entry.getKey()` for ad-hoc matching.
 
     /// True if this map contains an entry with the given STRING key.
     ///
     /// @throws NullPointerException if `key` is null
+    /// @throws IllegalArgumentException if the map's key does not hold text, as [Entry#getStringKey]
+    ///         requires
     boolean containsKey(String key);
 
     /// True if this map contains an entry with the given INT32 key.
+    ///
+    /// @throws IllegalArgumentException if the map's key is not an `INT32`
     boolean containsKey(int key);
 
     /// True if this map contains an entry with the given INT64 key.
+    ///
+    /// @throws IllegalArgumentException if the map's key is not an `INT64`
     boolean containsKey(long key);
 
     /// True if this map contains an entry with the given byte-array key.
     /// Byte equality follows [java.util.Arrays#equals(byte[], byte[])].
     ///
     /// @throws NullPointerException if `key` is null
+    /// @throws IllegalArgumentException if the map's key is not a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY`
     boolean containsKey(byte[] key);
 
     /// Look up the decoded value for a STRING key.
@@ -85,16 +92,20 @@ public interface PqMap {
     ///
     /// @return the decoded value, or `null` if the key is absent or its value is null
     /// @throws NullPointerException if `key` is null
+    /// @throws IllegalArgumentException if the map's key does not hold text, as [Entry#getStringKey]
+    ///         requires
     Object getValue(String key);
 
     /// Look up the decoded value for an INT32 key.
     ///
     /// @return the decoded value, or `null` if the key is absent or its value is null
+    /// @throws IllegalArgumentException if the map's key is not an `INT32`
     Object getValue(int key);
 
     /// Look up the decoded value for an INT64 key.
     ///
     /// @return the decoded value, or `null` if the key is absent or its value is null
+    /// @throws IllegalArgumentException if the map's key is not an `INT64`
     Object getValue(long key);
 
     /// Look up the decoded value for a byte-array key.
@@ -102,22 +113,27 @@ public interface PqMap {
     ///
     /// @return the decoded value, or `null` if the key is absent or its value is null
     /// @throws NullPointerException if `key` is null
+    /// @throws IllegalArgumentException if the map's key is not a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY`
     Object getValue(byte[] key);
 
     /// Look up the raw physical value for a STRING key — mirrors [Entry#getRawValue].
     ///
     /// @return the raw value, or `null` if the key is absent or its value is null
     /// @throws NullPointerException if `key` is null
+    /// @throws IllegalArgumentException if the map's key does not hold text, as [Entry#getStringKey]
+    ///         requires
     Object getRawValue(String key);
 
     /// Look up the raw physical value for an INT32 key — mirrors [Entry#getRawValue].
     ///
     /// @return the raw value, or `null` if the key is absent or its value is null
+    /// @throws IllegalArgumentException if the map's key is not an `INT32`
     Object getRawValue(int key);
 
     /// Look up the raw physical value for an INT64 key — mirrors [Entry#getRawValue].
     ///
     /// @return the raw value, or `null` if the key is absent or its value is null
+    /// @throws IllegalArgumentException if the map's key is not an `INT64`
     Object getRawValue(long key);
 
     /// Look up the raw physical value for a byte-array key — mirrors [Entry#getRawValue].
@@ -125,6 +141,7 @@ public interface PqMap {
     ///
     /// @return the raw value, or `null` if the key is absent or its value is null
     /// @throws NullPointerException if `key` is null
+    /// @throws IllegalArgumentException if the map's key is not a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY`
     Object getRawValue(byte[] key);
 
     /// A single key-value entry in a map.
@@ -143,11 +160,13 @@ public interface PqMap {
         /// Get the key as an INT32.
         ///
         /// @return the int key value
+        /// @throws IllegalArgumentException if the key is not an `INT32`
         int getIntKey();
 
         /// Get the key as an INT64.
         ///
         /// @return the long key value
+        /// @throws IllegalArgumentException if the key is not an `INT64`
         long getLongKey();
 
         // ==================== Key Accessors - Objects ====================
@@ -155,13 +174,15 @@ public interface PqMap {
         /// Get the key as a String, decoded from UTF-8.
         ///
         /// @return the string key value
-        /// @throws IllegalArgumentException if the key column does not hold text, as
-        ///         [FieldAccessor#getString(String)] describes
+        /// @throws IllegalArgumentException if the key is a group, or a column that does not
+        ///         hold text as [FieldAccessor#getString(String)] describes it
         String getStringKey();
 
         /// Get the key as a BINARY.
         ///
         /// @return the key's bytes, as a new array on each call
+        /// @throws IllegalArgumentException if the key is not a `BYTE_ARRAY` or
+        ///         `FIXED_LEN_BYTE_ARRAY`
         byte[] getBinaryKey();
 
         /// Get the key, decoded to its logical-type representation.
@@ -171,7 +192,8 @@ public interface PqMap {
         /// long-tail logical types not exposed individually — [LocalDate] for
         /// DATE, [LocalTime] for TIME, [Instant] for TIMESTAMP, [BigDecimal]
         /// for DECIMAL, [UUID] for UUID — with `byte[]` for un-annotated
-        /// BYTE_ARRAY / FIXED_LEN_BYTE_ARRAY columns.
+        /// BYTE_ARRAY / FIXED_LEN_BYTE_ARRAY columns. A key that is a group is
+        /// returned as a [PqStruct], a [PqList] or a [PqMap].
         ///
         /// Use [#getRawKey] to obtain the underlying physical value instead.
         ///
@@ -181,6 +203,7 @@ public interface PqMap {
         /// Get the key as its raw physical representation, without logical-type
         /// decoding (e.g. an INT64-backed TIMESTAMP returns `Long`, not [Instant];
         /// a FIXED_LEN_BYTE_ARRAY-backed DECIMAL returns `byte[]`, not [BigDecimal]).
+        /// A key that is a group is returned as [#getKey] returns it.
         ///
         /// @return the raw key value
         Object getRawKey();

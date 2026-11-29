@@ -200,9 +200,10 @@ class PqMapLookupTest {
              RowReader r = f.rowReader()) {
             r.next();
             PqMap m = r.getMap("attributes"); // map<string, int32>
-            // Map has String keys; lookup as int casts the byte[][] column to int[].
             assertThatThrownBy(() -> m.getValue(42))
-                    .isInstanceOf(ClassCastException.class);
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[simple_map_test.parquet] Key of map 'attributes' is BYTE_ARRAY annotated STRING,"
+                            + " which cannot be read as an int; read it with getStringKey");
         }
     }
 }

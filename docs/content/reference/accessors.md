@@ -77,7 +77,9 @@ their logical-type representation:
   `PqStruct` / `PqList` / `PqMap`, with `byte[]` for un-annotated `BYTE_ARRAY` /
   `FIXED_LEN_BYTE_ARRAY` columns.
 - `PqStruct.getValue(name)`: same decoded mapping for nested struct fields.
-- `PqMap.Entry.getKey()` / `getValue()`: same decoded mapping for map keys and values.
+- `PqMap.Entry.getKey()` / `getValue()`: same decoded mapping for map keys and values. A key that
+  is a group (a struct, a `LIST` or a `MAP`) is returned as its `PqStruct` /
+  `PqList` / `PqMap`, as a value is.
 - `PqList.get(index)` / `PqList.values()`: same decoded mapping for list elements.
 
 The generic accessors, `PqList.iterator` included, return an un-annotated `BYTE_ARRAY` as
@@ -100,8 +102,11 @@ the matching `getStringValue()` / `getDateValue()` / `getIntervalValue()` / `get
 etc., which avoid the boxed `Object` return of `getValue()`.
 
 `PqMap.Entry`'s typed key accessors are `getStringKey()` / `getIntKey()` / `getLongKey()` /
-`getBinaryKey()`. Other key types (DATE / TIME / TIMESTAMP / DECIMAL / UUID) are read through
-`getKey()` (decoded) and `getRawKey()` (raw).
+`getBinaryKey()`. Other key types (DATE / TIME / TIMESTAMP / DECIMAL / UUID) and group keys are
+read through `getKey()` (decoded) and `getRawKey()` (raw). A typed key accessor, and a `PqMap`
+lookup (`containsKey`, `getValue(key)`, `getRawValue(key)`), throws `IllegalArgumentException` on a
+key of another physical type or a group key; the message names the key's type and the accessor that
+reads it.
 
 `PqList.ints()` / `longs()` / `doubles()` return `PqIntList` / `PqLongList` / `PqDoubleList`, which
 expose `PrimitiveIterator.OfInt` / `OfLong` / `OfDouble`, `int get(int)`, and `int[] toArray()`
@@ -225,7 +230,8 @@ column) is a programming error; the call fails at runtime with an unchecked exce
 specific exception type is unspecified and may change between releases — do not catch it as part of
 normal control flow. Reading a column that does not hold text as a string is specified: the string
 accessors listed under [Text columns](#text-columns) throw `IllegalArgumentException`, as their
-`@throws` records. If the column type isn't known statically, check it up front via
+`@throws` records, and so do `PqMap.Entry`'s typed key accessors and the `PqMap` key lookups on a
+key of another type or a group key. If the column type isn't known statically, check it up front via
 `reader.getFileSchema().getColumn(name)` and inspect the returned `ColumnSchema`'s `type()` /
 `logicalType()` — see [Inspect File Metadata](../how-to/metadata.md).
 

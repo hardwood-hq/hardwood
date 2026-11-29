@@ -125,8 +125,8 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
     `PqMap.getValue(key)` returns `null` for both an absent key and a
     present-but-null value; call `containsKey(key)` to disambiguate.
     Lookup is supported by `String` / `int` / `long` / `byte[]` keys;
-    long-tail key types (DATE / TIMESTAMP / DECIMAL / UUID) are reachable
-    through `getEntries()` + `Entry.getKey()`. When a key appears more than
+    long-tail key types (DATE / TIMESTAMP / DECIMAL / UUID) and group keys
+    are reachable through `getEntries()` + `Entry.getKey()`. When a key appears more than
     once, the lookup methods follow the Parquet spec's last-value-wins rule
     and surface the value of the last matching entry.
 

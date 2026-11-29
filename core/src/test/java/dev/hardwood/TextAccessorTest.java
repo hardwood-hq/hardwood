@@ -231,9 +231,9 @@ class TextAccessorTest {
             rows.next();
             assertThatThrownBy(onlyEntry(rows.getMap("decimal_keyed"))::getStringKey)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[typed_accessors_issue_445.parquet] Column 'key' is"
+                    .hasMessage("[typed_accessors_issue_445.parquet] Key of map 'decimal_keyed' is"
                             + " FIXED_LEN_BYTE_ARRAY annotated DECIMAL(18, 2),"
-                            + " which cannot be read as a string");
+                            + " which cannot be read as a string; read it with getKey");
         }
     }
 
