@@ -32,6 +32,7 @@ import dev.hardwood.internal.compression.Compressor;
 import dev.hardwood.internal.compression.CompressorFactory;
 import dev.hardwood.internal.metadata.SortingColumnIndex;
 import dev.hardwood.internal.schema.AnnotationKind;
+import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.internal.schema.LogicalTypeValidator;
 import dev.hardwood.internal.thrift.BloomFilterHeaderWriter;
 import dev.hardwood.internal.thrift.ColumnIndexWriter;
@@ -114,6 +115,9 @@ public final class ParquetFileWriter implements Closeable {
     private final Compressor compressor;
     /// The range each column's annotation declares, resolved once and handed to every batch.
     private final LogicalTypeValueRange[] ranges;
+    /// The length each column declares as the element of a `FINITE_VECTOR`, which every batch's
+    /// values are checked against.
+    private final int[] vectorLengths;
     /// The row groups written so far, each with its chunks' page index and Bloom filters, which
     /// are written after the last of them.
     private final List<RowGroupBuffer.FlushedRowGroup> rowGroups = new ArrayList<>();
@@ -176,6 +180,7 @@ public final class ParquetFileWriter implements Closeable {
         this.handsOffPages = config.compression().codec() != CompressionCodec.UNCOMPRESSED && multiprocessor;
         this.compressor = compressor;
         this.ranges = LogicalTypeValueRange.forSchema(schema);
+        this.vectorLengths = FiniteVectors.declaredLengths(schema);
         // One buffer serves every row group: flushing it resets it in place, so the writer's
         // largest allocation is made once per file rather than once per row group.
         this.current = new RowGroupBuffer(schema, config.pageTargetBytes(), config.pageTargetRows(),
@@ -603,11 +608,11 @@ public final class ParquetFileWriter implements Closeable {
     /// try-with-resources block never publishes the batches written before it.
     void writeStagedBatch(Consumer<ColumnBatch> filler) throws IOException {
         try {
-            ColumnBatch batch = new ColumnBatch(schema, ranges);
+            ColumnBatch batch = new ColumnBatch(schema, ranges, vectorLengths);
             runFiller(filler, batch);
             ColumnSource[] sources = batch.completedSources();
             shredder.bind(sources, batch.validities(), batch.structValidities(),
-                    batch.listValidities(), batch.listOffsets());
+                    batch.listValidities(), batch.listOffsets(), batch.denseVectors());
             batch.markConsumed();
             current.append(shredder, sources, parallelAppend(), this::flushRowGroup);
         }

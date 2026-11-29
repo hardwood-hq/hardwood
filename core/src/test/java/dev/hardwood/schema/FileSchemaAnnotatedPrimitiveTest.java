@@ -199,6 +199,11 @@ class FileSchemaAnnotatedPrimitiveTest {
                 .hasMessage("FILE annotates a group, not a primitive column: attachment; declare it with the file "
                         + "builder verb instead");
         assertThatThrownBy(() -> FileSchema.builder("schema")
+                .primitive("embedding", LogicalType.finiteVector(3), RepetitionType.OPTIONAL))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("FINITE_VECTOR(3) annotates a group, not a primitive column: embedding; declare it "
+                        + "with the finiteVector builder verb instead");
+        assertThatThrownBy(() -> FileSchema.builder("schema")
                 .primitive("payload", LogicalType.variant(1), RepetitionType.OPTIONAL))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("VARIANT annotates a group of metadata and value children, which the writer does "
@@ -217,6 +222,8 @@ class FileSchemaAnnotatedPrimitiveTest {
                 .list("tags", RepetitionType.OPTIONAL,
                         e -> e.primitive(LogicalType.string(), RepetitionType.REQUIRED, c -> c.fieldId(6)))
                 .list("ids", RepetitionType.OPTIONAL, e -> e.primitive(LogicalType.uuid(), RepetitionType.REQUIRED))
+                .finiteVector("halves", RepetitionType.OPTIONAL, 4,
+                        e -> e.primitive(LogicalType.float16(), c -> c.fieldId(8)))
                 .build();
 
         assertThat(schema.getColumn("top").type()).isEqualTo(PhysicalType.INT32);
@@ -226,6 +233,8 @@ class FileSchemaAnnotatedPrimitiveTest {
         assertThat(schema.getColumn("tags.list.element").type()).isEqualTo(PhysicalType.BYTE_ARRAY);
         assertThat(schema.getColumn("tags.list.element").fieldId()).isEqualTo(6);
         assertThat(schema.getColumn("ids.list.element").typeLength()).isEqualTo(16);
+        assertThat(schema.getColumn("halves.list.element").typeLength()).isEqualTo(2);
+        assertThat(schema.getColumn("halves.list.element").fieldId()).isEqualTo(8);
     }
 
     @Test

@@ -16,6 +16,7 @@ import java.util.UUID;
 
 import dev.hardwood.internal.conversion.PhysicalValueConverter;
 import dev.hardwood.internal.schema.AnnotationKind;
+import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
@@ -51,10 +52,17 @@ final class RowLeafNode extends RowNode {
     /// The form [#writeValue] takes, decided once from the declared type.
     private final ValueForm valueForm;
 
+    /// Whether the leaf is the element of a `FINITE_VECTOR`, whose `FLOAT`, `DOUBLE` and
+    /// `FLOAT16` values must be finite.
+    private final boolean finite;
+
     /// @param payload the count of staged variable-width bytes this leaf adds to, if it is one,
     ///        shared with the plan's other leaves
-    RowLeafNode(String path, ColumnSchema column, PrecisionLossPolicy precisionLossPolicy, StagedPayload payload) {
+    /// @param finite whether the leaf is the element of a `FINITE_VECTOR`
+    RowLeafNode(String path, ColumnSchema column, PrecisionLossPolicy precisionLossPolicy, StagedPayload payload,
+                boolean finite) {
         super(path);
+        this.finite = finite;
         this.precisionLossPolicy = precisionLossPolicy;
         this.columnIndex = column.columnIndex();
         this.physicalType = column.type();
@@ -274,6 +282,9 @@ final class RowLeafNode extends RowNode {
     /// Stages one value of a column [#requireFloat] has admitted. A check of the value itself
     /// belongs here, where the single and the bulk setter share it.
     private void appendFloat(float value) {
+        if (finite && !Float.isFinite(value)) {
+            throw notFinite(Float.toString(value));
+        }
         ((LeafStage.FloatStage) stage).append(value);
     }
 
@@ -299,7 +310,15 @@ final class RowLeafNode extends RowNode {
     /// Stages one value of a column [#requireDouble] has admitted. A check of the value itself
     /// belongs here, where the single and the bulk setter share it.
     private void appendDouble(double value) {
+        if (finite && !Double.isFinite(value)) {
+            throw notFinite(Double.toString(value));
+        }
         ((LeafStage.DoubleStage) stage).append(value);
+    }
+
+    private RejectedRecordException notFinite(String value) {
+        return new RejectedRecordException(path, "Field " + path + ": " + value
+                + " is not finite, which the element of a FINITE_VECTOR must be");
     }
 
     void setBoolean(String verb, boolean value) {
@@ -498,6 +517,9 @@ final class RowLeafNode extends RowNode {
         if (range.isBounded() && !range.containsUnscaled(value)) {
             throw new RejectedRecordException(path, "Field " + path
                     + ": the value is not an unscaled value the column's " + logicalType + " can hold");
+        }
+        if (finite && logicalType instanceof LogicalType.Float16Type && !FiniteVectors.isFiniteFloat16(value)) {
+            throw notFinite(Float.toString(Float.float16ToFloat(FiniteVectors.float16Bits(value))));
         }
         ((LeafStage.BinaryStage) stage).append(value);
     }

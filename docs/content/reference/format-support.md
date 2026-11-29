@@ -22,7 +22,7 @@ Entries marked *legacy* are deprecated by the Parquet specification or kept in i
 | `INT96` (legacy) | Yes | No |
 | `STRING`, `ENUM`, `JSON`, `BSON`, `UUID`, `DATE`, `TIME`, `TIMESTAMP`, `DECIMAL`, `INTERVAL`, `FLOAT16`, `UNKNOWN`, signed and unsigned `INT`, `GEOMETRY`, `GEOGRAPHY` | Yes | Yes |
 | `VARIANT`, unshredded and shredded | Yes | As binary fields, when the schema is read from a file ([#1487](https://github.com/hardwood-hq/hardwood/issues/1487)) |
-| `FINITE_VECTOR` | Yes, as a `LIST` checked against its length | No ([#1837](https://github.com/hardwood-hq/hardwood/issues/1837)) |
+| `FINITE_VECTOR` | Yes, as a `LIST` checked against its length | Yes |
 | `LIST`, `MAP`, `FILE` and structs, nested | Yes | Yes |
 | Two-level lists (legacy) | Yes | Yes, through `ColumnWriter` when the schema is read from a file |
 

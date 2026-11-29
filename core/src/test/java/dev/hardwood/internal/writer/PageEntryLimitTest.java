@@ -10,6 +10,7 @@ package dev.hardwood.internal.writer;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -50,7 +51,7 @@ class PageEntryLimitTest {
                 .build();
         RecordShredder shredder = new RecordShredder(schema);
         IntArrayColumnSource source = new IntArrayColumnSource(new int[2500]);
-        shredder.bind(new ColumnSource[]{ source }, new Validity[1], Map.of(), Map.of(), Map.of());
+        shredder.bind(new ColumnSource[]{ source }, new Validity[1], Map.of(), Map.of(), Map.of(), Set.of());
 
         assertThat(firstRowIndexes(schema, shredder, source, 2500)).containsExactly(0L, 1000L, 2000L);
     }
@@ -66,7 +67,7 @@ class PageEntryLimitTest {
         RecordShredder shredder = new RecordShredder(schema);
         IntArrayColumnSource source = new IntArrayColumnSource(new int[2500]);
         shredder.bind(new ColumnSource[]{ source }, new Validity[]{ Validity.ofNulls(nulls) }, Map.of(), Map.of(),
-                Map.of());
+                Map.of(), Set.of());
 
         assertThat(firstRowIndexes(schema, shredder, source, 2500)).containsExactly(0L, 1000L, 2000L);
     }
@@ -83,7 +84,7 @@ class PageEntryLimitTest {
         }
         RecordShredder shredder = new RecordShredder(schema);
         IntArrayColumnSource source = new IntArrayColumnSource(new int[3000]);
-        shredder.bind(new ColumnSource[]{ source }, new Validity[1], Map.of(), Map.of(), Map.of("v", offsets));
+        shredder.bind(new ColumnSource[]{ source }, new Validity[1], Map.of(), Map.of(), Map.of("v", offsets), Set.of());
 
         assertThat(firstRowIndexes(schema, shredder, source, 10)).containsExactly(0L, 3L, 6L, 9L);
     }
@@ -96,7 +97,7 @@ class PageEntryLimitTest {
         int[] offsets = { 0, 10, 1510, 1520 };
         RecordShredder shredder = new RecordShredder(schema);
         IntArrayColumnSource source = new IntArrayColumnSource(new int[1520]);
-        shredder.bind(new ColumnSource[]{ source }, new Validity[1], Map.of(), Map.of(), Map.of("v", offsets));
+        shredder.bind(new ColumnSource[]{ source }, new Validity[1], Map.of(), Map.of(), Map.of("v", offsets), Set.of());
 
         assertThat(firstRowIndexes(schema, shredder, source, 3)).containsExactly(0L, 1L, 2L);
     }

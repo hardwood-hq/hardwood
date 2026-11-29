@@ -736,6 +736,38 @@ public class FileSchema {
             return this;
         }
 
+        /// Append a `FINITE_VECTOR` group of `numElements` elements, a `LIST` whose every non-null
+        /// value holds exactly that many. `element` declares the element on a
+        /// [VectorElementBuilder]: a `REQUIRED` primitive named `element`, of a type the annotation
+        /// admits: `BOOLEAN`, `FLOAT` or `DOUBLE` unannotated, `INT32` or `INT64` unannotated or
+        /// annotated `INT` or `DECIMAL`, or `FIXED_LEN_BYTE_ARRAY` annotated `FLOAT16` or `DECIMAL`.
+        ///
+        /// @param vectorName the vector group name
+        /// @param repetition `REQUIRED` or `OPTIONAL` (whether the vector itself may be null)
+        /// @param numElements the number of elements of each non-null vector
+        /// @param element declares the element
+        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
+        ///         argument is `null`, `repetition` is `REPEATED`, `numElements` is not positive,
+        ///         `element` declares no element, or the element is not one the annotation admits
+        public Builder finiteVector(String vectorName, RepetitionType repetition, int numElements,
+                                    Consumer<VectorElementBuilder> element) {
+            content.finiteVector(vectorName, repetition, numElements, element);
+            return this;
+        }
+
+        /// Append a `FINITE_VECTOR` group whose own attributes are set by `group`, as
+        /// [#finiteVector(String, RepetitionType, int, Consumer)] describes.
+        ///
+        /// @param group sets the vector group's field id
+        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
+        ///         argument is `null`, `repetition` is `REPEATED`, `numElements` is not positive,
+        ///         `element` declares no element, or the element is not one the annotation admits
+        public Builder finiteVector(String vectorName, RepetitionType repetition, int numElements,
+                                    Consumer<GroupBuilder> group, Consumer<VectorElementBuilder> element) {
+            content.finiteVector(vectorName, repetition, numElements, group, element);
+            return this;
+        }
+
         /// Append a `MAP` group whose key is declared by `key` on a [KeyBuilder] and whose value
         /// is declared by `value` like a list element. The key is `REQUIRED`; a primitive key is
         /// the usual case, and a `struct` or `LIST` key is legal too.
@@ -784,8 +816,8 @@ public class FileSchema {
         }
     }
 
-    /// Sets the optional attributes of an unannotated primitive leaf: a column, a list element, or a
-    /// map key or value. Each attribute can be set one time.
+    /// Sets the optional attributes of an unannotated primitive leaf: a column, a list or vector
+    /// element, or a map key or value. Each attribute can be set one time.
     public static final class PrimitiveBuilder {
 
         private final String columnName;
@@ -817,8 +849,8 @@ public class FileSchema {
         }
     }
 
-    /// Sets the optional attributes of an annotated primitive leaf: a column, a list element, or a
-    /// map key or value. Each attribute can be set one time.
+    /// Sets the optional attributes of an annotated primitive leaf: a column, a list or vector
+    /// element, or a map key or value. Each attribute can be set one time.
     public static final class AnnotatedPrimitiveBuilder {
 
         private final String columnName;
@@ -1021,6 +1053,33 @@ public class FileSchema {
             return this;
         }
 
+        /// Append a nested `FINITE_VECTOR` field, as
+        /// [Builder#finiteVector(String, RepetitionType, int, Consumer)] describes.
+        ///
+        /// @throws IllegalArgumentException if `vectorName` is `null`, empty or already declared
+        ///         in this group, an argument is `null`, `repetition` is `REPEATED`, `numElements`
+        ///         is not positive, `element` declares no element, or the element is not one the
+        ///         annotation admits
+        public StructBuilder finiteVector(String vectorName, RepetitionType repetition, int numElements,
+                                          Consumer<VectorElementBuilder> element) {
+            return finiteVector(vectorName, repetition, numElements, NO_GROUP_ATTRIBUTES, element);
+        }
+
+        /// Append a nested `FINITE_VECTOR` field whose own attributes are set by `group`, as
+        /// [Builder#finiteVector(String, RepetitionType, int, Consumer, Consumer)] describes.
+        ///
+        /// @throws IllegalArgumentException if `vectorName` is `null`, empty or already declared
+        ///         in this group, an argument is `null`, `repetition` is `REPEATED`, `numElements`
+        ///         is not positive, `element` declares no element, or the element is not one the
+        ///         annotation admits
+        public StructBuilder finiteVector(String vectorName, RepetitionType repetition, int numElements,
+                                          Consumer<GroupBuilder> group, Consumer<VectorElementBuilder> element) {
+            String childPath = declare(vectorName);
+            requireFieldRepetition(childPath, repetition);
+            children.add(buildVector(vectorName, childPath, repetition, numElements, group, element));
+            return this;
+        }
+
         /// Append a nested `MAP` field, as [Builder#map(String, RepetitionType, Consumer, Consumer)]
         /// describes.
         ///
@@ -1166,6 +1225,28 @@ public class FileSchema {
             set(buildList(childName, path, repetition, group, element));
         }
 
+        /// Declare a `FINITE_VECTOR` element, as
+        /// [Builder#finiteVector(String, RepetitionType, int, Consumer)] describes.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
+        ///         `numElements` is not positive, `element` declares no element, or the element is
+        ///         not one the annotation admits
+        public void finiteVector(RepetitionType repetition, int numElements, Consumer<VectorElementBuilder> element) {
+            finiteVector(repetition, numElements, NO_GROUP_ATTRIBUTES, element);
+        }
+
+        /// Declare a `FINITE_VECTOR` element whose own attributes are set by `group`, as
+        /// [Builder#finiteVector(String, RepetitionType, int, Consumer, Consumer)] describes.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
+        ///         `numElements` is not positive, `element` declares no element, or the element is
+        ///         not one the annotation admits
+        public void finiteVector(RepetitionType repetition, int numElements, Consumer<GroupBuilder> group,
+                                 Consumer<VectorElementBuilder> element) {
+            requireFieldRepetition(path, repetition);
+            set(buildVector(childName, path, repetition, numElements, group, element));
+        }
+
         /// Declare a nested `MAP`, as [Builder#map(String, RepetitionType, Consumer, Consumer)]
         /// describes.
         ///
@@ -1201,7 +1282,7 @@ public class FileSchema {
         }
     }
 
-    /// Declares the key of a `MAP`: a primitive, a nested `struct`, `FILE`, `LIST` or `MAP`,
+    /// Declares the key of a `MAP`: a primitive, a nested `struct`, `FILE`, `LIST`, `FINITE_VECTOR` or `MAP`,
     /// named `key` and declared exactly once. The format requires a map key to be `REQUIRED`, so
     /// no verb takes a repetition. The fields of a `struct` key, the element of a `LIST` key and
     /// the value of a `MAP` key state their own repetition as anywhere else.
@@ -1290,6 +1371,25 @@ public class FileSchema {
             key.list(RepetitionType.REQUIRED, group, element);
         }
 
+        /// Declare a `FINITE_VECTOR` key, as
+        /// [Builder#finiteVector(String, RepetitionType, int, Consumer)] describes.
+        ///
+        /// @throws IllegalArgumentException if `element` is `null`, `numElements` is not
+        ///         positive, `element` declares no element, the element is not one the annotation
+        ///         admits, or the key is already declared
+        public void finiteVector(int numElements, Consumer<VectorElementBuilder> element) {
+            key.finiteVector(RepetitionType.REQUIRED, numElements, element);
+        }
+
+        /// Declare a `FINITE_VECTOR` key whose own attributes are set by `group`.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, `numElements` is not
+        ///         positive, `element` declares no element, the element is not one the annotation
+        ///         admits, or the key is already declared
+        public void finiteVector(int numElements, Consumer<GroupBuilder> group, Consumer<VectorElementBuilder> element) {
+            key.finiteVector(RepetitionType.REQUIRED, numElements, group, element);
+        }
+
         /// Declare a `MAP` key, as [Builder#map(String, RepetitionType, Consumer, Consumer)]
         /// describes.
         ///
@@ -1305,6 +1405,76 @@ public class FileSchema {
         ///         declared, or the key is already declared
         public void map(Consumer<GroupBuilder> group, Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
             this.key.map(RepetitionType.REQUIRED, group, key, value);
+        }
+    }
+
+    /// Declares the element of a `FINITE_VECTOR`: a primitive, `REQUIRED` and named `element`,
+    /// declared exactly once. Its field id is set in its [PrimitiveBuilder] or
+    /// [AnnotatedPrimitiveBuilder]; the field id of the enclosing vector is set in the vector's
+    /// own [GroupBuilder].
+    public static final class VectorElementBuilder {
+
+        private final String vectorPath;
+        private BuilderLeaf element;
+
+        /// @param vectorPath the dotted path of the enclosing `FINITE_VECTOR`
+        private VectorElementBuilder(String vectorPath) {
+            this.vectorPath = vectorPath;
+        }
+
+        /// Declare an unannotated element without optional attributes.
+        ///
+        /// @throws IllegalArgumentException if `type` is `null` or the element is already declared
+        public void primitive(PhysicalType type) {
+            primitive(type, NO_ATTRIBUTES);
+        }
+
+        /// Declare an unannotated element whose optional attributes are set by `column`, as
+        /// [Builder#primitive(String, PhysicalType, RepetitionType, Consumer)] describes.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, the attributes do not match
+        ///         the type, or the element is already declared
+        public void primitive(PhysicalType type, Consumer<PrimitiveBuilder> column) {
+            requireUndeclared();
+            element = leaf("element", elementPath(), type, RepetitionType.REQUIRED, column);
+        }
+
+        /// Declare an element annotated `logicalType`, of the physical type the annotation
+        /// implies, as [Builder#primitive(String, LogicalType, RepetitionType)] describes.
+        ///
+        /// @throws IllegalArgumentException if `logicalType` is `null`, `UNKNOWN` or annotates a
+        ///         group, or the element is already declared
+        public void primitive(LogicalType logicalType) {
+            primitive(logicalType, NO_ANNOTATED_ATTRIBUTES);
+        }
+
+        /// Declare an element annotated `logicalType`, whose optional attributes are set by
+        /// `column`, as [Builder#primitive(String, LogicalType, RepetitionType, Consumer)]
+        /// describes.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, `logicalType` annotates a
+        ///         group, the attributes do not match the annotation, or the element is already
+        ///         declared
+        public void primitive(LogicalType logicalType, Consumer<AnnotatedPrimitiveBuilder> column) {
+            requireUndeclared();
+            element = leaf("element", elementPath(), logicalType, RepetitionType.REQUIRED, column);
+        }
+
+        private String elementPath() {
+            return vectorPath + ".list.element";
+        }
+
+        private void requireUndeclared() {
+            if (element != null) {
+                throw new IllegalArgumentException("The element of " + vectorPath + " is already declared");
+            }
+        }
+
+        private BuilderLeaf require() {
+            if (element == null) {
+                throw new IllegalArgumentException("Must declare the element of " + vectorPath);
+            }
+            return element;
         }
     }
 
@@ -1375,7 +1545,27 @@ public class FileSchema {
         Integer fieldId = groupFieldId(path, group);
         ElementBuilder builder = new ElementBuilder("element", path, path + ".list.element");
         requireArgument(element, "element lambda", path).accept(builder);
-        return new BuilderList(name, repetition, fieldId, builder.require());
+        return new BuilderList(name, repetition, fieldId, LogicalType.list(), builder.require());
+    }
+
+    /// Builds a `FINITE_VECTOR` node named `name` at `path`: a `LIST` of `numElements` whose
+    /// element `element` declares. Shared by every `finiteVector` verb.
+    private static BuilderList buildVector(String name, String path, RepetitionType repetition, int numElements,
+                                           Consumer<GroupBuilder> group, Consumer<VectorElementBuilder> element) {
+        if (numElements <= 0) {
+            throw new IllegalArgumentException("The length of FINITE_VECTOR " + path + " must be positive, not "
+                    + numElements);
+        }
+        Integer fieldId = groupFieldId(path, group);
+        VectorElementBuilder builder = new VectorElementBuilder(path);
+        requireArgument(element, "element lambda", path).accept(builder);
+        BuilderLeaf leaf = builder.require();
+        if (!FiniteVectors.admitsElement(leaf.type(), leaf.logicalType())) {
+            throw new IllegalArgumentException("FINITE_VECTOR " + path + " cannot hold an element of "
+                    + leaf.type() + (leaf.logicalType() == null ? "" : " annotated " + leaf.logicalType())
+                    + "; its element must be " + FiniteVectors.ADMITTED_ELEMENTS);
+        }
+        return new BuilderList(name, repetition, fieldId, LogicalType.finiteVector(numElements), leaf);
     }
 
     /// Builds a `MAP` node named `name` at `path` whose `key` is declared through a [KeyBuilder]
@@ -1466,8 +1656,9 @@ public class FileSchema {
 
     private record BuilderFile(String name, RepetitionType repetition, Integer fieldId) implements BuilderNode {}
 
-    private record BuilderList(String name, RepetitionType repetition, Integer fieldId, BuilderNode element)
-            implements BuilderNode {}
+    /// @param annotation `LIST`, or the `FINITE_VECTOR` the group is
+    private record BuilderList(String name, RepetitionType repetition, Integer fieldId, LogicalType annotation,
+                               BuilderNode element) implements BuilderNode {}
 
     private record BuilderMap(String name, RepetitionType repetition, Integer fieldId, BuilderNode key,
                               BuilderNode value) implements BuilderNode {}
@@ -1497,7 +1688,7 @@ public class FileSchema {
                     }
                 }
                 case BuilderList list -> {
-                    out.add(groupElement(list.name(), list.repetition(), 1, ConvertedType.LIST, LogicalType.list(),
+                    out.add(groupElement(list.name(), list.repetition(), 1, ConvertedType.LIST, list.annotation(),
                             list.fieldId()));
                     out.add(SchemaElements.group("list", RepetitionType.REPEATED, 1));
                     flatten(List.of(list.element()), out);

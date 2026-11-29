@@ -175,7 +175,7 @@ rows.writeRow(row -> row
                 .addList(inner -> inner.addInt(3))));
 ```
 
-A list of primitives also takes a whole array in one call, through `addInts`, `addLongs`, `addFloats`, `addDoubles` or `addBooleans` ([bulk appends](../reference/writer.md#logical-types-and-row-setters)):
+A list of primitives also takes a whole array in one call, through `addInts`, `addLongs`, `addFloats`, `addDoubles` or `addBooleans` ([bulk appends](../reference/writer.md#logical-types-and-row-setters)). For a column of fixed-length vectors, see [Store Embedding Vectors](embeddings.md):
 
 ```java
 float[] embedding = model.embed(text);

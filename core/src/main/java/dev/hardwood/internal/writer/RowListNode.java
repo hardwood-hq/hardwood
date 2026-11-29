@@ -16,6 +16,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import dev.hardwood.Validity;
+import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
 import dev.hardwood.row.PqList;
@@ -31,9 +32,24 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
 
     private final RowNode element;
 
-    RowListNode(String path, boolean optional, RowNode element) {
+    /// The length of each vector of a `FINITE_VECTOR` group, [FiniteVectors#NONE] for a `LIST`.
+    private final int vectorLength;
+
+    RowListNode(String path, boolean optional, RowNode element, int vectorLength) {
         super(path, optional);
         this.element = element;
+        this.vectorLength = vectorLength;
+    }
+
+    /// Rejects the record where a `FINITE_VECTOR` closes with another number of elements than its
+    /// length, before the instance is staged, as a value the element refuses is.
+    @Override
+    void endScope() {
+        if (vectorLength != FiniteVectors.NONE && pendingEntries() != vectorLength) {
+            throw new RejectedRecordException(path, "FINITE_VECTOR group " + path + " holds " + pendingEntries()
+                    + " elements; every non-null vector holds exactly " + vectorLength);
+        }
+        super.endScope();
     }
 
     @Override

@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
+import dev.hardwood.internal.schema.FiniteVectors;
+import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
@@ -327,7 +329,7 @@ public final class RowPlan {
                 // repeatedChild(...) before reaching here.
                 WriterSchemaShape.requireWritableLeaf(leaf, path, false);
                 yield new RowLeafNode(path, build.schema().getColumn(leaf.columnIndex()), build.policy(),
-                        build.payload());
+                        build.payload(), false);
             }
             case SchemaNode.GroupNode group -> buildGroup(group, path, build);
         };
@@ -359,7 +361,14 @@ public final class RowPlan {
             }
             SchemaNode element = listElement(repeated, repeatedPath);
             String elementPath = childPath(repeatedPath, element.name());
-            return new RowListNode(path, optional, buildNode(element, elementPath, build));
+            if (group.logicalType() instanceof LogicalType.FiniteVectorType vector) {
+                // The schema guarantees a REQUIRED primitive element, whose values must be finite
+                RowLeafNode leaf = new RowLeafNode(elementPath,
+                        build.schema().getColumn(((SchemaNode.PrimitiveNode) element).columnIndex()), build.policy(),
+                        build.payload(), true);
+                return new RowListNode(path, optional, leaf, vector.numElements());
+            }
+            return new RowListNode(path, optional, buildNode(element, elementPath, build), FiniteVectors.NONE);
         }
         // Any other group is written field by field like a struct: a plain struct, a FILE group,
         // which only setFile fills, or one carrying an annotation the write path does not

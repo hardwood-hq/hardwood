@@ -8,11 +8,15 @@
 package dev.hardwood.writer;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import dev.hardwood.Experimental;
 import dev.hardwood.Validity;
+import dev.hardwood.internal.conversion.FixedWidths;
+import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.internal.writer.BinaryArrayColumnSource;
 import dev.hardwood.internal.writer.BooleanArrayColumnSource;
@@ -22,6 +26,7 @@ import dev.hardwood.internal.writer.FloatArrayColumnSource;
 import dev.hardwood.internal.writer.IntArrayColumnSource;
 import dev.hardwood.internal.writer.LogicalTypeValueRange;
 import dev.hardwood.internal.writer.LongArrayColumnSource;
+import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.schema.ColumnSchema;
@@ -77,17 +82,23 @@ public final class ColumnBatch {
     /// The range each column's annotation declares, resolved once per file by the writer.
     private final LogicalTypeValueRange[] ranges;
 
+    /// The length each column declares as the element of a `FINITE_VECTOR`, whose `FLOAT`,
+    /// `DOUBLE` and `FLOAT16` values must be finite; [FiniteVectors#NONE] for any other column.
+    private final int[] vectorLengths;
+
     private final ColumnSource[] sources;
     private final Validity[] validities;
     private final Map<String, Validity> structValidities = new HashMap<>();
     private final Map<String, int[]> listOffsets = new HashMap<>();
     private final Map<String, Validity> listValidities = new HashMap<>();
+    private final Set<String> denseVectors = new HashSet<>();
     private int rowCount = -1;
     private boolean consumed;
 
-    ColumnBatch(FileSchema schema, LogicalTypeValueRange[] ranges) {
+    ColumnBatch(FileSchema schema, LogicalTypeValueRange[] ranges, int[] vectorLengths) {
         this.schema = schema;
         this.ranges = ranges;
+        this.vectorLengths = vectorLengths;
         this.sources = new ColumnSource[schema.getColumnCount()];
         this.validities = new Validity[schema.getColumnCount()];
     }
@@ -213,6 +224,66 @@ public final class ColumnBatch {
         return this;
     }
 
+    /// Sets a `FINITE_VECTOR` group of `n` elements, addressed by its dot-separated path, without
+    /// offsets: every vector takes `n` consecutive values of the element column, so vector `i`
+    /// is the values `[i * n, (i + 1) * n)` and the element column holds `n` values per vector.
+    /// The group is not set through [#list(String, int[])] as well.
+    ///
+    /// @param vectorPath the vector group's path (e.g. `"embedding"`)
+    /// @return this batch, for chaining
+    /// @throws IllegalArgumentException if the path does not name a `FINITE_VECTOR` group, or
+    ///         the group is already set in this batch
+    @Experimental
+    public ColumnBatch vector(String vectorPath) {
+        storeVector(vectorPath, null);
+        return this;
+    }
+
+    /// Sets a `FINITE_VECTOR` group of `n` elements together with its per-instance nulls. As in
+    /// [#vector(String)], every vector takes `n` consecutive values of the element column, a
+    /// null one included: its `n` values are not written, but are checked like the others, so
+    /// they must hold values the element column accepts, such as zeros.
+    ///
+    /// @param vectorPath the vector group's path
+    /// @param nulls the vector nulls; `nulls.isNull(i)` marks vector `i` absent
+    /// @return this batch, for chaining
+    /// @throws IllegalArgumentException if the path does not name an `OPTIONAL`
+    ///         `FINITE_VECTOR` group, or the group is already set in this batch
+    @Experimental
+    public ColumnBatch vector(String vectorPath, Validity nulls) {
+        if (nulls == null) {
+            throw new IllegalArgumentException("nulls must not be null for vector " + vectorPath
+                    + "; use the one-argument vector(...) for an all-present vector");
+        }
+        storeVector(vectorPath, nulls);
+        return this;
+    }
+
+    private void storeVector(String vectorPath, Validity nulls) {
+        if (consumed) {
+            throw new IllegalStateException("Batch has already been written and cannot be modified");
+        }
+        // Throws for a path that names more than one field
+        SchemaNode node = SchemaPathResolver.resolve(schema, vectorPath).node();
+        if (node == null) {
+            throw new IllegalArgumentException("No vector at path " + vectorPath);
+        }
+        if (!(node instanceof SchemaNode.GroupNode group)
+                || !(group.logicalType() instanceof LogicalType.FiniteVectorType)) {
+            throw new IllegalArgumentException("Path " + vectorPath + " does not name a FINITE_VECTOR group");
+        }
+        if (nulls != null && group.repetitionType() != RepetitionType.OPTIONAL) {
+            throw new IllegalArgumentException("Vector " + vectorPath + " is " + group.repetitionType()
+                    + "; nulls are only valid for an OPTIONAL vector");
+        }
+        if (listOffsets.containsKey(vectorPath) || !denseVectors.add(vectorPath)) {
+            throw new IllegalArgumentException("Vector " + vectorPath + " is already set in this batch");
+        }
+        if (nulls != null) {
+            listValidities.put(vectorPath, nulls);
+        }
+    }
+
     /// Stores the offsets and optional nulls of a `LIST` or `MAP` layer, which share one
     /// offsets-plus-validity representation keyed by the group's path. `kind` names the
     /// shape in error messages ("List" / "Map"); `group` is the already-resolved node.
@@ -228,7 +299,7 @@ public final class ColumnBatch {
             throw new IllegalArgumentException(kind + " " + path + " is " + group.repetitionType()
                     + "; nulls are only valid for an OPTIONAL " + kind.toLowerCase(Locale.ROOT));
         }
-        if (listOffsets.putIfAbsent(path, offsets) != null) {
+        if (denseVectors.contains(path) || listOffsets.putIfAbsent(path, offsets) != null) {
             throw new IllegalArgumentException(kind + " " + path + " is already set in this batch");
         }
         if (nulls != null) {
@@ -404,6 +475,7 @@ public final class ColumnBatch {
     public ColumnBatch floats(int columnIndex, float[] values) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
+        validateFiniteFloats(idx, values);
         store(idx, PhysicalType.FLOAT, new FloatArrayColumnSource(values), values.length, null);
         return this;
     }
@@ -460,6 +532,7 @@ public final class ColumnBatch {
     public ColumnBatch doubles(int columnIndex, double[] values) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
+        validateFiniteDoubles(idx, values);
         store(idx, PhysicalType.DOUBLE, new DoubleArrayColumnSource(values), values.length, null);
         return this;
     }
@@ -696,6 +769,8 @@ public final class ColumnBatch {
     private void validateBinaryValues(int columnIndex, byte[][] values, Validity validity, boolean fixed) {
         Integer typeLength = schema.getColumn(columnIndex).typeLength();
         LogicalTypeValueRange range = ranges[columnIndex];
+        boolean finiteFloat16 = requiresFinite(columnIndex)
+                && schema.getColumn(columnIndex).logicalType() instanceof LogicalType.Float16Type;
         for (int i = 0; i < values.length; i++) {
             if (validity != null && validity.isNull(i)) {
                 continue;
@@ -716,7 +791,48 @@ public final class ColumnBatch {
                         + " has a value at row " + i + " that is not an unscaled value the column's "
                         + range.annotation() + " can hold");
             }
+            if (finiteFloat16 && values[i].length == FixedWidths.FLOAT16 && !FiniteVectors.isFiniteFloat16(values[i])) {
+                throw notFinite(columnIndex, Float.toString(Float.float16ToFloat(FiniteVectors.float16Bits(values[i]))), i);
+            }
         }
+    }
+
+    /// Whether the values of column `columnIndex` must be finite: it is the element of a
+    /// `FINITE_VECTOR`. The element of one is `REQUIRED`, so every value is present.
+    private boolean requiresFinite(int columnIndex) {
+        return vectorLengths[columnIndex] != FiniteVectors.NONE;
+    }
+
+    /// Checks a `FLOAT` element of a `FINITE_VECTOR` holds finite values only. A column of
+    /// another physical type is left to [#store], which names the mismatch.
+    private void validateFiniteFloats(int columnIndex, float[] values) {
+        if (!requiresFinite(columnIndex) || schema.getColumn(columnIndex).type() != PhysicalType.FLOAT) {
+            return;
+        }
+        for (int i = 0; i < values.length; i++) {
+            if (!Float.isFinite(values[i])) {
+                throw notFinite(columnIndex, Float.toString(values[i]), i);
+            }
+        }
+    }
+
+    /// Checks a `DOUBLE` element of a `FINITE_VECTOR` holds finite values only.
+    ///
+    /// @see #validateFiniteFloats
+    private void validateFiniteDoubles(int columnIndex, double[] values) {
+        if (!requiresFinite(columnIndex) || schema.getColumn(columnIndex).type() != PhysicalType.DOUBLE) {
+            return;
+        }
+        for (int i = 0; i < values.length; i++) {
+            if (!Double.isFinite(values[i])) {
+                throw notFinite(columnIndex, Double.toString(values[i]), i);
+            }
+        }
+    }
+
+    private IllegalArgumentException notFinite(int columnIndex, String value, int row) {
+        return new IllegalArgumentException("Column " + describe(columnIndex) + " has value " + value
+                + " at row " + row + ", which is not finite as the element of a FINITE_VECTOR must be");
     }
 
     /// Checks an `INT32` column's present values against the range its annotation declares. A
@@ -895,6 +1011,12 @@ public final class ColumnBatch {
     /// reuses this storage — its `key` and `value` leaves share the one offsets array.
     Map<String, int[]> listOffsets() {
         return listOffsets;
+    }
+
+    /// The paths of the `FINITE_VECTOR` groups set through [#vector(String)] in this batch,
+    /// whose offsets the writer derives from their element column's value count.
+    Set<String> denseVectors() {
+        return denseVectors;
     }
 
     /// The `LIST`- and `MAP`-layer nulls set in this batch, keyed by group path. A path

@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.params.ParameterizedTest;
@@ -212,7 +213,7 @@ class FlatAppendTest {
             structValidities.put("a.b", nulls(nullRatio, random));
         }
         shredder.bind(new ColumnSource[]{ sourceFor(type, cardinality, firstRecord) }, leafValidities,
-                structValidities, Map.of(), Map.of());
+                structValidities, Map.of(), Map.of(), Set.of());
     }
 
     private static int structDepth(Shape shape) {

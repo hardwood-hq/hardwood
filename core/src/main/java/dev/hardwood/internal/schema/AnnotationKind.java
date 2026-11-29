@@ -413,7 +413,7 @@ public enum AnnotationKind {
             case DECIMAL -> decimalPhysicalType((LogicalType.DecimalType) annotation);
             case TIMESTAMP -> PhysicalType.INT64;
             case UUID, FLOAT16, INTERVAL -> PhysicalType.FIXED_LEN_BYTE_ARRAY;
-            case NULL, LIST, MAP, VARIANT, FILE -> null;
+            case NULL, LIST, MAP, FINITE_VECTOR, VARIANT, FILE -> null;
         };
     }
 

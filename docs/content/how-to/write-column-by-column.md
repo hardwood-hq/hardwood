@@ -92,7 +92,7 @@ columns.writeBatch(batch -> batch
 A null mask on a `REQUIRED` column is rejected. A `boolean[]` mask is length-checked against the values; a `Validity` has no intrinsic length, so it is not.
 
 !!! warning "Experimental API"
-    The null-mask overloads, taking a `Validity` or a `boolean[]`, and the `struct` / `list` / `map` layer setters are annotated `@Experimental`: their shape may change in a future release.
+    The null-mask overloads, taking a `Validity` or a `boolean[]`, and the `struct` / `list` / `map` / `vector` layer setters are annotated `@Experimental`: their shape may change in a future release.
 
 ## Binary and Fixed-Width Values
 
@@ -154,6 +154,20 @@ A key or value that is a group is described beneath its path like any other grou
 Layers compose to any depth: `list("m.list.element", innerOffsets)` describes the inner list of a list of lists, whose values sit at `m.list.element.list.element`.
 
 Offsets are validated: they must start at `0`, be non-decreasing, and end at exactly the number of entries the element column holds.
+
+**Vectors** (`FINITE_VECTOR(n)` groups) take no offsets when set through `vector(...)`: every vector, a null one included, takes `n` consecutive values of the element column. In a list of RGBA colours, the list carries offsets and each colour none:
+
+```java
+// optional group preferred_colors (LIST) { repeated group list {
+//     required group element (FINITE_VECTOR(4)) { repeated group list { required int32 element } } } }
+// row 0: two colours   row 1: null
+columns.writeBatch(batch -> batch
+        .list("preferred_colors", new int[] { 0, 2, 2 }, Validity.ofNulls(new boolean[] { false, true }))
+        .vector("preferred_colors.list.element")
+        .ints("preferred_colors.list.element.list.element", new int[] { 255, 0, 0, 255, 0, 128, 255, 128 }));
+```
+
+A vector group also takes `list(...)` offsets like any list. The rules for both are in [Logical types and row setters](../reference/writer.md#logical-types-and-row-setters); [Store Embedding Vectors](embeddings.md) walks through a vector column end to end.
 
 `create` rejects a repeated field that no `LIST` or `MAP` annotation accounts for; see [Schema Shapes](../reference/writer.md#schema-shapes). The legacy two-level lists a schema read from an existing file may carry are writable here, addressed through the annotated group's path exactly as the three-level layout is.
 
