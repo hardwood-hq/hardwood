@@ -78,6 +78,11 @@ abstract class RowRepeatedNode extends RowNode {
         pending++;
     }
 
+    /// Counts `entries` appended entries, as [#countEntry] counts one.
+    final void countEntries(int entries) {
+        pending += entries;
+    }
+
     final void ensureActive() {
         if (!active) {
             throw new IllegalStateException("This builder's scope has ended; a builder is only valid "

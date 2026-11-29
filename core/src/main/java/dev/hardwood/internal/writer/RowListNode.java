@@ -62,85 +62,120 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
 
     @Override
     public ListBuilder addInt(int value) {
-        leaf("addInt").setInt(value);
+        leaf("addInt").setInt("addInt", value);
         return counted();
     }
 
     @Override
     public ListBuilder addLong(long value) {
-        leaf("addLong").setLong(value);
+        leaf("addLong").setLong("addLong", value);
         return counted();
     }
 
     @Override
     public ListBuilder addFloat(float value) {
-        leaf("addFloat").setFloat(value);
+        leaf("addFloat").setFloat("addFloat", value);
         return counted();
     }
 
     @Override
     public ListBuilder addDouble(double value) {
-        leaf("addDouble").setDouble(value);
+        leaf("addDouble").setDouble("addDouble", value);
         return counted();
     }
 
     @Override
     public ListBuilder addBoolean(boolean value) {
-        leaf("addBoolean").setBoolean(value);
+        leaf("addBoolean").setBoolean("addBoolean", value);
         return counted();
     }
 
     @Override
+    public ListBuilder addInts(int... values) {
+        leaf("addInts").setInts("addInts", requireArray(values, "addInts"));
+        countEntries(values.length);
+        return this;
+    }
+
+    @Override
+    public ListBuilder addLongs(long... values) {
+        leaf("addLongs").setLongs("addLongs", requireArray(values, "addLongs"));
+        countEntries(values.length);
+        return this;
+    }
+
+    @Override
+    public ListBuilder addFloats(float... values) {
+        leaf("addFloats").setFloats("addFloats", requireArray(values, "addFloats"));
+        countEntries(values.length);
+        return this;
+    }
+
+    @Override
+    public ListBuilder addDoubles(double... values) {
+        leaf("addDoubles").setDoubles("addDoubles", requireArray(values, "addDoubles"));
+        countEntries(values.length);
+        return this;
+    }
+
+    @Override
+    public ListBuilder addBooleans(boolean... values) {
+        leaf("addBooleans").setBooleans("addBooleans", requireArray(values, "addBooleans"));
+        countEntries(values.length);
+        return this;
+    }
+
+    @Override
     public ListBuilder addString(String value) {
-        leaf("addString").setString(value);
+        leaf("addString").setString("addString", value);
         return counted();
     }
 
     @Override
     public ListBuilder addBinary(byte[] value) {
-        leaf("addBinary").setBinary(value);
+        leaf("addBinary").setBinary("addBinary", value);
         return counted();
     }
 
     @Override
     public ListBuilder addDate(LocalDate value) {
-        leaf("addDate").setDate(value);
+        leaf("addDate").setDate("addDate", value);
         return counted();
     }
 
     @Override
     public ListBuilder addTime(LocalTime value) {
-        leaf("addTime").setTime(value);
+        leaf("addTime").setTime("addTime", value);
         return counted();
     }
 
     @Override
     public ListBuilder addTimestamp(Instant value) {
-        leaf("addTimestamp").setTimestamp(value);
+        leaf("addTimestamp").setTimestamp("addTimestamp", value);
         return counted();
     }
 
     @Override
     public ListBuilder addLocalTimestamp(LocalDateTime value) {
-        leaf("addLocalTimestamp").setLocalTimestamp(value);
+        leaf("addLocalTimestamp").setLocalTimestamp("addLocalTimestamp", value);
         return counted();
     }
 
     @Override
     public ListBuilder addDecimal(BigDecimal value) {
-        leaf("addDecimal").setDecimal(value);
+        leaf("addDecimal").setDecimal("addDecimal", value);
         return counted();
     }
 
     @Override
     public ListBuilder addUuid(UUID value) {
-        leaf("addUuid").setUuid(value);
+        leaf("addUuid").setUuid("addUuid", value);
         return counted();
     }
 
     @Override
     public ListBuilder addInterval(PqInterval value) {
-        leaf("addInterval").setInterval(value);
+        leaf("addInterval").setInterval("addInterval", value);
         return counted();
     }
 
@@ -224,6 +259,16 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
     private ListBuilder counted() {
         countEntry();
         return this;
+    }
+
+    /// The array a bulk append was given, which must not be `null`: an array has no way to
+    /// hold a null entry, and a null list is the list left unset.
+    private <T> T requireArray(T values, String verb) {
+        if (values == null) {
+            throw new IllegalArgumentException(verb + " on list " + path
+                    + " was given a null array; append a null element with addNull");
+        }
+        return values;
     }
 
     private RowLeafNode leaf(String verb) {

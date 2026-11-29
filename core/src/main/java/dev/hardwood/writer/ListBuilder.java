@@ -23,7 +23,9 @@ import dev.hardwood.row.PqInterval;
 ///
 /// The verb matches the list's element type: a list of primitives takes [#addString] and its
 /// siblings, a list of structs takes [#addStruct], and a list of lists or of maps takes
-/// [#addList] / [#addMap]. Using a verb the element type does not fit throws at the call.
+/// [#addList] / [#addMap]. Using a verb the element type does not fit throws at the call. A list
+/// of `INT32`, `INT64`, `FLOAT`, `DOUBLE` or `BOOLEAN` elements also takes a whole array in one
+/// call, through [#addInts], [#addLongs], [#addFloats], [#addDoubles] or [#addBooleans].
 ///
 /// ```java
 /// row.setList("phones", phones -> phones
@@ -71,6 +73,50 @@ public interface ListBuilder {
     ///
     /// @see #addInt(int)
     ListBuilder addBoolean(boolean value);
+
+    /// Appends an `INT32` entry for each of `values`, in order, each checked as [#addInt(int)]
+    /// checks one. An empty array appends nothing.
+    ///
+    /// ```java
+    /// row.setList("counts", counts -> counts.addInts(countArray));
+    /// ```
+    ///
+    /// An array holds no null entry; append one with [#addNull()].
+    ///
+    /// @param values the values
+    /// @return this builder, for chaining
+    /// @throws IllegalArgumentException if `values` is `null`, the element is not an `INT32`
+    ///         leaf, or a value is out of range for the element's annotation
+    /// @throws IllegalStateException if this builder's scope has ended
+    ListBuilder addInts(int... values);
+
+    /// Appends an `INT64` entry for each of `values`, in order, each checked as
+    /// [#addLong(long)] checks one.
+    ///
+    /// @see #addInts(int...)
+    ListBuilder addLongs(long... values);
+
+    /// Appends a `FLOAT` entry for each of `values`, in order, each checked as
+    /// [#addFloat(float)] checks one.
+    ///
+    /// ```java
+    /// row.setList("embedding", v -> v.addFloats(embedding));
+    /// ```
+    ///
+    /// @see #addInts(int...)
+    ListBuilder addFloats(float... values);
+
+    /// Appends a `DOUBLE` entry for each of `values`, in order, each checked as
+    /// [#addDouble(double)] checks one.
+    ///
+    /// @see #addInts(int...)
+    ListBuilder addDoubles(double... values);
+
+    /// Appends a `BOOLEAN` entry for each of `values`, in order, each checked as
+    /// [#addBoolean(boolean)] checks one.
+    ///
+    /// @see #addInts(int...)
+    ListBuilder addBooleans(boolean... values);
 
     /// Appends a `STRING`, `ENUM` or `JSON` entry from its UTF-8 bytes. A `null` value
     /// appends a null entry.
