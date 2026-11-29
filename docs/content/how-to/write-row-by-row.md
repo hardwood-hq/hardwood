@@ -33,10 +33,8 @@ import java.time.LocalDate;
 
 FileSchema schema = FileSchema.builder("person")
         .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
-        .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                col -> col.logicalType(LogicalType.string()))
-        .primitive("hired", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                col -> col.logicalType(LogicalType.date()))
+        .primitive("name", LogicalType.string(), RepetitionType.REQUIRED)
+        .primitive("hired", LogicalType.date(), RepetitionType.OPTIONAL)
         .build();
 
 try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(Path.of("people.parquet")), schema)) {
@@ -126,15 +124,12 @@ Nesting is entered with a filler per level. Fields are addressed by their user-v
 FileSchema schema = FileSchema.builder("person")
         .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
         .struct("address", RepetitionType.OPTIONAL, address -> address
-                .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
-                .primitive("zip", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string())))
+                .primitive("city", LogicalType.string(), RepetitionType.REQUIRED)
+                .primitive("zip", LogicalType.string(), RepetitionType.OPTIONAL))
         .list("phones", RepetitionType.OPTIONAL,
-                element -> element.primitive(PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string())))
-        .map("props", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                key -> key.logicalType(LogicalType.string()),
+                element -> element.primitive(LogicalType.string(), RepetitionType.REQUIRED))
+        .map("props", RepetitionType.OPTIONAL,
+                key -> key.primitive(LogicalType.string()),
                 value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
         .build();
 

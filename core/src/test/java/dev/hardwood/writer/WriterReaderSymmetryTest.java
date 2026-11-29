@@ -54,10 +54,8 @@ class WriterReaderSymmetryTest {
     @Test
     void fullWidthUnsignedValuesKeepTheirBitPattern() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("i", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.intType(32, false)))
-                .primitive("l", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.intType(64, false)))
+                .primitive("i", LogicalType.intType(32, false), RepetitionType.REQUIRED)
+                .primitive("l", LogicalType.intType(64, false), RepetitionType.REQUIRED)
                 .build();
 
         InMemoryOutputFile out = write(schema, batch -> batch
@@ -259,14 +257,14 @@ class WriterReaderSymmetryTest {
 
     private static FileSchema single(PhysicalType type, LogicalType logicalType) {
         return FileSchema.builder("schema")
-                .primitive("v", type, RepetitionType.REQUIRED, col -> col.logicalType(logicalType))
+                .primitive("v", logicalType, RepetitionType.REQUIRED, col -> col.physicalType(type))
                 .build();
     }
 
     private static FileSchema fixed(int typeLength, LogicalType logicalType) {
         return FileSchema.builder("schema")
-                .primitive("v", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(typeLength).logicalType(logicalType))
+                .primitive("v", logicalType, RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(typeLength))
                 .build();
     }
 

@@ -141,12 +141,10 @@ class ParquetReaderCompatTest {
     void testOriginalTypeOfNanosecondTimesAndInterval(@TempDir File dir) throws Exception {
         File file = new File(dir, "nanos_interval.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("time_ns", PhysicalType.INT64, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.time(false, LogicalType.TimeUnit.NANOS)))
-                .primitive("ts_ns", PhysicalType.INT64, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.timestamp(true, LogicalType.TimeUnit.NANOS)))
-                .primitive("span", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(12).logicalType(LogicalType.interval()))
+                .primitive("time_ns", LogicalType.time(false, LogicalType.TimeUnit.NANOS), RepetitionType.OPTIONAL)
+                .primitive("ts_ns", LogicalType.timestamp(true, LogicalType.TimeUnit.NANOS), RepetitionType.OPTIONAL)
+                .primitive("span", LogicalType.interval(), RepetitionType.OPTIONAL,
+                        col -> col.typeLength(12))
                 .build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file.toPath()), schema)) {
             writer.rowWriter().writeRow(row -> row.setNull("time_ns").setNull("ts_ns").setNull("span"));
@@ -425,8 +423,8 @@ class ParquetReaderCompatTest {
         File file = new File(dir, "byte_array_decimal.parquet");
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
-                .primitive("amount", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(18, 2)))
+                .primitive("amount", LogicalType.decimal(18, 2), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.BYTE_ARRAY))
                 .build();
         BigDecimal[] amounts = { new BigDecimal("1.27"), new BigDecimal("3.00"), new BigDecimal("-1.00") };
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file.toPath()), schema)) {

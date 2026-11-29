@@ -451,7 +451,7 @@ class WriterDifferentialTest {
         // empty map, and a null value must all survive to DuckDB distinctly.
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("r", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         v -> v.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
 
@@ -498,8 +498,8 @@ class WriterDifferentialTest {
     void duckDbReadsWrittenMapWithAnAnnotatedKey(@TempDir Path dir) throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("r", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("props", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         v -> v.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
 
@@ -663,8 +663,7 @@ class WriterDifferentialTest {
 
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("r", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("v", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("v", LogicalType.string(), RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .encoding("v", encoding)
@@ -1184,15 +1183,12 @@ class WriterDifferentialTest {
 
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("r", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
-                .primitive("d", PhysicalType.INT32, RepetitionType.REQUIRED, col -> col.logicalType(LogicalType.date()))
-                .primitive("ts", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.timestamp(false, TimeUnit.MICROS)))
-                .primitive("amount", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(18, 4)))
-                .primitive("id", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(16).logicalType(LogicalType.uuid()))
+                .primitive("name", LogicalType.string(), RepetitionType.REQUIRED)
+                .primitive("d", LogicalType.date(), RepetitionType.REQUIRED)
+                .primitive("ts", LogicalType.timestamp(false, TimeUnit.MICROS), RepetitionType.REQUIRED)
+                .primitive("amount", LogicalType.decimal(18, 4), RepetitionType.REQUIRED)
+                .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(16))
                 .build();
 
         Path file = dir.resolve("logical.parquet");

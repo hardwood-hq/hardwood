@@ -530,16 +530,15 @@ class WriterSortingColumnsTest {
 
     private static FileSchema oneColumn(PhysicalType type, Integer typeLength, LogicalType logicalType) {
         FileSchema.Builder builder = FileSchema.builder("schema");
-        if (typeLength == null) {
-            builder.primitive("v", type, RepetitionType.REQUIRED, col -> {
-                if (logicalType != null) {
-                    col.logicalType(logicalType);
-                }
-            });
+        if (logicalType == null) {
+            builder.primitive("v", type, RepetitionType.REQUIRED);
+        }
+        else if (typeLength == null) {
+            builder.primitive("v", logicalType, RepetitionType.REQUIRED, col -> col.physicalType(type));
         }
         else {
-            builder.primitive("v", type, RepetitionType.REQUIRED,
-                    col -> col.typeLength(typeLength).logicalType(logicalType));
+            builder.primitive("v", logicalType, RepetitionType.REQUIRED,
+                    col -> col.physicalType(type).typeLength(typeLength));
         }
         return builder.build();
     }

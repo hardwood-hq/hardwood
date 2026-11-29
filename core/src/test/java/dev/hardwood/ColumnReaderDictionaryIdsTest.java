@@ -140,8 +140,7 @@ class ColumnReaderDictionaryIdsTest {
     @Test
     void aFlatNullHasIdMinusOne() throws Exception {
         FileSchema schema = FileSchema.builder("stations")
-                .primitive("label", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("label", new LogicalType.StringType(), RepetitionType.OPTIONAL)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
@@ -517,11 +516,9 @@ class ColumnReaderDictionaryIdsTest {
         String[] pool = { "Hamburg", "Oslo", "Abha" };
         FileSchema schema = FileSchema.builder("stations")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
-                .primitive("label", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("label", new LogicalType.StringType(), RepetitionType.REQUIRED)
                 .list("tags", RepetitionType.REQUIRED,
-                        el -> el.primitive(PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(new LogicalType.StringType())))
+                        el -> el.primitive(new LogicalType.StringType(), RepetitionType.REQUIRED))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,

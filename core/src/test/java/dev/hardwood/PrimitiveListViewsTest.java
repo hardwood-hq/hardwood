@@ -39,20 +39,18 @@ class PrimitiveListViewsTest {
 
     private static final FileSchema SCHEMA = FileSchema.builder("schema")
             .list("floats", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.FLOAT, RepetitionType.OPTIONAL))
-            .list("halfs", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.FIXED_LEN_BYTE_ARRAY,
-                    RepetitionType.OPTIONAL, col -> col.typeLength(2).logicalType(LogicalType.float16())))
+            .list("halfs", RepetitionType.OPTIONAL, e -> e.primitive(LogicalType.float16(),
+                    RepetitionType.OPTIONAL, col -> col.typeLength(2)))
             .list("bools", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.BOOLEAN, RepetitionType.OPTIONAL))
             .list("ints", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
-            .list("names", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.BYTE_ARRAY,
-                    RepetitionType.OPTIONAL, col -> col.logicalType(LogicalType.string())))
+            .list("names", RepetitionType.OPTIONAL, e -> e.primitive(LogicalType.string(),
+                    RepetitionType.OPTIONAL))
             .list("fixed2", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.FIXED_LEN_BYTE_ARRAY,
                     RepetitionType.OPTIONAL, col -> col.typeLength(2)))
-            .list("dates", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL,
-                    col -> col.logicalType(LogicalType.date())))
-            .list("decimals", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.INT64,
-                    RepetitionType.OPTIONAL, col -> col.logicalType(LogicalType.decimal(12, 2))))
-            .list("stamps", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL,
-                    col -> col.logicalType(LogicalType.timestamp(true, LogicalType.TimeUnit.MICROS))))
+            .list("dates", RepetitionType.OPTIONAL, e -> e.primitive(LogicalType.date(), RepetitionType.OPTIONAL))
+            .list("decimals", RepetitionType.OPTIONAL, e -> e.primitive(LogicalType.decimal(12, 2),
+                    RepetitionType.OPTIONAL))
+            .list("stamps", RepetitionType.OPTIONAL, e -> e.primitive(LogicalType.timestamp(true, LogicalType.TimeUnit.MICROS), RepetitionType.OPTIONAL))
             .list("matrix", RepetitionType.OPTIONAL, e -> e.list(RepetitionType.OPTIONAL,
                     inner -> inner.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
             .list("items", RepetitionType.OPTIONAL, e -> e.struct(RepetitionType.OPTIONAL,

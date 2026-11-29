@@ -85,8 +85,7 @@ class WriterParallelEncodingTest {
     void writesTheSameRowsWhateverThePoolDoes() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("name", new LogicalType.StringType(), RepetitionType.REQUIRED)
                 .primitive("score", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder().rowGroupTargetRows(5_000).build();
@@ -371,8 +370,7 @@ class WriterParallelEncodingTest {
     private static FileSchema schema() {
         return FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("name", new LogicalType.StringType(), RepetitionType.OPTIONAL)
                 .primitive("score", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
                 .primitive("flag", PhysicalType.BOOLEAN, RepetitionType.OPTIONAL)
                 .list("tags", RepetitionType.OPTIONAL, el -> el.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))

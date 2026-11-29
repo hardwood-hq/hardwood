@@ -141,12 +141,12 @@ class WriterFooterMetadataInteropTest {
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED, col -> col.fieldId(1))
                 .struct("person", RepetitionType.OPTIONAL, person -> person
                         .fieldId(2)
-                        .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string()).fieldId(3)))
+                        .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL,
+                                col -> col.fieldId(3)))
                 .list("tags", RepetitionType.OPTIONAL, group -> group.fieldId(4),
                         element -> element.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL, col -> col.fieldId(5)))
-                .map("attributes", RepetitionType.OPTIONAL, group -> group.fieldId(6), PhysicalType.INT32,
-                        key -> key.fieldId(7),
+                .map("attributes", RepetitionType.OPTIONAL, group -> group.fieldId(6),
+                        k -> k.primitive(PhysicalType.INT32, key -> key.fieldId(7)),
                         value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL, col -> col.fieldId(8)))
                 .file("document", RepetitionType.OPTIONAL, group -> group.fieldId(9))
                 .build();
@@ -194,8 +194,7 @@ class WriterFooterMetadataInteropTest {
         return FileSchema.builder("column-orders")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
                 .struct("person", RepetitionType.REQUIRED, person -> person
-                        .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string()))
+                        .primitive("name", LogicalType.string(), RepetitionType.REQUIRED)
                         .primitive("score", PhysicalType.DOUBLE, RepetitionType.REQUIRED))
                 .primitive("active", PhysicalType.BOOLEAN, RepetitionType.REQUIRED)
                 .build();

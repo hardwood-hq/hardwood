@@ -92,12 +92,9 @@ class RowWriterRoundTripTest {
     void nullsArriveFromEverySpelling() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("a", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
-                .primitive("b", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
-                .primitive("c", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("a", LogicalType.string(), RepetitionType.OPTIONAL)
+                .primitive("b", LogicalType.string(), RepetitionType.OPTIONAL)
+                .primitive("c", LogicalType.string(), RepetitionType.OPTIONAL)
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -128,22 +125,16 @@ class RowWriterRoundTripTest {
     @Test
     void writesLogicalTypeValuesAsTheReaderReturnsThem() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
-                .primitive("day", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.date()))
-                .primitive("clock", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.time(true, TimeUnit.MILLIS)))
-                .primitive("moment", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.timestamp(true, TimeUnit.MICROS)))
-                .primitive("wall", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.timestamp(false, TimeUnit.MILLIS)))
-                .primitive("amount", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(18, 2)))
-                .primitive("id", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(16).logicalType(LogicalType.uuid()))
-                .primitive("span", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(12).logicalType(LogicalType.interval()))
+                .primitive("name", LogicalType.string(), RepetitionType.REQUIRED)
+                .primitive("day", LogicalType.date(), RepetitionType.REQUIRED)
+                .primitive("clock", LogicalType.time(true, TimeUnit.MILLIS), RepetitionType.REQUIRED)
+                .primitive("moment", LogicalType.timestamp(true, TimeUnit.MICROS), RepetitionType.REQUIRED)
+                .primitive("wall", LogicalType.timestamp(false, TimeUnit.MILLIS), RepetitionType.REQUIRED)
+                .primitive("amount", LogicalType.decimal(18, 2), RepetitionType.REQUIRED)
+                .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(16))
+                .primitive("span", LogicalType.interval(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(12))
                 .build();
 
         LocalDate day = LocalDate.of(2026, 8, 19);
@@ -185,10 +176,8 @@ class RowWriterRoundTripTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("address", RepetitionType.OPTIONAL, address -> address
-                        .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string()))
-                        .primitive("zip", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string())))
+                        .primitive("city", LogicalType.string(), RepetitionType.REQUIRED)
+                        .primitive("zip", LogicalType.string(), RepetitionType.OPTIONAL))
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -356,7 +345,7 @@ class RowWriterRoundTripTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("s", RepetitionType.OPTIONAL, s -> s
-                        .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                        .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                                 value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
                 .build();
 
@@ -429,8 +418,7 @@ class RowWriterRoundTripTest {
     void writesListsOfStructsAndListsOfLists() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .list("people", RepetitionType.REQUIRED, element -> element.struct(RepetitionType.REQUIRED,
-                        person -> person.primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string()))))
+                        person -> person.primitive("name", LogicalType.string(), RepetitionType.REQUIRED)))
                 .list("grid", RepetitionType.REQUIRED, element -> element.list(RepetitionType.REQUIRED,
                         inner -> inner.primitive(PhysicalType.INT32, RepetitionType.REQUIRED)))
                 .build();
@@ -469,8 +457,8 @@ class RowWriterRoundTripTest {
     void writesMapsThroughTheirEntryStruct() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("props", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
                 .build();
 
@@ -502,8 +490,7 @@ class RowWriterRoundTripTest {
     void recordCountStraddlingTheBatchBoundarySurvives() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
                 .build();
 
         // Two full staged batches and part of a third.

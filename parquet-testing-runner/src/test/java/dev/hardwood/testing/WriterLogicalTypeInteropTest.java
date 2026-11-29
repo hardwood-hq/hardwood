@@ -194,10 +194,8 @@ class WriterLogicalTypeInteropTest {
     @Test
     void unsignedIntegerBoundsUseUnsignedOrder(@TempDir Path dir) throws IOException {
         FileSchema schema = FileSchema.builder("annotated")
-                .primitive("i", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.intType(32, false)))
-                .primitive("l", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.intType(64, false)))
+                .primitive("i", LogicalType.intType(32, false), RepetitionType.REQUIRED)
+                .primitive("l", LogicalType.intType(64, false), RepetitionType.REQUIRED)
                 .build();
 
         // -1 is 4294967295 / 18446744073709551615 read unsigned, so it is the maximum of each.
@@ -219,8 +217,8 @@ class WriterLogicalTypeInteropTest {
     @Test
     void binaryDecimalBoundsUseSignedOrder(@TempDir Path dir) throws IOException {
         FileSchema schema = FileSchema.builder("annotated")
-                .primitive(COLUMN, PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(2).logicalType(LogicalType.decimal(4, 0)))
+                .primitive(COLUMN, LogicalType.decimal(4, 0), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(2))
                 .build();
 
         byte[] one = { 0x00, 0x01 };
@@ -246,8 +244,7 @@ class WriterLogicalTypeInteropTest {
     @Test
     void stringBoundsUseUnsignedOrder(@TempDir Path dir) throws IOException {
         FileSchema schema = FileSchema.builder("annotated")
-                .primitive(COLUMN, PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive(COLUMN, LogicalType.string(), RepetitionType.REQUIRED)
                 .build();
 
         byte[] ascii = bytes("a");
@@ -265,12 +262,12 @@ class WriterLogicalTypeInteropTest {
     private Path write(Path dir, Annotated annotated) throws IOException {
         FileSchema schema = annotated.typeLength() == null
                 ? FileSchema.builder("annotated")
-                        .primitive(COLUMN, annotated.physicalType(), annotated.repetition(),
-                                col -> col.logicalType(annotated.hardwood()))
+                        .primitive(COLUMN, annotated.hardwood(), annotated.repetition(),
+                                col -> col.physicalType(annotated.physicalType()))
                         .build()
                 : FileSchema.builder("annotated")
-                        .primitive(COLUMN, annotated.physicalType(), annotated.repetition(),
-                                col -> col.typeLength(annotated.typeLength()).logicalType(annotated.hardwood()))
+                        .primitive(COLUMN, annotated.hardwood(), annotated.repetition(),
+                                col -> col.physicalType(annotated.physicalType()).typeLength(annotated.typeLength()))
                         .build();
 
         return write(dir, schema, annotated::fill);

@@ -69,20 +69,18 @@ class FlatStructRowReaderTest {
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
                 .struct("s", RepetitionType.OPTIONAL, s -> s
                         .primitive("a", PhysicalType.INT32, RepetitionType.OPTIONAL)
-                        .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(new LogicalType.StringType()))
+                        .primitive("name", new LogicalType.StringType(), RepetitionType.OPTIONAL)
                         .struct("inner", RepetitionType.OPTIONAL, inner -> inner
                                 .primitive("x", PhysicalType.DOUBLE, RepetitionType.OPTIONAL)
-                                .primitive("day", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                                        col -> col.logicalType(new LogicalType.DateType()))))
+                                .primitive("day", new LogicalType.DateType(), RepetitionType.OPTIONAL)))
                 .struct("r", RepetitionType.REQUIRED, r -> r
                         .primitive("b", PhysicalType.INT64, RepetitionType.REQUIRED)
                         .primitive("flag", PhysicalType.BOOLEAN, RepetitionType.OPTIONAL)
                         .primitive("f", PhysicalType.FLOAT, RepetitionType.OPTIONAL)
-                        .primitive("price", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.typeLength(8).logicalType(LogicalType.decimal(18, 2)))
-                        .primitive("key", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.typeLength(16).logicalType(LogicalType.uuid()))
+                        .primitive("price", LogicalType.decimal(18, 2), RepetitionType.OPTIONAL,
+                                col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(8))
+                        .primitive("key", LogicalType.uuid(), RepetitionType.OPTIONAL,
+                                col -> col.typeLength(16))
                         .primitive("blob", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL))
                 .struct("q", RepetitionType.REQUIRED, q -> q
                         .primitive("o", PhysicalType.INT32, RepetitionType.OPTIONAL))

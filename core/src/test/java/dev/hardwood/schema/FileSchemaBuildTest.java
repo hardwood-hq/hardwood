@@ -223,8 +223,7 @@ class FileSchemaBuildTest {
     @Test
     void eachPrimitiveNodeHoldsItsColumn() {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("id", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.uuid()))
+                .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED)
                 .struct("s", RepetitionType.OPTIONAL, s -> s
                         .primitive("raw", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
                                 col -> col.typeLength(5).fieldId(7)))

@@ -55,10 +55,8 @@ class WriterSizeStatisticsTest {
     private static final FileSchema NESTED = FileSchema.builder("schema")
             .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
             .struct("address", RepetitionType.OPTIONAL, address -> address
-                    .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                            col -> col.logicalType(LogicalType.string()))
-                    .primitive("zip", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                            col -> col.logicalType(LogicalType.string())))
+                    .primitive("city", LogicalType.string(), RepetitionType.REQUIRED)
+                    .primitive("zip", LogicalType.string(), RepetitionType.OPTIONAL))
             .list("scores", RepetitionType.OPTIONAL,
                     element -> element.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
             .build();
@@ -161,8 +159,7 @@ class WriterSizeStatisticsTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("address", RepetitionType.OPTIONAL, address -> address
-                        .primitive("zip", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string())))
+                        .primitive("zip", LogicalType.string(), RepetitionType.OPTIONAL))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {

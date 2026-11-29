@@ -134,8 +134,8 @@ class SchemaCommandTest implements SchemaCommandContract {
     @Test
     void rendersOptionalMapValuesAsUnionsWithoutFieldDefault(@TempDir Path tempDir) throws Exception {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
-                .map("scores", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(new LogicalType.StringType()),
+                .map("scores", RepetitionType.REQUIRED,
+                        k -> k.primitive(new LogicalType.StringType()),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build());
 
@@ -226,7 +226,7 @@ class SchemaCommandTest implements SchemaCommandContract {
     @Test
     void rejectsUnsupportedAvroMapKeys(@TempDir Path tempDir) throws Exception {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
-                .map("counts", RepetitionType.REQUIRED, PhysicalType.INT32,
+                .map("counts", RepetitionType.REQUIRED, k -> k.primitive(PhysicalType.INT32),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build());
 
@@ -331,12 +331,12 @@ class SchemaCommandTest implements SchemaCommandContract {
     @Test
     void definesCanonicalIntervalAndFloat16Once(@TempDir Path tempDir) throws Exception {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
-                .primitive("first", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(12).logicalType(new LogicalType.IntervalType()))
-                .primitive("second", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(12).logicalType(new LogicalType.IntervalType()))
-                .primitive("half", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(2).logicalType(new LogicalType.Float16Type()))
+                .primitive("first", new LogicalType.IntervalType(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(12))
+                .primitive("second", new LogicalType.IntervalType(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(12))
+                .primitive("half", new LogicalType.Float16Type(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(2))
                 .build());
 
         Cli.Result result = Cli.launch("schema", "-f", parquetFile.toString(), "--format", "AVRO");
@@ -352,8 +352,8 @@ class SchemaCommandTest implements SchemaCommandContract {
     @Test
     void permitsCapitalizedRootAlongsideCanonicalFixedType(@TempDir Path tempDir) throws Exception {
         Path parquetFile = write(tempDir, FileSchema.builder("interval")
-                .primitive("span", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(12).logicalType(new LogicalType.IntervalType()))
+                .primitive("span", new LogicalType.IntervalType(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(12))
                 .build());
 
         Cli.Result result = Cli.launch("schema", "-f", parquetFile.toString(), "--format", "AVRO");
@@ -568,8 +568,7 @@ class SchemaCommandTest implements SchemaCommandContract {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
                 .list("items", RepetitionType.OPTIONAL, element -> element
                         .struct(RepetitionType.REQUIRED, struct -> struct
-                                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                        col -> col.logicalType(new LogicalType.StringType()))))
+                                .primitive("name", new LogicalType.StringType(), RepetitionType.REQUIRED)))
                 .build());
 
         Cli.Result result = Cli.launch("schema", "-f", parquetFile.toString(), "--format", "PROTO");
@@ -602,8 +601,8 @@ class SchemaCommandTest implements SchemaCommandContract {
     void wrapsListMapElements(@TempDir Path tempDir) throws Exception {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
                 .list("entries", RepetitionType.REQUIRED, element -> element
-                        .map(RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                                key -> key.logicalType(new LogicalType.StringType()), value -> value
+                        .map(RepetitionType.REQUIRED,
+                                k -> k.primitive(new LogicalType.StringType()), value -> value
                                 .primitive(PhysicalType.INT32, RepetitionType.REQUIRED)))
                 .build());
 
@@ -651,8 +650,8 @@ class SchemaCommandTest implements SchemaCommandContract {
     @Test
     void wrapsMapListValues(@TempDir Path tempDir) throws Exception {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
-                .map("attrs", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(new LogicalType.StringType()), value -> value
+                .map("attrs", RepetitionType.REQUIRED,
+                        k -> k.primitive(new LogicalType.StringType()), value -> value
                         .list(RepetitionType.REQUIRED, inner -> inner
                                 .primitive(PhysicalType.INT32, RepetitionType.REQUIRED)))
                 .build());
@@ -671,8 +670,7 @@ class SchemaCommandTest implements SchemaCommandContract {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
                 .list("items", RepetitionType.REQUIRED, element -> element
                         .struct(RepetitionType.OPTIONAL, struct -> struct
-                                .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                        col -> col.logicalType(new LogicalType.StringType()))))
+                                .primitive("city", new LogicalType.StringType(), RepetitionType.REQUIRED)))
                 .build());
 
         Cli.Result result = Cli.launch("schema", "-f", parquetFile.toString(), "--format", "PROTO");
@@ -701,10 +699,10 @@ class SchemaCommandTest implements SchemaCommandContract {
     @Test
     void wrapsMapMapValues(@TempDir Path tempDir) throws Exception {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
-                .map("index", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(new LogicalType.StringType()),
-                        value -> value.map(RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                                key -> key.logicalType(new LogicalType.StringType()), inner -> inner
+                .map("index", RepetitionType.REQUIRED,
+                        k -> k.primitive(new LogicalType.StringType()),
+                        value -> value.map(RepetitionType.REQUIRED,
+                                k -> k.primitive(new LogicalType.StringType()), inner -> inner
                                         .primitive(PhysicalType.INT32, RepetitionType.REQUIRED)))
                 .build());
 
@@ -746,11 +744,11 @@ class SchemaCommandTest implements SchemaCommandContract {
         // Separate directories: write() always names the file names.parquet, so one
         // directory would leave the second schema on top of the first.
         Path bytesFile = write(Files.createDirectories(tempDir.resolve("bytes")), FileSchema.builder("schema")
-                .map("by_bytes", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY, value -> value
+                .map("by_bytes", RepetitionType.REQUIRED, k -> k.primitive(PhysicalType.BYTE_ARRAY), value -> value
                         .primitive(PhysicalType.INT32, RepetitionType.REQUIRED))
                 .build());
         Path floatFile = write(Files.createDirectories(tempDir.resolve("float")), FileSchema.builder("schema")
-                .map("by_float", RepetitionType.REQUIRED, PhysicalType.FLOAT, value -> value
+                .map("by_float", RepetitionType.REQUIRED, k -> k.primitive(PhysicalType.FLOAT), value -> value
                         .primitive(PhysicalType.INT32, RepetitionType.REQUIRED))
                 .build());
 
@@ -785,12 +783,10 @@ class SchemaCommandTest implements SchemaCommandContract {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
                 .struct("home", RepetitionType.REQUIRED, home -> home
                         .struct("address", RepetitionType.REQUIRED, address -> address
-                                .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                        col -> col.logicalType(new LogicalType.StringType()))))
+                                .primitive("city", new LogicalType.StringType(), RepetitionType.REQUIRED)))
                 .struct("work", RepetitionType.REQUIRED, work -> work
                         .struct("address", RepetitionType.REQUIRED, address -> address
-                                .primitive("zip", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                        col -> col.logicalType(new LogicalType.StringType()))))
+                                .primitive("zip", new LogicalType.StringType(), RepetitionType.REQUIRED)))
                 .build());
 
         Cli.Result result = Cli.launch("schema", "-f", parquetFile.toString(), "--format", "AVRO");
@@ -831,8 +827,7 @@ class SchemaCommandTest implements SchemaCommandContract {
     void disambiguatesCollidingTypeNamesIndependentlyOfFieldNames(@TempDir Path tempDir) throws Exception {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
                 .struct("address", RepetitionType.REQUIRED, first -> first
-                        .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(new LogicalType.StringType())))
+                        .primitive("city", new LogicalType.StringType(), RepetitionType.REQUIRED))
                 .struct("Address", RepetitionType.REQUIRED, second -> second
                         .primitive("zip", PhysicalType.INT32, RepetitionType.REQUIRED))
                 .build());
@@ -924,11 +919,11 @@ class SchemaCommandTest implements SchemaCommandContract {
     void anchorsCanonicalFixedTypesUnderNamespacedRecords(@TempDir Path tempDir) throws Exception {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
                 .struct("home", RepetitionType.REQUIRED, home -> home
-                        .primitive("span", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.typeLength(12).logicalType(new LogicalType.IntervalType())))
+                        .primitive("span", new LogicalType.IntervalType(), RepetitionType.REQUIRED,
+                                col -> col.typeLength(12)))
                 .struct("work", RepetitionType.REQUIRED, work -> work
-                        .primitive("span", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.typeLength(12).logicalType(new LogicalType.IntervalType())))
+                        .primitive("span", new LogicalType.IntervalType(), RepetitionType.REQUIRED,
+                                col -> col.typeLength(12)))
                 .build());
 
         Cli.Result result = Cli.launch("schema", "-f", parquetFile.toString(), "--format", "AVRO");
@@ -946,8 +941,8 @@ class SchemaCommandTest implements SchemaCommandContract {
                 .list("hashes", RepetitionType.REQUIRED, element -> element
                         .primitive(PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
                                 col -> col.typeLength(16)))
-                .map("digests", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(new LogicalType.StringType()),
+                .map("digests", RepetitionType.REQUIRED,
+                        k -> k.primitive(new LogicalType.StringType()),
                         value -> value.primitive(PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
                                 col -> col.typeLength(8)))
                 .build());
@@ -999,11 +994,11 @@ class SchemaCommandTest implements SchemaCommandContract {
     @Test
     void acceptsEnumAndJsonMapKeys(@TempDir Path tempDir) throws Exception {
         Path parquetFile = write(tempDir, FileSchema.builder("schema")
-                .map("by_role", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(new LogicalType.EnumType()),
+                .map("by_role", RepetitionType.REQUIRED,
+                        k -> k.primitive(new LogicalType.EnumType()),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
-                .map("by_doc", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(new LogicalType.JsonType()),
+                .map("by_doc", RepetitionType.REQUIRED,
+                        k -> k.primitive(new LogicalType.JsonType()),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build());
 

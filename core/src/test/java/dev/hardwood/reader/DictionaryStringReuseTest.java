@@ -253,8 +253,7 @@ class DictionaryStringReuseTest {
         String[][] pools = { { "alpha", "bravo", "charlie" }, { "delta", "echo", "foxtrot" } };
         FileSchema schema = FileSchema.builder("schema")
                 .list("tags", RepetitionType.REQUIRED,
-                        el -> el.primitive(PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(new LogicalType.StringType())))
+                        el -> el.primitive(new LogicalType.StringType(), RepetitionType.REQUIRED))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,
@@ -294,8 +293,7 @@ class DictionaryStringReuseTest {
         String[] pool = { "alpha", "bravo", "charlie" };
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
-                .primitive("label", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("label", new LogicalType.StringType(), RepetitionType.REQUIRED)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,

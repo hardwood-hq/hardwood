@@ -124,8 +124,8 @@ class PruningReadsTest {
     /// Bloom filter and `encoding`.
     private static byte[] float16Rows(ColumnEncoding encoding) throws Exception {
         FileSchema schema = FileSchema.builder("t")
-                .primitive("f16", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(2).logicalType(LogicalType.float16()))
+                .primitive("f16", LogicalType.float16(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(2))
                 .build();
         WriterConfig config = WriterConfig.builder().rowGroupTargetRows(1_000).bloomFilter("f16").encoding(encoding)
                 .build();
@@ -164,8 +164,7 @@ class PruningReadsTest {
         }
         FileSchema schema = FileSchema.builder("t")
                 .primitive("a", PhysicalType.INT64, RepetitionType.REQUIRED)
-                .primitive("b", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("b", new LogicalType.StringType(), RepetitionType.REQUIRED)
                 .build();
         WriterConfig.Builder builder = WriterConfig.builder().rowGroupTargetRows(1_000);
         for (String column : bloomFilters) {

@@ -43,7 +43,7 @@ class FileSchemaBuilderInputTest {
     @Test
     void nullPhysicalTypeIsRejected() {
         assertThatThrownBy(() -> FileSchema.builder("s")
-                .struct("p", RepetitionType.OPTIONAL, p -> p.primitive("x", null, RepetitionType.REQUIRED)))
+                .struct("p", RepetitionType.OPTIONAL, p -> p.primitive("x", (PhysicalType) null, RepetitionType.REQUIRED)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("The physical type of p.x must not be null");
     }
@@ -56,20 +56,29 @@ class FileSchemaBuilderInputTest {
     }
 
     @Test
-    void nullMapKeyTypeIsRejected() {
+    void nullMapKeyIsRejected() {
         assertThatThrownBy(() -> FileSchema.builder("s").map("m", RepetitionType.OPTIONAL, null,
+                value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The key lambda of m must not be null");
+        assertThatThrownBy(() -> FileSchema.builder("s").map("m", RepetitionType.OPTIONAL,
+                key -> key.primitive((PhysicalType) null),
                 value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("The physical type of m.key_value.key must not be null");
     }
 
-    /// A leaf is unannotated when its lambda does not set a logical type, so `null` is refused.
+    /// An unannotated leaf is declared by its physical type, so a `null` annotation is refused.
     @Test
     void nullLogicalTypeIsRejected() {
         assertThatThrownBy(() -> FileSchema.builder("s").struct("p", RepetitionType.OPTIONAL, p -> p
-                .primitive("x", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED, col -> col.logicalType(null))))
+                .primitive("x", (LogicalType) null, RepetitionType.REQUIRED)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("The logical type of p.x must not be null");
+        assertThatThrownBy(() -> FileSchema.builder("s").struct("p", RepetitionType.OPTIONAL, p -> p
+                .primitive("x", LogicalType.string(), RepetitionType.REQUIRED, col -> col.physicalType(null))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The physical type of p.x must not be null");
     }
 
     @Test
@@ -141,7 +150,7 @@ class FileSchemaBuilderInputTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Field l.list.element is REPEATED; the builder declares a repeated field with list(...) "
                         + "or map(...)");
-        assertThatThrownBy(() -> FileSchema.builder("s").map("m", RepetitionType.OPTIONAL, PhysicalType.INT32,
+        assertThatThrownBy(() -> FileSchema.builder("s").map("m", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                 value -> value.struct(RepetitionType.REPEATED,
                         v -> v.primitive("x", PhysicalType.INT32, RepetitionType.REQUIRED))))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -154,8 +163,8 @@ class FileSchemaBuilderInputTest {
     @Test
     void nestedFieldsAreNamedByTheirPath() {
         assertThatThrownBy(() -> FileSchema.builder("s").struct("p", RepetitionType.OPTIONAL, p -> p
-                .primitive("x", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))))
+                .primitive("x", LogicalType.string(), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.INT32))))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("STRING annotates a BYTE_ARRAY column, not INT32 (column p.x)");
         assertThatThrownBy(() -> FileSchema.builder("s").list("l", RepetitionType.OPTIONAL,
@@ -169,7 +178,7 @@ class FileSchemaBuilderInputTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("The element of l is already declared");
         assertThatThrownBy(() -> FileSchema.builder("s").struct("p", RepetitionType.OPTIONAL, p -> p
-                .map("m", RepetitionType.OPTIONAL, PhysicalType.INT32, value -> { })))
+                .map("m", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32), value -> { })))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Must declare the value of p.m");
         assertThatThrownBy(() -> FileSchema.builder("s").struct("p", RepetitionType.OPTIONAL, p -> p

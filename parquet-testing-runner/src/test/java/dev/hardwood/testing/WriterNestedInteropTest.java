@@ -245,7 +245,7 @@ class WriterNestedInteropTest {
     @Test
     void optionalMapOfIntToInt(@TempDir Path dir) throws IOException {
         FileSchema schema = FileSchema.builder("nested")
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
 
@@ -269,8 +269,8 @@ class WriterNestedInteropTest {
     @Test
     void requiredMapWithStringKeys(@TempDir Path dir) throws IOException {
         FileSchema schema = FileSchema.builder("nested")
-                .map("props", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("props", RepetitionType.REQUIRED,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
                 .build();
 
@@ -288,10 +288,69 @@ class WriterNestedInteropTest {
         assertThat(count(rows.get(1).getGroup("props", 0), "key_value")).as("row 1 is an empty map").isZero();
     }
 
+    /// A struct key is a group under `key_value.key`, which parquet-java reads like any other.
+    @Test
+    void mapWithStructKeys(@TempDir Path dir) throws IOException {
+        FileSchema schema = FileSchema.builder("nested")
+                .map("by_point", RepetitionType.OPTIONAL,
+                        k -> k.struct(p -> p
+                                .primitive("x", PhysicalType.INT32, RepetitionType.REQUIRED)
+                                .primitive("y", PhysicalType.INT32, RepetitionType.OPTIONAL)),
+                        value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
+                .build();
+
+        // Row 0: {(1,2):10, (3,null):null}; row 1: {}; row 2: null.
+        List<Group> rows = writeAndRead(dir, schema, batch -> batch
+                .map("by_point", new int[] { 0, 2, 2, 2 }, Validity.ofNulls(new boolean[] { false, false, true }))
+                .ints("by_point.key_value.key.x", new int[] { 1, 3 })
+                .ints("by_point.key_value.key.y", new int[] { 2, 0 }, new boolean[] { false, true })
+                .longs("by_point.key_value.value", new long[] { 10L, 0L }, new boolean[] { false, true }));
+
+        Group entries = rows.get(0).getGroup("by_point", 0);
+        assertThat(count(entries, "key_value")).isEqualTo(2);
+        Group first = entries.getGroup("key_value", 0);
+        assertThat(first.getGroup("key", 0).getInteger("x", 0)).isEqualTo(1);
+        assertThat(first.getGroup("key", 0).getInteger("y", 0)).isEqualTo(2);
+        assertThat(first.getLong("value", 0)).isEqualTo(10L);
+        Group second = entries.getGroup("key_value", 1);
+        assertThat(second.getGroup("key", 0).getInteger("x", 0)).isEqualTo(3);
+        assertThat(count(second.getGroup("key", 0), "y")).as("second key has no y").isZero();
+        assertThat(count(second, "value")).as("second value is null").isZero();
+        assertThat(count(rows.get(1).getGroup("by_point", 0), "key_value")).as("row 1 is an empty map").isZero();
+        assertThat(count(rows.get(2), "by_point")).as("row 2 has no map").isZero();
+    }
+
+    /// A `LIST` key carries its own repetition layer beneath the map's.
+    @Test
+    void mapWithListKeys(@TempDir Path dir) throws IOException {
+        FileSchema schema = FileSchema.builder("nested")
+                .map("by_path", RepetitionType.OPTIONAL,
+                        k -> k.list(e -> e.primitive(PhysicalType.INT32, RepetitionType.REQUIRED)),
+                        value -> value.primitive(PhysicalType.INT32, RepetitionType.REQUIRED))
+                .build();
+
+        // Row 0: {[1,2]:10, []:20}; row 1: {[3]:30}.
+        List<Group> rows = writeAndRead(dir, schema, batch -> batch
+                .map("by_path", new int[] { 0, 2, 3 })
+                .list("by_path.key_value.key", new int[] { 0, 2, 2, 3 })
+                .ints("by_path.key_value.key.list.element", new int[] { 1, 2, 3 })
+                .ints("by_path.key_value.value", new int[] { 10, 20, 30 }));
+
+        Group entries = rows.get(0).getGroup("by_path", 0);
+        assertThat(count(entries, "key_value")).isEqualTo(2);
+        assertThat(intList(entries.getGroup("key_value", 0).getGroup("key", 0))).containsExactly(1, 2);
+        assertThat(entries.getGroup("key_value", 0).getInteger("value", 0)).isEqualTo(10);
+        assertThat(intList(entries.getGroup("key_value", 1).getGroup("key", 0))).isEmpty();
+        assertThat(entries.getGroup("key_value", 1).getInteger("value", 0)).isEqualTo(20);
+        Group second = rows.get(1).getGroup("by_path", 0);
+        assertThat(intList(second.getGroup("key_value", 0).getGroup("key", 0))).containsExactly(3);
+        assertThat(second.getGroup("key_value", 0).getInteger("value", 0)).isEqualTo(30);
+    }
+
     @Test
     void mapOfIntToListOfInts(@TempDir Path dir) throws IOException {
         FileSchema schema = FileSchema.builder("nested")
-                .map("m", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("m", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         value -> value.list(RepetitionType.OPTIONAL,
                                 el -> el.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
                 .build();
@@ -318,7 +377,7 @@ class WriterNestedInteropTest {
     @Test
     void mapOfIntToStruct(@TempDir Path dir) throws IOException {
         FileSchema schema = FileSchema.builder("nested")
-                .map("m", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("m", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         value -> value.struct(RepetitionType.OPTIONAL, s -> s
                                 .primitive("x", PhysicalType.INT32, RepetitionType.REQUIRED)))
                 .build();
@@ -364,7 +423,7 @@ class WriterNestedInteropTest {
     void optionalStructEnclosingOptionalMap(@TempDir Path dir) throws IOException {
         FileSchema schema = FileSchema.builder("nested")
                 .struct("s", RepetitionType.OPTIONAL, s -> s
-                        .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                        .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                                 value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
                 .build();
 
@@ -541,8 +600,8 @@ class WriterNestedInteropTest {
     @Test
     void rowWrittenMaps(@TempDir Path dir) throws IOException {
         FileSchema schema = FileSchema.builder("nested")
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("props", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
                 .build();
 

@@ -42,13 +42,12 @@ class ColumnarNestedCopyTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("address", RepetitionType.OPTIONAL, address -> address
-                        .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string()))
+                        .primitive("city", LogicalType.string(), RepetitionType.REQUIRED)
                         .primitive("zip", PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .list("tags", RepetitionType.OPTIONAL, element -> element.primitive(
-                        PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED, col -> col.logicalType(LogicalType.string())))
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                        LogicalType.string(), RepetitionType.REQUIRED))
+                .map("props", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
                 .build();
 

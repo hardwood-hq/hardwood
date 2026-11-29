@@ -56,54 +56,40 @@ class RowWriterSetValueTest {
             .primitive("i64", PhysicalType.INT64, RepetitionType.REQUIRED)
             .primitive("f32", PhysicalType.FLOAT, RepetitionType.REQUIRED)
             .primitive("f64", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
-            .primitive("i8", PhysicalType.INT32, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.intType(8, true)))
-            .primitive("i16", PhysicalType.INT32, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.intType(16, true)))
-            .primitive("u8", PhysicalType.INT32, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.intType(8, false)))
-            .primitive("u64", PhysicalType.INT64, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.intType(64, false)))
-            .primitive("text", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.string()))
-            .primitive("kind", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.enumType()))
-            .primitive("doc", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.json()))
+            .primitive("i8", LogicalType.intType(8, true), RepetitionType.REQUIRED)
+            .primitive("i16", LogicalType.intType(16, true), RepetitionType.REQUIRED)
+            .primitive("u8", LogicalType.intType(8, false), RepetitionType.REQUIRED)
+            .primitive("u64", LogicalType.intType(64, false), RepetitionType.REQUIRED)
+            .primitive("text", LogicalType.string(), RepetitionType.REQUIRED)
+            .primitive("kind", LogicalType.enumType(), RepetitionType.REQUIRED)
+            .primitive("doc", LogicalType.json(), RepetitionType.REQUIRED)
             .primitive("bin", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
             .primitive("fixed", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED, col -> col.typeLength(3))
-            .primitive("day", PhysicalType.INT32, RepetitionType.REQUIRED, col -> col.logicalType(LogicalType.date()))
-            .primitive("clock", PhysicalType.INT32, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.time(true, TimeUnit.MILLIS)))
-            .primitive("moment", PhysicalType.INT64, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.timestamp(true, TimeUnit.MICROS)))
-            .primitive("wall", PhysicalType.INT64, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.timestamp(false, TimeUnit.NANOS)))
-            .primitive("amount", PhysicalType.INT64, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.decimal(18, 2)))
-            .primitive("big", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.decimal(30, 4)))
-            .primitive("id", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                    col -> col.typeLength(16).logicalType(LogicalType.uuid()))
-            .primitive("span", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                    col -> col.typeLength(12).logicalType(LogicalType.interval()))
-            .primitive("half", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                    col -> col.typeLength(2).logicalType(LogicalType.float16()))
-            .primitive("absent", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                    col -> col.logicalType(LogicalType.string()))
+            .primitive("day", LogicalType.date(), RepetitionType.REQUIRED)
+            .primitive("clock", LogicalType.time(true, TimeUnit.MILLIS), RepetitionType.REQUIRED)
+            .primitive("moment", LogicalType.timestamp(true, TimeUnit.MICROS), RepetitionType.REQUIRED)
+            .primitive("wall", LogicalType.timestamp(false, TimeUnit.NANOS), RepetitionType.REQUIRED)
+            .primitive("amount", LogicalType.decimal(18, 2), RepetitionType.REQUIRED)
+            .primitive("big", LogicalType.decimal(30, 4), RepetitionType.REQUIRED,
+                    col -> col.physicalType(PhysicalType.BYTE_ARRAY))
+            .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED,
+                    col -> col.typeLength(16))
+            .primitive("span", LogicalType.interval(), RepetitionType.REQUIRED,
+                    col -> col.typeLength(12))
+            .primitive("half", LogicalType.float16(), RepetitionType.REQUIRED,
+                    col -> col.typeLength(2))
+            .primitive("absent", LogicalType.string(), RepetitionType.OPTIONAL)
             .struct("address", RepetitionType.OPTIONAL, address -> address
-                    .primitive("street", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                            col -> col.logicalType(LogicalType.string()))
+                    .primitive("street", LogicalType.string(), RepetitionType.REQUIRED)
                     .primitive("zip", PhysicalType.INT32, RepetitionType.OPTIONAL))
             .list("tags", RepetitionType.OPTIONAL,
-                    el -> el.primitive(PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                            col -> col.logicalType(LogicalType.string())))
+                    el -> el.primitive(LogicalType.string(), RepetitionType.OPTIONAL))
             .list("matrix", RepetitionType.OPTIONAL, el -> el.list(RepetitionType.OPTIONAL,
                     inner -> inner.primitive(PhysicalType.INT32, RepetitionType.REQUIRED)))
             .list("points", RepetitionType.OPTIONAL, el -> el.struct(RepetitionType.OPTIONAL, point -> point
                     .primitive("x", PhysicalType.DOUBLE, RepetitionType.REQUIRED)))
-            .map("counts", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                    key -> key.logicalType(LogicalType.string()),
+            .map("counts", RepetitionType.OPTIONAL,
+                    k -> k.primitive(LogicalType.string()),
                     value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
             .file("attachment", RepetitionType.OPTIONAL)
             .build();
@@ -186,15 +172,12 @@ class RowWriterSetValueTest {
                 .struct("s", RepetitionType.REQUIRED, s -> s
                         .primitive("zip", PhysicalType.INT32, RepetitionType.REQUIRED)
                         .primitive("extra", PhysicalType.INT32, RepetitionType.REQUIRED)
-                        .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string())))
+                        .primitive("city", LogicalType.string(), RepetitionType.REQUIRED))
                 .build();
         FileSchema target = FileSchema.builder("schema")
                 .struct("s", RepetitionType.REQUIRED, s -> s
-                        .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string()))
-                        .primitive("country", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string()))
+                        .primitive("city", LogicalType.string(), RepetitionType.REQUIRED)
+                        .primitive("country", LogicalType.string(), RepetitionType.OPTIONAL)
                         .primitive("zip", PhysicalType.INT32, RepetitionType.REQUIRED))
                 .build();
         InMemoryOutputFile out = copyStruct(write(source, row -> row.setStruct("s", s -> s
@@ -214,13 +197,11 @@ class RowWriterSetValueTest {
     void aRequiredFieldTheSourceLacksFailsTheRecord() throws Exception {
         FileSchema source = FileSchema.builder("schema")
                 .struct("s", RepetitionType.REQUIRED, s -> s
-                        .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string())))
+                        .primitive("city", LogicalType.string(), RepetitionType.REQUIRED))
                 .build();
         FileSchema target = FileSchema.builder("schema")
                 .struct("s", RepetitionType.REQUIRED, s -> s
-                        .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string()))
+                        .primitive("city", LogicalType.string(), RepetitionType.REQUIRED)
                         .primitive("zip", PhysicalType.INT32, RepetitionType.REQUIRED))
                 .build();
         InMemoryOutputFile file = write(source, row -> row.setStruct("s", s -> s.setString("city", "Berlin")));

@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 
@@ -164,29 +165,34 @@ class ByteStringOrderFilterTest {
 
     private static FileSchema float16Schema() {
         return FileSchema.builder("schema")
-                .primitive("h", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(2).logicalType(LogicalType.float16()))
+                .primitive("h", LogicalType.float16(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(2))
                 .build();
     }
 
     private static FileSchema binary(PhysicalType type, LogicalType logicalType) {
-        return FileSchema.builder("schema")
-                .primitive("c", type, RepetitionType.REQUIRED, col -> annotate(col, logicalType))
-                .build();
+        return column(type, logicalType, col -> { }, col -> { });
     }
 
     private static FileSchema fixed(int length, LogicalType logicalType) {
-        return FileSchema.builder("schema")
-                .primitive("c", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> annotate(col.typeLength(length), logicalType))
-                .build();
+        return column(PhysicalType.FIXED_LEN_BYTE_ARRAY, logicalType, col -> col.typeLength(length),
+                col -> col.typeLength(length));
     }
 
-    /// Sets `logicalType` on `col`, leaving the leaf unannotated for `null`.
-    private static void annotate(FileSchema.PrimitiveBuilder col, LogicalType logicalType) {
-        if (logicalType != null) {
-            col.logicalType(logicalType);
+    /// A column `c` of `type`, unannotated for a `null` `logicalType`, whose type length either
+    /// lambda sets.
+    private static FileSchema column(PhysicalType type, LogicalType logicalType,
+                                     Consumer<FileSchema.PrimitiveBuilder> plain,
+                                     Consumer<FileSchema.AnnotatedPrimitiveBuilder> annotated) {
+        FileSchema.Builder builder = FileSchema.builder("schema");
+        if (logicalType == null) {
+            builder.primitive("c", type, RepetitionType.REQUIRED, plain);
         }
+        else {
+            builder.primitive("c", logicalType, RepetitionType.REQUIRED,
+                    col -> annotated.accept(col.physicalType(type)));
+        }
+        return builder.build();
     }
 
     private static byte[] writeFloat16(byte[][] values) throws Exception {

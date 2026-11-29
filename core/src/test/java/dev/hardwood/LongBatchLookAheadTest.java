@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import dev.hardwood.metadata.LogicalType;
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.BinaryValues;
 import dev.hardwood.reader.ColumnReader;
@@ -64,8 +63,7 @@ class LongBatchLookAheadTest {
     /// stays small.
     private static byte[] writeWideStrings() throws Exception {
         FileSchema schema = FileSchema.builder("wide")
-                .primitive("s", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("s", new LogicalType.StringType(), RepetitionType.REQUIRED)
                 .build();
         byte[][] values = new byte[ROWS][];
         for (int i = 0; i < ROWS; i++) {

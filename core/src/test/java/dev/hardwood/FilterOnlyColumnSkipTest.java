@@ -97,8 +97,7 @@ class FilterOnlyColumnSkipTest {
         FileSchema flat = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
                 .primitive("amount", PhysicalType.DOUBLE, RepetitionType.OPTIONAL)
-                .primitive("label", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("label", new LogicalType.StringType(), RepetitionType.REQUIRED)
                 .primitive("bucket", PhysicalType.INT64, RepetitionType.REQUIRED)
                 .build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(flatFixture), flat, config)) {

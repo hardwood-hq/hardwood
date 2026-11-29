@@ -125,8 +125,8 @@ class BinaryDecimalFilterTest {
     @Test
     void aFixedWidthDecimalStaysByteExact() {
         FileSchema fixed = FileSchema.builder("schema")
-                .primitive("amount", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(8).logicalType(LogicalType.decimal(18, 2)))
+                .primitive("amount", LogicalType.decimal(18, 2), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(8))
                 .build();
         ResolvedPredicate resolved = FilterPredicateResolver.resolve(
                 FilterPredicate.eq("amount", new BigDecimal("1.27")), fixed);
@@ -258,15 +258,15 @@ class BinaryDecimalFilterTest {
 
     private static FileSchema schema() {
         return FileSchema.builder("schema")
-                .primitive("amount", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(18, 2)))
+                .primitive("amount", LogicalType.decimal(18, 2), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.BYTE_ARRAY))
                 .build();
     }
 
     private static FileSchema nullableSchema() {
         return FileSchema.builder("schema")
-                .primitive("amount", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.decimal(18, 2)))
+                .primitive("amount", LogicalType.decimal(18, 2), RepetitionType.OPTIONAL,
+                        col -> col.physicalType(PhysicalType.BYTE_ARRAY))
                 .build();
     }
 

@@ -41,8 +41,7 @@ class ColumnReaderBinaryViewsTest {
     @BeforeAll
     static void writeFiles() throws IOException {
         FileSchema schema = FileSchema.builder("measurements")
-                .primitive("station", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("station", new LogicalType.StringType(), RepetitionType.OPTIONAL)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {

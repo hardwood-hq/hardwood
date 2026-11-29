@@ -485,8 +485,7 @@ class ConvertCommandTest implements ConvertCommandContract {
         Path file = tempDir.resolve("controls.parquet");
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("s", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("s", LogicalType.string(), RepetitionType.REQUIRED)
                 .build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
             writer.columnWriter().writeBatch(batch -> batch

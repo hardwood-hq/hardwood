@@ -45,8 +45,7 @@ class ShortNestedColumnChunkTest {
                 .list("foo", RepetitionType.OPTIONAL, element -> element.struct(RepetitionType.OPTIONAL,
                         struct -> struct
                                 .primitive("a", PhysicalType.INT32, RepetitionType.OPTIONAL)
-                                .primitive("b", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                        col -> col.logicalType(LogicalType.string()))))
+                                .primitive("b", LogicalType.string(), RepetitionType.OPTIONAL)))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
