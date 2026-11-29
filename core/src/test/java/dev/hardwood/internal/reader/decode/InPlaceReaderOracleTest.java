@@ -71,6 +71,7 @@ class InPlaceReaderOracleTest {
                 { PhysicalType.INT32, Encoding.DELTA_BINARY_PACKED },
                 { PhysicalType.INT32, Encoding.BYTE_STREAM_SPLIT },
                 { PhysicalType.INT64, Encoding.DELTA_BINARY_PACKED },
+                { PhysicalType.INT64, Encoding.BYTE_STREAM_SPLIT },
                 { PhysicalType.INT64, Encoding.RLE_DICTIONARY },
                 { PhysicalType.FLOAT, Encoding.ALP },
                 { PhysicalType.FLOAT, Encoding.BYTE_STREAM_SPLIT },
@@ -237,7 +238,8 @@ class InPlaceReaderOracleTest {
             case DELTA_BINARY_PACKED -> type == PhysicalType.INT32
                     ? DeltaBinaryPackedEncoder.encodeInts(ints(nonNull), 0, nonNull)
                     : DeltaBinaryPackedEncoder.encodeLongs(longs(nonNull), 0, nonNull);
-            case BYTE_STREAM_SPLIT -> ByteStreamSplitEncoder.encode(plain(type, nonNull), 0, nonNull, width(type));
+            case BYTE_STREAM_SPLIT -> ByteStreamSplitEncoder.encode(distinctBytes(type, nonNull), 0, nonNull,
+                    width(type));
             case ALP -> {
                 AlpEncoder encoder = new AlpEncoder(type == PhysicalType.DOUBLE ? Double.BYTES : Float.BYTES);
                 int length;
@@ -295,6 +297,24 @@ class InPlaceReaderOracleTest {
             }
             case FIXED_LEN_BYTE_ARRAY, INT96 -> packed(type, count).bytes;
         };
+    }
+
+    /// `count` values of `type`, `PLAIN`-encoded, whose bytes differ between any two of a value's
+    /// positions and between neighbouring values, so that a decode reading a byte from the wrong
+    /// stream or the wrong value reads a different byte. A floating-point value's top byte has
+    /// bit 6 clear, so that no value is NaN, whose payload an array comparison would not see.
+    private static byte[] distinctBytes(PhysicalType type, int count) {
+        int width = width(type);
+        byte[] bytes = new byte[count * width];
+        for (int i = 0; i < count; i++) {
+            for (int b = 0; b < width; b++) {
+                bytes[i * width + b] = (byte) ((i * width + b) * 29 + 7);
+            }
+            if (type == PhysicalType.FLOAT || type == PhysicalType.DOUBLE) {
+                bytes[i * width + width - 1] &= (byte) 0xBF;
+            }
+        }
+        return bytes;
     }
 
     private static int width(PhysicalType type) {

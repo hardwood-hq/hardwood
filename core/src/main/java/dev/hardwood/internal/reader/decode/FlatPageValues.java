@@ -14,6 +14,7 @@ import java.nio.ByteOrder;
 import java.util.Arrays;
 
 import dev.hardwood.internal.encoding.AlpDecoder;
+import dev.hardwood.internal.encoding.ByteStreamSplitDecoder;
 import dev.hardwood.internal.encoding.DeltaBinaryPackedDecoder;
 import dev.hardwood.internal.encoding.simd.SimdOperations;
 import dev.hardwood.internal.encoding.simd.VectorSupport;
@@ -332,7 +333,11 @@ public final class FlatPageValues {
             deltaPos += length;
             return;
         }
-        if (stride > 0 || type == PhysicalType.BOOLEAN) {
+        if (stride > 0) {
+            copySplit(out, destPos, src, length);
+            return;
+        }
+        if (type == PhysicalType.BOOLEAN) {
             for (int i = 0; i < length; i++) {
                 copyOne(out, destPos + i, src + i);
             }
@@ -532,14 +537,17 @@ public final class FlatPageValues {
         }
     }
 
-    /// The little-endian bits of `BYTE_STREAM_SPLIT` value `src`, `width` bytes wide.
-    private long splitBits(int src, int width) {
-        long bits = 0;
+    /// Writes the non-null `BYTE_STREAM_SPLIT` values `[src, src + length)` to `out` from
+    /// `destPos`, every one present.
+    private void copySplit(Object out, int destPos, int src, int length) {
         int at = plainOffset + src;
-        for (int b = 0; b < width; b++) {
-            bits |= (plain[at + b * stride] & 0xFFL) << (8 * b);
+        switch (type) {
+            case INT32 -> ByteStreamSplitDecoder.decodeInts(plain, at, stride, (int[]) out, destPos, length);
+            case INT64 -> ByteStreamSplitDecoder.decodeLongs(plain, at, stride, (long[]) out, destPos, length);
+            case FLOAT -> ByteStreamSplitDecoder.decodeFloats(plain, at, stride, (float[]) out, destPos, length);
+            case DOUBLE -> ByteStreamSplitDecoder.decodeDoubles(plain, at, stride, (double[]) out, destPos, length);
+            default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
         }
-        return bits;
     }
 
     /// Writes the non-null value `src` to `out[dest]`.
@@ -561,10 +569,10 @@ public final class FlatPageValues {
         }
         if (stride > 0) {
             switch (type) {
-                case INT32 -> ((int[]) out)[dest] = (int) splitBits(src, 4);
-                case INT64 -> ((long[]) out)[dest] = splitBits(src, 8);
-                case FLOAT -> ((float[]) out)[dest] = Float.intBitsToFloat((int) splitBits(src, 4));
-                case DOUBLE -> ((double[]) out)[dest] = Double.longBitsToDouble(splitBits(src, 8));
+                case INT32 -> ((int[]) out)[dest] = ByteStreamSplitDecoder.decodeInt(plain, plainOffset, stride, src);
+                case INT64 -> ((long[]) out)[dest] = ByteStreamSplitDecoder.decodeLong(plain, plainOffset, stride, src);
+                case FLOAT -> ((float[]) out)[dest] = Float.intBitsToFloat(ByteStreamSplitDecoder.decodeInt(plain, plainOffset, stride, src));
+                case DOUBLE -> ((double[]) out)[dest] = Double.longBitsToDouble(ByteStreamSplitDecoder.decodeLong(plain, plainOffset, stride, src));
                 default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
             }
             return;
