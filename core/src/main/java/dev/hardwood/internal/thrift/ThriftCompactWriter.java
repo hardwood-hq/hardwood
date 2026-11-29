@@ -7,15 +7,19 @@
  */
 package dev.hardwood.internal.thrift;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+import dev.hardwood.internal.encoding.Uleb128;
 
 /// Writer for Thrift Compact Protocol, the inverse of [ThriftCompactReader].
 /// Reference: https://github.com/apache/thrift/blob/master/doc/specs/thrift-compact-protocol.md
 public class ThriftCompactWriter {
 
+    private static final int INITIAL_CAPACITY = 64;
 
-    private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    private byte[] buffer = new byte[INITIAL_CAPACITY];
+    private int length;
     private short lastFieldId = 0;
 
     /// Write a field header. Field ids within a struct must be written in
@@ -26,10 +30,10 @@ public class ThriftCompactWriter {
     public void writeFieldBegin(int fieldId, ThriftCompactConstants.FieldType type) {
         int delta = fieldId - lastFieldId;
         if (delta > 0 && delta <= 15) {
-            out.write((delta << 4) | type.code());
+            write((delta << 4) | type.code());
         }
         else {
-            out.write(type.code());
+            write(type.code());
             writeZigzag(fieldId);
         }
         lastFieldId = (short) fieldId;
@@ -48,7 +52,7 @@ public class ThriftCompactWriter {
 
     /// Write the STOP marker that terminates a struct's fields.
     public void writeFieldStop() {
-        out.write(ThriftCompactConstants.STOP);
+        write(ThriftCompactConstants.STOP);
     }
 
     /// Write a list header.
@@ -57,10 +61,10 @@ public class ThriftCompactWriter {
     /// @param elementType the element type
     public void writeListBegin(int size, ThriftCompactConstants.ElementType elementType) {
         if (size < ThriftCompactConstants.LONG_FORM_SIZE) {
-            out.write((size << 4) | elementType.code());
+            write((size << 4) | elementType.code());
         }
         else {
-            out.write((ThriftCompactConstants.LONG_FORM_SIZE << 4) | elementType.code());
+            write((ThriftCompactConstants.LONG_FORM_SIZE << 4) | elementType.code());
             writeVarint(size);
         }
     }
@@ -68,7 +72,7 @@ public class ThriftCompactWriter {
     /// Write an i8 value (no field header). An i8 is a single plain byte, not a zigzag
     /// varint, so [#writeI32] cannot stand in for it.
     public void writeByte(byte value) {
-        out.write(value);
+        write(value);
     }
 
     /// Write a zigzag-encoded i32 value (no field header).
@@ -84,7 +88,9 @@ public class ThriftCompactWriter {
     /// Write a length-prefixed binary value (no field header).
     public void writeBinary(byte[] value) {
         writeVarint(value.length);
-        out.writeBytes(value);
+        ensureCapacity(value.length);
+        System.arraycopy(value, 0, buffer, length, value.length);
+        length += value.length;
     }
 
     /// Write a length-prefixed UTF-8 string value (no field header).
@@ -107,12 +113,12 @@ public class ThriftCompactWriter {
 
     /// Returns the serialized bytes written so far.
     public byte[] toByteArray() {
-        return out.toByteArray();
+        return Arrays.copyOf(buffer, length);
     }
 
     /// Returns the number of bytes written so far.
     public int size() {
-        return out.size();
+        return length;
     }
 
     private void writeZigzag(long value) {
@@ -120,11 +126,18 @@ public class ThriftCompactWriter {
     }
 
     private void writeVarint(long value) {
-        long v = value;
-        while ((v & ~0x7FL) != 0) {
-            out.write((int) ((v & 0x7F) | 0x80));
-            v >>>= 7;
+        ensureCapacity(Uleb128.MAX_BYTES);
+        length = Uleb128.write(value, buffer, length);
+    }
+
+    private void write(int b) {
+        ensureCapacity(1);
+        buffer[length++] = (byte) b;
+    }
+
+    private void ensureCapacity(int extra) {
+        if (extra > buffer.length - length) {
+            buffer = Arrays.copyOf(buffer, Math.max(Math.addExact(length, extra), buffer.length * 2));
         }
-        out.write((int) (v & 0x7F));
     }
 }
