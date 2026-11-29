@@ -83,8 +83,7 @@ class WriterBloomFilterInteropTest {
                 .primitive("l", PhysicalType.INT64, RepetitionType.OPTIONAL)
                 .primitive("f", PhysicalType.FLOAT, RepetitionType.REQUIRED)
                 .primitive("d", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
-                .primitive("s", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("s", LogicalType.string(), RepetitionType.REQUIRED)
                 .primitive("x", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED, col -> col.typeLength(8))
                 .primitive("delta", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .build();
@@ -145,8 +144,7 @@ class WriterBloomFilterInteropTest {
         }
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("i", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("s", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("s", LogicalType.string(), RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())

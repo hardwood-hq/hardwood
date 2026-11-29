@@ -562,15 +562,17 @@ public class FileSchema {
     /// dotted path, a list element as `<list>.list.element` and a map value as
     /// `<map>.key_value.value`.
     ///
-    /// The name, physical type and repetition of a primitive leaf are positional. Its optional
-    /// attributes (logical type, type length, field id) are set in a [PrimitiveBuilder] lambda:
+    /// The name, type and repetition of a primitive leaf are positional. An unannotated leaf is
+    /// declared by its physical type, an annotated one by its annotation, which implies the
+    /// physical type. The optional attributes are set in a lambda: type length and field id in a
+    /// [PrimitiveBuilder], and for an annotated leaf also another physical type the annotation
+    /// is legal on, in an [AnnotatedPrimitiveBuilder]:
     ///
     /// ```java
     /// FileSchema schema = FileSchema.builder("schema")
-    ///         .primitive("id", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-    ///                 col -> col.logicalType(LogicalType.uuid()).fieldId(1))
-    ///         .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-    ///                 col -> col.logicalType(LogicalType.string()).fieldId(2))
+    ///         .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED, col -> col.fieldId(1))
+    ///         .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
+    ///         .primitive("count", PhysicalType.INT64, RepetitionType.REQUIRED)
     ///         .build();
     /// ```
     public static final class Builder {
@@ -586,37 +588,83 @@ public class FileSchema {
             this.content = new StructBuilder("", "schema " + name);
         }
 
-        /// Append a primitive column without optional attributes.
+        /// Append an unannotated primitive column without optional attributes.
         ///
         /// @param columnName the column name
         /// @param type the physical type
         /// @param repetition `REQUIRED` or `OPTIONAL`
         /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
         ///         argument is `null`, `repetition` is `REPEATED`, or `type` is
-        ///         `FIXED_LEN_BYTE_ARRAY` (which needs a type length or an annotation that
-        ///         implies one)
+        ///         `FIXED_LEN_BYTE_ARRAY` (which needs a type length)
         public Builder primitive(String columnName, PhysicalType type, RepetitionType repetition) {
             content.primitive(columnName, type, repetition);
             return this;
         }
 
-        /// Append a primitive column whose optional attributes are set by `column`.
-        ///
-        /// A `FIXED_LEN_BYTE_ARRAY` column without a [PrimitiveBuilder#typeLength] takes the length
-        /// its annotation implies: 16 bytes for `UUID`, 12 for `INTERVAL`, 2 for `FLOAT16`, and
-        /// for `DECIMAL` the fewest bytes that hold its precision.
+        /// Append an unannotated primitive column whose type length and field id are set by
+        /// `column`.
         ///
         /// @param columnName the column name
         /// @param type the physical type
         /// @param repetition `REQUIRED` or `OPTIONAL`
-        /// @param column sets the column's logical type, type length and field id
+        /// @param column sets the column's type length and field id
         /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, the type length does
-        ///         not match the type, the annotation does not apply to the type, or `type` is
-        ///         `FIXED_LEN_BYTE_ARRAY` with no type length and no annotation that implies one
+        ///         argument is `null`, `repetition` is `REPEATED`, a type length is set on a type
+        ///         other than `FIXED_LEN_BYTE_ARRAY` or is not positive, or `type` is
+        ///         `FIXED_LEN_BYTE_ARRAY` with no type length
         public Builder primitive(String columnName, PhysicalType type, RepetitionType repetition,
                                  Consumer<PrimitiveBuilder> column) {
             content.primitive(columnName, type, repetition, column);
+            return this;
+        }
+
+        /// Append a primitive column annotated `logicalType`, of the physical type the annotation
+        /// implies:
+        ///
+        /// | Annotation | Physical type |
+        /// |---|---|
+        /// | `STRING`, `ENUM`, `JSON`, `BSON`, `GEOMETRY`, `GEOGRAPHY` | `BYTE_ARRAY` |
+        /// | `DATE`, `TIME` of `MILLIS`, `INT` of 8, 16 or 32 bits | `INT32` |
+        /// | `TIME` of `MICROS` or `NANOS`, `INT` of 64 bits, `TIMESTAMP` | `INT64` |
+        /// | `UUID`, `FLOAT16`, `INTERVAL` | `FIXED_LEN_BYTE_ARRAY` of 16, 2 and 12 bytes |
+        /// | `DECIMAL` | `INT32` up to precision 9, `INT64` up to 18, beyond that the shortest `FIXED_LEN_BYTE_ARRAY` that holds the precision |
+        ///
+        /// `UNKNOWN` implies no physical type; declare it with
+        /// [#primitive(String, LogicalType, RepetitionType, Consumer)] and
+        /// [AnnotatedPrimitiveBuilder#physicalType].
+        ///
+        /// @param columnName the column name
+        /// @param logicalType the annotation
+        /// @param repetition `REQUIRED` or `OPTIONAL`
+        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
+        ///         argument is `null`, `repetition` is `REPEATED`, `logicalType` is `UNKNOWN`, or
+        ///         `logicalType` annotates a group (`LIST`, `MAP`, `VARIANT`, `FILE`), which its
+        ///         own verb declares
+        public Builder primitive(String columnName, LogicalType logicalType, RepetitionType repetition) {
+            content.primitive(columnName, logicalType, repetition);
+            return this;
+        }
+
+        /// Append a primitive column annotated `logicalType`, whose physical type, type length and
+        /// field id are set by `column`. The physical type defaults to the one the annotation
+        /// implies, as [#primitive(String, LogicalType, RepetitionType)] lists it.
+        ///
+        /// A `FIXED_LEN_BYTE_ARRAY` column without an [AnnotatedPrimitiveBuilder#typeLength] takes
+        /// the length its annotation implies: 16 bytes for `UUID`, 12 for `INTERVAL` and
+        /// `TIMESTAMP`, 2 for `FLOAT16`, and for `DECIMAL` the fewest bytes that hold its precision.
+        ///
+        /// @param columnName the column name
+        /// @param logicalType the annotation
+        /// @param repetition `REQUIRED` or `OPTIONAL`
+        /// @param column sets the column's physical type, type length and field id
+        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
+        ///         argument is `null`, `repetition` is `REPEATED`, `logicalType` annotates a
+        ///         group, the annotation is not legal on the physical type or type length,
+        ///         `logicalType` is `UNKNOWN` and `column` sets no physical type, or the type is
+        ///         `FIXED_LEN_BYTE_ARRAY` with no type length and the annotation implies none
+        public Builder primitive(String columnName, LogicalType logicalType, RepetitionType repetition,
+                                 Consumer<AnnotatedPrimitiveBuilder> column) {
+            content.primitive(columnName, logicalType, repetition, column);
             return this;
         }
 
@@ -687,56 +735,35 @@ public class FileSchema {
             return this;
         }
 
-        /// Append a `MAP` group whose value is declared by `value`. The key is a required
-        /// primitive of `keyType` per the canonical layout.
+        /// Append a `MAP` group whose key is declared by `key` on a [KeyBuilder] and whose value
+        /// is declared by `value` like a list element. The key is `REQUIRED`; a primitive key is
+        /// the usual case, and a `struct` or `LIST` key is legal too.
         ///
         /// @param mapName the map group name
         /// @param repetition `REQUIRED` or `OPTIONAL` (whether the map itself may be null)
-        /// @param keyType the physical type of the required `key`
-        /// @param value declares the map's value like a list element
+        /// @param key declares the map's key
+        /// @param value declares the map's value
         /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, no value is declared,
-        ///         or `keyType` is `FIXED_LEN_BYTE_ARRAY`
-        public Builder map(String mapName, RepetitionType repetition, PhysicalType keyType,
+        ///         argument is `null`, `repetition` is `REPEATED`, or no key or no value is declared
+        public Builder map(String mapName, RepetitionType repetition, Consumer<KeyBuilder> key,
                            Consumer<ElementBuilder> value) {
-            content.map(mapName, repetition, keyType, value);
+            content.map(mapName, repetition, key, value);
             return this;
         }
 
-        /// Append a `MAP` group whose key has optional attributes, set by `key`. A `STRING` key
-        /// is the usual case. A `FIXED_LEN_BYTE_ARRAY` key takes a type length as
-        /// [#primitive(String, PhysicalType, RepetitionType, Consumer)] describes.
-        ///
-        /// @param mapName the map group name
-        /// @param repetition `REQUIRED` or `OPTIONAL` (whether the map itself may be null)
-        /// @param keyType the physical type of the required `key`
-        /// @param key sets the key's logical type, type length and field id
-        /// @param value declares the map's value like a list element
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, no value is declared,
-        ///         or the key's attributes do not match `keyType`
-        public Builder map(String mapName, RepetitionType repetition, PhysicalType keyType,
-                           Consumer<PrimitiveBuilder> key, Consumer<ElementBuilder> value) {
-            content.map(mapName, repetition, keyType, key, value);
-            return this;
-        }
-
-        /// Append a `MAP` group whose own attributes are set by `group` and whose key has
-        /// optional attributes, set by `key`, as
-        /// [#map(String, RepetitionType, PhysicalType, Consumer, Consumer)] describes.
+        /// Append a `MAP` group whose own attributes are set by `group`, as
+        /// [#map(String, RepetitionType, Consumer, Consumer)] describes.
         ///
         /// @param mapName the map group name
         /// @param repetition `REQUIRED` or `OPTIONAL` (whether the map itself may be null)
         /// @param group sets the map group's field id
-        /// @param keyType the physical type of the required `key`
-        /// @param key sets the key's logical type, type length and field id
-        /// @param value declares the map's value like a list element
+        /// @param key declares the map's key
+        /// @param value declares the map's value
         /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, no value is declared,
-        ///         or the key's attributes do not match `keyType`
+        ///         argument is `null`, `repetition` is `REPEATED`, or no key or no value is declared
         public Builder map(String mapName, RepetitionType repetition, Consumer<GroupBuilder> group,
-                           PhysicalType keyType, Consumer<PrimitiveBuilder> key, Consumer<ElementBuilder> value) {
-            content.map(mapName, repetition, group, keyType, key, value);
+                           Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
+            content.map(mapName, repetition, group, key, value);
             return this;
         }
 
@@ -756,33 +783,19 @@ public class FileSchema {
         }
     }
 
-    /// Sets the optional attributes of a primitive leaf: a column, a list element, a map key or
-    /// a map value. Each attribute can be set one time.
+    /// Sets the optional attributes of an unannotated primitive leaf: a column, a list element, or a
+    /// map key or value. Each attribute can be set one time.
     public static final class PrimitiveBuilder {
 
         private final String columnName;
         private Integer typeLength;
-        private LogicalType logicalType;
         private Integer fieldId;
 
         private PrimitiveBuilder(String columnName) {
             this.columnName = columnName;
         }
 
-        /// Set the logical type annotation. It must be legal for the leaf's physical type. A leaf
-        /// whose lambda does not call this method is unannotated.
-        ///
-        /// @throws IllegalArgumentException if `logicalType` is `null`, or the logical type is
-        ///         already set
-        public PrimitiveBuilder logicalType(LogicalType logicalType) {
-            requireArgument(logicalType, "logical type", columnName);
-            requireUnset(this.logicalType, "logical type", columnName);
-            this.logicalType = logicalType;
-            return this;
-        }
-
-        /// Set the fixed byte length of a `FIXED_LEN_BYTE_ARRAY` leaf. It is necessary only if the
-        /// annotation does not imply a length.
+        /// Set the fixed byte length of a `FIXED_LEN_BYTE_ARRAY` leaf, which it requires.
         ///
         /// @throws IllegalArgumentException if the type length is already set. The leaf
         ///         declaration rejects a length that is not positive, or a length on a leaf
@@ -797,6 +810,54 @@ public class FileSchema {
         ///
         /// @throws IllegalArgumentException if the field id is already set
         public PrimitiveBuilder fieldId(int fieldId) {
+            requireUnset(this.fieldId, "field id", columnName);
+            this.fieldId = fieldId;
+            return this;
+        }
+    }
+
+    /// Sets the optional attributes of an annotated primitive leaf: a column, a list element, or a
+    /// map key or value. Each attribute can be set one time.
+    public static final class AnnotatedPrimitiveBuilder {
+
+        private final String columnName;
+        private PhysicalType physicalType;
+        private Integer typeLength;
+        private Integer fieldId;
+
+        private AnnotatedPrimitiveBuilder(String columnName) {
+            this.columnName = columnName;
+        }
+
+        /// Set the physical type, in place of the one the annotation implies. It must be one the
+        /// annotation is legal on; restating the implied type is legal too. `UNKNOWN` implies none,
+        /// so its leaf requires this method.
+        ///
+        /// @throws IllegalArgumentException if `physicalType` is `null`, or the physical type is
+        ///         already set. The leaf declaration rejects a type the annotation is not legal on.
+        public AnnotatedPrimitiveBuilder physicalType(PhysicalType physicalType) {
+            requireArgument(physicalType, "physical type", columnName);
+            requireUnset(this.physicalType, "physical type", columnName);
+            this.physicalType = physicalType;
+            return this;
+        }
+
+        /// Set the fixed byte length of a `FIXED_LEN_BYTE_ARRAY` leaf. It is necessary only if the
+        /// annotation does not imply a length.
+        ///
+        /// @throws IllegalArgumentException if the type length is already set. The leaf
+        ///         declaration rejects a length that is not positive, a length the annotation is
+        ///         not legal on, or a length on a leaf that is not `FIXED_LEN_BYTE_ARRAY`.
+        public AnnotatedPrimitiveBuilder typeLength(int typeLength) {
+            requireUnset(this.typeLength, "type length", columnName);
+            this.typeLength = typeLength;
+            return this;
+        }
+
+        /// Set the field id (`field_id` in `parquet.thrift`).
+        ///
+        /// @throws IllegalArgumentException if the field id is already set
+        public AnnotatedPrimitiveBuilder fieldId(int fieldId) {
             requireUnset(this.fieldId, "field id", columnName);
             this.fieldId = fieldId;
             return this;
@@ -856,7 +917,7 @@ public class FileSchema {
             return this;
         }
 
-        /// Append a primitive field without optional attributes.
+        /// Append an unannotated primitive field without optional attributes.
         ///
         /// @throws IllegalArgumentException if `columnName` is `null`, empty or already declared
         ///         in this group, `type` or `repetition` is `null`, `repetition` is `REPEATED`, or
@@ -865,7 +926,7 @@ public class FileSchema {
             return primitive(columnName, type, repetition, NO_ATTRIBUTES);
         }
 
-        /// Append a primitive field whose optional attributes are set by `column`, as
+        /// Append an unannotated primitive field whose optional attributes are set by `column`, as
         /// [Builder#primitive(String, PhysicalType, RepetitionType, Consumer)] describes.
         ///
         /// @throws IllegalArgumentException if `columnName` is `null`, empty or already declared
@@ -876,6 +937,31 @@ public class FileSchema {
             String childPath = declare(columnName);
             requireFieldRepetition(childPath, repetition);
             children.add(leaf(columnName, childPath, type, repetition, column));
+            return this;
+        }
+
+        /// Append a primitive field annotated `logicalType`, of the physical type the annotation
+        /// implies, as [Builder#primitive(String, LogicalType, RepetitionType)] describes.
+        ///
+        /// @throws IllegalArgumentException if `columnName` is `null`, empty or already declared
+        ///         in this group, an argument is `null`, `repetition` is `REPEATED`, or
+        ///         `logicalType` is `UNKNOWN` or annotates a group
+        public StructBuilder primitive(String columnName, LogicalType logicalType, RepetitionType repetition) {
+            return primitive(columnName, logicalType, repetition, NO_ANNOTATED_ATTRIBUTES);
+        }
+
+        /// Append a primitive field annotated `logicalType`, whose optional attributes are set by
+        /// `column`, as [Builder#primitive(String, LogicalType, RepetitionType, Consumer)]
+        /// describes.
+        ///
+        /// @throws IllegalArgumentException if `columnName` is `null`, empty or already declared
+        ///         in this group, an argument is `null`, `repetition` is `REPEATED`, `logicalType`
+        ///         annotates a group, or the attributes do not match the annotation
+        public StructBuilder primitive(String columnName, LogicalType logicalType, RepetitionType repetition,
+                                       Consumer<AnnotatedPrimitiveBuilder> column) {
+            String childPath = declare(columnName);
+            requireFieldRepetition(childPath, repetition);
+            children.add(leaf(columnName, childPath, logicalType, repetition, column));
             return this;
         }
 
@@ -934,39 +1020,28 @@ public class FileSchema {
             return this;
         }
 
-        /// Append a nested `MAP` field.
-        ///
-        /// @throws IllegalArgumentException if `mapName` is `null`, empty or already declared in
-        ///         this group, an argument is `null`, `repetition` is `REPEATED`, no value is
-        ///         declared, or `keyType` is `FIXED_LEN_BYTE_ARRAY`
-        public StructBuilder map(String mapName, RepetitionType repetition, PhysicalType keyType,
-                                 Consumer<ElementBuilder> value) {
-            return map(mapName, repetition, keyType, NO_ATTRIBUTES, value);
-        }
-
-        /// Append a nested `MAP` field whose key has optional attributes, set by `key`, as
-        /// [Builder#map(String, RepetitionType, PhysicalType, Consumer, Consumer)] describes.
-        ///
-        /// @throws IllegalArgumentException if `mapName` is `null`, empty or already declared in
-        ///         this group, an argument is `null`, `repetition` is `REPEATED`, no value is
-        ///         declared, or the key's attributes do not match `keyType`
-        public StructBuilder map(String mapName, RepetitionType repetition, PhysicalType keyType,
-                                 Consumer<PrimitiveBuilder> key, Consumer<ElementBuilder> value) {
-            return map(mapName, repetition, NO_GROUP_ATTRIBUTES, keyType, key, value);
-        }
-
-        /// Append a nested `MAP` field whose own attributes are set by `group`, as
-        /// [Builder#map(String, RepetitionType, Consumer, PhysicalType, Consumer, Consumer)]
+        /// Append a nested `MAP` field, as [Builder#map(String, RepetitionType, Consumer, Consumer)]
         /// describes.
         ///
         /// @throws IllegalArgumentException if `mapName` is `null`, empty or already declared in
-        ///         this group, an argument is `null`, `repetition` is `REPEATED`, no value is
-        ///         declared, or the key's attributes do not match `keyType`
+        ///         this group, an argument is `null`, `repetition` is `REPEATED`, or no key or no
+        ///         value is declared
+        public StructBuilder map(String mapName, RepetitionType repetition, Consumer<KeyBuilder> key,
+                                 Consumer<ElementBuilder> value) {
+            return map(mapName, repetition, NO_GROUP_ATTRIBUTES, key, value);
+        }
+
+        /// Append a nested `MAP` field whose own attributes are set by `group`, as
+        /// [Builder#map(String, RepetitionType, Consumer, Consumer, Consumer)] describes.
+        ///
+        /// @throws IllegalArgumentException if `mapName` is `null`, empty or already declared in
+        ///         this group, an argument is `null`, `repetition` is `REPEATED`, or no key or no
+        ///         value is declared
         public StructBuilder map(String mapName, RepetitionType repetition, Consumer<GroupBuilder> group,
-                                 PhysicalType keyType, Consumer<PrimitiveBuilder> key, Consumer<ElementBuilder> value) {
+                                 Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
             String childPath = declare(mapName);
             requireFieldRepetition(childPath, repetition);
-            children.add(buildMap(mapName, childPath, repetition, group, keyType, key, value));
+            children.add(buildMap(mapName, childPath, repetition, group, key, value));
             return this;
         }
 
@@ -986,13 +1061,13 @@ public class FileSchema {
     }
 
     /// Declares the element of a `LIST`, or the value of a `MAP`: a primitive, a nested
-    /// `struct`, a nested `LIST`, or a nested `MAP`. The declared node is named `element`
-    /// inside a list and `value` inside a map.
+    /// `struct`, `FILE`, `LIST` or `MAP`. The declared node is named `element` inside a list and
+    /// `value` inside a map. A map's key is declared on a [KeyBuilder].
     ///
-    /// The field id of the element or value is set where it is declared: in the [PrimitiveBuilder]
-    /// of a primitive, with [StructBuilder#fieldId(int)] for a `struct`, and in the
-    /// [GroupBuilder] of a `FILE`, `LIST` or `MAP`. The field id of the enclosing `LIST` or `MAP`
-    /// is set in its own [GroupBuilder].
+    /// The field id of the declared node is set where it is declared: in the [PrimitiveBuilder]
+    /// or [AnnotatedPrimitiveBuilder] of a primitive, with [StructBuilder#fieldId(int)] for a
+    /// `struct`, and in the [GroupBuilder] of a `FILE`, `LIST` or `MAP`. The
+    /// field id of the enclosing `LIST` or `MAP` is set in its own [GroupBuilder].
     public static final class ElementBuilder {
 
         private final String childName;
@@ -1000,7 +1075,7 @@ public class FileSchema {
         private final String path;
         private BuilderNode element;
 
-        /// @param childName `element` or `value`
+        /// @param childName `element`, `key` or `value`; `key` only behind a [KeyBuilder]
         /// @param groupPath the dotted path of the enclosing `LIST` or `MAP`
         /// @param path the dotted path of the node this builder declares
         private ElementBuilder(String childName, String groupPath, String path) {
@@ -1009,7 +1084,7 @@ public class FileSchema {
             this.path = path;
         }
 
-        /// Declare a primitive element without optional attributes.
+        /// Declare an unannotated primitive without optional attributes.
         ///
         /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
         ///         or the type is `FIXED_LEN_BYTE_ARRAY`
@@ -1017,7 +1092,7 @@ public class FileSchema {
             primitive(type, repetition, NO_ATTRIBUTES);
         }
 
-        /// Declare a primitive element whose optional attributes are set by `column`, as
+        /// Declare an unannotated primitive whose optional attributes are set by `column`, as
         /// [Builder#primitive(String, PhysicalType, RepetitionType, Consumer)] describes.
         ///
         /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
@@ -1025,6 +1100,27 @@ public class FileSchema {
         public void primitive(PhysicalType type, RepetitionType repetition, Consumer<PrimitiveBuilder> column) {
             requireFieldRepetition(path, repetition);
             set(leaf(childName, path, type, repetition, column));
+        }
+
+        /// Declare a primitive annotated `logicalType`, of the physical type the annotation
+        /// implies, as [Builder#primitive(String, LogicalType, RepetitionType)] describes.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
+        ///         or `logicalType` is `UNKNOWN` or annotates a group
+        public void primitive(LogicalType logicalType, RepetitionType repetition) {
+            primitive(logicalType, repetition, NO_ANNOTATED_ATTRIBUTES);
+        }
+
+        /// Declare a primitive annotated `logicalType`, whose optional attributes are set by
+        /// `column`, as [Builder#primitive(String, LogicalType, RepetitionType, Consumer)]
+        /// describes.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
+        ///         `logicalType` annotates a group, or the attributes do not match the annotation
+        public void primitive(LogicalType logicalType, RepetitionType repetition,
+                              Consumer<AnnotatedPrimitiveBuilder> column) {
+            requireFieldRepetition(path, repetition);
+            set(leaf(childName, path, logicalType, repetition, column));
         }
 
         /// Declare a `struct` element.
@@ -1069,34 +1165,24 @@ public class FileSchema {
             set(buildList(childName, path, repetition, group, element));
         }
 
-        /// Declare a nested `MAP` element.
-        ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         no value is declared, or `keyType` is `FIXED_LEN_BYTE_ARRAY`
-        public void map(RepetitionType repetition, PhysicalType keyType, Consumer<ElementBuilder> value) {
-            map(repetition, keyType, NO_ATTRIBUTES, value);
-        }
-
-        /// Declare a nested `MAP` element whose key has optional attributes, set by `key`, as
-        /// [Builder#map(String, RepetitionType, PhysicalType, Consumer, Consumer)] describes.
-        ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         no value is declared, or the key's attributes do not match `keyType`
-        public void map(RepetitionType repetition, PhysicalType keyType, Consumer<PrimitiveBuilder> key,
-                        Consumer<ElementBuilder> value) {
-            map(repetition, NO_GROUP_ATTRIBUTES, keyType, key, value);
-        }
-
-        /// Declare a nested `MAP` element whose own attributes are set by `group`, as
-        /// [Builder#map(String, RepetitionType, Consumer, PhysicalType, Consumer, Consumer)]
+        /// Declare a nested `MAP`, as [Builder#map(String, RepetitionType, Consumer, Consumer)]
         /// describes.
         ///
         /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         no value is declared, or the key's attributes do not match `keyType`
-        public void map(RepetitionType repetition, Consumer<GroupBuilder> group, PhysicalType keyType,
-                        Consumer<PrimitiveBuilder> key, Consumer<ElementBuilder> value) {
+        ///         or no key or no value is declared
+        public void map(RepetitionType repetition, Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
+            map(repetition, NO_GROUP_ATTRIBUTES, key, value);
+        }
+
+        /// Declare a nested `MAP` whose own attributes are set by `group`, as
+        /// [Builder#map(String, RepetitionType, Consumer, Consumer, Consumer)] describes.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
+        ///         or no key or no value is declared
+        public void map(RepetitionType repetition, Consumer<GroupBuilder> group, Consumer<KeyBuilder> key,
+                        Consumer<ElementBuilder> value) {
             requireFieldRepetition(path, repetition);
-            set(buildMap(childName, path, repetition, group, keyType, key, value));
+            set(buildMap(childName, path, repetition, group, key, value));
         }
 
         private void set(BuilderNode node) {
@@ -1114,11 +1200,124 @@ public class FileSchema {
         }
     }
 
+    /// Declares the key of a `MAP`: a primitive, a nested `struct`, `FILE`, `LIST` or `MAP`,
+    /// named `key` and declared exactly once. The format requires a map key to be `REQUIRED`, so
+    /// no verb takes a repetition. The fields of a `struct` key, the element of a `LIST` key and
+    /// the value of a `MAP` key state their own repetition as anywhere else.
+    ///
+    /// The field id of the key is set where it is declared, as on an [ElementBuilder].
+    public static final class KeyBuilder {
+
+        private final ElementBuilder key;
+
+        /// @param groupPath the dotted path of the enclosing `MAP`
+        private KeyBuilder(String groupPath) {
+            this.key = new ElementBuilder(MAP_KEY, groupPath, groupPath + ".key_value.key");
+        }
+
+        /// Declare an unannotated primitive key without optional attributes.
+        ///
+        /// @throws IllegalArgumentException if `type` is `null` or `FIXED_LEN_BYTE_ARRAY`, or the
+        ///         key is already declared
+        public void primitive(PhysicalType type) {
+            key.primitive(type, RepetitionType.REQUIRED);
+        }
+
+        /// Declare an unannotated primitive key whose optional attributes are set by `column`, as
+        /// [Builder#primitive(String, PhysicalType, RepetitionType, Consumer)] describes.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, the attributes do not match
+        ///         the type, or the key is already declared
+        public void primitive(PhysicalType type, Consumer<PrimitiveBuilder> column) {
+            key.primitive(type, RepetitionType.REQUIRED, column);
+        }
+
+        /// Declare a primitive key annotated `logicalType`, of the physical type the annotation
+        /// implies, as [Builder#primitive(String, LogicalType, RepetitionType)] describes.
+        ///
+        /// @throws IllegalArgumentException if `logicalType` is `null`, `UNKNOWN` or annotates a
+        ///         group, or the key is already declared
+        public void primitive(LogicalType logicalType) {
+            key.primitive(logicalType, RepetitionType.REQUIRED);
+        }
+
+        /// Declare a primitive key annotated `logicalType`, whose optional attributes are set by
+        /// `column`, as [Builder#primitive(String, LogicalType, RepetitionType, Consumer)]
+        /// describes.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, `logicalType` annotates a
+        ///         group, the attributes do not match the annotation, or the key is already declared
+        public void primitive(LogicalType logicalType, Consumer<AnnotatedPrimitiveBuilder> column) {
+            key.primitive(logicalType, RepetitionType.REQUIRED, column);
+        }
+
+        /// Declare a `struct` key.
+        ///
+        /// @throws IllegalArgumentException if `filler` is `null`, the struct has no fields, or
+        ///         the key is already declared
+        public void struct(Consumer<StructBuilder> filler) {
+            key.struct(RepetitionType.REQUIRED, filler);
+        }
+
+        /// Declare a `FILE` key, as [Builder#file(String, RepetitionType)] describes.
+        ///
+        /// @throws IllegalArgumentException if the key is already declared
+        public void file() {
+            key.file(RepetitionType.REQUIRED);
+        }
+
+        /// Declare a `FILE` key whose own attributes are set by `group`.
+        ///
+        /// @throws IllegalArgumentException if `group` is `null`, or the key is already declared
+        public void file(Consumer<GroupBuilder> group) {
+            key.file(RepetitionType.REQUIRED, group);
+        }
+
+        /// Declare a `LIST` key.
+        ///
+        /// @throws IllegalArgumentException if `element` is `null` or declares no element, or the
+        ///         key is already declared
+        public void list(Consumer<ElementBuilder> element) {
+            key.list(RepetitionType.REQUIRED, element);
+        }
+
+        /// Declare a `LIST` key whose own attributes are set by `group`.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, no element is declared, or
+        ///         the key is already declared
+        public void list(Consumer<GroupBuilder> group, Consumer<ElementBuilder> element) {
+            key.list(RepetitionType.REQUIRED, group, element);
+        }
+
+        /// Declare a `MAP` key, as [Builder#map(String, RepetitionType, Consumer, Consumer)]
+        /// describes.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, no key or no value is
+        ///         declared, or the key is already declared
+        public void map(Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
+            this.key.map(RepetitionType.REQUIRED, key, value);
+        }
+
+        /// Declare a `MAP` key whose own attributes are set by `group`.
+        ///
+        /// @throws IllegalArgumentException if an argument is `null`, no key or no value is
+        ///         declared, or the key is already declared
+        public void map(Consumer<GroupBuilder> group, Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
+            this.key.map(RepetitionType.REQUIRED, group, key, value);
+        }
+    }
+
     private static final Consumer<PrimitiveBuilder> NO_ATTRIBUTES = column -> {
+    };
+
+    private static final Consumer<AnnotatedPrimitiveBuilder> NO_ANNOTATED_ATTRIBUTES = column -> {
     };
 
     private static final Consumer<GroupBuilder> NO_GROUP_ATTRIBUTES = group -> {
     };
+
+    /// The name of a map's key, which its [KeyBuilder] declares.
+    private static final String MAP_KEY = "key";
 
     /// Refuses a `null` argument the builder would otherwise reinterpret or fail on later.
     private static <T> T requireArgument(T value, String what, String path) {
@@ -1178,19 +1377,17 @@ public class FileSchema {
         return new BuilderList(name, repetition, fieldId, builder.require());
     }
 
-    /// Builds a `MAP` node named `name` at `path` with a required `key` primitive of `keyType`
-    /// and a `value` declared through the shared [ElementBuilder]. Shared by every `map` verb.
-    ///
-    /// The key goes through [#leaf] like any other primitive, so its type length and annotation
-    /// are validated where the map is declared.
+    /// Builds a `MAP` node named `name` at `path` whose `key` is declared through a [KeyBuilder]
+    /// and whose `value` through the shared [ElementBuilder]. Shared by every `map` verb.
     private static BuilderMap buildMap(String name, String path, RepetitionType repetition,
-                                       Consumer<GroupBuilder> group, PhysicalType keyType,
-                                       Consumer<PrimitiveBuilder> key, Consumer<ElementBuilder> value) {
+                                       Consumer<GroupBuilder> group, Consumer<KeyBuilder> key,
+                                       Consumer<ElementBuilder> value) {
         Integer fieldId = groupFieldId(path, group);
-        ElementBuilder builder = new ElementBuilder("value", path, path + ".key_value.value");
-        requireArgument(value, "value lambda", path).accept(builder);
-        BuilderLeaf keyLeaf = leaf("key", path + ".key_value.key", keyType, RepetitionType.REQUIRED, key);
-        return new BuilderMap(name, repetition, fieldId, keyLeaf, builder.require());
+        KeyBuilder keyBuilder = new KeyBuilder(path);
+        requireArgument(key, "key lambda", path).accept(keyBuilder);
+        ElementBuilder valueBuilder = new ElementBuilder("value", path, path + ".key_value.value");
+        requireArgument(value, "value lambda", path).accept(valueBuilder);
+        return new BuilderMap(name, repetition, fieldId, keyBuilder.key.require(), valueBuilder.require());
     }
 
     private sealed interface BuilderNode {}
@@ -1198,13 +1395,35 @@ public class FileSchema {
     private record BuilderLeaf(String name, PhysicalType type, RepetitionType repetition, Integer typeLength,
                                LogicalType logicalType, Integer fieldId) implements BuilderNode {}
 
-    /// Builds a primitive leaf named `name` at `path` from the attributes `attributes` sets.
+    /// Builds an unannotated primitive leaf named `name` at `path` from the attributes
+    /// `attributes` sets.
     private static BuilderLeaf leaf(String name, String path, PhysicalType type, RepetitionType repetition,
                                     Consumer<PrimitiveBuilder> attributes) {
         requireArgument(type, "physical type", path);
         PrimitiveBuilder column = new PrimitiveBuilder(path);
         requireArgument(attributes, "attribute lambda", path).accept(column);
-        return leaf(name, path, type, repetition, column.typeLength, column.logicalType, column.fieldId);
+        return leaf(name, path, type, repetition, column.typeLength, null, column.fieldId);
+    }
+
+    /// Builds a primitive leaf named `name` at `path`, annotated `logicalType`, from the
+    /// attributes `attributes` sets. Its physical type is the one `attributes` sets, else the one
+    /// the annotation implies ([AnnotationKind#defaultPhysicalType]).
+    private static BuilderLeaf leaf(String name, String path, LogicalType logicalType, RepetitionType repetition,
+                                    Consumer<AnnotatedPrimitiveBuilder> attributes) {
+        requireArgument(logicalType, "logical type", path);
+        if (AnnotationKind.of(logicalType).annotatesGroup()) {
+            throw LogicalTypeValidator.groupAnnotation(path, logicalType);
+        }
+        AnnotatedPrimitiveBuilder column = new AnnotatedPrimitiveBuilder(path);
+        requireArgument(attributes, "attribute lambda", path).accept(column);
+        PhysicalType type = column.physicalType != null
+                ? column.physicalType
+                : AnnotationKind.defaultPhysicalType(logicalType);
+        if (type == null) {
+            throw new IllegalArgumentException(logicalType + " implies no physical type; set one with "
+                    + "physicalType(...) (column " + path + ")");
+        }
+        return leaf(name, path, type, repetition, column.typeLength, logicalType, column.fieldId);
     }
 
     /// Builds a primitive leaf, validating the type length — required and positive for a
@@ -1249,15 +1468,15 @@ public class FileSchema {
     private record BuilderList(String name, RepetitionType repetition, Integer fieldId, BuilderNode element)
             implements BuilderNode {}
 
-    private record BuilderMap(String name, RepetitionType repetition, Integer fieldId, BuilderLeaf key,
+    private record BuilderMap(String name, RepetitionType repetition, Integer fieldId, BuilderNode key,
                               BuilderNode value) implements BuilderNode {}
 
     /// Flattens the builder's field tree into the depth-first [SchemaElement] list
     /// [#fromSchemaElements] consumes, a group element followed by its children. A `LIST`
     /// expands to the canonical 3-level shape (the annotated group, a synthetic `repeated
     /// group list`, then the element); a `MAP` expands to the canonical 2-level shape (the
-    /// annotated group, a synthetic `repeated group key_value`, then the required `key` and
-    /// the value). The synthetic groups have no field id.
+    /// annotated group, a synthetic `repeated group key_value`, then the key and the value).
+    /// The synthetic groups have no field id.
     private static void flatten(List<BuilderNode> nodes, List<SchemaElement> out) {
         for (BuilderNode node : nodes) {
             switch (node) {
@@ -1286,8 +1505,7 @@ public class FileSchema {
                     out.add(groupElement(map.name(), map.repetition(), 1, ConvertedType.MAP, LogicalType.map(),
                             map.fieldId()));
                     out.add(SchemaElements.group("key_value", RepetitionType.REPEATED, 2));
-                    out.add(leafElement(map.key()));
-                    flatten(List.of(map.value()), out);
+                    flatten(List.of(map.key(), map.value()), out);
                 }
             }
         }

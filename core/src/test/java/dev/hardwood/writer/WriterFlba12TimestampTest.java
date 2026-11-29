@@ -181,9 +181,9 @@ class WriterFlba12TimestampTest {
     @Test
     void aListOfTimestampsRoundTrips() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .list("v", RepetitionType.OPTIONAL, element -> element.primitive(PhysicalType.FIXED_LEN_BYTE_ARRAY,
+                .list("v", RepetitionType.OPTIONAL, element -> element.primitive(LogicalType.timestamp(true, TimeUnit.NANOS),
                         RepetitionType.OPTIONAL,
-                        col -> col.typeLength(12).logicalType(LogicalType.timestamp(true, TimeUnit.NANOS))))
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(12)))
                 .build();
 
         InMemoryOutputFile out = writeRows(schema, List.of(
@@ -221,13 +221,13 @@ class WriterFlba12TimestampTest {
     @Test
     void aTimestampIsDeclaredOnTwelveBytesOnly() {
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .primitive("v", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(16).logicalType(LogicalType.timestamp(true, TimeUnit.NANOS))))
+                .primitive("v", LogicalType.timestamp(true, TimeUnit.NANOS), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(16)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("TIMESTAMP(NANOS, UTC) annotates a FIXED_LEN_BYTE_ARRAY of length 12, not 16 (column v)");
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.timestamp(true, TimeUnit.NANOS))))
+                .primitive("v", LogicalType.timestamp(true, TimeUnit.NANOS), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.INT32)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("TIMESTAMP(NANOS, UTC) annotates an INT64 or a FIXED_LEN_BYTE_ARRAY(12) column, "
                         + "not INT32 (column v)");
@@ -235,8 +235,8 @@ class WriterFlba12TimestampTest {
 
     private static FileSchema fixed(LogicalType logicalType) {
         return FileSchema.builder("schema")
-                .primitive("v", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(12).logicalType(logicalType))
+                .primitive("v", logicalType, RepetitionType.OPTIONAL,
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(12))
                 .build();
     }
 

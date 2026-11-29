@@ -45,8 +45,7 @@ class WriterRowGroupBoundaryInteropTest {
 
     private static final FileSchema SCHEMA = FileSchema.builder("schema")
             .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
-            .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                    col -> col.logicalType(LogicalType.string()))
+            .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
             .primitive("temp", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
             .build();
 

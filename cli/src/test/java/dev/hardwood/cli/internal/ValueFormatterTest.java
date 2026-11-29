@@ -1068,8 +1068,7 @@ class ValueFormatterTest {
     void bsonRendersAsItsBytesFromEverySource(@TempDir Path tempDir) throws IOException {
         Path file = tempDir.resolve("bson.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("doc", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.bson()))
+                .primitive("doc", LogicalType.bson(), RepetitionType.REQUIRED)
                 .build();
         // The BSON document { "n": "hi\u0080" }, whose last string byte is not UTF-8.
         String hex = "10000000026e00040000006869800000";
@@ -1106,13 +1105,10 @@ class ValueFormatterTest {
         Path file = tempDir.resolve("nested_unsigned.parquet");
         FileSchema schema = FileSchema.builder("schema")
                 .struct("s", RepetitionType.REQUIRED, struct -> struct
-                        .primitive("u32", PhysicalType.INT32, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.intType(32, false)))
-                        .primitive("u64", PhysicalType.INT64, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.intType(64, false))))
+                        .primitive("u32", LogicalType.intType(32, false), RepetitionType.REQUIRED)
+                        .primitive("u64", LogicalType.intType(64, false), RepetitionType.REQUIRED))
                 .list("l", RepetitionType.REQUIRED,
-                        element -> element.primitive(PhysicalType.INT32, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.intType(32, false))))
+                        element -> element.primitive(LogicalType.intType(32, false), RepetitionType.REQUIRED))
                 .build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
             writer.rowWriter().writeRow(row -> row
@@ -1324,8 +1320,7 @@ class ValueFormatterTest {
     void physicalModeReadsListElementsRaw() {
         SchemaNode dates = FileSchema.builder("m")
                 .list("dates", RepetitionType.REQUIRED,
-                        element -> element.primitive(PhysicalType.INT32, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.date())))
+                        element -> element.primitive(LogicalType.date(), RepetitionType.REQUIRED))
                 .build()
                 .getField("dates");
         PqList list = (PqList) Proxy.newProxyInstance(

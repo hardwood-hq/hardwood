@@ -155,8 +155,7 @@ class RowGroupFilterEventTest extends AbstractJfrRecorderTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("address", RepetitionType.OPTIONAL, address -> address
-                        .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string())))
+                        .primitive("city", LogicalType.string(), RepetitionType.OPTIONAL))
                 .build();
         byte[] file = writeRows(schema, rows -> {
             for (int i = 0; i < NULL_ROWS; i++) {

@@ -174,7 +174,7 @@ class WriterBatchContractTest {
     void rejectsListVerbOnMapPath() throws Exception {
         // A map addressed with the list verb is a wrong-kind facet and must fail eagerly.
         FileSchema schema = FileSchema.builder("schema")
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         v -> v.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema)) {
@@ -201,7 +201,7 @@ class WriterBatchContractTest {
     void rejectsNullMapWithNonEmptyOffsets() throws Exception {
         // A null map is absent, so its offset delta must be zero, mirroring the null-list rule.
         FileSchema schema = FileSchema.builder("schema")
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         v -> v.primitive(PhysicalType.INT32, RepetitionType.REQUIRED))
                 .build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema)) {
@@ -285,7 +285,7 @@ class WriterBatchContractTest {
         // list's where an enclosing struct is.
         FileSchema schema = FileSchema.builder("schema")
                 .struct("s", RepetitionType.OPTIONAL, s -> s
-                        .map("props", RepetitionType.REQUIRED, PhysicalType.INT32,
+                        .map("props", RepetitionType.REQUIRED, k -> k.primitive(PhysicalType.INT32),
                                 v -> v.primitive(PhysicalType.INT32, RepetitionType.REQUIRED)))
                 .build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema)) {

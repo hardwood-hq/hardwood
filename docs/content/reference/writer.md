@@ -60,51 +60,82 @@ A file's schema is declared with `FileSchema.builder(String)` and built once; th
 
 | Method | Declares |
 |---|---|
-| `primitive(name, type, repetition)` | a primitive column |
-| `primitive(name, type, repetition, column)` | a primitive column whose optional attributes `column` sets on a `FileSchema.PrimitiveBuilder` |
+| `primitive(name, physicalType, repetition[, column])` | an unannotated primitive column, whose optional attributes `column` sets on a `FileSchema.PrimitiveBuilder` |
+| `primitive(name, logicalType, repetition[, column])` | a primitive column annotated `logicalType`, of the physical type the annotation implies, whose optional attributes `column` sets on a `FileSchema.AnnotatedPrimitiveBuilder` |
 | `struct(name, repetition, filler)` | a `struct` group whose fields `filler` declares |
 | `file(name, repetition)` | a `FILE` group with all six children, each `OPTIONAL`, in the order `uri`, `offset`, `size`, `content_type`, `checksum`, `inline` (see [FILE groups](accessors.md#file-groups)) |
 | `file(name, repetition, group)` | the same `FILE` group, whose own attributes `group` sets on a `FileSchema.GroupBuilder` |
 | `list(name, repetition[, group], element)` | a `LIST` group whose own attributes `group` sets, and whose element `element` declares |
-| `map(name, repetition, keyType[, key], value)` | a `MAP` group with a `REQUIRED` key of `keyType`, whose optional attributes `key` sets, and a value `value` declares |
-| `map(name, repetition, group, keyType, key, value)` | the same `MAP` group, whose own attributes `group` sets |
+| `map(name, repetition[, group], key, value)` | a `MAP` group whose own attributes `group` sets, whose key `key` declares and whose value `value` declares |
 | `build()` | the `FileSchema` |
 
-A `FileSchema.PrimitiveBuilder` sets the optional attributes of one primitive leaf. Each attribute can be set one time; a second call throws `IllegalArgumentException`.
+An annotated column is declared by its annotation alone, and takes the physical type the annotation implies:
 
-| Method | Sets |
+| Annotation | Implied physical type |
 |---|---|
-| `logicalType(logicalType)` | the annotation, which must be legal for the physical type; a leaf whose lambda does not call it is unannotated |
-| `typeLength(typeLength)` | the byte length of a `FIXED_LEN_BYTE_ARRAY` leaf |
-| `fieldId(fieldId)` | the field id (`field_id` in the footer) |
+| `STRING`, `ENUM`, `JSON`, `BSON`, `GEOMETRY`, `GEOGRAPHY` | `BYTE_ARRAY` |
+| `DATE`, `TIME(MILLIS)`, `INT` of 8, 16 or 32 bits | `INT32` |
+| `TIME(MICROS)`, `TIME(NANOS)`, `INT` of 64 bits, `TIMESTAMP` | `INT64` |
+| `UUID`, `FLOAT16`, `INTERVAL` | `FIXED_LEN_BYTE_ARRAY` |
+| `DECIMAL(precision, scale)` | `INT32` for a precision up to 9, `INT64` up to 18, `FIXED_LEN_BYTE_ARRAY` beyond |
+| `UNKNOWN` | none: the column's lambda sets one with `physicalType` |
+
+`LIST`, `MAP`, `VARIANT` and `FILE` annotate a group and are rejected in a primitive's type position; `list`, `map` and `file` declare their groups, and the writer does not build a `VARIANT` group.
+
+A `FileSchema.PrimitiveBuilder` sets the optional attributes of one unannotated primitive leaf, and a `FileSchema.AnnotatedPrimitiveBuilder` those of one annotated leaf. Each attribute can be set one time; a second call throws `IllegalArgumentException`.
+
+| Method | Sets | On |
+|---|---|---|
+| `physicalType(physicalType)` | the physical type, in place of the implied one; it must be one the annotation is legal on, and may restate the implied one | `AnnotatedPrimitiveBuilder` |
+| `typeLength(typeLength)` | the byte length of a `FIXED_LEN_BYTE_ARRAY` leaf | both |
+| `fieldId(fieldId)` | the field id (`field_id` in the footer) | both |
 
 A `FileSchema.GroupBuilder` sets the optional attributes of a `LIST`, `MAP` or `FILE` group itself, with the same one-time rule. Its only method is `fieldId(fieldId)`.
 
 The writer requires at least one column: `build()` rejects a schema with no fields, and `ParquetFileWriter.create` rejects one built another way, such as the childless root a file that declares no columns is read as, both with `UnsupportedOperationException`.
 
-Each method throws `IllegalArgumentException` for a `null` argument, and for a field name that is empty or already declared among the same group's fields. `repetition` is `REQUIRED` or `OPTIONAL`; `REPEATED` is rejected, repetition being what `list` and `map` express. A message names a nested field by its dotted path, a list element as `<list>.list.element` and a map key or value as `<map>.key_value.key` or `<map>.key_value.value`. `typeLength` is rejected for every type but `FIXED_LEN_BYTE_ARRAY`, and a `FIXED_LEN_BYTE_ARRAY` column has a positive one. Declared without one, it takes the length its annotation implies:
+Each method throws `IllegalArgumentException` for a `null` argument, and for a field name that is empty or already declared among the same group's fields. `repetition` is `REQUIRED` or `OPTIONAL`; `REPEATED` is rejected, repetition being what `list` and `map` express. A message names a nested field by its dotted path, a list element as `<list>.list.element` and a map key or value as `<map>.key_value.key` or `<map>.key_value.value`. `typeLength` is rejected for every type but `FIXED_LEN_BYTE_ARRAY`, and a `FIXED_LEN_BYTE_ARRAY` column has a positive one. An annotated column declared without one takes the length its annotation implies:
 
 | Annotation | Implied `typeLength` |
 |---|---|
 | `UUID` | 16 |
 | `INTERVAL` | 12 |
+| `TIMESTAMP` | 12 |
 | `FLOAT16` | 2 |
 | `DECIMAL(precision, scale)` | the fewest bytes whose two's complement holds `precision` digits: 1 for precision 1–2, 4 for 9, 8 for 18, 16 for 38 |
 
-Any other annotation, or none, implies no length, and the column needs `typeLength`. A `typeLength` given explicitly is kept as given; a `DECIMAL` may take more bytes than its precision needs, while a `UUID`, `INTERVAL` or `FLOAT16` of any other length is rejected.
+Any other annotation, or none, implies no length, and a `FIXED_LEN_BYTE_ARRAY` column needs `typeLength`. A `typeLength` given explicitly is kept as given; a `DECIMAL` may take more bytes than its precision needs, while a `UUID`, `INTERVAL`, `TIMESTAMP` or `FLOAT16` of any other length is rejected.
 
 ```java
 FileSchema schema = FileSchema.builder("event")
-        .primitive("id", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                col -> col.logicalType(LogicalType.uuid()))                         // 16 bytes
-        .primitive("amount", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                col -> col.logicalType(LogicalType.decimal(18, 2)))                 // 8 bytes
-        .primitive("legacy_amount", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                col -> col.typeLength(16).logicalType(LogicalType.decimal(18, 2)))
+        .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED)                         // FIXED_LEN_BYTE_ARRAY(16)
+        .primitive("user", LogicalType.string(), RepetitionType.OPTIONAL)                     // BYTE_ARRAY
+        .primitive("ts", LogicalType.timestamp(true, TimeUnit.MICROS), RepetitionType.REQUIRED) // INT64
+        .primitive("amount", LogicalType.decimal(18, 2), RepetitionType.OPTIONAL)             // INT64
+        .primitive("fee", LogicalType.decimal(18, 2), RepetitionType.OPTIONAL,
+                col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY))                 // 8 bytes
+        .primitive("legacy_amount", LogicalType.decimal(18, 2), RepetitionType.OPTIONAL,
+                col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(16))
+        .primitive("always_null", LogicalType.unknown(), RepetitionType.OPTIONAL,
+                col -> col.physicalType(PhysicalType.INT32))
         .build();
 ```
 
-Inside a `struct` filler the same methods appear on `FileSchema.StructBuilder`; a list element and a map value are declared on `FileSchema.ElementBuilder`, whose `primitive(type, repetition[, column])`, `struct`, `file`, `list` and `map` carry no name, the surrounding layout supplying it.
+Inside a `struct` filler the same methods appear on `FileSchema.StructBuilder`; a list element and a map value are declared on `FileSchema.ElementBuilder`, whose `primitive(type, repetition[, column])`, `struct`, `file`, `list` and `map` carry no name, the surrounding layout supplying it. `type` is a physical type or an annotation, as for a column. A map key is declared on `FileSchema.KeyBuilder`, whose `primitive(type[, column])`, `struct(filler)`, `file([group])`, `list([group, ]element)` and `map([group, ]key, value)` take no repetition and declare the key `REQUIRED`, as the format requires. A key can be a primitive or a group, such as a `struct`:
+
+```java
+FileSchema schema = FileSchema.builder("shape")
+        .map("attributes", RepetitionType.OPTIONAL,
+                key -> key.primitive(LogicalType.string()),
+                value -> value.primitive(LogicalType.string(), RepetitionType.OPTIONAL))
+        .map("by_point", RepetitionType.OPTIONAL,
+                key -> key.struct(point -> point
+                        .primitive("x", PhysicalType.INT32, RepetitionType.REQUIRED)
+                        .primitive("y", PhysicalType.INT32, RepetitionType.REQUIRED)),
+                value -> value.primitive(PhysicalType.DOUBLE, RepetitionType.OPTIONAL))
+        .build();
+```
+
 
 ### Field ids
 
@@ -112,8 +143,8 @@ A field id identifies a field independently of its name. Table formats such as I
 
 | Field | Set with |
 |---|---|
-| a primitive column, list element, map key or map value | `PrimitiveBuilder.fieldId(int)` |
-| a `struct` group, also as a list element or map value | `StructBuilder.fieldId(int)` in its filler |
+| a primitive column, list element, map key or map value | `PrimitiveBuilder.fieldId(int)` or `AnnotatedPrimitiveBuilder.fieldId(int)` |
+| a `struct` group, also as a list element, map key or map value | `StructBuilder.fieldId(int)` in its filler |
 | a `LIST`, `MAP` or `FILE` group | `GroupBuilder.fieldId(int)` in its `group` lambda |
 
 The synthetic `list` and `key_value` groups, the root and the children of a `FILE` group carry no field id; `fieldId` on the `StructBuilder` that declares the root's fields throws `IllegalArgumentException`. The builder does not check that field ids are unique.
@@ -126,10 +157,10 @@ FileSchema schema = FileSchema.builder("event")
                 .primitive("lat", PhysicalType.DOUBLE, RepetitionType.REQUIRED, col -> col.fieldId(3))
                 .primitive("lon", PhysicalType.DOUBLE, RepetitionType.REQUIRED, col -> col.fieldId(4)))
         .list("tags", RepetitionType.OPTIONAL, group -> group.fieldId(5),
-                element -> element.primitive(PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()).fieldId(6)))
-        .map("props", RepetitionType.OPTIONAL, group -> group.fieldId(7), PhysicalType.BYTE_ARRAY,
-                key -> key.logicalType(LogicalType.string()).fieldId(8),
+                element -> element.primitive(LogicalType.string(), RepetitionType.REQUIRED,
+                        col -> col.fieldId(6)))
+        .map("props", RepetitionType.OPTIONAL, group -> group.fieldId(7),
+                key -> key.primitive(LogicalType.string(), col -> col.fieldId(8)),
                 value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL, col -> col.fieldId(9)))
         .file("photo", RepetitionType.OPTIONAL, group -> group.fieldId(10))
         .build();

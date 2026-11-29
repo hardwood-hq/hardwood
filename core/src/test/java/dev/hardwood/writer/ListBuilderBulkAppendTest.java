@@ -38,8 +38,7 @@ class ListBuilderBulkAppendTest {
             .list("floats", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.FLOAT, RepetitionType.OPTIONAL))
             .list("doubles", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.DOUBLE, RepetitionType.OPTIONAL))
             .list("bools", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.BOOLEAN, RepetitionType.OPTIONAL))
-            .list("bytes", RepetitionType.OPTIONAL, e -> e.primitive(PhysicalType.INT32, RepetitionType.REQUIRED,
-                    col -> col.logicalType(LogicalType.intType(8, true))))
+            .list("bytes", RepetitionType.OPTIONAL, e -> e.primitive(LogicalType.intType(8, true), RepetitionType.REQUIRED))
             .list("items", RepetitionType.OPTIONAL, e -> e.struct(RepetitionType.OPTIONAL,
                     s -> s.primitive("a", PhysicalType.INT32, RepetitionType.OPTIONAL)))
             .build();

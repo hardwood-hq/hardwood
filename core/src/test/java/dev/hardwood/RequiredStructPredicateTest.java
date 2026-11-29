@@ -45,8 +45,7 @@ class RequiredStructPredicateTest {
                 .primitive("key", PhysicalType.INT64, RepetitionType.REQUIRED)
                 .struct("r", RepetitionType.REQUIRED, r -> r
                         .primitive("key", PhysicalType.INT64, RepetitionType.REQUIRED)
-                        .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(new LogicalType.StringType())))
+                        .primitive("name", new LogicalType.StringType(), RepetitionType.REQUIRED))
                 .struct("o", RepetitionType.OPTIONAL, o -> o
                         .primitive("v", PhysicalType.INT64, RepetitionType.OPTIONAL))
                 .build();

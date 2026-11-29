@@ -206,7 +206,7 @@ class WriterSchemaShapeTest {
         FileSchema schema = FileSchema.builder("schema")
                 .list("items", RepetitionType.OPTIONAL,
                         element -> element.primitive(PhysicalType.INT32, RepetitionType.REQUIRED))
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
 

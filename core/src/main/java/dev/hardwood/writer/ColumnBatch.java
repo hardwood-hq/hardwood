@@ -175,10 +175,13 @@ public final class ColumnBatch {
     }
 
     /// Sets the entry offsets of a `MAP`, addressed by the map group's dot-separated path.
-    /// A thin alias over [#list(String, int[])]: the map's `key` and `value` leaves share
-    /// this one offsets array, `offsets[i+1] - offsets[i]` being the number of entries of
-    /// map `i`, and a zero delta an empty map. The key and value leaves are filled through the
-    /// setters for their types at `<mapPath>.key_value.key` and `<mapPath>.key_value.value`.
+    /// A thin alias over [#list(String, int[])]: the map's key and value share this one offsets
+    /// array, `offsets[i+1] - offsets[i]` being the number of entries of map `i`, and a zero
+    /// delta an empty map. A primitive key or value is filled through the setter for its type at
+    /// `<mapPath>.key_value.key` or `<mapPath>.key_value.value`; a group key or value is
+    /// described beneath that path like any other group, a struct key's fields at
+    /// `<mapPath>.key_value.key.<field>` and a `LIST` key with its own [#list(String, int[])]
+    /// offsets at `<mapPath>.key_value.key`.
     ///
     /// @param mapPath the map group's path (e.g. `"props"`)
     /// @param offsets the entry offsets

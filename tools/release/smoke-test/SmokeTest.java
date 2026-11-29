@@ -63,8 +63,7 @@ public class SmokeTest {
     private static void write(Path file) throws Exception {
         FileSchema schema = FileSchema.builder("trip")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
-                .primitive("station", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("station", LogicalType.string(), RepetitionType.REQUIRED)
                 .primitive("distance", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
                 .build();
         long[] ids = new long[ROWS];

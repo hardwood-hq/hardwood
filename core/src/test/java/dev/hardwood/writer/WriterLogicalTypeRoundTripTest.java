@@ -89,12 +89,10 @@ class WriterLogicalTypeRoundTripTest {
     void nestedAndNullableColumnsCarryTheirAnnotation() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .struct("person", RepetitionType.OPTIONAL, person -> person
-                        .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string()))
-                        .primitive("born", PhysicalType.INT32, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.date())))
+                        .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
+                        .primitive("born", LogicalType.date(), RepetitionType.REQUIRED))
                 .list("tags", RepetitionType.OPTIONAL, element -> element.primitive(
-                        PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL, col -> col.logicalType(LogicalType.string())))
+                        LogicalType.string(), RepetitionType.OPTIONAL))
                 .build();
 
         Validity present = Validity.ofNulls(new boolean[] { false, false });
@@ -122,7 +120,7 @@ class WriterLogicalTypeRoundTripTest {
     @Test
     void signedOrderAnnotationsKeepTheirBounds() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED, col -> col.logicalType(LogicalType.date()))
+                .primitive("v", LogicalType.date(), RepetitionType.REQUIRED)
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -166,8 +164,8 @@ class WriterLogicalTypeRoundTripTest {
     @Test
     void unknownColumnWritesOnlyItsNullCount() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.unknown()))
+                .primitive("v", LogicalType.unknown(), RepetitionType.OPTIONAL,
+                        col -> col.physicalType(PhysicalType.INT32))
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -190,8 +188,7 @@ class WriterLogicalTypeRoundTripTest {
     @Test
     void integerBackedDecimalKeepsItsBounds() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(9, 2)))
+                .primitive("v", LogicalType.decimal(9, 2), RepetitionType.REQUIRED)
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -211,12 +208,12 @@ class WriterLogicalTypeRoundTripTest {
     private static InMemoryOutputFile writeOneRow(Annotated annotated) throws Exception {
         FileSchema.Builder builder = FileSchema.builder("schema");
         if (annotated.typeLength() == null) {
-            builder.primitive("v", annotated.type(), RepetitionType.REQUIRED,
-                    col -> col.logicalType(annotated.logicalType()));
+            builder.primitive("v", annotated.logicalType(), RepetitionType.REQUIRED,
+                    col -> col.physicalType(annotated.type()));
         }
         else {
-            builder.primitive("v", annotated.type(), RepetitionType.REQUIRED,
-                    col -> col.typeLength(annotated.typeLength()).logicalType(annotated.logicalType()));
+            builder.primitive("v", annotated.logicalType(), RepetitionType.REQUIRED,
+                    col -> col.physicalType(annotated.type()).typeLength(annotated.typeLength()));
         }
 
         InMemoryOutputFile out = OutputFile.inMemory();

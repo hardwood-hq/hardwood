@@ -15,11 +15,20 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 ## 1.1.0.CR2 (unreleased)
 
+Highlights of this release:
+
+- A map key can be a group: a `struct`, `LIST`, `MAP` or `FILE` ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
+
 **Breaking Changes:**
 
 - `PqList.floats()` returns a `PqFloatList` and `PqList.booleans()` a `PqBooleanList` instead of a `List<Float>` / `List<Boolean>`, reading the elements without boxing ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
 - `get(int)` and `toArray()` of `PqList.floats()` and `booleans()` throw `NullPointerException` on a null element, which the boxed `List` returned as `null`; `PqList.values()` still returns `null` for it ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
 - The typed views of a `PqList` throw `IllegalArgumentException` for an element they do not read: the primitive views for an element of another physical type, and every leaf view for a group element, where `ints()`, `longs()`, `doubles()` and `binaries()` on a list of lists or of structs returned wrong values ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
+
+**Changes to 1.1 preview API:**
+
+- `FileSchema` builders declare an annotated primitive by its annotation, which implies the physical type, as in `primitive("user", LogicalType.string(), OPTIONAL)`; `PrimitiveBuilder.logicalType(...)` is removed, and `AnnotatedPrimitiveBuilder.physicalType(...)` picks another physical type the annotation is legal on ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
+- The `map(...)` verbs declare the key in a `KeyBuilder` lambda instead of taking its `PhysicalType`, as in `map("attributes", OPTIONAL, key -> key.primitive(LogicalType.string()), value -> ...)` ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
 
 ## 1.1.0.CR1 (2026-11-24)
 

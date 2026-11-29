@@ -97,8 +97,8 @@ class Flba12TimestampTest {
         FileSchema.Builder schema = FileSchema.builder("flba12_timestamp");
         for (String column : COLUMNS) {
             LogicalType logicalType = fixtureLogicalType(column);
-            schema.primitive(column, PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                    col -> col.typeLength(12).logicalType(logicalType));
+            schema.primitive(column, logicalType, RepetitionType.OPTIONAL,
+                    col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(12));
         }
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(written), schema.build(),
                 WriterConfig.defaults())) {

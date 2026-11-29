@@ -61,13 +61,13 @@ class AvroDecimalBytesTest {
                 new BigDecimal("-" + largest));
         LogicalType decimal = LogicalType.decimal(precision, 3);
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("d", physicalType, RepetitionType.REQUIRED, col -> col.logicalType(decimal))
-                .list("ds", RepetitionType.REQUIRED, element -> element.primitive(physicalType,
-                        RepetitionType.REQUIRED, col -> col.logicalType(decimal)))
-                .map("dm", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
-                        value -> value.primitive(physicalType, RepetitionType.REQUIRED,
-                                col -> col.logicalType(decimal)))
+                .primitive("d", decimal, RepetitionType.REQUIRED, col -> col.physicalType(physicalType))
+                .list("ds", RepetitionType.REQUIRED, element -> element.primitive(decimal,
+                        RepetitionType.REQUIRED, col -> col.physicalType(physicalType)))
+                .map("dm", RepetitionType.REQUIRED,
+                        k -> k.primitive(LogicalType.string()),
+                        value -> value.primitive(decimal, RepetitionType.REQUIRED,
+                                col -> col.physicalType(physicalType)))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
@@ -117,8 +117,8 @@ class AvroDecimalBytesTest {
     @Test
     void anEmptyStoredValueMaterializesAsZero() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("d", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(10, 2)))
+                .primitive("d", LogicalType.decimal(10, 2), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.BYTE_ARRAY))
                 .build();
         AvroPlanNode plan = AvroSchemaConverter.plan(schema, ColumnProjection.all());
         RowReader rows = (RowReader) Proxy.newProxyInstance(RowReader.class.getClassLoader(),

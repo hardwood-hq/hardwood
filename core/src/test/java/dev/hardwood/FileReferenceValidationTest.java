@@ -72,12 +72,10 @@ class FileReferenceValidationTest {
     static void writeFile() throws IOException {
         FileSchema schema = FileSchema.builder("schema")
                 .struct("photo", RepetitionType.OPTIONAL, photo -> photo
-                        .primitive("uri", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string()))
+                        .primitive("uri", LogicalType.string(), RepetitionType.OPTIONAL)
                         .primitive("offset", PhysicalType.INT64, RepetitionType.OPTIONAL)
                         .primitive("size", PhysicalType.INT64, RepetitionType.OPTIONAL)
-                        .primitive("content_type", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string()))
+                        .primitive("content_type", LogicalType.string(), RepetitionType.OPTIONAL)
                         .primitive("inline", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -129,14 +127,13 @@ class FileReferenceValidationTest {
     @Test
     void anInvalidNestedValueFailsOnEveryRouteAndNamesItsPath() throws IOException {
         Consumer<FileSchema.StructBuilder> children = group -> group
-                .primitive("uri", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("uri", LogicalType.string(), RepetitionType.OPTIONAL)
                 .primitive("size", PhysicalType.INT64, RepetitionType.OPTIONAL);
         FileSchema schema = FileSchema.builder("schema")
                 .struct("meta", RepetitionType.OPTIONAL, meta -> meta.struct("photo", RepetitionType.OPTIONAL, children))
                 .list("attachments", RepetitionType.OPTIONAL, element -> element.struct(RepetitionType.OPTIONAL, children))
-                .map("renditions", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("renditions", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.struct(RepetitionType.OPTIONAL, children))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();

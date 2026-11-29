@@ -405,7 +405,7 @@ class WriterDictionaryTest {
         // A low-cardinality INT32 map value: the dictionary index section sits behind the MAP's
         // rep/def level streams, proving dictionary encoding composes with a MAP layer.
         FileSchema schema = FileSchema.builder("schema")
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         v -> v.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
 

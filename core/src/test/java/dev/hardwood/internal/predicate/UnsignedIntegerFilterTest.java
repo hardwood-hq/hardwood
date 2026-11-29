@@ -98,8 +98,7 @@ class UnsignedIntegerFilterTest {
     @Test
     void aSignedColumnIsUnaffected() throws Exception {
         FileSchema signed = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.IntType(32, true)))
+                .primitive("v", new LogicalType.IntType(32, true), RepetitionType.REQUIRED)
                 .build();
 
         assertThat(FilterPredicateResolver.resolve(FilterPredicate.gt("v", SEVEN), signed))
@@ -138,8 +137,8 @@ class UnsignedIntegerFilterTest {
     void aNarrowUnsignedColumnTakesTheUnsignedForm() {
         for (int bitWidth : new int[] { 8, 16, 32 }) {
             FileSchema narrow = FileSchema.builder("schema")
-                    .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                            col -> col.logicalType(new LogicalType.IntType(bitWidth, false)))
+                    .primitive("v", new LogicalType.IntType(bitWidth, false), RepetitionType.REQUIRED,
+                            col -> col.physicalType(PhysicalType.INT32))
                     .build();
 
             assertThat(FilterPredicateResolver.resolve(FilterPredicate.gt("v", SEVEN), narrow))
@@ -218,8 +217,7 @@ class UnsignedIntegerFilterTest {
     void aNestedUnsignedColumnOrdersByUnsignedMagnitude() throws Exception {
         FileSchema nested = FileSchema.builder("schema")
                 .struct("s", RepetitionType.REQUIRED, s -> s
-                        .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                                col -> col.logicalType(new LogicalType.IntType(32, false))))
+                        .primitive("v", new LogicalType.IntType(32, false), RepetitionType.REQUIRED))
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -248,10 +246,8 @@ class UnsignedIntegerFilterTest {
     @Test
     void anUnsignedColumnOrdersUnsignedOnTheRecordPath() throws Exception {
         FileSchema mixed = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.IntType(32, false)))
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("v", new LogicalType.IntType(32, false), RepetitionType.REQUIRED)
+                .primitive("name", LogicalType.string(), RepetitionType.REQUIRED)
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -288,15 +284,13 @@ class UnsignedIntegerFilterTest {
 
     private static FileSchema schema() {
         return FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.IntType(32, false)))
+                .primitive("v", new LogicalType.IntType(32, false), RepetitionType.REQUIRED)
                 .build();
     }
 
     private static FileSchema longSchema() {
         return FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.IntType(64, false)))
+                .primitive("v", new LogicalType.IntType(64, false), RepetitionType.REQUIRED)
                 .build();
     }
 

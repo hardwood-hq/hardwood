@@ -29,8 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
 FileSchema schema = FileSchema.builder("measurement")
-        .primitive("station", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                col -> col.logicalType(LogicalType.string()))
+        .primitive("station", LogicalType.string(), RepetitionType.REQUIRED)
         .primitive("temperature", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
         .build();
 
@@ -141,7 +140,7 @@ columns.writeBatch(batch -> batch
 
 An empty list and an absent list are different values: the empty list carries a zero delta, the absent one is marked in the list's `Validity` and must carry a zero delta as well. The same holds one level up: where an enclosing struct is marked absent, a list or map beneath it has no entries, so its offsets must carry a zero delta at that row.
 
-**Maps** work the same way — `map(...)` sets one offsets array shared by the two leaves under `key_value`:
+**Maps** work the same way — `map(...)` sets one offsets array shared by the key and the value under `key_value`:
 
 ```java
 columns.writeBatch(batch -> batch
@@ -149,6 +148,8 @@ columns.writeBatch(batch -> batch
         .ints("props.key_value.key", keys)
         .ints("props.key_value.value", values, valueNulls));
 ```
+
+A key or value that is a group is described beneath its path like any other group: a struct key's fields sit at `props.key_value.key.<field>`, and a `LIST` key takes its own `list("props.key_value.key", keyOffsets)`, whose elements sit at `props.key_value.key.list.element`.
 
 Layers compose to any depth: `list("m.list.element", innerOffsets)` describes the inner list of a list of lists, whose values sit at `m.list.element.list.element`.
 

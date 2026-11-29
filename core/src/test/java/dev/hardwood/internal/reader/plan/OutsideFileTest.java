@@ -24,7 +24,6 @@ import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.FileMetaData;
 import dev.hardwood.metadata.LogicalType;
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.FilterPredicate;
@@ -140,8 +139,7 @@ class OutsideFileTest {
 
     private static byte[] dictionaryEncodedFile(WriterConfig config) throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("s", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("s", new LogicalType.StringType(), RepetitionType.REQUIRED)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {

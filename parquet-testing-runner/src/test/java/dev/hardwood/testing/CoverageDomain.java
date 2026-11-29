@@ -427,14 +427,14 @@ final class CoverageDomain {
         if (typeLength == null) {
             return logicalType == null
                     ? schema.primitive(COLUMN, type, RepetitionType.OPTIONAL).build()
-                    : schema.primitive(COLUMN, type, RepetitionType.OPTIONAL,
-                            col -> col.logicalType(logicalType)).build();
+                    : schema.primitive(COLUMN, logicalType, RepetitionType.OPTIONAL,
+                            col -> col.physicalType(type)).build();
         }
         return logicalType == null
                 ? schema.primitive(COLUMN, type, RepetitionType.OPTIONAL,
                         col -> col.typeLength(typeLength.intValue())).build()
-                : schema.primitive(COLUMN, type, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(typeLength.intValue()).logicalType(logicalType))
+                : schema.primitive(COLUMN, logicalType, RepetitionType.OPTIONAL,
+                        col -> col.physicalType(type).typeLength(typeLength.intValue()))
                         .build();
     }
 

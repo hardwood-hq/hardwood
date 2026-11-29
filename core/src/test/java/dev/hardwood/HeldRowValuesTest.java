@@ -74,19 +74,17 @@ class HeldRowValuesTest {
 
     private static final FileSchema SCHEMA = FileSchema.builder("schema")
             .struct("person", RepetitionType.OPTIONAL, person -> person
-                    .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                            col -> col.logicalType(LogicalType.string()))
+                    .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
                     .primitive("age", PhysicalType.INT64, RepetitionType.REQUIRED))
             .list("ints", RepetitionType.OPTIONAL, element -> element.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
             .list("longs", RepetitionType.REQUIRED, element -> element.primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
             .list("vector", RepetitionType.REQUIRED, element -> element.primitive(PhysicalType.DOUBLE, RepetitionType.REQUIRED))
-            .list("names", RepetitionType.OPTIONAL, element -> element.primitive(PhysicalType.BYTE_ARRAY,
-                    RepetitionType.OPTIONAL, col -> col.logicalType(LogicalType.string())))
+            .list("names", RepetitionType.OPTIONAL, element -> element.primitive(LogicalType.string(),
+                    RepetitionType.OPTIONAL))
             .list("items", RepetitionType.REQUIRED, element -> element.struct(RepetitionType.REQUIRED, item -> item
-                    .primitive("sku", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                            col -> col.logicalType(LogicalType.string()))))
-            .map("counts", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                    key -> key.logicalType(LogicalType.string()),
+                    .primitive("sku", LogicalType.string(), RepetitionType.REQUIRED)))
+            .map("counts", RepetitionType.OPTIONAL,
+                    k -> k.primitive(LogicalType.string()),
                     value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
             .build();
 

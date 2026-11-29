@@ -82,10 +82,7 @@ public class LogicalTypeValidator {
             case Pairing.Fault.PrecisionTooLarge tooLarge -> new IllegalArgumentException(
                     "DECIMAL precision " + tooLarge.precision() + " exceeds the maximum "
                             + tooLarge.maxPrecision() + " a " + type + " can represent on column " + columnName);
-            case Pairing.Fault.GroupAnnotation ignored -> logicalType instanceof LogicalType.VariantType
-                    ? new IllegalArgumentException("VARIANT annotates a group of metadata and value children, "
-                            + "which the writer does not yet build: " + columnName)
-                    : groupAnnotation(columnName, logicalType);
+            case Pairing.Fault.GroupAnnotation ignored -> groupAnnotation(columnName, logicalType);
         };
     }
 
@@ -120,7 +117,13 @@ public class LogicalTypeValidator {
         }
     }
 
-    private static IllegalArgumentException groupAnnotation(String columnName, LogicalType logicalType) {
+    /// The refusal of a group annotation declared on the primitive column `columnName`, naming
+    /// the builder verb that declares its group.
+    public static IllegalArgumentException groupAnnotation(String columnName, LogicalType logicalType) {
+        if (logicalType instanceof LogicalType.VariantType) {
+            return new IllegalArgumentException("VARIANT annotates a group of metadata and value children, "
+                    + "which the writer does not yet build: " + columnName);
+        }
         String remedy = switch (logicalType) {
             case LogicalType.ListType ignored -> "declare it with the list builder verb instead";
             case LogicalType.MapType ignored -> "declare it with the map builder verb instead";

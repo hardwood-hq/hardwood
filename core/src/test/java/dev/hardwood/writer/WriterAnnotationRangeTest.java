@@ -189,8 +189,7 @@ class WriterAnnotationRangeTest {
     @Test
     void theValueAtANullRowIsNotChecked() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.intType(8, false)))
+                .primitive("v", LogicalType.intType(8, false), RepetitionType.OPTIONAL)
                 .build();
 
         InMemoryOutputFile out = writeBatch(schema, batch -> batch.ints(0, new int[] { 300, 5 },
@@ -210,8 +209,8 @@ class WriterAnnotationRangeTest {
     void aBinaryDecimalRejectsAnUnscaledValueBeyondItsPrecision() {
         FileSchema variable = single(PhysicalType.BYTE_ARRAY, LogicalType.decimal(4, 0));
         FileSchema fixed = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(2).logicalType(LogicalType.decimal(4, 0)))
+                .primitive("v", LogicalType.decimal(4, 0), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(2))
                 .build();
         byte[] tooLarge = { 0x30, 0x39 };      // 12345, five digits against a declared four
 
@@ -280,8 +279,8 @@ class WriterAnnotationRangeTest {
     void thePlaceholderOfAnAbsentAncestorIsAValueTheColumnHolds() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .struct("s", RepetitionType.OPTIONAL, s -> s
-                        .primitive("v", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.decimal(1, 0))))
+                        .primitive("v", LogicalType.decimal(1, 0), RepetitionType.REQUIRED,
+                                col -> col.physicalType(PhysicalType.BYTE_ARRAY)))
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -322,8 +321,8 @@ class WriterAnnotationRangeTest {
     @Test
     void anUnknownColumnHoldsOnlyNulls() {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.unknown()))
+                .primitive("v", LogicalType.unknown(), RepetitionType.OPTIONAL,
+                        col -> col.physicalType(PhysicalType.INT32))
                 .build();
 
         assertThatThrownBy(() -> writeBatch(schema, batch -> batch.ints(0, new int[] { 7 })))
@@ -345,8 +344,8 @@ class WriterAnnotationRangeTest {
     @Test
     void anUnknownColumnTakesItsNulls() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.unknown()))
+                .primitive("v", LogicalType.unknown(), RepetitionType.OPTIONAL,
+                        col -> col.physicalType(PhysicalType.INT32))
                 .build();
 
         InMemoryOutputFile out = writeBatch(schema,
@@ -369,8 +368,8 @@ class WriterAnnotationRangeTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("s", RepetitionType.OPTIONAL, s -> s
-                        .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.unknown())))
+                        .primitive("v", LogicalType.unknown(), RepetitionType.OPTIONAL,
+                                col -> col.physicalType(PhysicalType.INT32)))
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -395,8 +394,8 @@ class WriterAnnotationRangeTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("s", RepetitionType.OPTIONAL, s -> s
-                        .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.unknown())))
+                        .primitive("v", LogicalType.unknown(), RepetitionType.OPTIONAL,
+                                col -> col.physicalType(PhysicalType.INT32)))
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -420,7 +419,7 @@ class WriterAnnotationRangeTest {
     void anUnknownListElementHoldsOnlyNulls() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .list("v", RepetitionType.OPTIONAL, element -> element.primitive(
-                        PhysicalType.INT32, RepetitionType.OPTIONAL, col -> col.logicalType(LogicalType.unknown())))
+                        LogicalType.unknown(), RepetitionType.OPTIONAL, col -> col.physicalType(PhysicalType.INT32)))
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -454,7 +453,7 @@ class WriterAnnotationRangeTest {
     void anUnknownListElementWithNoEntriesIsWritable() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .list("v", RepetitionType.OPTIONAL, element -> element.primitive(
-                        PhysicalType.INT32, RepetitionType.OPTIONAL, col -> col.logicalType(LogicalType.unknown())))
+                        LogicalType.unknown(), RepetitionType.OPTIONAL, col -> col.physicalType(PhysicalType.INT32)))
                 .build();
 
         InMemoryOutputFile rowWritten = OutputFile.inMemory();
@@ -538,10 +537,8 @@ class WriterAnnotationRangeTest {
         return FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("s", RepetitionType.OPTIONAL, s -> s
-                        .primitive("req", PhysicalType.INT32, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.intType(8, false)))
-                        .primitive("opt", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.intType(8, false))))
+                        .primitive("req", LogicalType.intType(8, false), RepetitionType.REQUIRED)
+                        .primitive("opt", LogicalType.intType(8, false), RepetitionType.OPTIONAL))
                 .build();
     }
 
@@ -595,7 +592,7 @@ class WriterAnnotationRangeTest {
 
     private static FileSchema single(PhysicalType type, LogicalType logicalType) {
         return FileSchema.builder("schema")
-                .primitive("v", type, RepetitionType.REQUIRED, col -> col.logicalType(logicalType))
+                .primitive("v", logicalType, RepetitionType.REQUIRED, col -> col.physicalType(type))
                 .build();
     }
 

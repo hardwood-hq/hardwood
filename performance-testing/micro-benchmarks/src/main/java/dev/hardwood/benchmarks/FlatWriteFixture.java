@@ -115,14 +115,11 @@ final class FlatWriteFixture {
     static FileSchema schema() {
         return FileSchema.builder("flat")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
-                .primitive("pickup_ts", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.timestamp(true, LogicalType.TimeUnit.MICROS)))
+                .primitive("pickup_ts", LogicalType.timestamp(true, LogicalType.TimeUnit.MICROS), RepetitionType.REQUIRED)
                 .primitive("passenger_count", PhysicalType.INT32, RepetitionType.OPTIONAL)
                 .primitive("fare", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
-                .primitive("payment_type", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
-                .primitive("vendor", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("payment_type", LogicalType.string(), RepetitionType.REQUIRED)
+                .primitive("vendor", LogicalType.string(), RepetitionType.OPTIONAL)
                 .build();
     }
 

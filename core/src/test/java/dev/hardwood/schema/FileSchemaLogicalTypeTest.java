@@ -44,7 +44,7 @@ class FileSchemaLogicalTypeTest {
 
     private static FileSchema withColumn(PhysicalType type, LogicalType logicalType) {
         return FileSchema.builder("schema")
-                .primitive("annotated", type, RepetitionType.OPTIONAL, col -> col.logicalType(logicalType))
+                .primitive("annotated", logicalType, RepetitionType.OPTIONAL, col -> col.physicalType(type))
                 .build();
     }
 
@@ -86,8 +86,7 @@ class FileSchemaLogicalTypeTest {
     @Test
     void aGeographyOfAnUnknownAlgorithmIsRefused() {
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .primitive("area", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.geography(null, EdgeInterpolationAlgorithm.UNKNOWN))))
+                .primitive("area", LogicalType.geography(null, EdgeInterpolationAlgorithm.UNKNOWN), RepetitionType.OPTIONAL))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("GEOGRAPHY's edge interpolation algorithm is one this release does not know, "
                         + "which has no value to write (column area)");
@@ -115,8 +114,8 @@ class FileSchemaLogicalTypeTest {
     @Test
     void typesWithoutALegacyEquivalentAreUnionOnly() {
         SchemaElement uuid = element(FileSchema.builder("schema")
-                .primitive("id", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(16).logicalType(LogicalType.uuid()))
+                .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(16))
                 .build(), "id");
 
         assertThat(uuid.logicalType()).isEqualTo(LogicalType.uuid());
@@ -129,8 +128,8 @@ class FileSchemaLogicalTypeTest {
     @Test
     void intervalIsLegacyOnly() {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("duration", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(12).logicalType(LogicalType.interval()))
+                .primitive("duration", LogicalType.interval(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(12))
                 .build();
         SchemaElement interval = element(schema, "duration");
 
@@ -143,8 +142,8 @@ class FileSchemaLogicalTypeTest {
     void listAndMapGroupsCarryBothRepresentations() {
         FileSchema schema = FileSchema.builder("schema")
                 .list("tags", RepetitionType.OPTIONAL, element -> element.primitive(
-                        PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL, col -> col.logicalType(LogicalType.string())))
-                .map("counts", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
+                        LogicalType.string(), RepetitionType.OPTIONAL))
+                .map("counts", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.BYTE_ARRAY),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
 
@@ -160,8 +159,8 @@ class FileSchemaLogicalTypeTest {
     @Test
     void mapKeysCarryTheirAnnotation() {
         FileSchema schema = FileSchema.builder("schema")
-                .map("counts", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("counts", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
 
@@ -174,8 +173,8 @@ class FileSchemaLogicalTypeTest {
     @Test
     void mapKeysCarryAFixedLengthAnnotation() {
         FileSchema schema = FileSchema.builder("schema")
-                .map("byId", RepetitionType.OPTIONAL, PhysicalType.FIXED_LEN_BYTE_ARRAY,
-                        key -> key.typeLength(16).logicalType(LogicalType.uuid()),
+                .map("byId", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.uuid(), key -> key.typeLength(16)),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
 
@@ -183,27 +182,27 @@ class FileSchemaLogicalTypeTest {
         assertThat(element(schema, "key").typeLength()).isEqualTo(16);
     }
 
-    /// The key overloads exist on all three builders, and a map nested in a struct, inside a list,
-    /// or as another map's value reaches a different one each time. Each is a hand-written
-    /// delegation, so a transposed or dropped argument in one of them would otherwise surface only
-    /// once a caller wrote that shape.
+    /// The `map` verbs exist on all three builders, and a map nested in a struct, inside a list,
+    /// or as another map's value reaches a different one each time. Each passes its key lambda
+    /// through a hand-written delegation, so a transposed or dropped argument in one of them would
+    /// otherwise surface only once a caller wrote that shape.
     @Test
     void nestedMapsCarryTheirKeyAnnotation() {
         FileSchema schema = FileSchema.builder("schema")
                 .struct("s", RepetitionType.OPTIONAL, group -> group
-                        .map("counts", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                                key -> key.logicalType(LogicalType.string()),
+                        .map("counts", RepetitionType.OPTIONAL,
+                                k -> k.primitive(LogicalType.string()),
                                 value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
-                        .map("byId", RepetitionType.OPTIONAL, PhysicalType.FIXED_LEN_BYTE_ARRAY,
-                                key -> key.typeLength(16).logicalType(LogicalType.uuid()),
+                        .map("byId", RepetitionType.OPTIONAL,
+                                k -> k.primitive(LogicalType.uuid(), key -> key.typeLength(16)),
                                 value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
                 .list("tags", RepetitionType.OPTIONAL, element -> element.map(
-                        RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY, key -> key.logicalType(LogicalType.string()),
+                        RepetitionType.OPTIONAL, k -> k.primitive(LogicalType.string()),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
-                .map("outer", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
-                        value -> value.map(RepetitionType.OPTIONAL, PhysicalType.FIXED_LEN_BYTE_ARRAY,
-                                key -> key.typeLength(16).logicalType(LogicalType.uuid()),
+                .map("outer", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
+                        value -> value.map(RepetitionType.OPTIONAL,
+                                k -> k.primitive(LogicalType.uuid(), key -> key.typeLength(16)),
                                 inner -> inner.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
                 .build();
 
@@ -225,14 +224,14 @@ class FileSchemaLogicalTypeTest {
     @Test
     void mapKeysAreValidatedWhereTheyAreDeclared() {
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .map("counts", RepetitionType.OPTIONAL, PhysicalType.INT32,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("counts", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string(), key -> key.physicalType(PhysicalType.INT32)),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("STRING annotates a BYTE_ARRAY column, not INT32 (column counts.key_value.key)");
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .map("byId", RepetitionType.OPTIONAL, PhysicalType.FIXED_LEN_BYTE_ARRAY,
+                .map("byId", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.FIXED_LEN_BYTE_ARRAY),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build())
                 .isInstanceOf(IllegalArgumentException.class)
@@ -243,10 +242,8 @@ class FileSchemaLogicalTypeTest {
     void nestedFieldsCarryTheirAnnotation() {
         FileSchema schema = FileSchema.builder("schema")
                 .struct("person", RepetitionType.OPTIONAL, person -> person
-                        .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string()))
-                        .primitive("born", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.date())))
+                        .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
+                        .primitive("born", LogicalType.date(), RepetitionType.OPTIONAL))
                 .build();
 
         assertThat(schema.getColumn("person.name").logicalType()).isEqualTo(LogicalType.string());
@@ -311,14 +308,14 @@ class FileSchemaLogicalTypeTest {
     @Test
     void fixedWidthAnnotationsRequireTheirExactLength() {
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .primitive("id", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(8).logicalType(LogicalType.uuid()))
+                .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(8))
                 .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("UUID annotates a FIXED_LEN_BYTE_ARRAY of length 16, not 8 (column id)");
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .primitive("half", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(4).logicalType(LogicalType.float16()))
+                .primitive("half", LogicalType.float16(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(4))
                 .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("FLOAT16 annotates a FIXED_LEN_BYTE_ARRAY of length 2, not 4 (column half)");
@@ -359,15 +356,13 @@ class FileSchemaLogicalTypeTest {
     void nestedDeclarationsImplyTheLength() {
         FileSchema schema = FileSchema.builder("schema")
                 .struct("order", RepetitionType.OPTIONAL, order -> order
-                        .primitive("id", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.uuid())))
+                        .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED))
                 .list("prices", RepetitionType.OPTIONAL, element -> element
-                        .primitive(PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.decimal(9, 2))))
-                .map("byId", RepetitionType.OPTIONAL, PhysicalType.FIXED_LEN_BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.uuid()),
-                        value -> value.primitive(PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.float16())))
+                        .primitive(LogicalType.decimal(9, 2), RepetitionType.OPTIONAL,
+                                col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY)))
+                .map("byId", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.uuid()),
+                        value -> value.primitive(LogicalType.float16(), RepetitionType.OPTIONAL))
                 .build();
 
         assertThat(schema.getColumn("order.id").typeLength()).isEqualTo(16);
@@ -381,21 +376,16 @@ class FileSchemaLogicalTypeTest {
     @Test
     void anExplicitLengthIsKept() {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("amount", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(16).logicalType(LogicalType.decimal(9, 2)))
+                .primitive("amount", LogicalType.decimal(9, 2), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(16))
                 .build();
 
         assertThat(schema.getColumn("amount").typeLength()).isEqualTo(16);
     }
 
-    /// `TIMESTAMP` pins no length, an `INT64` carrying it as well, and neither does an
-    /// unannotated column; both still need a type length.
+    /// An unannotated column has no annotation to imply a length.
     @Test
-    void anAnnotationThatPinsNoLengthStillNeedsOne() {
-        assertThatThrownBy(() -> withColumn(PhysicalType.FIXED_LEN_BYTE_ARRAY,
-                LogicalType.timestamp(true, TimeUnit.NANOS)))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("FIXED_LEN_BYTE_ARRAY column annotated requires a positive type length");
+    void anUnannotatedFixedLenByteArrayNeedsALength() {
         assertThatThrownBy(() -> FileSchema.builder("schema")
                 .primitive("raw", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED)
                 .build())
@@ -415,8 +405,8 @@ class FileSchemaLogicalTypeTest {
                          + "annotated");
         // Four bytes of two's complement span 9 digits, the same as an INT32.
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .primitive("amount", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(4).logicalType(LogicalType.decimal(10, 0)))
+                .primitive("amount", LogicalType.decimal(10, 0), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(4))
                 .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("DECIMAL precision 10 exceeds the maximum 9 a FIXED_LEN_BYTE_ARRAY can "
@@ -455,8 +445,8 @@ class FileSchemaLogicalTypeTest {
     @Test
     void unknownIsRejectedOnARequiredColumn() {
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.unknown()))
+                .primitive("v", LogicalType.unknown(), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.INT32))
                 .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("UNKNOWN annotates a column holding only nulls, so it cannot be REQUIRED "

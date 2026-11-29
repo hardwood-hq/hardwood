@@ -125,8 +125,8 @@ class RowWriterConversionTest {
     @Test
     void intervalComponentOutsideTheUnsignedRangeIsRejected() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(12).logicalType(LogicalType.interval()))
+                .primitive("v", LogicalType.interval(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(12))
                 .build();
 
         assertThatThrownBy(() -> write(schema, row -> row.setInterval("v", new PqInterval(-1, 0, 0))))
@@ -296,8 +296,8 @@ class RowWriterConversionTest {
     @Test
     void negativeDecimalOnAFixedColumnSurvives() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(8).logicalType(LogicalType.decimal(18, 3)))
+                .primitive("v", LogicalType.decimal(18, 3), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(8))
                 .build();
 
         InMemoryOutputFile out = write(schema, row -> row.setDecimal("v", new BigDecimal("-42.125")));
@@ -373,8 +373,8 @@ class RowWriterConversionTest {
     @Test
     void uuidRoundTripsThroughItsSixteenBytes() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(16).logicalType(LogicalType.uuid()))
+                .primitive("v", LogicalType.uuid(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(16))
                 .build();
         UUID id = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff");
 
@@ -389,7 +389,7 @@ class RowWriterConversionTest {
 
     private static FileSchema single(PhysicalType type, LogicalType logicalType) {
         return FileSchema.builder("schema")
-                .primitive("v", type, RepetitionType.REQUIRED, col -> col.logicalType(logicalType))
+                .primitive("v", logicalType, RepetitionType.REQUIRED, col -> col.physicalType(type))
                 .build();
     }
 

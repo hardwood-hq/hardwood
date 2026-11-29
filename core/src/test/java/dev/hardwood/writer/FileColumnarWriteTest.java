@@ -21,7 +21,6 @@ import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.Validity;
 import dev.hardwood.metadata.LogicalType;
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
@@ -192,8 +191,8 @@ class FileColumnarWriteTest {
     @Test
     void checksMapValues() throws IOException {
         FileSchema schema = FileSchema.builder("schema")
-                .map("renditions", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("renditions", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.file(RepetitionType.OPTIONAL))
                 .build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema)) {

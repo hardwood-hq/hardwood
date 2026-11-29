@@ -181,8 +181,7 @@ class RowWriterFieldIndexTest {
     void aRowCopiedByIndexReproducesTheFileItWasReadFrom() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
                 .primitive("score", PhysicalType.DOUBLE, RepetitionType.OPTIONAL)
                 .build();
 
@@ -308,23 +307,17 @@ class RowWriterFieldIndexTest {
                 .primitive("i64", PhysicalType.INT64, RepetitionType.REQUIRED)
                 .primitive("f32", PhysicalType.FLOAT, RepetitionType.REQUIRED)
                 .primitive("f64", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
-                .primitive("text", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("text", LogicalType.string(), RepetitionType.REQUIRED)
                 .primitive("bin", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
-                .primitive("day", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.date()))
-                .primitive("clock", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.time(true, TimeUnit.MILLIS)))
-                .primitive("moment", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.timestamp(true, TimeUnit.MICROS)))
-                .primitive("wall", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.timestamp(false, TimeUnit.MILLIS)))
-                .primitive("amount", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(18, 2)))
-                .primitive("uuid", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(16).logicalType(LogicalType.uuid()))
-                .primitive("span", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(12).logicalType(LogicalType.interval()))
+                .primitive("day", LogicalType.date(), RepetitionType.REQUIRED)
+                .primitive("clock", LogicalType.time(true, TimeUnit.MILLIS), RepetitionType.REQUIRED)
+                .primitive("moment", LogicalType.timestamp(true, TimeUnit.MICROS), RepetitionType.REQUIRED)
+                .primitive("wall", LogicalType.timestamp(false, TimeUnit.MILLIS), RepetitionType.REQUIRED)
+                .primitive("amount", LogicalType.decimal(18, 2), RepetitionType.REQUIRED)
+                .primitive("uuid", LogicalType.uuid(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(16))
+                .primitive("span", LogicalType.interval(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(12))
                 .primitive("absent", PhysicalType.INT32, RepetitionType.OPTIONAL)
                 .build();
     }
@@ -333,12 +326,11 @@ class RowWriterFieldIndexTest {
         return FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("address", RepetitionType.OPTIONAL, address -> address
-                        .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string())))
+                        .primitive("city", LogicalType.string(), RepetitionType.REQUIRED))
                 .list("tags", RepetitionType.OPTIONAL, element -> element.primitive(
-                        PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED, col -> col.logicalType(LogicalType.string())))
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                        LogicalType.string(), RepetitionType.REQUIRED))
+                .map("props", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
                 .build();
     }
@@ -348,8 +340,7 @@ class RowWriterFieldIndexTest {
     private static FileSchema rulesSchema() {
         return FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
                 .list("tags", RepetitionType.OPTIONAL,
                         element -> element.primitive(PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED))
                 .struct("address", RepetitionType.OPTIONAL, address -> address

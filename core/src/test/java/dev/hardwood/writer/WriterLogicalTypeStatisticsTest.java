@@ -113,8 +113,7 @@ class WriterLogicalTypeStatisticsTest {
     @Test
     void undefinedOrderColumnsStillCountNulls() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.geometry("EPSG:4326")))
+                .primitive("v", LogicalType.geometry("EPSG:4326"), RepetitionType.OPTIONAL)
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -228,8 +227,8 @@ class WriterLogicalTypeStatisticsTest {
         byte[][] values = { half(1.0f), half(Float.NaN), half(-99.0f), half(Float.NaN),
                 half(2.0f), half(-99.0f) };
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(2).logicalType(LogicalType.float16()))
+                .primitive("v", LogicalType.float16(), RepetitionType.OPTIONAL,
+                        col -> col.typeLength(2))
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -254,8 +253,7 @@ class WriterLogicalTypeStatisticsTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("a", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("s", RepetitionType.OPTIONAL, group -> group
-                        .primitive("b", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string())))
+                        .primitive("b", LogicalType.string(), RepetitionType.OPTIONAL))
                 .build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -288,11 +286,11 @@ class WriterLogicalTypeStatisticsTest {
                                                      BatchFiller filler) throws Exception {
         FileSchema.Builder builder = FileSchema.builder("schema");
         if (typeLength == null) {
-            builder.primitive("v", type, RepetitionType.REQUIRED, col -> col.logicalType(logicalType));
+            builder.primitive("v", logicalType, RepetitionType.REQUIRED, col -> col.physicalType(type));
         }
         else {
-            builder.primitive("v", type, RepetitionType.REQUIRED,
-                    col -> col.typeLength(typeLength).logicalType(logicalType));
+            builder.primitive("v", logicalType, RepetitionType.REQUIRED,
+                    col -> col.physicalType(type).typeLength(typeLength));
         }
 
         InMemoryOutputFile out = OutputFile.inMemory();

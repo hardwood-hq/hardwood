@@ -213,8 +213,7 @@ class BatchMatcherRowReaderTest {
         wideRunFile = dir.resolve("wide_runs.parquet");
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("tag", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.StringType()))
+                .primitive("tag", new LogicalType.StringType(), RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder().rowGroupTargetRows(200).build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(wideRunFile), schema, config)) {

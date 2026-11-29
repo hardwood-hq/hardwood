@@ -79,7 +79,7 @@ class FileSchemaFlattenTest {
     @Test
     void mapWithFixedWidthKeyRequiresAByteLength() {
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .map("m", RepetitionType.OPTIONAL, PhysicalType.FIXED_LEN_BYTE_ARRAY,
+                .map("m", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.FIXED_LEN_BYTE_ARRAY),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.REQUIRED))
                 .build())
                 .isInstanceOf(IllegalArgumentException.class)

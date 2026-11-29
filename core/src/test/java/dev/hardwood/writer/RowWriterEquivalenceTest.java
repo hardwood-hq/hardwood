@@ -38,8 +38,7 @@ class RowWriterEquivalenceTest {
     void flatColumnsWithNullsMatchTheColumnarPath() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
                 .primitive("score", PhysicalType.DOUBLE, RepetitionType.OPTIONAL)
                 .build();
 
@@ -124,8 +123,7 @@ class RowWriterEquivalenceTest {
     void manyRecordsAcrossSeveralStagedBatchesMatchTheColumnarPath() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
                 .build();
 
         // Two full staged batches and part of a third; the columnar side cuts at the same size.
@@ -164,12 +162,11 @@ class RowWriterEquivalenceTest {
         return FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("address", RepetitionType.OPTIONAL, address -> address
-                        .primitive("city", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string())))
+                        .primitive("city", LogicalType.string(), RepetitionType.REQUIRED))
                 .list("tags", RepetitionType.OPTIONAL, element -> element.primitive(
-                        PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL, col -> col.logicalType(LogicalType.string())))
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                        LogicalType.string(), RepetitionType.OPTIONAL))
+                .map("props", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
                 .build();
     }

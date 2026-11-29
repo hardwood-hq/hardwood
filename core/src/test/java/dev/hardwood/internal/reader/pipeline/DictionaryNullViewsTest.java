@@ -36,7 +36,6 @@ import dev.hardwood.internal.schema.ColumnRequests;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.ReadProjection;
 import dev.hardwood.metadata.LogicalType;
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnProjection;
@@ -90,11 +89,9 @@ class DictionaryNullViewsTest {
             elementNullArray[i] = elementNulls.get(i);
         }
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("s", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("s", LogicalType.string(), RepetitionType.OPTIONAL)
                 .list("tags", RepetitionType.OPTIONAL,
-                        el -> el.primitive(PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string())))
+                        el -> el.primitive(LogicalType.string(), RepetitionType.OPTIONAL))
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())

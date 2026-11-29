@@ -206,8 +206,8 @@ class FixedWidthSchemaValidationTest {
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .primitive("digest", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
                         col -> col.typeLength(4))
-                .primitive("price", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(8).logicalType(LogicalType.decimal(18, 2)))
+                .primitive("price", LogicalType.decimal(18, 2), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.FIXED_LEN_BYTE_ARRAY).typeLength(8))
                 .build();
 
         byte[][] digests = { bytes("aaaa"), bytes("bbbb"), bytes("cccc") };

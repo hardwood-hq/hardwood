@@ -91,6 +91,7 @@ public enum AnnotationKind {
     /// "signed two's-complement comparison of the represented value", which over a
     /// `FIXED_LEN_BYTE_ARRAY(12)` is a little-endian count.
     TIMESTAMP(8, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.SIGNED_LITTLE_ENDIAN,
+            annotation -> FixedWidths.FLBA12_TIMESTAMP,
             (type, typeLength, annotation) -> AnnotationPairings.timestampPairing(type, typeLength),
             annotation -> switch (((LogicalType.TimestampType) annotation).unit()) {
                 case MILLIS -> ConvertedType.TIMESTAMP_MILLIS;
@@ -369,9 +370,9 @@ public enum AnnotationKind {
     }
 
     /// The width a `FIXED_LEN_BYTE_ARRAY` column annotated `annotation` takes when its declaration
-    /// gives none: the one width the format defines a `UUID`, `INTERVAL` or `FLOAT16` over, and the
-    /// narrowest that holds a `DECIMAL`'s precision ([AnnotationPairings#minDecimalWidth]). Any
-    /// other annotation implies none, `TIMESTAMP` included, since an `INT64` carries it as well.
+    /// gives none: the one width the format defines a `UUID`, `INTERVAL`, `FLOAT16` or `TIMESTAMP`
+    /// over, and the narrowest that holds a `DECIMAL`'s precision
+    /// ([AnnotationPairings#minDecimalWidth]). Any other annotation implies none.
     ///
     /// @param annotation the column's annotation, `null` for an unannotated column
     /// @return the width, `null` where the annotation implies none
@@ -381,6 +382,31 @@ public enum AnnotationKind {
         }
         int width = of(annotation).impliedWidth.applyAsInt(annotation);
         return width == NO_IMPLIED_WIDTH ? null : width;
+    }
+
+    /// The physical type a primitive column annotated `annotation` takes when its declaration
+    /// names none: the one type the format defines the annotation over; for `DECIMAL` the
+    /// narrowest that holds its precision; for `TIMESTAMP` `INT64`, its usual carrier, a
+    /// `FIXED_LEN_BYTE_ARRAY(12)` being declared explicitly.
+    ///
+    /// @param annotation a non-null annotation
+    /// @return the type, `null` for `UNKNOWN`, which the format defines over every type, and for
+    ///         an annotation of a group
+    public static PhysicalType defaultPhysicalType(LogicalType annotation) {
+        return switch (of(annotation)) {
+            case STRING, ENUM, JSON, BSON, GEOMETRY, GEOGRAPHY -> PhysicalType.BYTE_ARRAY;
+            case DATE -> PhysicalType.INT32;
+            case TIME -> ((LogicalType.TimeType) annotation).unit() == LogicalType.TimeUnit.MILLIS
+                    ? PhysicalType.INT32
+                    : PhysicalType.INT64;
+            case INT -> ((LogicalType.IntType) annotation).bitWidth() == Long.SIZE
+                    ? PhysicalType.INT64
+                    : PhysicalType.INT32;
+            case DECIMAL -> decimalPhysicalType((LogicalType.DecimalType) annotation);
+            case TIMESTAMP -> PhysicalType.INT64;
+            case UUID, FLOAT16, INTERVAL -> PhysicalType.FIXED_LEN_BYTE_ARRAY;
+            case NULL, LIST, MAP, VARIANT, FILE -> null;
+        };
     }
 
     /// Whether the format defines `annotation`, of this kind, over a column of this physical type
@@ -430,6 +456,18 @@ public enum AnnotationKind {
             throw new IllegalArgumentException(annotation + " is of kind " + kind + ", not " + this);
         }
         return annotation;
+    }
+
+    /// `INT32` for a precision of up to 9 digits, `INT64` for up to 18, a `FIXED_LEN_BYTE_ARRAY`
+    /// beyond.
+    private static PhysicalType decimalPhysicalType(LogicalType.DecimalType decimal) {
+        if (decimal.precision() <= AnnotationPairings.maxDecimalPrecision(PhysicalType.INT32)) {
+            return PhysicalType.INT32;
+        }
+        if (decimal.precision() <= AnnotationPairings.maxDecimalPrecision(PhysicalType.INT64)) {
+            return PhysicalType.INT64;
+        }
+        return PhysicalType.FIXED_LEN_BYTE_ARRAY;
     }
 
     private static ConvertedType intConvertedType(LogicalType.IntType integer) {

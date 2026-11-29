@@ -54,8 +54,7 @@ class RowWriterTryWriteRowTest {
     void rangeRejectionIsReturnedAndTheWriterStaysWritable() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.intType(8, true)))
+                .primitive("v", LogicalType.intType(8, true), RepetitionType.REQUIRED)
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
@@ -126,7 +125,7 @@ class RowWriterTryWriteRowTest {
     void dateRangeRejectionIsReturnedAndTheWriterStaysWritable() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED, col -> col.logicalType(LogicalType.date()))
+                .primitive("v", LogicalType.date(), RepetitionType.REQUIRED)
                 .build();
         LocalDate tooFar = LocalDate.ofEpochDay((long) Integer.MAX_VALUE + 1);
 
@@ -151,8 +150,7 @@ class RowWriterTryWriteRowTest {
     void timestampOverflowRejectionIsReturnedAndTheWriterStaysWritable() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.timestamp(true, LogicalType.TimeUnit.NANOS)))
+                .primitive("v", LogicalType.timestamp(true, LogicalType.TimeUnit.NANOS), RepetitionType.REQUIRED)
                 .build();
         Instant beyondNanos = LocalDateTime.of(2263, 1, 1, 0, 0).toInstant(ZoneOffset.UTC);
 
@@ -178,8 +176,7 @@ class RowWriterTryWriteRowTest {
     void precisionLossRejectionIsReturnedAndTheWriterStaysWritable() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.timestamp(true, LogicalType.TimeUnit.MILLIS)))
+                .primitive("v", LogicalType.timestamp(true, LogicalType.TimeUnit.MILLIS), RepetitionType.REQUIRED)
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
@@ -206,8 +203,8 @@ class RowWriterTryWriteRowTest {
     void decimalPrecisionRejectionIsReturnedAndTheWriterStaysWritable() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(5, 2)))
+                .primitive("v", LogicalType.decimal(5, 2), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.INT64))
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
@@ -231,8 +228,8 @@ class RowWriterTryWriteRowTest {
     void intervalRangeRejectionIsReturnedAndTheWriterStaysWritable() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.typeLength(12).logicalType(LogicalType.interval()))
+                .primitive("v", LogicalType.interval(), RepetitionType.REQUIRED,
+                        col -> col.typeLength(12))
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
@@ -261,8 +258,7 @@ class RowWriterTryWriteRowTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .list("scores", RepetitionType.OPTIONAL, element -> element.primitive(
-                        PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.intType(8, true))))
+                        LogicalType.intType(8, true), RepetitionType.REQUIRED))
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
@@ -291,7 +287,7 @@ class RowWriterTryWriteRowTest {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
 
@@ -347,8 +343,8 @@ class RowWriterTryWriteRowTest {
     void binaryDecimalOutsideItsPrecisionIsReturned() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(5, 2)))
+                .primitive("v", LogicalType.decimal(5, 2), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.BYTE_ARRAY))
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
@@ -371,8 +367,8 @@ class RowWriterTryWriteRowTest {
     void decimalRescaleThatDropsDigitsIsReturned() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT64, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(5, 2)))
+                .primitive("v", LogicalType.decimal(5, 2), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.INT64))
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
@@ -399,8 +395,8 @@ class RowWriterTryWriteRowTest {
     void valueOnAnUnknownColumnFailsTheWriter() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.unknown()))
+                .primitive("v", LogicalType.unknown(), RepetitionType.OPTIONAL,
+                        col -> col.physicalType(PhysicalType.INT32))
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
@@ -421,8 +417,7 @@ class RowWriterTryWriteRowTest {
     void writeRowStillFailsTheWriterOnADataRejection() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.intType(8, true)))
+                .primitive("v", LogicalType.intType(8, true), RepetitionType.REQUIRED)
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
@@ -545,17 +540,13 @@ class RowWriterTryWriteRowTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("info", RepetitionType.OPTIONAL, info -> info
-                        .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string()))
-                        .primitive("rank", PhysicalType.INT32, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.intType(8, true))))
+                        .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL)
+                        .primitive("rank", LogicalType.intType(8, true), RepetitionType.OPTIONAL))
                 .list("chapters", RepetitionType.OPTIONAL, chapter -> chapter.struct(RepetitionType.OPTIONAL,
                         element -> element
-                                .primitive("title", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                        col -> col.logicalType(LogicalType.string()))
+                                .primitive("title", LogicalType.string(), RepetitionType.OPTIONAL)
                                 .list("pages", RepetitionType.OPTIONAL, page -> page.primitive(
-                                        PhysicalType.INT32, RepetitionType.REQUIRED,
-                                        col -> col.logicalType(LogicalType.intType(8, true))))))
+                                        LogicalType.intType(8, true), RepetitionType.REQUIRED))))
                 .build();
 
         InMemoryOutputFile withRejection = OutputFile.inMemory();
@@ -599,8 +590,7 @@ class RowWriterTryWriteRowTest {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL)
-                .primitive("w", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.intType(8, true)))
+                .primitive("w", LogicalType.intType(8, true), RepetitionType.REQUIRED)
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
@@ -629,8 +619,7 @@ class RowWriterTryWriteRowTest {
     void aSwallowedRejectionFailsTheNextRollback() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.intType(8, true)))
+                .primitive("id", LogicalType.intType(8, true), RepetitionType.REQUIRED)
                 .primitive("b", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .build();
 
@@ -678,8 +667,7 @@ class RowWriterTryWriteRowTest {
     void everyRecordRejectedPublishesAZeroRowFile() throws Exception {
         Path file = dir.resolve("out.parquet");
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.intType(8, true)))
+                .primitive("v", LogicalType.intType(8, true), RepetitionType.REQUIRED)
                 .build();
 
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {

@@ -340,7 +340,7 @@ class WriterNestedRoundTripTest {
         // optional map<int32, optional int32> props — key/value share one REPEATED layer.
         // record 0: {1:10, 2:null}; 1: {} (empty); 2: null (absent map); 3: {3:30}.
         FileSchema schema = FileSchema.builder("schema")
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         v -> v.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
 
@@ -379,7 +379,7 @@ class WriterNestedRoundTripTest {
         // required map<int32, required int32> — the map itself is never null, so only an
         // empty map (zero-delta) and a present entry are distinguished.
         FileSchema schema = FileSchema.builder("schema")
-                .map("props", RepetitionType.REQUIRED, PhysicalType.INT32,
+                .map("props", RepetitionType.REQUIRED, k -> k.primitive(PhysicalType.INT32),
                         v -> v.primitive(PhysicalType.INT32, RepetitionType.REQUIRED))
                 .build();
 
@@ -412,7 +412,7 @@ class WriterNestedRoundTripTest {
         // optional map<int32, required list<required int32>> — a REPEATED value layer nested
         // inside the MAP's REPEATED layer, two repetition levels driven by two offset arrays.
         FileSchema schema = FileSchema.builder("schema")
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         v -> v.list(RepetitionType.REQUIRED, el -> el.primitive(PhysicalType.INT32, RepetitionType.REQUIRED)))
                 .build();
 
@@ -653,7 +653,7 @@ class WriterNestedRoundTripTest {
         // record 0: s null; 1: s present, props null; 2: props empty; 3: props = {1:null}; 4: props = {2:99}.
         FileSchema schema = FileSchema.builder("schema")
                 .struct("s", RepetitionType.OPTIONAL, s -> s
-                        .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                        .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                                 v -> v.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
                 .build();
 
@@ -716,7 +716,7 @@ class WriterNestedRoundTripTest {
         // value layer nested inside the MAP's REPEATED layer. A null struct value is distinct
         // from an absent map, an empty map, and a null leaf inside a present struct.
         FileSchema schema = FileSchema.builder("schema")
-                .map("props", RepetitionType.OPTIONAL, PhysicalType.INT32,
+                .map("props", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32),
                         v -> v.struct(RepetitionType.OPTIONAL, s -> s
                                 .primitive("a", PhysicalType.INT32, RepetitionType.REQUIRED)
                                 .primitive("b", PhysicalType.INT32, RepetitionType.OPTIONAL)))

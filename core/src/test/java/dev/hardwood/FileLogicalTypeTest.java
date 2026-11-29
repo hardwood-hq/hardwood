@@ -71,8 +71,8 @@ class FileLogicalTypeTest {
                 .struct("meta", RepetitionType.OPTIONAL, meta -> meta
                         .file("thumbnail", RepetitionType.OPTIONAL))
                 .list("attachments", RepetitionType.OPTIONAL, element -> element.file(RepetitionType.OPTIONAL))
-                .map("renditions", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("renditions", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.file(RepetitionType.OPTIONAL))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -244,8 +244,8 @@ class FileLogicalTypeTest {
         FileSchema schema = FileSchema.builder("schema")
                 .list("tags", RepetitionType.OPTIONAL, element -> element.primitive(PhysicalType.INT32,
                         RepetitionType.OPTIONAL))
-                .map("labels", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("labels", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -369,8 +369,8 @@ class FileLogicalTypeTest {
                 .file("photo", RepetitionType.REQUIRED)
                 .struct("meta", RepetitionType.REQUIRED, meta -> meta.file("thumbnail", RepetitionType.REQUIRED))
                 .list("attachments", RepetitionType.REQUIRED, element -> element.file(RepetitionType.REQUIRED))
-                .map("renditions", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("renditions", RepetitionType.REQUIRED,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.file(RepetitionType.REQUIRED))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -536,8 +536,8 @@ class FileLogicalTypeTest {
     @Test
     void fileOnALeafIsRefused() {
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .primitive("photo", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.file())))
+                .primitive("photo", LogicalType.file(), RepetitionType.OPTIONAL,
+                        col -> col.physicalType(PhysicalType.BYTE_ARRAY)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("FILE annotates a group, not a primitive column: photo; declare it with the file "
                         + "builder verb instead");
@@ -548,8 +548,7 @@ class FileLogicalTypeTest {
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .file("photo", RepetitionType.OPTIONAL)
                 .struct("meta", RepetitionType.OPTIONAL, meta -> meta
-                        .primitive("note", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string())))
+                        .primitive("note", LogicalType.string(), RepetitionType.OPTIONAL))
                 .list("attachments", RepetitionType.OPTIONAL, element -> element.file(RepetitionType.OPTIONAL))
                 .build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema)) {

@@ -68,12 +68,12 @@ class GenericBinaryValueTest {
     void nestedGetValueMatchesTheTypedAccessor(boolean dictionary) throws IOException {
         FileSchema schema = FileSchema.builder("schema")
                 .struct("s", RepetitionType.REQUIRED, GenericBinaryValueTest::leaves)
-                .list("decimals", RepetitionType.REQUIRED, element -> element.primitive(PhysicalType.BYTE_ARRAY,
-                        RepetitionType.REQUIRED, col -> col.logicalType(LogicalType.decimal(30, 4))))
-                .map("ids", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
-                        value -> value.primitive(PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.typeLength(16).logicalType(LogicalType.uuid())))
+                .list("decimals", RepetitionType.REQUIRED, element -> element.primitive(LogicalType.decimal(30, 4),
+                        RepetitionType.REQUIRED, col -> col.physicalType(PhysicalType.BYTE_ARRAY)))
+                .map("ids", RepetitionType.REQUIRED,
+                        k -> k.primitive(LogicalType.string()),
+                        value -> value.primitive(LogicalType.uuid(), RepetitionType.REQUIRED,
+                                col -> col.typeLength(16)))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
@@ -108,10 +108,10 @@ class GenericBinaryValueTest {
         LogicalType decimal = LogicalType.decimal(2500, 2);
         FileSchema schema = nested
                 ? FileSchema.builder("schema").struct("s", RepetitionType.REQUIRED,
-                        s -> s.primitive("d", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(decimal))).build()
-                : FileSchema.builder("schema").primitive("d", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(decimal))
+                        s -> s.primitive("d", decimal, RepetitionType.REQUIRED,
+                                col -> col.physicalType(PhysicalType.BYTE_ARRAY))).build()
+                : FileSchema.builder("schema").primitive("d", decimal, RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.BYTE_ARRAY))
                         .build();
         // 1 KB of unscaled value: a copy of it outweighs whatever escape analysis saves either call
         BigDecimal wide = new BigDecimal(BigInteger.ONE.shiftLeft(1024 * 8 - 2), 2);
@@ -143,8 +143,8 @@ class GenericBinaryValueTest {
     @Test
     void mapLookupByKeyCopiesNoKeys() throws IOException {
         FileSchema schema = FileSchema.builder("schema")
-                .map("m", RepetitionType.REQUIRED, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("m", RepetitionType.REQUIRED,
+                        k -> k.primitive(LogicalType.string()),
                         value -> value.primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -190,29 +190,29 @@ class GenericBinaryValueTest {
 
     private static FileSchema.Builder leaves(FileSchema.Builder schema) {
         return schema
-                .primitive("dec_bin", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.decimal(30, 4)))
-                .primitive("dec_fixed", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(13).logicalType(LogicalType.decimal(30, 4)))
-                .primitive("uuid", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(16).logicalType(LogicalType.uuid()))
-                .primitive("interval", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(12).logicalType(LogicalType.interval()))
-                .primitive("f16", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(2).logicalType(LogicalType.float16()));
+                .primitive("dec_bin", LogicalType.decimal(30, 4), RepetitionType.OPTIONAL,
+                        col -> col.physicalType(PhysicalType.BYTE_ARRAY))
+                .primitive("dec_fixed", LogicalType.decimal(30, 4), RepetitionType.OPTIONAL,
+                        col -> col.typeLength(13))
+                .primitive("uuid", LogicalType.uuid(), RepetitionType.OPTIONAL,
+                        col -> col.typeLength(16))
+                .primitive("interval", LogicalType.interval(), RepetitionType.OPTIONAL,
+                        col -> col.typeLength(12))
+                .primitive("f16", LogicalType.float16(), RepetitionType.OPTIONAL,
+                        col -> col.typeLength(2));
     }
 
     private static void leaves(FileSchema.StructBuilder struct) {
-        struct.primitive("dec_bin", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                col -> col.logicalType(LogicalType.decimal(30, 4)))
-                .primitive("dec_fixed", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(13).logicalType(LogicalType.decimal(30, 4)))
-                .primitive("uuid", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(16).logicalType(LogicalType.uuid()))
-                .primitive("interval", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(12).logicalType(LogicalType.interval()))
-                .primitive("f16", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.typeLength(2).logicalType(LogicalType.float16()));
+        struct.primitive("dec_bin", LogicalType.decimal(30, 4), RepetitionType.OPTIONAL,
+                col -> col.physicalType(PhysicalType.BYTE_ARRAY))
+                .primitive("dec_fixed", LogicalType.decimal(30, 4), RepetitionType.OPTIONAL,
+                        col -> col.typeLength(13))
+                .primitive("uuid", LogicalType.uuid(), RepetitionType.OPTIONAL,
+                        col -> col.typeLength(16))
+                .primitive("interval", LogicalType.interval(), RepetitionType.OPTIONAL,
+                        col -> col.typeLength(12))
+                .primitive("f16", LogicalType.float16(), RepetitionType.OPTIONAL,
+                        col -> col.typeLength(2));
     }
 
     private static void setLeaves(StructBuilder r, int row, boolean dictionary) {

@@ -116,8 +116,7 @@ class UnreadableSortOrderTest {
     @Test
     void boundsOnAnOrderedAnnotationStillPrune() {
         FileSchema string = FileSchema.builder("s")
-                .primitive("g", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("g", LogicalType.string(), RepetitionType.REQUIRED)
                 .build();
         ResolvedPredicate leaf = FilterPredicateResolver.resolve(
                 FilterPredicate.eq("g", "M"), string);
@@ -171,8 +170,8 @@ class UnreadableSortOrderTest {
     @Test
     void storedByteBoundsAreNotReadAndReportNothing() {
         FileSchema decimal = FileSchema.builder("s")
-                .primitive("amount", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.decimal(10, 2)))
+                .primitive("amount", LogicalType.decimal(10, 2), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.BYTE_ARRAY))
                 .build();
         ResolvedPredicate resolved = FilterPredicateResolver.resolve(
                 FilterPredicate.eq("amount", new byte[]{0x7F}), decimal);
@@ -590,8 +589,7 @@ class UnreadableSortOrderTest {
 
     private static FileSchema geometrySchema() {
         return FileSchema.builder("s")
-                .primitive("g", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(new LogicalType.GeometryType(null)))
+                .primitive("g", new LogicalType.GeometryType(null), RepetitionType.REQUIRED)
                 .build();
     }
 
@@ -614,8 +612,7 @@ class UnreadableSortOrderTest {
     private Path geometryThenValue() throws IOException {
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, FileSchema.builder("s")
-                .primitive("g", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("g", LogicalType.string(), RepetitionType.REQUIRED)
                 .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .build())) {
             writer.columnWriter().writeBatch(batch -> batch
@@ -630,8 +627,7 @@ class UnreadableSortOrderTest {
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, FileSchema.builder("s")
                 .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED)
-                .primitive("g", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()))
+                .primitive("g", LogicalType.string(), RepetitionType.REQUIRED)
                 .build())) {
             writer.columnWriter().writeBatch(batch -> batch
                     .ints(0, new int[] { 2 })

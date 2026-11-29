@@ -199,11 +199,11 @@ class RowWriterLogicalTypeInteropTest {
     private static FileSchema declare(Case testCase) {
         FileSchema.Builder builder = FileSchema.builder("row-logical");
         if (testCase.typeLength() == null) {
-            return builder.primitive(COLUMN, testCase.physicalType(), RepetitionType.REQUIRED,
-                    col -> col.logicalType(testCase.annotation())).build();
+            return builder.primitive(COLUMN, testCase.annotation(), RepetitionType.REQUIRED,
+                    col -> col.physicalType(testCase.physicalType())).build();
         }
-        return builder.primitive(COLUMN, testCase.physicalType(), RepetitionType.REQUIRED,
-                col -> col.typeLength(testCase.typeLength()).logicalType(testCase.annotation())).build();
+        return builder.primitive(COLUMN, testCase.annotation(), RepetitionType.REQUIRED,
+                col -> col.physicalType(testCase.physicalType()).typeLength(testCase.typeLength())).build();
     }
 
     /// The stored value as parquet-java hands it back, without any logical-type decoding.

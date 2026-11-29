@@ -93,17 +93,17 @@ class FileSchemaFieldIdTest {
     void builderDeclaresAFieldIdInEveryScope() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED, col -> col.fieldId(1))
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                        col -> col.logicalType(LogicalType.string()).fieldId(2))
+                .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL,
+                        col -> col.fieldId(2))
                 .struct("location", RepetitionType.OPTIONAL, location -> location
                         .fieldId(3)
                         .primitive("lat", PhysicalType.DOUBLE, RepetitionType.REQUIRED, col -> col.fieldId(4))
                         .primitive("lon", PhysicalType.DOUBLE, RepetitionType.REQUIRED, col -> col.fieldId(5)))
                 .list("tags", RepetitionType.OPTIONAL, group -> group.fieldId(6),
-                        element -> element.primitive(PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                                col -> col.logicalType(LogicalType.string()).fieldId(7)))
-                .map("props", RepetitionType.OPTIONAL, group -> group.fieldId(8), PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()).fieldId(9),
+                        element -> element.primitive(LogicalType.string(), RepetitionType.REQUIRED,
+                                col -> col.fieldId(7)))
+                .map("props", RepetitionType.OPTIONAL, group -> group.fieldId(8),
+                        k -> k.primitive(LogicalType.string(), key -> key.fieldId(9)),
                         value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL, col -> col.fieldId(10)))
                 .build();
 
@@ -144,8 +144,8 @@ class FileSchemaFieldIdTest {
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED, col -> col.fieldId(1))
                 .struct("s", RepetitionType.OPTIONAL, s -> s
                         .fieldId(2)
-                        .primitive("x", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string()).fieldId(3)))
+                        .primitive("x", LogicalType.string(), RepetitionType.OPTIONAL,
+                                col -> col.fieldId(3)))
                 .build();
 
         assertThat(schema.toString()).isEqualTo("""
@@ -165,10 +165,18 @@ class FileSchemaFieldIdTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("The field id of 'id' is already set to 1");
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .primitive("name", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
-                        col -> col.logicalType(LogicalType.string()).logicalType(LogicalType.json())))
+                .primitive("name", LogicalType.string(), RepetitionType.REQUIRED,
+                        col -> col.physicalType(PhysicalType.BYTE_ARRAY).physicalType(PhysicalType.BYTE_ARRAY)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("The logical type of 'name' is already set to STRING");
+                .hasMessage("The physical type of 'name' is already set to BYTE_ARRAY");
+        assertThatThrownBy(() -> FileSchema.builder("schema")
+                .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED, col -> col.typeLength(16).typeLength(16)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The type length of 'id' is already set to 16");
+        assertThatThrownBy(() -> FileSchema.builder("schema")
+                .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED, col -> col.fieldId(1).fieldId(2)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The field id of 'id' is already set to 1");
         assertThatThrownBy(() -> FileSchema.builder("schema")
                 .primitive("md5", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED,
                         col -> col.typeLength(16).typeLength(8)))
@@ -191,8 +199,8 @@ class FileSchemaFieldIdTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("The field id of 'tags' is already set to 1");
         assertThatThrownBy(() -> FileSchema.builder("schema")
-                .map("props", RepetitionType.OPTIONAL, group -> group.fieldId(1).fieldId(2), PhysicalType.INT32,
-                        key -> { },
+                .map("props", RepetitionType.OPTIONAL, group -> group.fieldId(1).fieldId(2),
+                        k -> k.primitive(PhysicalType.INT32),
                         value -> value.primitive(PhysicalType.INT32, RepetitionType.REQUIRED)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("The field id of 'props' is already set to 1");
@@ -209,13 +217,13 @@ class FileSchemaFieldIdTest {
         FileSchema schema = FileSchema.builder("schema")
                 .struct("s", RepetitionType.OPTIONAL, s -> s
                         .fieldId(1)
-                        .map("m", RepetitionType.OPTIONAL, group -> group.fieldId(2), PhysicalType.BYTE_ARRAY,
-                                key -> key.logicalType(LogicalType.string()).fieldId(3),
+                        .map("m", RepetitionType.OPTIONAL, group -> group.fieldId(2),
+                                k -> k.primitive(LogicalType.string(), key -> key.fieldId(3)),
                                 value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL,
                                         col -> col.fieldId(4)))
                         .list("l", RepetitionType.OPTIONAL, group -> group.fieldId(5), element -> element
-                                .map(RepetitionType.OPTIONAL, group -> group.fieldId(6), PhysicalType.INT64,
-                                        key -> key.fieldId(7),
+                                .map(RepetitionType.OPTIONAL, group -> group.fieldId(6),
+                                        k -> k.primitive(PhysicalType.INT64, key -> key.fieldId(7)),
                                         value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL,
                                                 col -> col.fieldId(8)))))
                 .build();
