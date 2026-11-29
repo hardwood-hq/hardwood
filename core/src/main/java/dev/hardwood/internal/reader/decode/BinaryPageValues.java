@@ -12,6 +12,7 @@ import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.util.function.LongConsumer;
 
+import dev.hardwood.internal.encoding.ByteStreamSplitDecoder;
 import dev.hardwood.internal.encoding.DeltaBinaryPackedDecoder;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.batch.PlainBytes;
@@ -403,16 +404,18 @@ public final class BinaryPageValues {
                   PlainBytes dest, int slotLevel) {
         skipTo(pageRow);
         int value = destPos;
+        if (stride > 0 && definitionLevels == null) {
+            copySplit(length, starts, ends, bufferIds, destPos, dest);
+            row = pageRow + length;
+            return length;
+        }
         if (stride > 0) {
             for (int i = 0; i < length; i++) {
                 int r = pageRow + i;
-                if (definitionLevels == null || definitionLevels[r] == maxDefinitionLevel) {
+                if (definitionLevels[r] == maxDefinitionLevel) {
                     byte[] chunk = dest.room(width);
                     int pos = dest.position();
-                    int at = plainOffset + nonNull++;
-                    for (int b = 0; b < width; b++) {
-                        chunk[pos + b] = data[at + b * stride];
-                    }
+                    ByteStreamSplitDecoder.decodeFixed(data, plainOffset + nonNull++, stride, width, 1, chunk, pos);
                     view(starts, ends, bufferIds, value++, dest.id(), pos, width);
                     dest.advance(width);
                 }
@@ -462,6 +465,26 @@ public final class BinaryPageValues {
         }
         row = pageRow + length;
         return value - destPos;
+    }
+
+    /// Writes the next `length` `BYTE_STREAM_SPLIT` values, every one present, as values from
+    /// `destPos`: as many as the chunk has room for at a time, put together stream by stream, each
+    /// stream's bytes read in order and written a value's width apart, then their views.
+    private void copySplit(int length, int[] starts, int[] ends, int[] bufferIds, int destPos, PlainBytes dest) {
+        int i = 0;
+        while (i < length) {
+            byte[] chunk = dest.room(width);
+            int pos = dest.position();
+            int n = Math.min(length - i, dest.free() / width);
+            ByteStreamSplitDecoder.decodeFixed(data, plainOffset + nonNull, stride, width, n, chunk, pos);
+            int id = dest.id();
+            for (int v = 0; v < n; v++) {
+                view(starts, ends, bufferIds, destPos + i + v, id, pos + v * width, width);
+            }
+            dest.advance(n * width);
+            nonNull += n;
+            i += n;
+        }
     }
 
     private static void view(int[] starts, int[] ends, int[] bufferIds, int value, int id, int start, int length) {

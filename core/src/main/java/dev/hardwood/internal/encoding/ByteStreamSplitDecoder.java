@@ -51,6 +51,18 @@ public final class ByteStreamSplitDecoder {
                 | (data[b + 7 * stride] & 0xFFL) << 56;
     }
 
+    /// Writes values `[0, n)` of `width` byte streams `stride` apart from `at` end to end into
+    /// `dest` from `destOffset`, `width` bytes each: the layout `PLAIN` gives them.
+    public static void decodeFixed(byte[] data, int at, int stride, int width, int n, byte[] dest, int destOffset) {
+        for (int b = 0; b < width; b++) {
+            int from = at + b * stride;
+            int to = destOffset + b;
+            for (int v = 0; v < n; v++) {
+                dest[to + v * width] = data[from + v];
+            }
+        }
+    }
+
     /// The bits a transpose stage swaps between words `a` and `b`: the blocks of `a` at the odd
     /// positions of `mask`'s pattern against those of `b` at its even ones, `shift` bits apart.
     /// The stage is `a ^= t << shift` and `b ^= t`.
