@@ -2,8 +2,8 @@
 
 For every struct/union in the Parquet
 [`parquet.thrift`](https://github.com/apache/parquet-format/blob/master/src/main/thrift/parquet.thrift)
-metadata definition, this table records whether Hardwood reads the field and
-whether it acts on it.
+metadata definition, this table records whether Hardwood reads the field, whether it acts on it,
+and whether it writes it.
 
 It tracks *metadata fields*. Capabilities (types, encodings, codecs, metadata
 structures, storage) and whether each is read or written are in
@@ -11,246 +11,391 @@ structures, storage) and whether each is read or written are in
 
 ## Legend
 
-- ✅ **processed** — parsed and used by the reader/decoder/filter pipeline, or surfaced to a user through the CLI / dive.
-- 🟡 **read-only** — parsed but with no functional consumer.
-- ❌ **skipped** — not read (the reader's `default` branch, or an explicit skip case).
+**read**
+
+- ✅ **processed**: parsed and used by the reader/decoder/filter pipeline, or surfaced to a user through the CLI / dive.
+- 🟡 **read-only**: parsed but with no functional consumer.
+- ❌ **skipped**: not read (the reader's `default` branch, or an explicit skip case).
+
+**write**
+
+- ✅ **written**: emitted wherever the field applies, such as `bloom_filter_offset` for a column that has a filter.
+- ❌ **not written**: never emitted.
 
 The 🟡-vs-✅ distinction is a maintained judgment (whether a parsed value is
-*meaningfully* consumed cannot be derived automatically — e.g.
+*meaningfully* consumed cannot be derived automatically; for example,
 `ColumnMetaData.key_value_metadata` is decoded onto the public metadata records, and
 nothing reads it back). Sitting on a public record is not on its own enough for ✅.
 The read-vs-skipped axis matches the `switch`-on-field-id in each `internal.thrift`
-reader.
+reader, and the write axis the fields each `internal.thrift` writer emits.
+
+An empty struct has no table of its own: it appears as the row of the union member or field that holds it, such as `STRING` in `LogicalType`, `TYPE_ORDER` in `ColumnOrder` or `index_page_header` in `PageHeader`.
 
 ---
 
 ## File metadata
 
 ### FileMetaData
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | version | ✅ | surfaced in CLI / dive / `info` |
-| 2 | schema | ✅ | |
-| 3 | num_rows | ✅ | |
-| 4 | row_groups | ✅ | |
-| 5 | key_value_metadata | ✅ | exposed on `FileMetaData` |
-| 6 | created_by | ✅ | displayed in CLI / dive |
-| 7 | column_orders | ✅ | decoded onto `FileMetaData.columnOrders`; #595 |
-| 8 | encryption_algorithm | ❌ | encrypted footers fail fast (#600); full support #128 |
-| 9 | footer_signing_key_metadata | ❌ | #128 |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | version | ✅ | ✅ | |
+| 2 | schema | ✅ | ✅ | |
+| 3 | num_rows | ✅ | ✅ | |
+| 4 | row_groups | ✅ | ✅ | |
+| 5 | key_value_metadata | ✅ | ✅ | |
+| 6 | created_by | ✅ | ✅ | |
+| 7 | column_orders | ✅ | ✅ | |
+| 8 | encryption_algorithm | ❌ | ❌ | encrypted footers fail fast; [#128](https://github.com/hardwood-hq/hardwood/issues/128) |
+| 9 | footer_signing_key_metadata | ❌ | ❌ | [#128](https://github.com/hardwood-hq/hardwood/issues/128) |
+
+### KeyValue
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | key | ✅ | ✅ | |
+| 2 | value | ✅ | ✅ | |
 
 ### SchemaElement
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | type | ✅ | |
-| 2 | type_length | ✅ | |
-| 3 | repetition_type | ✅ | |
-| 4 | name | ✅ | |
-| 5 | num_children | ✅ | |
-| 6 | converted_type | ✅ | |
-| 7 | scale | ✅ | legacy `DECIMAL` |
-| 8 | precision | ✅ | legacy `DECIMAL` |
-| 9 | field_id | ✅ | exposed on `SchemaNode` and `ColumnSchema`, kept across a read-then-rewrite; #957 |
-| 10 | logicalType | ✅ | |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | type | ✅ | ✅ | |
+| 2 | type_length | ✅ | ✅ | |
+| 3 | repetition_type | ✅ | ✅ | |
+| 4 | name | ✅ | ✅ | |
+| 5 | num_children | ✅ | ✅ | |
+| 6 | converted_type | ✅ | ✅ | |
+| 7 | scale | ✅ | ✅ | |
+| 8 | precision | ✅ | ✅ | |
+| 9 | field_id | ✅ | ✅ | |
+| 10 | logicalType | ✅ | ✅ | |
 
-### FileCryptoMetaData · EncryptionAlgorithm (AesGcmV1, AesGcmCtrV1) · ColumnCryptoMetaData (EncryptionWithFooterKey, EncryptionWithColumnKey)
-All fields ❌ — Parquet Modular Encryption is unsupported; encrypted files fail
-fast. Tracked by **#128** (support), #600 (graceful failure).
+### Encryption
+Parquet Modular Encryption is unsupported, and encrypted files fail fast ([#128](https://github.com/hardwood-hq/hardwood/issues/128)), so none of its
+structs is read or written.
 
-### ColumnOrder (TypeDefinedOrder, IEEE754TotalOrder, Int96TimestampOrder)
-✅ — decoded onto `FileMetaData.columnOrders` as `ColumnOrder`; an unrecognized union member maps to
-`ColumnOrder.UNKNOWN`. The order drives float/double statistics pruning: type-defined (and absent)
-orders widen `±0` bounds for correct signed-zero handling, while `IEEE754TotalOrder` prunes exactly;
-#595. `Int96TimestampOrder` is the only order `INT96` bounds are read in, as instants, trusting the
-writer to keep every value's nanoseconds within one day; #1417.
+#### FileCryptoMetaData
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | encryption_algorithm | ❌ | ❌ | |
+| 2 | key_metadata | ❌ | ❌ | |
+
+#### EncryptionAlgorithm (union)
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | AES_GCM_V1 | ❌ | ❌ | |
+| 2 | AES_GCM_CTR_V1 | ❌ | ❌ | |
+
+#### AesGcmV1 · AesGcmCtrV1
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | aad_prefix | ❌ | ❌ | |
+| 2 | aad_file_unique | ❌ | ❌ | |
+| 3 | supply_aad_prefix | ❌ | ❌ | |
+
+#### ColumnCryptoMetaData (union)
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | ENCRYPTION_WITH_FOOTER_KEY | ❌ | ❌ | |
+| 2 | ENCRYPTION_WITH_COLUMN_KEY | ❌ | ❌ | |
+
+#### EncryptionWithColumnKey
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | path_in_schema | ❌ | ❌ | |
+| 2 | key_metadata | ❌ | ❌ | |
+
+### ColumnOrder (union)
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | TYPE_ORDER | ✅ | ✅ | |
+| 2 | IEEE_754_TOTAL_ORDER | ✅ | ❌ | every column is written under `TYPE_ORDER` |
+| 3 | INT96_TIMESTAMP_ORDER | ✅ | ❌ | every column is written under `TYPE_ORDER` |
 
 ---
 
 ## Row group & column
 
 ### RowGroup
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | columns | ✅ | |
-| 2 | total_byte_size | ✅ | |
-| 3 | num_rows | ✅ | |
-| 4 | sorting_columns | ❌ | not read (#483); written from `WriterConfig.sortingColumns`, the order checked as rows arrive (#1530) |
-| 5 | file_offset | ❌ | |
-| 6 | total_compressed_size | ❌ | |
-| 7 | ordinal | ❌ | |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | columns | ✅ | ✅ | |
+| 2 | total_byte_size | ✅ | ✅ | |
+| 3 | num_rows | ✅ | ✅ | |
+| 4 | sorting_columns | ❌ | ✅ | [#483](https://github.com/hardwood-hq/hardwood/issues/483), [#838](https://github.com/hardwood-hq/hardwood/issues/838) |
+| 5 | file_offset | ❌ | ❌ | [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
+| 6 | total_compressed_size | ❌ | ❌ | [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
+| 7 | ordinal | ❌ | ❌ | [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
 
 ### SortingColumn
-All fields (column_idx, descending, nulls_first) ❌ — struct not read; the writer writes all three (#1530).
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | column_idx | ❌ | ✅ | [#483](https://github.com/hardwood-hq/hardwood/issues/483), [#838](https://github.com/hardwood-hq/hardwood/issues/838) |
+| 2 | descending | ❌ | ✅ | [#483](https://github.com/hardwood-hq/hardwood/issues/483), [#838](https://github.com/hardwood-hq/hardwood/issues/838) |
+| 3 | nulls_first | ❌ | ✅ | [#483](https://github.com/hardwood-hq/hardwood/issues/483), [#838](https://github.com/hardwood-hq/hardwood/issues/838) |
 
 ### ColumnChunk
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | file_path | ✅ | parsed and surfaced; reading a chunk with a non-empty value fails (split-file layout unsupported) |
-| 2 | file_offset | ❌ | |
-| 3 | meta_data | ✅ | |
-| 4 | offset_index_offset | ✅ | `RowGroupIndexBuffers` |
-| 5 | offset_index_length | ✅ | |
-| 6 | column_index_offset | ✅ | |
-| 7 | column_index_length | ✅ | |
-| 8 | crypto_metadata | ❌ | #128 |
-| 9 | encrypted_column_metadata | ❌ | #128 |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | file_path | 🟡 | ❌ | shown by the CLI; the referenced file is not resolved, so reading a chunk with a non-empty value fails |
+| 2 | file_offset | 🟡 | ✅ | required on read, its value unused; [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
+| 3 | meta_data | ✅ | ✅ | |
+| 4 | offset_index_offset | ✅ | ✅ | |
+| 5 | offset_index_length | ✅ | ✅ | |
+| 6 | column_index_offset | ✅ | ✅ | |
+| 7 | column_index_length | ✅ | ✅ | |
+| 8 | crypto_metadata | ❌ | ❌ | [#128](https://github.com/hardwood-hq/hardwood/issues/128) |
+| 9 | encrypted_column_metadata | ❌ | ❌ | [#128](https://github.com/hardwood-hq/hardwood/issues/128) |
 
 ### ColumnMetaData
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | type | ✅ | |
-| 2 | encodings | ✅ | |
-| 3 | path_in_schema | ✅ | |
-| 4 | codec | ✅ | |
-| 5 | num_values | ✅ | |
-| 6 | total_uncompressed_size | ✅ | |
-| 7 | total_compressed_size | ✅ | fetch planning |
-| 8 | key_value_metadata | 🟡 | on public record, no functional consumer; not written |
-| 9 | data_page_offset | ✅ | |
-| 10 | index_page_offset | ❌ | explicit skip; index pages superseded by Column Index |
-| 11 | dictionary_page_offset | ✅ | |
-| 12 | statistics | ✅ | row-group filtering |
-| 13 | encoding_stats | ✅ | on public record; dictionary row-group pruning (#105) and the CLI's data-page encoding column; written for every column chunk |
-| 14 | bloom_filter_offset | ✅ | shown in dive; filter body read & decoded (#669); used for `eq`/`in` row-group pruning (#105); written for configured columns (#1449) |
-| 15 | bloom_filter_length | ✅ | shown in dive; #669 read path; #105 pushdown; written with the offset (#1449) |
-| 16 | size_statistics | ✅ | definition level histogram drives group null-predicate pruning (#977); shown in dive and `inspect columns`; written (#1499) |
-| 17 | geospatial_statistics | ✅ | row-group filter evaluator (no per-page geospatial stats exist) |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | type | ✅ | ✅ | |
+| 2 | encodings | ✅ | ✅ | |
+| 3 | path_in_schema | ✅ | ✅ | |
+| 4 | codec | ✅ | ✅ | |
+| 5 | num_values | ✅ | ✅ | |
+| 6 | total_uncompressed_size | ✅ | ✅ | |
+| 7 | total_compressed_size | ✅ | ✅ | |
+| 8 | key_value_metadata | 🟡 | ❌ | [#1809](https://github.com/hardwood-hq/hardwood/issues/1809) |
+| 9 | data_page_offset | ✅ | ✅ | |
+| 10 | index_page_offset | ❌ | ❌ | index pages are superseded by the page index; [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
+| 11 | dictionary_page_offset | ✅ | ✅ | |
+| 12 | statistics | ✅ | ✅ | |
+| 13 | encoding_stats | ✅ | ✅ | |
+| 14 | bloom_filter_offset | ✅ | ✅ | |
+| 15 | bloom_filter_length | ✅ | ✅ | |
+| 16 | size_statistics | ✅ | ✅ | |
+| 17 | geospatial_statistics | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
 
 ### PageEncodingStats
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | page_type | ✅ | distinguishes a dictionary page from the data pages that index into it |
-| 2 | encoding | ✅ | an encoding this version does not recognize is reported as `Encoding.UNKNOWN` |
-| 3 | count | ✅ | a zero-count entry is ignored |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | page_type | ✅ | ✅ | |
+| 2 | encoding | ✅ | ✅ | |
+| 3 | count | ✅ | ✅ | |
 
 ---
 
 ## Statistics
 
 ### Statistics
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | max (deprecated) | ✅ | fallback when 5/6 absent |
-| 2 | min (deprecated) | ✅ | fallback |
-| 3 | null_count | ✅ | validity + filtering |
-| 4 | distinct_count | 🟡 | on public record, no functional consumer (#483) |
-| 5 | max_value | ✅ | preferred |
-| 6 | min_value | ✅ | preferred |
-| 7 | is_max_value_exact | 🟡 | on public record and round-tripped by the writer; no filtering consumer (#483) |
-| 8 | is_min_value_exact | 🟡 | #483 |
-| 9 | nan_count | ✅ | written for every `FLOAT`/`DOUBLE`/`FLOAT16` chunk, zero included; filtering: floating-point full matches and all-`NaN` row groups and inline pages |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | max (deprecated) | ✅ | ❌ | superseded by `max_value`, which is written |
+| 2 | min (deprecated) | ✅ | ❌ | superseded by `min_value`, which is written |
+| 3 | null_count | ✅ | ✅ | |
+| 4 | distinct_count | 🟡 | ✅ | [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
+| 5 | max_value | ✅ | ✅ | |
+| 6 | min_value | ✅ | ✅ | |
+| 7 | is_max_value_exact | 🟡 | ✅ | [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
+| 8 | is_min_value_exact | 🟡 | ✅ | [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
+| 9 | nan_count | ✅ | ✅ | |
 
 ### SizeStatistics
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | unencoded_byte_array_data_bytes | ✅ | shown in dive and `inspect columns`; written for every `BYTE_ARRAY` chunk |
-| 2 | repetition_level_histogram | ✅ | shown in dive and `inspect columns`; absent and empty are distinguished (`null` vs empty array); written where the maximum repetition level is above 0 |
-| 3 | definition_level_histogram | ✅ | group null-predicate pruning (#977); written where the maximum definition level is above 1 |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | unencoded_byte_array_data_bytes | ✅ | ✅ | |
+| 2 | repetition_level_histogram | ✅ | ✅ | |
+| 3 | definition_level_histogram | ✅ | ✅ | |
 
 ### GeospatialStatistics
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | bbox | ✅ | |
-| 2 | geospatial_types | ✅ | |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | bbox | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
+| 2 | geospatial_types | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
 
 ### BoundingBox
-All fields (xmin..mmax, ids 1–8) ✅.
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | xmin | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
+| 2 | xmax | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
+| 3 | ymin | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
+| 4 | ymax | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
+| 5 | zmin | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
+| 6 | zmax | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
+| 7 | mmin | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
+| 8 | mmax | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
 
 ---
 
 ## Page headers
 
 ### PageHeader
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | type | ✅ | |
-| 2 | uncompressed_page_size | ✅ | |
-| 3 | compressed_page_size | ✅ | |
-| 4 | crc | ✅ | CRC32 validation |
-| 5 | data_page_header | ✅ | required on a `DATA_PAGE` |
-| 6 | index_page_header | ❌ | INDEX_PAGE unused in practice |
-| 7 | dictionary_page_header | ✅ | required on a `DICTIONARY_PAGE` |
-| 8 | data_page_header_v2 | ✅ | required on a `DATA_PAGE_V2`; written when `WriterConfig.dataPageVersion` is `V2` (#1820) |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | type | ✅ | ✅ | |
+| 2 | uncompressed_page_size | ✅ | ✅ | |
+| 3 | compressed_page_size | ✅ | ✅ | |
+| 4 | crc | ✅ | ✅ | |
+| 5 | data_page_header | ✅ | ✅ | |
+| 6 | index_page_header | ❌ | ❌ | index pages are unused in practice |
+| 7 | dictionary_page_header | ✅ | ✅ | |
+| 8 | data_page_header_v2 | ✅ | ✅ | |
 
 ### DataPageHeader
-All fields (ids 1–5: num_values, encoding, definition_level_encoding,
-repetition_level_encoding, statistics) ✅.
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | num_values | ✅ | ✅ | |
+| 2 | encoding | ✅ | ✅ | |
+| 3 | definition_level_encoding | ✅ | ✅ | |
+| 4 | repetition_level_encoding | ✅ | ✅ | |
+| 5 | statistics | ✅ | ❌ | page bounds are written to the page index |
 
 ### DataPageHeaderV2
-All fields (ids 1–8, incl. is_compressed) ✅.
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | num_values | ✅ | ✅ | |
+| 2 | num_nulls | ✅ | ✅ | |
+| 3 | num_rows | ✅ | ✅ | |
+| 4 | encoding | ✅ | ✅ | |
+| 5 | definition_levels_byte_length | ✅ | ✅ | |
+| 6 | repetition_levels_byte_length | ✅ | ✅ | |
+| 7 | is_compressed | ✅ | ✅ | |
+| 8 | statistics | ✅ | ❌ | page bounds are written to the page index |
 
 ### DictionaryPageHeader
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | num_values | ✅ | |
-| 2 | encoding | ✅ | |
-| 3 | is_sorted | ❌ | sorted-dictionary hint not used |
-
-### IndexPageHeader
-Empty struct; not read (see `PageHeader.index_page_header`).
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | num_values | ✅ | ✅ | |
+| 2 | encoding | ✅ | ✅ | |
+| 3 | is_sorted | ❌ | ❌ | [#1258](https://github.com/hardwood-hq/hardwood/issues/1258) |
 
 ---
 
 ## Page index
 
 ### ColumnIndex
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | null_pages | ✅ | |
-| 2 | min_values | ✅ | page skipping |
-| 3 | max_values | ✅ | |
-| 4 | boundary_order | ✅ | |
-| 5 | null_counts | ✅ | |
-| 6 | repetition_level_histograms | ✅ | per-page, concatenated page-major; shown in dive; written with the chunk's histogram |
-| 7 | definition_level_histograms | ✅ | per-page, concatenated page-major; page-level group null-predicate pruning; written with the chunk's histogram |
-| 8 | nan_counts | ✅ | filtering: all-`NaN` pages, `NaN`-free bounds |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | null_pages | ✅ | ✅ | |
+| 2 | min_values | ✅ | ✅ | |
+| 3 | max_values | ✅ | ✅ | |
+| 4 | boundary_order | ✅ | ✅ | |
+| 5 | null_counts | ✅ | ✅ | |
+| 6 | repetition_level_histograms | ✅ | ✅ | |
+| 7 | definition_level_histograms | ✅ | ✅ | |
+| 8 | nan_counts | ✅ | ✅ | |
 
 ### OffsetIndex
-| id | field | status | notes |
-|----|-------|--------|-------|
-| 1 | page_locations | ✅ | page scanning |
-| 2 | unencoded_byte_array_data_bytes | ✅ | per-page counterpart of the chunk-level field; shown in dive; written for every `BYTE_ARRAY` chunk |
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | page_locations | ✅ | ✅ | |
+| 2 | unencoded_byte_array_data_bytes | ✅ | ✅ | |
 
 ### PageLocation
-All fields (offset, compressed_page_size, first_row_index) ✅.
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | offset | ✅ | ✅ | |
+| 2 | compressed_page_size | ✅ | ✅ | |
+| 3 | first_row_index | ✅ | ✅ | |
 
 ---
 
 ## Logical types
 
 ### LogicalType (union)
-All variants up to FINITE_VECTOR (20) recognized ✅: STRING (1), MAP (2), LIST (3), ENUM (4), DECIMAL (5),
-DATE (6), TIME (7), TIMESTAMP (8), INTERVAL (9, also via `ConvertedType` 21),
-INTEGER (10), UNKNOWN/NULL (11), JSON (12), BSON (13), UUID (14), FLOAT16 (15),
-VARIANT (16), GEOMETRY (17), GEOGRAPHY (18), FILE (19), FINITE_VECTOR (20).
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | STRING | ✅ | ✅ | |
+| 2 | MAP | ✅ | ✅ | |
+| 3 | LIST | ✅ | ✅ | |
+| 4 | ENUM | ✅ | ✅ | |
+| 5 | DECIMAL | ✅ | ✅ | |
+| 6 | DATE | ✅ | ✅ | |
+| 7 | TIME | ✅ | ✅ | |
+| 8 | TIMESTAMP | ✅ | ✅ | |
+| 9 | — | — | — | reserved for `INTERVAL`, which is read and written as `ConvertedType` `INTERVAL` |
+| 10 | INTEGER | ✅ | ✅ | |
+| 11 | UNKNOWN | ✅ | ✅ | |
+| 12 | JSON | ✅ | ✅ | |
+| 13 | BSON | ✅ | ✅ | |
+| 14 | UUID | ✅ | ✅ | |
+| 15 | FLOAT16 | ✅ | ✅ | |
+| 16 | VARIANT | ✅ | ✅ | |
+| 17 | GEOMETRY | ✅ | ✅ | |
+| 18 | GEOGRAPHY | ✅ | ✅ | |
+| 19 | FILE | ✅ | ✅ | |
+| 20 | FINITE_VECTOR | ✅ | ✅ | |
 
-No release of parquet-format-structures has `FiniteVectorType` yet.
+#### DecimalType
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | scale | ✅ | ✅ | |
+| 2 | precision | ✅ | ✅ | |
 
-`FileType` is read and written as an empty struct; a `FILE` group's children are validated when the
-schema is built and its values when they are read as a `PqFile` or written. No release of
-parquet-format-structures has the member yet (#1413).
+#### TimeType
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | isAdjustedToUTC | ✅ | ✅ | |
+| 2 | unit | ✅ | ✅ | |
 
-`TimestampType` is read and written on both its carriers: `INT64`, and `FIXED_LEN_BYTE_ARRAY(12)`
-holding a signed two's complement little-endian 96-bit count of the unit since the epoch.
-Statistics on the latter compare in that signed order.
+#### TimestampType
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | isAdjustedToUTC | ✅ | ✅ | |
+| 2 | unit | ✅ | ✅ | |
 
-Parameterized sub-structs — all fields ✅: `DecimalType` (scale, precision),
-`TimeType` (isAdjustedToUTC, unit), `TimestampType` (isAdjustedToUTC, unit),
-`IntType` (bitWidth, isSigned), `VariantType` (specification_version),
-`GeometryType` (crs), `GeographyType` (crs, algorithm), `FiniteVectorType` (num_elements), `TimeUnit` union
-(MILLIS/MICROS/NANOS). An `EdgeInterpolationAlgorithm` this version does not recognize is
-reported as `UNKNOWN`.
+#### TimeUnit (union)
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | MILLIS | ✅ | ✅ | |
+| 2 | MICROS | ✅ | ✅ | |
+| 3 | NANOS | ✅ | ✅ | |
+
+#### IntType
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | bitWidth | ✅ | ✅ | |
+| 2 | isSigned | ✅ | ✅ | |
+
+#### VariantType
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | specification_version | ✅ | ✅ | |
+
+#### GeometryType
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | crs | ✅ | ✅ | |
+
+#### GeographyType
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | crs | ✅ | ✅ | |
+| 2 | algorithm | ✅ | ✅ | |
+
+#### FiniteVectorType
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | num_elements | ✅ | ✅ | |
+
+No release of parquet-format-structures has `FileType` or `FiniteVectorType` yet.
 
 ---
 
 ## Bloom filter
 
-### BloomFilterHeader · BloomFilterAlgorithm · BloomFilterHash · BloomFilterCompression
-All fields ✅ — the bloom filter at `bloom_filter_offset` is read and decoded (header plus the
-split-block bitset), with an XXH64 membership-check primitive (#669). The decoded filter drives
-row-group pruning: `eq` on INT32, INT64, FLOAT, DOUBLE, and binary columns, and `in` on the
-integer and binary types (#105). Dive surfacing is #507. The writer produces `BLOCK` / `XXHASH` /
-`UNCOMPRESSED` filters for the columns `WriterConfig` names (#1449).
+### BloomFilterHeader
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | numBytes | ✅ | ✅ | |
+| 2 | algorithm | ✅ | ✅ | |
+| 3 | hash | ✅ | ✅ | |
+| 4 | compression | ✅ | ✅ | |
+
+### BloomFilterAlgorithm (union)
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | BLOCK | ✅ | ✅ | |
+
+### BloomFilterHash (union)
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | XXHASH | ✅ | ✅ | |
+
+### BloomFilterCompression (union)
+| id | field | read | write | notes |
+|----|-------|------|-------|-------|
+| 1 | UNCOMPRESSED | ✅ | ✅ | |
 
 ---
 
@@ -258,7 +403,9 @@ integer and binary types (#105). Dive surfacing is #507. The writer produces `BL
 
 The ❌ rows cluster into a handful of capabilities:
 
-- **Modular encryption** — entire feature stubbed to fail-fast. #128.
-- **Statistics completeness** — distinct_count and the exactness flags are parsed but drive no filtering (#483).
-- **Declared sort order** — `sorting_columns` (written, not read) and `is_sorted`; #483, #1258.
-- **Deprecated / niche** — split-file `file_path` (surfaced, and reading such a chunk fails rather than decoding this file's bytes), index pages, row-group ordinals: no planned support.
+- **Modular encryption**: not supported; encrypted files fail fast. [#128](https://github.com/hardwood-hq/hardwood/issues/128).
+- **Statistics completeness**: distinct_count and the exactness flags are parsed but drive no filtering. [#483](https://github.com/hardwood-hq/hardwood/issues/483).
+- **Declared sort order**: `sorting_columns` is written but not read, and `is_sorted` is neither. [#483](https://github.com/hardwood-hq/hardwood/issues/483), [#838](https://github.com/hardwood-hq/hardwood/issues/838), [#1258](https://github.com/hardwood-hq/hardwood/issues/1258).
+- **Row-group bookkeeping**: `RowGroup.file_offset`, `total_compressed_size` and `ordinal` are neither read nor written, and `ColumnChunk.file_offset` is written and read but unused. [#483](https://github.com/hardwood-hq/hardwood/issues/483).
+- **Not written**: page-header statistics, column orders other than `TYPE_ORDER`, `geospatial_statistics` ([#1486](https://github.com/hardwood-hq/hardwood/issues/1486)) and a column's `key_value_metadata` ([#1809](https://github.com/hardwood-hq/hardwood/issues/1809)).
+- **Deprecated / niche**: the deprecated `min` / `max` statistics (read, not written), split-file `file_path`, and index pages have no planned support; [#483](https://github.com/hardwood-hq/hardwood/issues/483) tracks only exposing `index_page_offset`.
