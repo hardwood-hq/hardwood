@@ -50,7 +50,8 @@ public final class BinaryPageValues {
     /// The page's definition levels, `null` when the page has none.
     private final int[] definitionLevels;
     private final int maxDefinitionLevel;
-    private final boolean allPresent;
+    /// How many of the page's values are non-null.
+    private final int pageNonNull;
     /// `bytePrefix[r]` is the bytes of the rows before row `r`; `null` for ids, and for fixed-width
     /// values without nulls, whose bytes are arithmetic.
     private final int[] bytePrefix;
@@ -77,14 +78,14 @@ public final class BinaryPageValues {
     private int dataPos;
 
     private BinaryPageValues(Kind kind, int numValues, int[] definitionLevels, int maxDefinitionLevel,
-                             boolean allPresent, int[] bytePrefix, byte[] data, int plainOffset, int width,
+                             int pageNonNull, int[] bytePrefix, byte[] data, int plainOffset, int width,
                              boolean prefixed, int stride, DictionaryIndices indices,
                              Dictionary.ByteArrayDictionary dictionary) {
         this.kind = kind;
         this.numValues = numValues;
         this.definitionLevels = definitionLevels;
         this.maxDefinitionLevel = maxDefinitionLevel;
-        this.allPresent = allPresent;
+        this.pageNonNull = pageNonNull;
         this.bytePrefix = bytePrefix;
         this.data = data;
         this.plainOffset = plainOffset;
@@ -133,7 +134,7 @@ public final class BinaryPageValues {
             throw new ParquetReadException("PLAIN value section does not end with its " + nonNull + " " + type
                     + " values; leftover bytes: " + (limit - end));
         }
-        return new BinaryPageValues(Kind.PLAIN, numValues, definitionLevels, maxDefinitionLevel, allPresent, prefix,
+        return new BinaryPageValues(Kind.PLAIN, numValues, definitionLevels, maxDefinitionLevel, nonNull, prefix,
                 data, offset, width, true, 0, null, null);
     }
 
@@ -158,7 +159,7 @@ public final class BinaryPageValues {
                 prefix[r + 1] = prefix[r] + (definitionLevels[r] == maxDefinitionLevel ? width : 0);
             }
         }
-        return new BinaryPageValues(Kind.PLAIN, numValues, definitionLevels, maxDefinitionLevel, allPresent, prefix,
+        return new BinaryPageValues(Kind.PLAIN, numValues, definitionLevels, maxDefinitionLevel, nonNull, prefix,
                 data, offset, width, false, Math.max(1, nonNull), null, null);
     }
 
@@ -181,7 +182,7 @@ public final class BinaryPageValues {
             throw new ParquetReadException("DELTA_LENGTH_BYTE_ARRAY value section holds " + (limit - bytesStart)
                     + " value bytes, not the " + expected + " its lengths give");
         }
-        return new BinaryPageValues(Kind.PLAIN, numValues, definitionLevels, maxDefinitionLevel, nonNull == numValues,
+        return new BinaryPageValues(Kind.PLAIN, numValues, definitionLevels, maxDefinitionLevel, nonNull,
                 prefix, data, bytesStart, 0, false, 0, null, null);
     }
 
@@ -226,7 +227,7 @@ public final class BinaryPageValues {
             suffixLengths[i] = prefixLength + suffixLength;
         }
         int[] prefix = prefixOf(definitionLevels, maxDefinitionLevel, numValues, suffixLengths, scratch);
-        return new BinaryPageValues(Kind.PLAIN, numValues, definitionLevels, maxDefinitionLevel, nonNull == numValues,
+        return new BinaryPageValues(Kind.PLAIN, numValues, definitionLevels, maxDefinitionLevel, nonNull,
                 prefix, values, 0, 0, false, 0, null, null);
     }
 
@@ -340,14 +341,14 @@ public final class BinaryPageValues {
         int idCount = FlatPageValues.countNonNull(definitionLevels, maxDefinitionLevel, numValues);
         DictionaryIndices indices = DictionaryIndices.ofDictionaryPage(data, offset, limit, idCount,
                 dictionary.size());
-        return new BinaryPageValues(Kind.IDS, numValues, definitionLevels, maxDefinitionLevel, idCount == numValues,
+        return new BinaryPageValues(Kind.IDS, numValues, definitionLevels, maxDefinitionLevel, idCount,
                 null, null, 0, 0, false, 0, indices, dictionary);
     }
 
     /// A reader of the same values with a cursor of its own at the page's first row, so that two
     /// fills can read one page at once.
     public BinaryPageValues cursor() {
-        return new BinaryPageValues(kind, numValues, definitionLevels, maxDefinitionLevel, allPresent, bytePrefix,
+        return new BinaryPageValues(kind, numValues, definitionLevels, maxDefinitionLevel, pageNonNull, bytePrefix,
                 data, plainOffset, width, prefixed, stride, indices, dictionary);
     }
 
@@ -367,7 +368,7 @@ public final class BinaryPageValues {
 
     /// Whether the page holds no null.
     public boolean allPresent() {
-        return allPresent;
+        return pageNonNull == numValues;
     }
 
     /// The dictionary the page's ids refer to, `null` for plain values.
@@ -403,68 +404,128 @@ public final class BinaryPageValues {
     public int copyPlain(int pageRow, int length, int[] starts, int[] ends, int[] bufferIds, int destPos,
                   PlainBytes dest, int slotLevel) {
         skipTo(pageRow);
+        if (width > 0) {
+            return copyFixed(pageRow, length, starts, ends, bufferIds, destPos, dest, slotLevel);
+        }
         int value = destPos;
-        if (stride > 0 && definitionLevels == null) {
-            copySplit(length, starts, ends, bufferIds, destPos, dest);
-            row = pageRow + length;
-            return length;
-        }
-        if (stride > 0) {
-            for (int i = 0; i < length; i++) {
-                int r = pageRow + i;
-                if (definitionLevels[r] == maxDefinitionLevel) {
-                    byte[] chunk = dest.room(width);
-                    int pos = dest.position();
-                    ByteStreamSplitDecoder.decodeFixed(data, plainOffset + nonNull++, stride, width, 1, chunk, pos);
-                    view(starts, ends, bufferIds, value++, dest.id(), pos, width);
-                    dest.advance(width);
-                }
-                else if (definitionLevels[r] >= slotLevel) {
-                    view(starts, ends, bufferIds, value++, 0, 0, 0);
-                }
-            }
-            row = pageRow + length;
-            return value - destPos;
-        }
-        if (width > 0 && definitionLevels == null) {
-            int i = 0;
-            while (i < length) {
-                byte[] chunk = dest.room(width);
+        int prefixLength = prefixed ? 4 : 0;
+        for (int i = 0; i < length; i++) {
+            int r = pageRow + i;
+            if (definitionLevels == null || definitionLevels[r] == maxDefinitionLevel) {
+                int valueLength = bytePrefix[r + 1] - bytePrefix[r];
+                byte[] chunk = dest.room(valueLength);
                 int pos = dest.position();
-                int n = Math.min(length - i, dest.free() / width);
-                System.arraycopy(data, dataPos, chunk, pos, n * width);
-                int id = dest.id();
-                for (int v = 0; v < n; v++) {
-                    view(starts, ends, bufferIds, destPos + i + v, id, pos + v * width, width);
-                }
-                dest.advance(n * width);
-                dataPos += n * width;
-                i += n;
+                System.arraycopy(data, dataPos + prefixLength, chunk, pos, valueLength);
+                view(starts, ends, bufferIds, value++, dest.id(), pos, valueLength);
+                dest.advance(valueLength);
+                dataPos += prefixLength + valueLength;
+                nonNull++;
             }
-            nonNull += length;
-            value += length;
-        }
-        else {
-            int prefixLength = width == 0 && prefixed ? 4 : 0;
-            for (int i = 0; i < length; i++) {
-                int r = pageRow + i;
-                if (definitionLevels == null || definitionLevels[r] == maxDefinitionLevel) {
-                    int valueLength = width == 0 ? bytePrefix[r + 1] - bytePrefix[r] : width;
-                    byte[] chunk = dest.room(valueLength);
-                    int pos = dest.position();
-                    System.arraycopy(data, dataPos + prefixLength, chunk, pos, valueLength);
-                    view(starts, ends, bufferIds, value++, dest.id(), pos, valueLength);
-                    dest.advance(valueLength);
-                    dataPos += prefixLength + valueLength;
-                    nonNull++;
-                }
-                else if (definitionLevels[r] >= slotLevel) {
-                    view(starts, ends, bufferIds, value++, 0, 0, 0);
-                }
+            else if (definitionLevels[r] >= slotLevel) {
+                view(starts, ends, bufferIds, value++, 0, 0, 0);
             }
         }
         row = pageRow + length;
         return value - destPos;
+    }
+
+    /// Writes page rows `[pageRow, pageRow + length)` of a page of fixed-width values as
+    /// [#copyPlain(int, int, int[], int[], int[], int, PlainBytes, int)] does: the present rows'
+    /// values in one go, their views to the start of the rows' slots, then each view moved to its
+    /// own slot, last first.
+    ///
+    /// @return the value slots written
+    private int copyFixed(int pageRow, int length, int[] starts, int[] ends, int[] bufferIds, int destPos,
+                          PlainBytes dest, int slotLevel) {
+        int present = length;
+        int slots = length;
+        if (definitionLevels != null) {
+            present = pageRow + length == numValues
+                    ? pageNonNull - nonNull
+                    : FlatPageValues.countNonNull(definitionLevels, maxDefinitionLevel, pageRow, pageRow + length);
+            slots = slotLevel == 0 ? length : FlatPageValues.countSlots(definitionLevels, pageRow, pageRow + length, slotLevel);
+        }
+        if (stride > 0) {
+            copySplit(present, starts, ends, bufferIds, destPos, dest);
+        }
+        else {
+            copyFixedPlain(present, starts, ends, bufferIds, destPos, dest);
+        }
+        if (present < slots) {
+            spreadViews(starts, ends, bufferIds, pageRow, length, destPos, present, slots, slotLevel);
+        }
+        row = pageRow + length;
+        return slots;
+    }
+
+    /// Moves the `present` views at the start of the rows' slots, `[destPos, destPos + slots)`, to
+    /// their rows' slots, last first, and writes an empty view into buffer `0` to each null's slot,
+    /// as `FlatPageValues` spreads its values: a slot is never before its view, and a row without a
+    /// slot stores a slot of the range back onto itself, so the loop has no branch and no store
+    /// leaves the range.
+    private void spreadViews(int[] starts, int[] ends, int[] bufferIds, int pageRow, int length, int destPos,
+                             int present, int slots, int slotLevel) {
+        if (slotLevel == 0) {
+            spreadFlatViews(starts, ends, bufferIds, pageRow, length, destPos, present);
+            return;
+        }
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int last = destPos + slots - 1;
+        int src = destPos + present;
+        int dest = destPos + slots;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int level = levels[r];
+            int isPresent = FlatPageValues.equal(level, maxLevel);
+            int hasSlot = FlatPageValues.atLeast(level, slotLevel);
+            src -= isPresent;
+            dest -= hasSlot;
+            int to = Math.min(dest, last);
+            int from = FlatPageValues.select(isPresent, src, to);
+            int keep = (hasSlot & ~isPresent) - 1;
+            bufferIds[to] = bufferIds[from] & keep;
+            starts[to] = starts[from] & keep;
+            ends[to] = ends[from] & keep;
+        }
+    }
+
+    /// [#spreadViews] where every row takes a slot, as `FlatPageValues` spreads such rows: row `r`'s
+    /// slot is `destPos + r - pageRow`, and each row stores the view at the cursor, masked to an
+    /// empty one for a null.
+    private void spreadFlatViews(int[] starts, int[] ends, int[] bufferIds, int pageRow, int length, int destPos,
+                                 int present) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int src = destPos + present;
+        int shift = destPos - pageRow;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int mask = FlatPageValues.equalMask(levels[r], maxLevel);
+            src += mask;
+            int to = r + shift;
+            bufferIds[to] = bufferIds[src] & mask;
+            starts[to] = starts[src] & mask;
+            ends[to] = ends[src] & mask;
+        }
+    }
+
+    /// Writes the next `length` `PLAIN` fixed-width values, every one present, as values from
+    /// `destPos`: as many as the chunk has room for at a time, then their views.
+    private void copyFixedPlain(int length, int[] starts, int[] ends, int[] bufferIds, int destPos, PlainBytes dest) {
+        int i = 0;
+        while (i < length) {
+            byte[] chunk = dest.room(width);
+            int pos = dest.position();
+            int n = Math.min(length - i, dest.free() / width);
+            System.arraycopy(data, dataPos, chunk, pos, n * width);
+            int id = dest.id();
+            for (int v = 0; v < n; v++) {
+                view(starts, ends, bufferIds, destPos + i + v, id, pos + v * width, width);
+            }
+            dest.advance(n * width);
+            dataPos += n * width;
+            i += n;
+        }
+        nonNull += length;
     }
 
     /// Writes the next `length` `BYTE_STREAM_SPLIT` values, every one present, as values from

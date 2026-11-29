@@ -51,12 +51,14 @@ public final class VectorOperations implements SimdOperations {
         return count + countNonNullsScalar(defLevels, i, to, maxDef);
     }
 
+    /// Counts as `ScalarOperations` does, without a branch per level: `((level ^ maxDef) - 1) >>> 31`
+    /// is `1` at the maximum level and `0` below it. The arithmetic is repeated rather than shared,
+    /// since a test loads this class through a loader of its own, which cannot reach a
+    /// package-private member of the base class path.
     private static int countNonNullsScalar(int[] defLevels, int from, int to, int maxDef) {
         int count = 0;
         for (int i = from; i < to; i++) {
-            if (defLevels[i] == maxDef) {
-                count++;
-            }
+            count += ((defLevels[i] ^ maxDef) - 1) >>> 31;
         }
         return count;
     }

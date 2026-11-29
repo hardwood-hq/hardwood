@@ -7,8 +7,6 @@
  */
 package dev.hardwood.internal.reader.decode;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -38,10 +36,6 @@ import dev.hardwood.reader.ParquetReadException;
 /// fills run.
 public final class FlatPageValues {
 
-    private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
-    private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
-    private static final VarHandle FLOAT = MethodHandles.byteArrayViewVarHandle(float[].class, ByteOrder.LITTLE_ENDIAN);
-    private static final VarHandle DOUBLE = MethodHandles.byteArrayViewVarHandle(double[].class, ByteOrder.LITTLE_ENDIAN);
     private static final SimdOperations SIMD = VectorSupport.operations();
 
     private final PhysicalType type;
@@ -66,10 +60,11 @@ public final class FlatPageValues {
     /// `BYTE_STREAM_SPLIT` values: the non-null values, which is the distance between two of a
     /// value's bytes; `0` for any other encoding.
     private final int stride;
-    /// `ALP` values: the value section's end and the non-null values, from which each cursor makes
-    /// a decoder of its own; `alpLimit` is `0` for any other encoding.
+    /// How many of the page's values are non-null.
+    private final int pageNonNull;
+    /// `ALP` values: the value section's end, from which each cursor makes a decoder of its own;
+    /// `0` for any other encoding.
     private final int alpLimit;
-    private final int alpValues;
     /// `ALP` only: this cursor's decoder, `log2` of its vector size (a power of two, so that a
     /// value's vector is a shift), the vector in the vector buffer and the buffer itself.
     private AlpDecoder alp;
@@ -89,7 +84,7 @@ public final class FlatPageValues {
 
     private FlatPageValues(PhysicalType type, int numValues, int[] definitionLevels, int maxDefinitionLevel,
                            byte[] plain, int plainOffset, ByteBuffer plainValues, DictionaryIndices indices,
-                           Object dictionaryValues, int stride, int alpLimit, int alpValues, int deltaLimit) {
+                           Object dictionaryValues, int stride, int alpLimit, int pageNonNull, int deltaLimit) {
         this.type = type;
         this.numValues = numValues;
         this.definitionLevels = definitionLevels;
@@ -102,7 +97,7 @@ public final class FlatPageValues {
         this.dictionaryValues = dictionaryValues;
         this.stride = stride;
         this.alpLimit = alpLimit;
-        this.alpValues = alpValues;
+        this.pageNonNull = pageNonNull;
         this.deltaLimit = deltaLimit;
     }
 
@@ -111,9 +106,9 @@ public final class FlatPageValues {
     /// @throws ParquetReadException if the value section does not end with the page's values
     public static FlatPageValues plain(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel, int numValues,
                                 byte[] data, int offset, int limit) {
-        checkPlainSize(type, definitionLevels, maxDefinitionLevel, numValues, limit - offset);
+        int nonNull = checkPlainSize(type, definitionLevels, maxDefinitionLevel, numValues, limit - offset);
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, data, offset, null, null,
-                null, 0, 0, 0, 0);
+                null, 0, 0, nonNull, 0);
     }
 
     /// `PLAIN` values of `type` in `values` from its position to its limit, which must hold every
@@ -133,13 +128,15 @@ public final class FlatPageValues {
             throw new IllegalArgumentException("PLAIN values must be in a direct buffer or an array, not in "
                     + values.getClass().getSimpleName());
         }
-        checkPlainSize(type, definitionLevels, maxDefinitionLevel, numValues, values.remaining());
+        int nonNull = checkPlainSize(type, definitionLevels, maxDefinitionLevel, numValues, values.remaining());
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, null, 0,
-                values.slice().order(ByteOrder.LITTLE_ENDIAN), null, null, 0, 0, 0, 0);
+                values.slice().order(ByteOrder.LITTLE_ENDIAN), null, null, 0, 0, nonNull, 0);
     }
 
     /// Checks that a `PLAIN` value section of `length` bytes holds exactly the page's values.
-    private static void checkPlainSize(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
+    ///
+    /// @return the page's non-null values
+    private static int checkPlainSize(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
                                        int numValues, int length) {
         int nonNull = countNonNull(definitionLevels, maxDefinitionLevel, numValues);
         long bytes = type == PhysicalType.BOOLEAN ? (nonNull + 7L) / 8 : (long) nonNull * width(type);
@@ -150,6 +147,7 @@ public final class FlatPageValues {
             throw new ParquetReadException("PLAIN value section does not end with its " + nonNull + " " + type
                     + " values; leftover bytes: " + (length - bytes));
         }
+        return nonNull;
     }
 
     /// `DELTA_BINARY_PACKED` values of `type` (`INT32` or `INT64`) from `offset` in `data`, ending
@@ -160,7 +158,7 @@ public final class FlatPageValues {
         // The stream header is read and checked here, so a malformed one fails with the page
         new DeltaBinaryPackedDecoder(data, offset, limit);
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, data, offset, null, null,
-                null, 0, 0, 0, limit);
+                null, 0, 0, countNonNull(definitionLevels, maxDefinitionLevel, numValues), limit);
     }
 
     /// `ALP` values of `type` (`FLOAT` or `DOUBLE`) from `offset` in `data`, ending at `limit`. Every
@@ -188,7 +186,7 @@ public final class FlatPageValues {
                     + " bytes, not the " + bytes + " of its " + nonNull + " " + type + " values");
         }
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, data, offset, null, null,
-                null, Math.max(1, nonNull), 0, 0, 0);
+                null, Math.max(1, nonNull), 0, nonNull, 0);
     }
 
     /// Dictionary ids in the value section `[offset, limit)` of `data`, one per non-null value, and
@@ -206,10 +204,10 @@ public final class FlatPageValues {
             case Dictionary.DoubleDictionary d when type == PhysicalType.DOUBLE -> d.values();
             default -> throw new ParquetReadException("A " + type + " page refers to a dictionary of another type");
         };
-        DictionaryIndices indices = DictionaryIndices.ofDictionaryPage(data, offset, limit,
-                countNonNull(definitionLevels, maxDefinitionLevel, numValues), dictionary.size());
+        int nonNull = countNonNull(definitionLevels, maxDefinitionLevel, numValues);
+        DictionaryIndices indices = DictionaryIndices.ofDictionaryPage(data, offset, limit, nonNull, dictionary.size());
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, null, 0, null, indices, values,
-                0, 0, 0, 0);
+                0, 0, nonNull, 0);
     }
 
     private static final boolean[] BOOLEAN_IDS = { false, true };
@@ -217,10 +215,10 @@ public final class FlatPageValues {
     /// `RLE` booleans in `[offset, limit)` of `data`, one bit-wide `0` or `1` per non-null value.
     static FlatPageValues rleBooleans(int numValues, int[] definitionLevels, int maxDefinitionLevel, byte[] data,
                                       int offset, int limit) {
-        DictionaryIndices indices = DictionaryIndices.of(data, offset, limit, 1,
-                countNonNull(definitionLevels, maxDefinitionLevel, numValues), BOOLEAN_IDS.length);
+        int nonNull = countNonNull(definitionLevels, maxDefinitionLevel, numValues);
+        DictionaryIndices indices = DictionaryIndices.of(data, offset, limit, 1, nonNull, BOOLEAN_IDS.length);
         return new FlatPageValues(PhysicalType.BOOLEAN, numValues, definitionLevels, maxDefinitionLevel, null, 0, null,
-                indices, BOOLEAN_IDS, 0, 0, 0, 0);
+                indices, BOOLEAN_IDS, 0, 0, nonNull, 0);
     }
 
     /// The non-null values among a page's first `numValues`.
@@ -245,7 +243,7 @@ public final class FlatPageValues {
     /// fills can read one page at once.
     public FlatPageValues cursor() {
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, plain, plainOffset,
-                plainValues, indices, dictionaryValues, stride, alpLimit, alpValues,
+                plainValues, indices, dictionaryValues, stride, alpLimit, pageNonNull,
                 deltaLimit);
     }
 
@@ -263,15 +261,16 @@ public final class FlatPageValues {
         return definitionLevels;
     }
 
-    /// Writes page rows `[pageRow, pageRow + length)` to `out` from `destPos`. A null leaves its
-    /// element as it is. Rows must be asked for in increasing order.
+    /// Writes page rows `[pageRow, pageRow + length)` to `out` from `destPos`, a null as zero
+    /// (`false`). Rows must be asked for in increasing order.
     public void copy(int pageRow, Object out, int destPos, int length) {
         copy(pageRow, out, destPos, length, 0);
     }
 
     /// Writes page rows `[pageRow, pageRow + length)` to `out` from `destPos`, each row whose
     /// definition level is at least `slotLevel` to the next slot and any other row to none. A null
-    /// leaves its slot as it is. Rows must be asked for in increasing order.
+    /// that takes a slot is written as zero (`false`). No element outside the slots written is
+    /// touched. Rows must be asked for in increasing order.
     ///
     /// @return the slots written
     public int copy(int pageRow, Object out, int destPos, int length, int slotLevel) {
@@ -281,22 +280,276 @@ public final class FlatPageValues {
             copyDense(out, destPos, length);
             nonNull += length;
         }
-        else if (ids != null) {
-            slots = copyPresentIds(pageRow, out, destPos, length, slotLevel);
-        }
         else {
-            int dest = destPos;
-            for (int i = 0; i < length; i++) {
-                int level = definitionLevels[pageRow + i];
-                if (level == maxDefinitionLevel) {
-                    copyOne(out, dest, nonNull++);
-                }
-                dest += level >= slotLevel ? 1 : 0;
-            }
-            slots = dest - destPos;
+            slots = copyPresent(pageRow, out, destPos, length, slotLevel);
         }
         row = pageRow + length;
         return slots;
+    }
+
+    /// Writes page rows `[pageRow, pageRow + length)` of a page with nulls, as
+    /// [#copy(int, Object, int, int, int)] does: the present rows' values in one go to the start of
+    /// the rows' slots, then each moved to its own slot, last first. Rows that reach the page's end
+    /// hold the page's non-null values the cursor has not passed, so only a fill that stops short
+    /// of the end counts its own.
+    ///
+    /// @return the slots written
+    private int copyPresent(int pageRow, Object out, int destPos, int length, int slotLevel) {
+        int present = pageRow + length == numValues
+                ? pageNonNull - nonNull
+                : countNonNull(definitionLevels, maxDefinitionLevel, pageRow, pageRow + length);
+        int slots = slotLevel == 0 ? length : countSlots(definitionLevels, pageRow, pageRow + length, slotLevel);
+        if (present > 0) {
+            copyDense(out, destPos, present);
+        }
+        nonNull += present;
+        if (present < slots) {
+            spread(out, pageRow, length, destPos, present, slots, slotLevel);
+        }
+        return slots;
+    }
+
+    /// The rows of `[from, to)` whose definition level is at least `slotLevel`, counted without a
+    /// branch, as [#spread] tests a level.
+    static int countSlots(int[] definitionLevels, int from, int to, int slotLevel) {
+        int slots = 0;
+        for (int i = from; i < to; i++) {
+            slots += atLeast(definitionLevels[i], slotLevel);
+        }
+        return slots;
+    }
+
+    /// Moves the `present` values at the start of the rows' slots, `[destPos, destPos + slots)`,
+    /// to their rows' slots, last first, and writes zero to each null's slot. A slot is never
+    /// before its value, so no value is overwritten before it has moved. Every row stores, so that
+    /// the loop needs no branch.
+    ///
+    /// Where every row takes a slot (`slotLevel` `0`), row `r`'s slot is `destPos + r - pageRow`,
+    /// and each row stores the value at the cursor, masked to zero for a null ([#spreadFlat]).
+    /// Otherwise a row without a slot stores a slot of the range back onto itself (the slot of the
+    /// next row that has one, or the range's last), so no store leaves the range; a row's slot is
+    /// never past the range's last, so the minimum of the two is every row's.
+    private void spread(Object out, int pageRow, int length, int destPos, int present, int slots, int slotLevel) {
+        if (slotLevel == 0) {
+            spreadFlat(out, pageRow, length, destPos, present);
+            return;
+        }
+        switch (type) {
+            case BOOLEAN -> spreadBooleans((boolean[]) out, pageRow, length, destPos, present, slots, slotLevel);
+            case INT32 -> spreadInts((int[]) out, pageRow, length, destPos, present, slots, slotLevel);
+            case INT64 -> spreadLongs((long[]) out, pageRow, length, destPos, present, slots, slotLevel);
+            case FLOAT -> spreadFloats((float[]) out, pageRow, length, destPos, present, slots, slotLevel);
+            case DOUBLE -> spreadDoubles((double[]) out, pageRow, length, destPos, present, slots, slotLevel);
+            default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
+        }
+    }
+
+    /// [#spread] where every row takes a slot. The cursor starts past the last value and steps
+    /// back at each present row. It never passes the range's last slot, since a spread has a null
+    /// among its rows, and a null's row reads the value it points at to mask it, so each row loads
+    /// and stores without a choice of index.
+    private void spreadFlat(Object out, int pageRow, int length, int destPos, int present) {
+        switch (type) {
+            case BOOLEAN -> spreadFlatBooleans((boolean[]) out, pageRow, length, destPos, present);
+            case INT32 -> spreadFlatInts((int[]) out, pageRow, length, destPos, present);
+            case INT64 -> spreadFlatLongs((long[]) out, pageRow, length, destPos, present);
+            case FLOAT -> spreadFlatFloats((float[]) out, pageRow, length, destPos, present);
+            case DOUBLE -> spreadFlatDoubles((double[]) out, pageRow, length, destPos, present);
+            default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
+        }
+    }
+
+    /// [#spreadFlat] over a `boolean[]`.
+    private void spreadFlatBooleans(boolean[] out, int pageRow, int length, int destPos, int present) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int src = destPos + present;
+        int shift = destPos - pageRow;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int mask = equalMask(levels[r], maxLevel);
+            src += mask;
+            out[r + shift] = out[src] & mask != 0;
+        }
+    }
+
+    /// [#spreadFlat] over an `int[]`.
+    private void spreadFlatInts(int[] out, int pageRow, int length, int destPos, int present) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int src = destPos + present;
+        int shift = destPos - pageRow;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int mask = equalMask(levels[r], maxLevel);
+            src += mask;
+            out[r + shift] = out[src] & mask;
+        }
+    }
+
+    /// [#spreadFlat] over a `long[]`.
+    private void spreadFlatLongs(long[] out, int pageRow, int length, int destPos, int present) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int src = destPos + present;
+        int shift = destPos - pageRow;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int mask = equalMask(levels[r], maxLevel);
+            src += mask;
+            out[r + shift] = out[src] & mask;
+        }
+    }
+
+    /// [#spreadFlat] over a `float[]`.
+    private void spreadFlatFloats(float[] out, int pageRow, int length, int destPos, int present) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int src = destPos + present;
+        int shift = destPos - pageRow;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int mask = equalMask(levels[r], maxLevel);
+            src += mask;
+            out[r + shift] = Float.intBitsToFloat(Float.floatToRawIntBits(out[src]) & mask);
+        }
+    }
+
+    /// [#spreadFlat] over a `double[]`.
+    private void spreadFlatDoubles(double[] out, int pageRow, int length, int destPos, int present) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int src = destPos + present;
+        int shift = destPos - pageRow;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int mask = equalMask(levels[r], maxLevel);
+            src += mask;
+            out[r + shift] = Double.longBitsToDouble(Double.doubleToRawLongBits(out[src]) & mask);
+        }
+    }
+
+    // The spread's per-row arithmetic, free of branches so that the compiler has none to emit:
+    // each test is a `0` or `1` derived from a sign bit, and each choice a mask.
+
+    /// `-1` if `a == b`, `0` otherwise, for `a` and `b` at least `0`.
+    static int equalMask(int a, int b) {
+        return ((a ^ b) - 1) >> 31;
+    }
+
+    /// `1` if `a == b`, `0` otherwise, for `a` and `b` at least `0`.
+    static int equal(int a, int b) {
+        return ((a ^ b) - 1) >>> 31;
+    }
+
+    /// `1` if `a >= b`, `0` otherwise, for `a` and `b` at least `0`.
+    static int atLeast(int a, int b) {
+        return ~(a - b) >>> 31;
+    }
+
+    /// `ifSet` if `bit` is `1`, `otherwise` if it is `0`.
+    static int select(int bit, int ifSet, int otherwise) {
+        return otherwise + ((ifSet - otherwise) & -bit);
+    }
+
+    /// [#spread] over a `boolean[]`.
+    private void spreadBooleans(boolean[] out, int pageRow, int length, int destPos, int present, int slots,
+                               int slotLevel) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int last = destPos + slots - 1;
+        int src = destPos + present;
+        int dest = destPos + slots;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int level = levels[r];
+            int isPresent = equal(level, maxLevel);
+            int hasSlot = atLeast(level, slotLevel);
+            src -= isPresent;
+            dest -= hasSlot;
+            int to = Math.min(dest, last);
+            int from = select(isPresent, src, to);
+            int keep = (hasSlot & ~isPresent) - 1;
+            out[to] = out[from] & keep != 0;
+        }
+    }
+
+    /// [#spread] over a `int[]`.
+    private void spreadInts(int[] out, int pageRow, int length, int destPos, int present, int slots,
+                               int slotLevel) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int last = destPos + slots - 1;
+        int src = destPos + present;
+        int dest = destPos + slots;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int level = levels[r];
+            int isPresent = equal(level, maxLevel);
+            int hasSlot = atLeast(level, slotLevel);
+            src -= isPresent;
+            dest -= hasSlot;
+            int to = Math.min(dest, last);
+            int from = select(isPresent, src, to);
+            int keep = (hasSlot & ~isPresent) - 1;
+            out[to] = out[from] & keep;
+        }
+    }
+
+    /// [#spread] over a `long[]`.
+    private void spreadLongs(long[] out, int pageRow, int length, int destPos, int present, int slots,
+                               int slotLevel) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int last = destPos + slots - 1;
+        int src = destPos + present;
+        int dest = destPos + slots;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int level = levels[r];
+            int isPresent = equal(level, maxLevel);
+            int hasSlot = atLeast(level, slotLevel);
+            src -= isPresent;
+            dest -= hasSlot;
+            int to = Math.min(dest, last);
+            int from = select(isPresent, src, to);
+            int keep = (hasSlot & ~isPresent) - 1;
+            out[to] = out[from] & keep;
+        }
+    }
+
+    /// [#spread] over a `float[]`.
+    private void spreadFloats(float[] out, int pageRow, int length, int destPos, int present, int slots,
+                               int slotLevel) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int last = destPos + slots - 1;
+        int src = destPos + present;
+        int dest = destPos + slots;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int level = levels[r];
+            int isPresent = equal(level, maxLevel);
+            int hasSlot = atLeast(level, slotLevel);
+            src -= isPresent;
+            dest -= hasSlot;
+            int to = Math.min(dest, last);
+            int from = select(isPresent, src, to);
+            int keep = (hasSlot & ~isPresent) - 1;
+            out[to] = Float.intBitsToFloat(Float.floatToRawIntBits(out[from]) & keep);
+        }
+    }
+
+    /// [#spread] over a `double[]`.
+    private void spreadDoubles(double[] out, int pageRow, int length, int destPos, int present, int slots,
+                               int slotLevel) {
+        int[] levels = definitionLevels;
+        int maxLevel = maxDefinitionLevel;
+        int last = destPos + slots - 1;
+        int src = destPos + present;
+        int dest = destPos + slots;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
+            int level = levels[r];
+            int isPresent = equal(level, maxLevel);
+            int hasSlot = atLeast(level, slotLevel);
+            src -= isPresent;
+            dest -= hasSlot;
+            int to = Math.min(dest, last);
+            int from = select(isPresent, src, to);
+            int keep = (hasSlot & ~isPresent) - 1;
+            out[to] = Double.longBitsToDouble(Double.doubleToRawLongBits(out[from]) & keep);
+        }
     }
 
     private void skipTo(int pageRow) {
@@ -338,9 +591,7 @@ public final class FlatPageValues {
             return;
         }
         if (type == PhysicalType.BOOLEAN) {
-            for (int i = 0; i < length; i++) {
-                copyOne(out, destPos + i, src + i);
-            }
+            copyBooleans((boolean[]) out, destPos, src, length);
             return;
         }
         switch (type) {
@@ -365,45 +616,6 @@ public final class FlatPageValues {
             }
             destPos += n;
             length -= n;
-        }
-    }
-
-    /// Writes page rows `[pageRow, pageRow + length)` of a page with nulls through its ids, as
-    /// [#copy(int, Object, int, int, int)] does: each present row takes the next id, taken a span
-    /// at a time and no more than the rows' present values.
-    ///
-    /// @return the slots written
-    private int copyPresentIds(int pageRow, Object out, int destPos, int length, int slotLevel) {
-        int present = countNonNull(definitionLevels, maxDefinitionLevel, pageRow, pageRow + length);
-        nonNull += present;
-        int dest = destPos;
-        int span = 0;
-        int used = 0;
-        for (int i = 0; i < length; i++) {
-            int level = definitionLevels[pageRow + i];
-            if (level == maxDefinitionLevel) {
-                if (used == span) {
-                    span = ids.take(present);
-                    present -= span;
-                    used = 0;
-                }
-                putId(out, dest, ids.run() ? ids.id() : ids.chunk()[ids.from() + used]);
-                used++;
-            }
-            dest += level >= slotLevel ? 1 : 0;
-        }
-        return dest - destPos;
-    }
-
-    /// Writes the value of `id` to `out[dest]`.
-    private void putId(Object out, int dest, int id) {
-        switch (type) {
-            case BOOLEAN -> ((boolean[]) out)[dest] = ((boolean[]) dictionaryValues)[id];
-            case INT32 -> ((int[]) out)[dest] = ((int[]) dictionaryValues)[id];
-            case INT64 -> ((long[]) out)[dest] = ((long[]) dictionaryValues)[id];
-            case FLOAT -> ((float[]) out)[dest] = ((float[]) dictionaryValues)[id];
-            case DOUBLE -> ((double[]) out)[dest] = ((double[]) dictionaryValues)[id];
-            default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
         }
     }
 
@@ -499,25 +711,10 @@ public final class FlatPageValues {
         }
     }
 
-    /// Writes the non-null `ALP` value `src` to `out[dest]` from its vector, decoded once into this
-    /// cursor's vector buffer.
-    private void copyAlpOne(Object out, int dest, int src) {
-        alpDecoder();
-        int vector = src >>> alpLogVectorSize;
-        bufferAlpVector(vector);
-        int at = src - (vector << alpLogVectorSize);
-        if (alpDoubles != null) {
-            ((double[]) out)[dest] = alpDoubles[at];
-        }
-        else {
-            ((float[]) out)[dest] = alpFloats[at];
-        }
-    }
-
     /// This cursor's `ALP` decoder, made with its vector buffer on first use.
     private AlpDecoder alpDecoder() {
         if (alp == null) {
-            alp = new AlpDecoder(plain, plainOffset, alpLimit, alpValues, type);
+            alp = new AlpDecoder(plain, plainOffset, alpLimit, pageNonNull, type);
             alpLogVectorSize = Integer.numberOfTrailingZeros(alp.vectorSize());
             if (type == PhysicalType.DOUBLE) {
                 alpDoubles = new double[alp.vectorSize()];
@@ -550,56 +747,12 @@ public final class FlatPageValues {
         }
     }
 
-    /// Writes the non-null value `src` to `out[dest]`.
-    private void copyOne(Object out, int dest, int src) {
-        if (alpLimit > 0) {
-            copyAlpOne(out, dest, src);
-            return;
-        }
-        if (deltaLimit > 0) {
-            long value = deltaAt(src).readLong();
-            deltaPos++;
-            if (type == PhysicalType.INT64) {
-                ((long[]) out)[dest] = value;
-            }
-            else {
-                ((int[]) out)[dest] = (int) value;
-            }
-            return;
-        }
-        if (stride > 0) {
-            switch (type) {
-                case INT32 -> ((int[]) out)[dest] = ByteStreamSplitDecoder.decodeInt(plain, plainOffset, stride, src);
-                case INT64 -> ((long[]) out)[dest] = ByteStreamSplitDecoder.decodeLong(plain, plainOffset, stride, src);
-                case FLOAT -> ((float[]) out)[dest] = Float.intBitsToFloat(ByteStreamSplitDecoder.decodeInt(plain, plainOffset, stride, src));
-                case DOUBLE -> ((double[]) out)[dest] = Double.longBitsToDouble(ByteStreamSplitDecoder.decodeLong(plain, plainOffset, stride, src));
-                default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
-            }
-            return;
-        }
-        if (plainValues != null) {
-            copyDirect(out, dest, src);
-            return;
-        }
-        switch (type) {
-            case BOOLEAN -> ((boolean[]) out)[dest] = ((plain[plainOffset + (src >>> 3)] >>> (src & 7)) & 1) != 0;
-            case INT32 -> ((int[]) out)[dest] = (int) INT.get(plain, plainOffset + src * 4);
-            case INT64 -> ((long[]) out)[dest] = (long) LONG.get(plain, plainOffset + src * 8);
-            case FLOAT -> ((float[]) out)[dest] = (float) FLOAT.get(plain, plainOffset + src * 4);
-            case DOUBLE -> ((double[]) out)[dest] = (double) DOUBLE.get(plain, plainOffset + src * 8);
-            default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
-        }
-    }
-
-    /// Writes the non-null `PLAIN` value `src` of a direct buffer to `out[dest]`.
-    private void copyDirect(Object out, int dest, int src) {
-        switch (type) {
-            case BOOLEAN -> ((boolean[]) out)[dest] = ((plainValues.get(src >>> 3) >>> (src & 7)) & 1) != 0;
-            case INT32 -> ((int[]) out)[dest] = plainValues.getInt(src * 4);
-            case INT64 -> ((long[]) out)[dest] = plainValues.getLong(src * 8);
-            case FLOAT -> ((float[]) out)[dest] = plainValues.getFloat(src * 4);
-            case DOUBLE -> ((double[]) out)[dest] = plainValues.getDouble(src * 8);
-            default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
+    /// Writes the non-null bit-packed `PLAIN` booleans `[src, src + length)` to `out` from `destPos`.
+    private void copyBooleans(boolean[] out, int destPos, int src, int length) {
+        for (int i = 0; i < length; i++) {
+            int bit = src + i;
+            int bits = plainValues != null ? plainValues.get(bit >>> 3) : plain[plainOffset + (bit >>> 3)];
+            out[destPos + i] = ((bits >>> (bit & 7)) & 1) != 0;
         }
     }
 }
