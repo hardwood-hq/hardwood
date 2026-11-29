@@ -76,6 +76,8 @@ Codecs other than `UNCOMPRESSED` and `GZIP` need their library on the classpath;
 | Structure | Read | Write |
 |---|---|---|
 | Column statistics (`min_value` / `max_value`, `null_count`, `nan_count`) | Yes, used for pruning | Yes |
+| Deprecated `min` / `max` statistics (legacy) | Yes | No |
+| Column orders (`TYPE_ORDER`, `IEEE_754_TOTAL_ORDER`, `INT96_TIMESTAMP_ORDER`) | Yes, used for pruning | `TYPE_ORDER` for every column |
 | `distinct_count` | Yes | Yes |
 | Page index (`ColumnIndex`, `OffsetIndex`) | Yes, used for pruning | Yes |
 | Bloom filters | Yes, used for pruning | For the columns configured |
