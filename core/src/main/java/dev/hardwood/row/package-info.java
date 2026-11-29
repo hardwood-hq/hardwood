@@ -8,7 +8,7 @@
 
 /// Value types for nested Parquet structures accessed through [dev.hardwood.reader.RowReader].
 ///
-/// [PqStruct] provides typed access to struct fields. [PqList], [PqIntList],
-/// [PqLongList], and [PqDoubleList] represent list columns with primitive
-/// specializations to avoid boxing. [PqMap] represents map columns.
+/// [PqStruct] provides typed access to struct fields. [PqList] represents list columns, with
+/// [PqIntList], [PqLongList], [PqFloatList], [PqDoubleList] and [PqBooleanList] reading lists
+/// of primitives without boxing. [PqMap] represents map columns.
 package dev.hardwood.row;

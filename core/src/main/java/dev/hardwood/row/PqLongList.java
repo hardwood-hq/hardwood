@@ -10,9 +10,16 @@ package dev.hardwood.row;
 import java.util.PrimitiveIterator;
 import java.util.function.LongConsumer;
 
-/// Specialized list interface for INT64 values.
+/// The elements of a [PqList] whose element is an `INT64` column, read without boxing.
 ///
-/// Provides primitive iteration without boxing overhead.
+/// [PqList#longs()] returns this view for an element of physical type `INT64` with any annotation
+/// (`INT(64)`, `TIME`, `TIMESTAMP`, `DECIMAL`), each element as the `long` it stores.
+///
+/// A null element has no `long` value: [#get(int)] and [#toArray()] throw [NullPointerException] on
+/// reaching one, and so do the iterator and [#forEach]. Check [#isNull(int)] first, or read the
+/// elements through [PqList#values()], which returns `null` for a null element.
+///
+/// This interface is not meant to be implemented outside Hardwood.
 public interface PqLongList {
 
     /// Get the number of elements in this list.
@@ -37,20 +44,24 @@ public interface PqLongList {
     ///
     /// @param index the element index (0-based)
     /// @return true if the element is null
+    /// @throws IndexOutOfBoundsException if index is out of range
     boolean isNull(int index);
 
     /// Get a primitive iterator over the elements.
     ///
-    /// @return a primitive long iterator
+    /// @return a primitive long iterator, whose next value throws [NullPointerException]
+    ///         for a null element
     PrimitiveIterator.OfLong iterator();
 
     /// Perform an action for each element.
     ///
     /// @param action the action to perform
+    /// @throws NullPointerException on reaching a null element
     void forEach(LongConsumer action);
 
-    /// Convert to a primitive array.
+    /// Copy the elements into a new array, which the caller owns.
     ///
     /// @return a new array containing all elements
+    /// @throws NullPointerException if an element is null
     long[] toArray();
 }

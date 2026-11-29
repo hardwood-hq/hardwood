@@ -86,7 +86,7 @@ class NestedLogicalAccessorsTest {
              RowReader rows = file.rowReader()) {
             rows.next();
             assertThat(rows.getList("uuids").uuids()).containsExactly(UUID_A, UUID_B);
-            assertThat(rows.getList("bools").booleans()).containsExactly(true, false);
+            assertThat(rows.getList("bools").booleans().toArray()).containsExactly(true, false);
             assertThat(rows.getList("bins").binaries())
                     .containsExactly(new byte[] {0x00, 0x01}, new byte[] {});
         }
@@ -104,7 +104,7 @@ class NestedLogicalAccessorsTest {
             assertThat(rows.getList("dates").dates()).containsExactly((LocalDate) null);
             assertThat(rows.getList("dec_flba").decimals()).containsExactly((BigDecimal) null);
             assertThat(rows.getList("uuids").uuids()).containsExactly((UUID) null);
-            assertThat(rows.getList("bools").booleans()).containsExactly((Boolean) null);
+            assertThat(rows.getList("bools").values()).containsExactly((Boolean) null);
             assertThat(rows.getList("bins").binaries()).containsExactly((byte[]) null);
         }
     }

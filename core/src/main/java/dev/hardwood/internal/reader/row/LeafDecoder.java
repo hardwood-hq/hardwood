@@ -215,8 +215,9 @@ final class LeafDecoder {
     }
 
     /// The float a `FLOAT16` leaf stores. The caller has ruled out a plain `FLOAT` column and
-    /// established through [LogicalAccessorKind#requireFloat16] that this one is annotated
-    /// `FLOAT16`.
+    /// established that this one is annotated `FLOAT16`, through
+    /// [LogicalAccessorKind#requireFloat16] or, for a list, through the element check of
+    /// `PqListImpl.floats()`.
     static float float16At(Object values, int idx) {
         return ((BinaryBatchValues) values).float16At(idx);
     }
