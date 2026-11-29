@@ -40,6 +40,8 @@ import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
+import dev.hardwood.metadata.PageEncodingStats;
+import dev.hardwood.metadata.PageType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.RowGroup;
@@ -51,22 +53,26 @@ import dev.hardwood.writer.Compression;
 import dev.hardwood.writer.ParquetFileWriter;
 import dev.hardwood.writer.WriterConfig;
 
-/// Measures the decode of `BYTE_STREAM_SPLIT` pages of a fixed-width column, numeric or
-/// `FIXED_LEN_BYTE_ARRAY`, in ns per value, with `PLAIN` pages of the same values as the reference.
+/// Measures the decode of the pages of a fixed-width column, numeric or `FIXED_LEN_BYTE_ARRAY`, in
+/// ns per value, for each encoding the column's type takes, with and without nulls.
 ///
 /// Each page is read through [PageDecoder]'s in-place entry point and its values written as a
 /// fill writes them ([InPlacePageReads]), so the measured path is the reader's own. The file is
 /// written `UNCOMPRESSED` in setup, so that no codec hides the decode. Two differences between the
 /// encodings remain besides the decode: a numeric `PLAIN` page of an `UNCOMPRESSED` chunk is read
 /// where it lies, and every other page is copied into the task's buffer first (one memcpy per
-/// page); and a dense `PLAIN` page is a bulk copy, the floor a byte transpose can approach.
+/// page); and a dense `PLAIN` page is a bulk copy, the floor any other encoding can approach.
 ///
-/// `nulls` is the fraction of rows that are null, scattered at random; at `0` the column is
-/// `REQUIRED`. The values are a random walk, the shape the encoding is used for.
+/// `column` is the type and the encoding, `<type>/<encoding>`. `RLE_DICTIONARY` is written by the
+/// writer's own choice, which takes a dictionary for the few distinct values that column holds.
+/// The values are a random walk: as it is for `PLAIN`, `BYTE_STREAM_SPLIT` and
+/// `DELTA_BINARY_PACKED`, rounded to two decimals for `ALP` and to whole numbers for
+/// `RLE_DICTIONARY`. `nulls` is the fraction of rows that are null, scattered at random, or
+/// `alternate` for every other row; at `0` the column is `REQUIRED`.
 ///
 /// Run with:
 /// ```shell
-/// java -jar benchmarks.jar ByteStreamSplitDecodeBenchmark
+/// java -jar benchmarks.jar FixedWidthDecodeBenchmark -p column=DOUBLE/PLAIN,INT64/DELTA_BINARY_PACKED
 /// ```
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
@@ -74,23 +80,32 @@ import dev.hardwood.writer.WriterConfig;
 @Fork(value = 2, jvmArgsAppend = { "-Xms1g", "-Xmx1g" })
 @Warmup(iterations = 3, time = 1)
 @Measurement(iterations = 5, time = 1)
-@OperationsPerInvocation(ByteStreamSplitDecodeBenchmark.ROWS)
-public class ByteStreamSplitDecodeBenchmark {
+@OperationsPerInvocation(FixedWidthDecodeBenchmark.ROWS)
+public class FixedWidthDecodeBenchmark {
 
     static final int ROWS = 1 << 20;
     private static final int PAGE_TARGET_BYTES = 1 << 20;
     private static final String COLUMN = "v";
     private static final String FLBA = "FLBA";
+    private static final String ALTERNATE = "alternate";
 
-    /// A physical type, or `FLBA<n>` for a `FIXED_LEN_BYTE_ARRAY` of `n` bytes.
-    @Param({ "FLOAT", "DOUBLE", "INT32", "INT64", "FLBA2", "FLBA16" })
+    /// `<type>/<encoding>`: the type a physical type, or `FLBA<n>` for a `FIXED_LEN_BYTE_ARRAY` of
+    /// `n` bytes; the encoding the data pages'.
+    @Param({
+            "FLOAT/BYTE_STREAM_SPLIT", "DOUBLE/BYTE_STREAM_SPLIT", "INT32/BYTE_STREAM_SPLIT", "INT64/BYTE_STREAM_SPLIT",
+            "FLBA2/BYTE_STREAM_SPLIT", "FLBA16/BYTE_STREAM_SPLIT",
+            "FLOAT/PLAIN", "DOUBLE/PLAIN", "INT32/PLAIN", "INT64/PLAIN", "FLBA2/PLAIN", "FLBA16/PLAIN",
+            "INT32/DELTA_BINARY_PACKED", "INT64/DELTA_BINARY_PACKED",
+            "FLOAT/ALP", "DOUBLE/ALP",
+            "INT64/RLE_DICTIONARY", "DOUBLE/RLE_DICTIONARY" })
+    private String column;
+
+    /// The fraction of rows that are null, or `alternate`.
+    @Param({ "0", "0.01", "0.1", "0.5", ALTERNATE })
+    private String nulls;
+
     private String type;
-
-    @Param({ "BYTE_STREAM_SPLIT", "PLAIN" })
-    private String encoding;
-
-    @Param({ "0", "0.1" })
-    private double nulls;
+    private Encoding encoding;
 
     private HardwoodContextImpl context;
     private InputFile inputFile;
@@ -99,8 +114,13 @@ public class ByteStreamSplitDecodeBenchmark {
 
     @Setup
     public void setup() throws IOException {
+        int slash = column.indexOf('/');
+        type = column.substring(0, slash);
+        encoding = Encoding.valueOf(column.substring(slash + 1));
         PhysicalType physicalType = type.startsWith(FLBA) ? PhysicalType.FIXED_LEN_BYTE_ARRAY : PhysicalType.valueOf(type);
-        ColumnEncoding columnEncoding = ColumnEncoding.valueOf(encoding);
+        ColumnEncoding columnEncoding = encoding == Encoding.RLE_DICTIONARY
+                ? ColumnEncoding.AUTO
+                : ColumnEncoding.valueOf(encoding.name());
         ByteBuffer file = write(physicalType, columnEncoding);
 
         inputFile = InputFile.of(file);
@@ -110,20 +130,62 @@ public class ByteStreamSplitDecodeBenchmark {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
             FileSchema schema = reader.getFileSchema();
             for (RowGroup rowGroup : reader.getFileMetaData().rowGroups()) {
-                ColumnMetaData metaData = rowGroup.columns().get(0).metaData();
-                Encoding expected = Encoding.valueOf(encoding);
-                if (!metaData.encodings().contains(expected) || metaData.encodings().contains(Encoding.RLE_DICTIONARY)) {
-                    throw new IllegalStateException("Chunk declares " + metaData.encodings() + ", expected " + expected);
-                }
+                requireDataPageEncoding(rowGroup.columns().get(0).metaData());
                 pages.addAll(ChunkPages.of(inputFile, schema.getColumn(0), rowGroup.columns().get(0), context));
             }
         }
-        System.out.printf("%nByteStreamSplitDecodeBenchmark: %s %s nulls %s: %,d bytes, %d pages%n",
-                type, encoding, nulls, file.remaining(), pages.size());
+        System.out.printf("%nFixedWidthDecodeBenchmark: %s nulls %s: %,d bytes, %d pages%n",
+                column, nulls, file.remaining(), pages.size());
+    }
+
+    /// Fails unless every data page of the chunk is in [#encoding], and the chunk has a dictionary
+    /// page only where that is `RLE_DICTIONARY`.
+    private void requireDataPageEncoding(ColumnMetaData metaData) {
+        if (metaData.encodingStats() == null) {
+            throw new IllegalStateException("Chunk has no encoding stats");
+        }
+        for (PageEncodingStats stats : metaData.encodingStats()) {
+            boolean dictionaryPage = stats.pageType() == PageType.DICTIONARY_PAGE;
+            boolean expected = dictionaryPage ? encoding == Encoding.RLE_DICTIONARY : stats.encoding() == encoding;
+            if (!expected) {
+                throw new IllegalStateException("Chunk has pages " + metaData.encodingStats() + ", expected " + encoding);
+            }
+        }
+    }
+
+    private boolean[] nullMask(SplittableRandom random) {
+        boolean[] mask = new boolean[ROWS];
+        if (ALTERNATE.equals(nulls)) {
+            for (int i = 1; i < ROWS; i += 2) {
+                mask[i] = true;
+            }
+            return mask;
+        }
+        double fraction = Double.parseDouble(nulls);
+        for (int i = 0; i < ROWS; i++) {
+            mask[i] = random.nextDouble() < fraction;
+        }
+        return mask;
+    }
+
+    /// A random walk, rounded as the encoding is used for.
+    private double[] walk(SplittableRandom random) {
+        double[] walk = new double[ROWS];
+        double value = 1000;
+        for (int i = 0; i < ROWS; i++) {
+            value += random.nextDouble(-1, 1);
+            walk[i] = switch (encoding) {
+                case ALP -> Math.round(value * 100) / 100.0;
+                case RLE_DICTIONARY -> Math.rint(value);
+                default -> value;
+            };
+        }
+        return walk;
     }
 
     private ByteBuffer write(PhysicalType physicalType, ColumnEncoding columnEncoding) throws IOException {
-        RepetitionType repetition = nulls > 0 ? RepetitionType.OPTIONAL : RepetitionType.REQUIRED;
+        boolean optional = !"0".equals(nulls);
+        RepetitionType repetition = optional ? RepetitionType.OPTIONAL : RepetitionType.REQUIRED;
         int typeLength = physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY ? Integer.parseInt(type.substring(FLBA.length())) : 0;
         FileSchema schema = physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY
                 ? FileSchema.builder("bss").primitive(COLUMN, physicalType, repetition, col -> col.typeLength(typeLength)).build()
@@ -135,16 +197,8 @@ public class ByteStreamSplitDecodeBenchmark {
                 .build();
 
         SplittableRandom random = new SplittableRandom(42);
-        boolean[] nullMask = new boolean[ROWS];
-        for (int i = 0; i < ROWS; i++) {
-            nullMask[i] = random.nextDouble() < nulls;
-        }
-        double[] walk = new double[ROWS];
-        double value = 1000;
-        for (int i = 0; i < ROWS; i++) {
-            value += random.nextDouble(-1, 1);
-            walk[i] = value;
-        }
+        boolean[] nullMask = nullMask(random);
+        double[] walk = walk(random);
 
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {
@@ -156,7 +210,7 @@ public class ByteStreamSplitDecodeBenchmark {
                         for (int i = 0; i < ROWS; i++) {
                             v[i] = (float) walk[i];
                         }
-                        if (nulls > 0) {
+                        if (optional) {
                             batch.floats(COLUMN, v, nullMask);
                         }
                         else {
@@ -164,7 +218,7 @@ public class ByteStreamSplitDecodeBenchmark {
                         }
                     }
                     case DOUBLE -> {
-                        if (nulls > 0) {
+                        if (optional) {
                             batch.doubles(COLUMN, walk, nullMask);
                         }
                         else {
@@ -176,7 +230,7 @@ public class ByteStreamSplitDecodeBenchmark {
                         for (int i = 0; i < ROWS; i++) {
                             v[i] = (int) (walk[i] * 1000);
                         }
-                        if (nulls > 0) {
+                        if (optional) {
                             batch.ints(COLUMN, v, nullMask);
                         }
                         else {
@@ -188,7 +242,7 @@ public class ByteStreamSplitDecodeBenchmark {
                         for (int i = 0; i < ROWS; i++) {
                             v[i] = (long) (walk[i] * 1_000_000);
                         }
-                        if (nulls > 0) {
+                        if (optional) {
                             batch.longs(COLUMN, v, nullMask);
                         }
                         else {
@@ -204,7 +258,7 @@ public class ByteStreamSplitDecodeBenchmark {
                                 v[i][b] = (byte) (bits >>> (8 * (b % Long.BYTES)));
                             }
                         }
-                        if (nulls > 0) {
+                        if (optional) {
                             batch.fixed(COLUMN, v, nullMask);
                         }
                         else {
