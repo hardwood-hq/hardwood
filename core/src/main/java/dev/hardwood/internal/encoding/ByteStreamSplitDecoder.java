@@ -30,7 +30,7 @@ public final class ByteStreamSplitDecoder {
     }
 
     /// The value at index `i` of four byte streams `stride` apart from `at`, little-endian.
-    public static int decodeInt(byte[] data, int at, int stride, int i) {
+    private static int decodeInt(byte[] data, int at, int stride, int i) {
         int b = at + i;
         return (data[b] & 0xFF)
                 | (data[b + stride] & 0xFF) << 8
@@ -39,7 +39,7 @@ public final class ByteStreamSplitDecoder {
     }
 
     /// The value at index `i` of eight byte streams `stride` apart from `at`, little-endian.
-    public static long decodeLong(byte[] data, int at, int stride, int i) {
+    private static long decodeLong(byte[] data, int at, int stride, int i) {
         int b = at + i;
         return (data[b] & 0xFFL)
                 | (data[b + stride] & 0xFFL) << 8
