@@ -81,10 +81,11 @@ public final class PageMeasure {
         }
         int[] starts = scratch.recordStarts(size);
         int records = 0;
+        // Every position stores, and only a record's first moves the count on, so that the loop
+        // does not branch on the levels
         for (int i = 0; i < size; i++) {
-            if (repetitionLevels[i] == 0) {
-                starts[records++] = i;
-            }
+            starts[records] = i;
+            records += (repetitionLevels[i] - 1) >>> 31;
         }
         int leading = records > 0 ? starts[0] : size;
         checkMetadataRecords(records, metadataRecords);
