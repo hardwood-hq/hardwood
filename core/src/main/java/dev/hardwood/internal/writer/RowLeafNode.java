@@ -144,12 +144,17 @@ final class RowLeafNode extends RowNode {
 
     @Override
     void writeValue(Object value) {
+        writeValue("setValue", value);
+    }
+
+    @Override
+    void writeValue(String verb, Object value) {
         if (value == null) {
             setNull();
             return;
         }
         if (valueForm == ValueForm.NONE) {
-            requireValueAllowed("setValue");
+            requireValueAllowed(verb);
         }
         if (!valueForm.type.isInstance(value)) {
             throw wrongValue(value, "a " + valueForm.type.getSimpleName());

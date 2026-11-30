@@ -155,12 +155,13 @@ public interface FieldAccessor {
     ///
     /// Returns the value in the same form as the typed accessors above:
     /// `Integer` / `Long` / `Float` / `Double` / `Boolean` for primitives,
+    /// `Byte` / `Short` for INT32 annotated signed `INT(8)` / `INT(16)`, `Float` for FLOAT16,
     /// `String` for STRING / ENUM / JSON, [LocalDate] for DATE, [LocalTime] for TIME,
-    /// [Instant] for UTC-adjusted TIMESTAMP, [LocalDateTime] for local-wall-clock
+    /// [Instant] for UTC-adjusted TIMESTAMP and for INT96, [LocalDateTime] for local-wall-clock
     /// TIMESTAMP, [BigDecimal] for DECIMAL, [UUID] for UUID, [PqInterval] for
-    /// INTERVAL, [PqVariant] for VARIANT, [PqFile] for FILE, and `byte[]` for BYTE_ARRAY /
-    /// FIXED_LEN_BYTE_ARRAY with no logical-type annotation. Nested groups
-    /// surface as [PqStruct] / [PqList] / [PqMap].
+    /// INTERVAL, [PqVariant] for VARIANT, [PqFile] for FILE, and `byte[]` for any other
+    /// BYTE_ARRAY / FIXED_LEN_BYTE_ARRAY. Nested groups surface as [PqStruct] / [PqList] /
+    /// [PqMap].
     ///
     /// Use [#getRawValue] to obtain the underlying physical value instead.
     ///

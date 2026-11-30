@@ -224,6 +224,30 @@ try (RowReader in = reader.rowReader();
 
 A nested struct, list or map is copied with its contents. A struct's fields are matched by name, so the target struct can declare its fields in another order, or fewer of them; a field the source lacks is written as null. A value not in the field's form, such as a `String` for a `DOUBLE` field, fails with an error. See [Logical Types and Row Setters](../reference/writer.md#logical-types-and-row-setters) for the form each type takes.
 
+To change a list while copying it, rebuild it element by element: `ListBuilder.addValue` appends an element in the form `PqList.get` returns. This copier drops the null elements of `tags` and copies every other field as it is:
+
+```java
+rows.writeRow(row -> {
+    for (int field = 0; field < in.getFieldCount(); field++) {
+        String name = in.getFieldName(field);
+        if (!name.equals("tags")) {
+            row.setValue(name, in.getValue(field));
+            continue;
+        }
+        PqList tags = in.getList(field);
+        if (tags != null) {
+            row.setList(name, kept -> {
+                for (Object tag : tags.values()) {
+                    if (tag != null) {
+                        kept.addValue(tag);
+                    }
+                }
+            });
+        }
+    }
+});
+```
+
 A file holding an `INT96` or `VARIANT` column, or a schema shape the row writer does not produce, cannot be copied this way: the copy fails when the writer or its row writer is created, or on the first such value. See [Schema Shapes](../reference/writer.md#schema-shapes) and [Physical Types and Columnar Setters](../reference/writer.md#physical-types-and-columnar-setters).
 
 To copy the source file's key-value metadata, pass it to the writer:

@@ -56,6 +56,12 @@ abstract class RowNode {
     /// @throws IllegalArgumentException if `value` is not the form the field's type takes
     abstract void writeValue(Object value);
 
+    /// Stages one instance of this field from `value` as [#writeValue(Object)] does, for the
+    /// public method `verb`, which a rejection that names the call names.
+    void writeValue(String verb, Object value) {
+        writeValue(value);
+    }
+
     /// The rejection for a value [#writeValue] cannot write into this field.
     final IllegalArgumentException wrongValue(Object value, String expected) {
         if (value instanceof PqVariant) {
