@@ -356,9 +356,9 @@ class RowWriterRoundTripTest {
             rows.writeRow(row -> row.setInt("id", 2).setStruct("s", s -> { }));
             rows.writeRow(row -> row.setInt("id", 3).setStruct("s", s -> s.setMap("props", props -> { })));
             rows.writeRow(row -> row.setInt("id", 4).setStruct("s", s -> s.setMap("props", props -> props
-                    .addEntry(entry -> entry.setInt("key", 1).setNull("value")))));
+                    .addIntKey(1).setNullValue())));
             rows.writeRow(row -> row.setInt("id", 5).setStruct("s", s -> s.setMap("props", props -> props
-                    .addEntry(entry -> entry.setInt("key", 2).setInt("value", 99)))));
+                    .addIntKey(2).setIntValue(99))));
         }
 
         try (ParquetFileReader reader = open(out); RowReader rows = reader.rowReader()) {
@@ -466,8 +466,8 @@ class RowWriterRoundTripTest {
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
             RowWriter rows = writer.rowWriter();
             rows.writeRow(row -> row.setInt("id", 1).setMap("props", props -> props
-                    .addEntry(entry -> entry.setString("key", "reads").setLong("value", 12))
-                    .addEntry(entry -> entry.setString("key", "writes").setNull("value"))));
+                    .addStringKey("reads").setLongValue(12)
+                    .addStringKey("writes").setNullValue()));
             rows.writeRow(row -> row.setInt("id", 2));
         }
 

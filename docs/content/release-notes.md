@@ -29,6 +29,7 @@ Highlights of this release:
 
 - `FileSchema` builders declare an annotated primitive by its annotation, which implies the physical type, as in `primitive("user", LogicalType.string(), OPTIONAL)`; `PrimitiveBuilder.logicalType(...)` is removed, and `AnnotatedPrimitiveBuilder.physicalType(...)` picks another physical type the annotation is legal on ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
 - The `map(...)` verbs declare the key in a `KeyBuilder` lambda instead of taking its `PhysicalType`, as in `map("attributes", OPTIONAL, key -> key.primitive(LogicalType.string()), value -> ...)` ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
+- `MapBuilder` writes an entry as a typed key and value, as in `addStringKey("region").setStringValue("eu-central-1")`; `addEntry(Consumer<StructBuilder>)` is removed, and a `MAP` whose `key_value` group has more than two fields is refused ([#2012](https://github.com/hardwood-hq/hardwood/issues/2012))
 
 ## 1.1.0.CR1 (2026-11-24)
 

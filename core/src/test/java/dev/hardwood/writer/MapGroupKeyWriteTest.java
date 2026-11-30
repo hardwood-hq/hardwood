@@ -58,25 +58,19 @@ class MapGroupKeyWriteTest {
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, SCHEMA)) {
             writer.rowWriter().writeRow(row -> row
                     .setMap("by_point", m -> m
-                            .addEntry(e -> e.setStruct("key", p -> p.setInt("x", 1).setInt("y", 2))
-                                    .setString("value", "a"))
-                            .addEntry(e -> e.setStruct("key", p -> p.setInt("x", 3).setInt("y", 4))))
+                            .addStructKey(p -> p.setInt("x", 1).setInt("y", 2)).setStringValue("a")
+                            .addStructKey(p -> p.setInt("x", 3).setInt("y", 4)).setNullValue())
                     .setMap("by_path", m -> m
-                            .addEntry(e -> e.setList("key", l -> l.addLong(1L).addLong(2L))
-                                    .setDouble("value", 0.5))
-                            .addEntry(e -> e.setList("key", l -> { })
-                                    .setDouble("value", 1.5)))
+                            .addListKey(l -> l.addLong(1L).addLong(2L)).setDoubleValue(0.5)
+                            .addListKey(l -> { }).setDoubleValue(1.5))
                     .setMap("by_tags", m -> m
-                            .addEntry(e -> e.setMap("key", tags -> tags
-                                            .addEntry(t -> t.setString("key", "a").setInt("value", 1))
-                                            .addEntry(t -> t.setString("key", "b")))
-                                    .setInt("value", 7))
-                            .addEntry(e -> e.setMap("key", tags -> { }).setInt("value", 8)))
+                            .addMapKey(tags -> tags
+                                            .addStringKey("a").setIntValue(1)
+                                            .addStringKey("b").setNullValue()).setIntValue(7)
+                            .addMapKey(tags -> { }).setIntValue(8))
                     .setMap("by_file", m -> m
-                            .addEntry(e -> e.setFile("key", PqFile.external("s3://bucket/a.bin", 4L, 16L))
-                                    .setInt("value", 1))
-                            .addEntry(e -> e.setFile("key", PqFile.inline(new byte[] { 1, 2 }))
-                                    .setInt("value", 2))));
+                            .addFileKey(PqFile.external("s3://bucket/a.bin", 4L, 16L)).setIntValue(1)
+                            .addFileKey(PqFile.inline(new byte[] { 1, 2 })).setIntValue(2)));
             writer.rowWriter().writeRow(row -> row
                     .setMap("by_point", m -> { }));
         }

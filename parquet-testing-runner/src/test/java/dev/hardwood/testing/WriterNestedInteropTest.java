@@ -607,8 +607,8 @@ class WriterNestedInteropTest {
 
         List<Group> rows = writeRowsAndRead(dir, schema, writer -> {
             writer.writeRow(row -> row.setMap("props", props -> props
-                    .addEntry(entry -> entry.setString("key", "reads").setLong("value", 12))
-                    .addEntry(entry -> entry.setString("key", "writes").setNull("value"))));
+                    .addStringKey("reads").setLongValue(12)
+                    .addStringKey("writes").setNullValue()));
             writer.writeRow(row -> row.setMap("props", props -> { }));
             writer.writeRow(row -> { });
         });

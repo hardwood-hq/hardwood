@@ -300,7 +300,7 @@ public final class RowPlan {
 
     // ==================== Plan construction ====================
 
-    /// Builds a struct node — the record's root, a nested struct, or a map's key/value entry.
+    /// Builds a struct node: the record's root or a nested struct.
     private static RowStructNode buildStruct(SchemaNode.GroupNode group, String path, Build build,
                                              boolean nullable) {
         List<SchemaNode> children = group.children();
@@ -343,14 +343,20 @@ public final class RowPlan {
         WriterSchemaShape.requireWritableGroup(group, path, false);
         if (group.isList() || group.isMap()) {
             SchemaNode.GroupNode repeated = repeatedChild(group, path);
-            if (group.isMap()) {
-                // A map's entries are a repeated struct of `key` and `value`, populated
-                // through the same builder a nested struct uses.
-                RowStructNode entry = buildStruct(repeated, childPath(path, repeated.name()),
-                        build, false);
-                return new RowMapNode(path, optional, entry);
-            }
             String repeatedPath = childPath(path, repeated.name());
+            if (group.isMap()) {
+                // The key is the entry's first field and the value its second, by position;
+                // WriterSchemaShape has refused an entry of no fields or of more than two.
+                List<SchemaNode> fields = repeated.children();
+                SchemaNode key = fields.get(0);
+                RowNode keyNode = buildNode(key, childPath(repeatedPath, key.name()), build);
+                RowNode valueNode = null;
+                if (fields.size() > 1) {
+                    SchemaNode value = fields.get(1);
+                    valueNode = buildNode(value, childPath(repeatedPath, value.name()), build);
+                }
+                return new RowMapNode(path, optional, keyNode, valueNode);
+            }
             SchemaNode element = listElement(repeated, repeatedPath);
             String elementPath = childPath(repeatedPath, element.name());
             return new RowListNode(path, optional, buildNode(element, elementPath, build));

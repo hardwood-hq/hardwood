@@ -37,8 +37,8 @@ import dev.hardwood.row.PqInterval;
 /// that appends nothing writes an empty list, which is distinct from the absent list that
 /// leaving the field unset writes.
 ///
-/// The builder is valid only inside the lambda it was passed to. Retaining one and using it
-/// afterwards throws [IllegalStateException] rather than appending to a later list.
+/// The builder is valid only inside the lambda it was passed to. A retained one used while no
+/// scope of its field is open throws [IllegalStateException].
 ///
 /// **This API is [Experimental]:** the shape may change in future releases.
 @Experimental

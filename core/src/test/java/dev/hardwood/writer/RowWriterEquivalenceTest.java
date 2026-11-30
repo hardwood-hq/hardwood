@@ -102,8 +102,7 @@ class RowWriterEquivalenceTest {
                     .setInt("id", 1)
                     .setStruct("address", address -> address.setString("city", "Berlin"))
                     .setList("tags", tags -> tags.addString("a").addNull())
-                    .setMap("props", props -> props.addEntry(
-                            entry -> entry.setString("key", "x").setLong("value", 1))));
+                    .setMap("props", props -> props.addStringKey("x").setLongValue(1)));
             rows.writeRow(row -> row
                     .setInt("id", 2)
                     .setMap("props", props -> { }));

@@ -82,7 +82,7 @@ class GenericBinaryValueTest {
                 writer.rowWriter().writeRow(r -> r
                         .setStruct("s", s -> setLeaves(s, row, dictionary))
                         .setList("decimals", l -> l.addDecimal(decimal(row, dictionary)))
-                        .setMap("ids", m -> m.addEntry(e -> e.setString("key", "id").setUuid("value", uuid(row, dictionary)))));
+                        .setMap("ids", m -> m.addStringKey("id").setUuidValue(uuid(row, dictionary))));
             }
         }
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()));
@@ -152,7 +152,7 @@ class GenericBinaryValueTest {
             writer.rowWriter().writeRow(r -> r.setMap("m", m -> {
                 for (int i = 0; i < 32; i++) {
                     long value = i;
-                    m.addEntry(e -> e.setString("key", longKey(value)).setLong("value", value));
+                    m.addStringKey(longKey(value)).setLongValue(value);
                 }
             }));
         }

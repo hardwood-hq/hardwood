@@ -54,8 +54,8 @@ import dev.hardwood.row.PqInterval;
 /// scope, naming a field the schema does not have, or using a setter that does not fit the
 /// field's declared type all throw at the call.
 ///
-/// The builder is valid only inside the lambda it was passed to. Retaining one and using it
-/// afterwards throws [IllegalStateException] rather than writing into a later record.
+/// The builder is valid only inside the lambda it was passed to. A retained one used while no
+/// scope of its field is open throws [IllegalStateException].
 ///
 /// **This API is [Experimental]:** the shape may change in future releases.
 @Experimental
@@ -278,7 +278,7 @@ public interface StructBuilder {
 
     /// The number of fields this struct declares — the record's top-level fields for the
     /// builder [RowWriter#writeRow] hands over, and a nested struct's own fields for the one
-    /// [#setStruct] does. A `MAP` entry declares two, `key` and `value`.
+    /// [#setStruct] does.
     ///
     /// @return the field count
     /// @throws IllegalStateException if this builder's scope has ended

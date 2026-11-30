@@ -31,7 +31,7 @@ import dev.hardwood.writer.MapBuilder;
 import dev.hardwood.writer.StructBuilder;
 
 /// A struct group in the row-oriented layer's plan, and the [StructBuilder] its scope hands
-/// to the caller. The record itself is one of these, as is a `MAP`'s key/value entry.
+/// to the caller. The record itself is one of these.
 ///
 /// An `OPTIONAL` struct owns a [NullMaskStage] carrying one bit per instance; a `REQUIRED`
 /// one has no bit to carry and owns none.

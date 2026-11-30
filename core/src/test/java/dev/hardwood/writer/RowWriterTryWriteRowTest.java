@@ -294,17 +294,17 @@ class RowWriterTryWriteRowTest {
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
             RowWriter rows = writer.rowWriter();
             rows.writeRow(row -> row.setInt("id", 1)
-                    .setMap("props", props -> props.addEntry(entry -> entry.setInt("key", 1).setInt("value", 10))));
+                    .setMap("props", props -> props.addIntKey(1).setIntValue(10)));
             assertThat(rows.tryWriteRow(row -> row.setInt("id", 2).setMap("props", props -> props
-                    .addEntry(entry -> entry.setInt("key", 2).setInt("value", 20))
-                    .addEntry(entry -> entry.setNull("key").setInt("value", 30)))))
+                    .addIntKey(2).setIntValue(20)
+                    .addKey(null).setIntValue(30))))
                     .isInstanceOfSatisfying(RowWriteResult.Rejected.class, rejected -> {
                         assertThat(rejected.fieldPath()).isEqualTo("props.key_value.key");
                         assertThat(rejected.message()).isEqualTo("Field props.key_value.key is REQUIRED; it must "
                                 + "be set to a non-null value in every record");
                     });
             rows.writeRow(row -> row.setInt("id", 3)
-                    .setMap("props", props -> props.addEntry(entry -> entry.setInt("key", 3).setInt("value", 40))));
+                    .setMap("props", props -> props.addIntKey(3).setIntValue(40)));
         }
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
