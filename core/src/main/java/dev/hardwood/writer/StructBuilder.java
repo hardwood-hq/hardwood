@@ -87,7 +87,13 @@ public interface StructBuilder {
     /// @see #setInt(String, int)
     StructBuilder setLong(String name, long value);
 
-    /// Sets a `FLOAT` field.
+    /// Sets a `FLOAT` field, or a `FLOAT16` one to the half-precision value equal to `value`.
+    /// A value without an exact half-precision representation fails the record, or is written as
+    /// the nearest half under [PrecisionLossPolicy#ROUND] or the nearest half toward zero under
+    /// [PrecisionLossPolicy#TRUNCATE], 65504 being the largest finite half.
+    /// A finite value of magnitude `2^16` (65536) or more, whose exponent no half has, fails the
+    /// record under every policy, and under [PrecisionLossPolicy#ROUND] so does one of 65520 or
+    /// more, whose nearest half is an infinity.
     ///
     /// @see #setInt(String, int)
     StructBuilder setFloat(String name, float value);
@@ -256,7 +262,7 @@ public interface StructBuilder {
     ///
     /// The value is written through the typed setter for that form, with the same checks, and a
     /// `null` value sets the field null. A value of any other type is rejected rather than
-    /// converted; so is a `FLOAT16` value a half-precision float cannot hold exactly.
+    /// converted. A `FLOAT16` value is written as [#setFloat(String, float)] writes it.
     ///
     /// A struct is copied field by field, by name: each field of this struct's group takes the
     /// value of the field of the same name in the [dev.hardwood.row.PqStruct], recursively. A
@@ -320,7 +326,7 @@ public interface StructBuilder {
     /// @see #setInt(int, int)
     StructBuilder setLong(int fieldIndex, long value);
 
-    /// Sets a `FLOAT` field by index. See [#setFloat(String, float)].
+    /// Sets a `FLOAT` or `FLOAT16` field by index. See [#setFloat(String, float)].
     ///
     /// @see #setInt(int, int)
     StructBuilder setFloat(int fieldIndex, float value);

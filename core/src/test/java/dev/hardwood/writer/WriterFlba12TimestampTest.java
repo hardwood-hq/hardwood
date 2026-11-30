@@ -155,7 +155,7 @@ class WriterFlba12TimestampTest {
                 .hasMessage("Field v: value has finer precision than the column's TIMESTAMP(MILLIS) unit. "
                         + "Truncate it at the call site (for example Instant.truncatedTo(ChronoUnit.MILLIS)), "
                         + "declare the column at a finer unit, or configure "
-                        + "WriterConfig.precisionLossPolicy(TRUNCATE)");
+                        + "WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)");
 
         WriterConfig truncating = WriterConfig.builder().precisionLossPolicy(PrecisionLossPolicy.TRUNCATE).build();
         InMemoryOutputFile out = OutputFile.inMemory();

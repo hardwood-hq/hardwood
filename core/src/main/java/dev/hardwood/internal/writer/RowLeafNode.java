@@ -176,7 +176,7 @@ final class RowLeafNode extends RowNode {
             case LONG -> setLong("setValue", (Long) value);
             case FLOAT -> setFloat("setValue", (Float) value);
             case DOUBLE -> setDouble("setValue", (Double) value);
-            case FLOAT16 -> setFloat16((Float) value);
+            case FLOAT16 -> setFloat16("setValue", (Float) value);
             case STRING -> setString("setValue", (String) value);
             case BINARY -> setBinary("setValue", (byte[]) value);
             case DATE -> setDate("setValue", (LocalDate) value);
@@ -190,15 +190,11 @@ final class RowLeafNode extends RowNode {
         }
     }
 
-    /// Stages a `FLOAT16` value, which the reader returns as the `Float` it stands for. A value
-    /// a half cannot hold exactly is rejected rather than rounded.
-    private void setFloat16(float value) {
-        short half = Float.floatToFloat16(value);
-        if (!Float.isNaN(value) && Float.float16ToFloat(half) != value) {
-            throw new RejectedRecordException(path, "Field " + path + ": " + value
-                    + " has no exact FLOAT16 representation");
-        }
-        appendBinary("setValue", new byte[] { (byte) half, (byte) (half >>> 8) });
+    /// Stages a `FLOAT16` value, which the reader returns as the `Float` it stands for, as the
+    /// half [PhysicalValueConverter#floatToFloat16] narrows it to under the precision policy.
+    private void setFloat16(String verb, float value) {
+        short half = PhysicalValueConverter.floatToFloat16(path, value, precisionLossPolicy);
+        appendBinary(verb, new byte[] { (byte) half, (byte) (half >>> 8) });
     }
 
     @Override
@@ -260,22 +256,37 @@ final class RowLeafNode extends RowNode {
         ((LeafStage.LongStage) stage).append(value);
     }
 
+    /// Stages a `float` on a `FLOAT` column, or on a `FLOAT16` one as the half it equals
+    /// ([#setFloat16]).
     void setFloat(String verb, float value) {
         requireFloat(verb);
-        appendFloat(value);
+        if (valueForm == ValueForm.FLOAT16) {
+            setFloat16(verb, value);
+        }
+        else {
+            appendFloat(value);
+        }
     }
 
     /// Stages every value of `values` in order, each through the path [#setFloat] stages one by,
     /// with the column's type checked once.
     void setFloats(String verb, float[] values) {
         requireFloat(verb);
-        for (float value : values) {
-            appendFloat(value);
+        if (valueForm == ValueForm.FLOAT16) {
+            for (float value : values) {
+                setFloat16(verb, value);
+            }
+        }
+        else {
+            for (float value : values) {
+                appendFloat(value);
+            }
         }
     }
 
     private void requireFloat(String verb) {
-        require(physicalType == PhysicalType.FLOAT, verb, "a FLOAT column");
+        require(physicalType == PhysicalType.FLOAT || valueForm == ValueForm.FLOAT16, verb,
+                "a FLOAT or FLOAT16 column");
         requireValueAllowed(verb);
     }
 
