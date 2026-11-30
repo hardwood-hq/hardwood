@@ -38,11 +38,13 @@ The format `hardwood-parquet` takes these options, set as `'hardwood-parquet.<op
 | `TIMESTAMP`, `TIMESTAMP_LTZ` | `INT64` annotated `TIMESTAMP`, or `INT96` |
 | `DECIMAL` | `INT32`, `INT64`, `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` annotated `DECIMAL` |
 | `CHAR`, `VARCHAR`, `STRING`, `BINARY`, `VARBINARY`, `BYTES` | `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` |
-| `ARRAY<T>` | a `LIST` group of primitive elements |
-| `MAP<K, V>`, `MULTISET<T>` | a `MAP` group of primitive keys and values |
+| `ARRAY<T>` | a `LIST` group, or a repeated field outside a `LIST` or `MAP` group (a list of the field) |
+| `MAP<K, V>`, `MULTISET<T>` | a `MAP` group |
 | `ROW<...>` | a group, its fields matched by name |
 
-Reading fails with an error for a column whose Parquet type the table does not pair with the Flink type, a repeated field read as a `ROW` or primitive, a collection whose elements, keys or values are groups, and a field name that more than one field of the same group has.
+`T`, `K`, `V` and a row's fields take any type of this table, so arrays, maps and rows nest in one another to any depth. A field of a `ROW` that the Parquet group does not have reads as null.
+
+Reading fails with an error for a column whose Parquet type the table does not pair with the Flink type, a repeated field read as other than an `ARRAY`, and a field name that more than one field of the same group has.
 
 ## File systems
 

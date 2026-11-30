@@ -61,28 +61,39 @@ final class FlinkColumns {
     }
 
     private static LogicalType type(SchemaNode node) {
-        if (node.repetitionType() == RepetitionType.REPEATED) {
-            return null;
+        return type(node, node.repetitionType());
+    }
+
+    /// The Flink type of `node` read with `repetition`: a repeated field outside a `LIST` or
+    /// `MAP` group is a list of the field, and a list element or map member that is the
+    /// collection's repeated field is read as required.
+    private static LogicalType type(SchemaNode node, RepetitionType repetition) {
+        if (repetition == RepetitionType.REPEATED) {
+            LogicalType element = type(node, RepetitionType.REQUIRED);
+            return element == null ? null : new ArrayType(false, element);
         }
-        boolean nullable = node.repetitionType() == RepetitionType.OPTIONAL;
         LogicalType type = switch (node) {
             case PrimitiveNode primitive -> primitive(primitive);
-            case GroupNode group when group.isList() -> group.getListElement() instanceof PrimitiveNode element
-                    && primitive(element) != null ? new ArrayType(primitive(element)) : null;
-            case GroupNode group when group.isMap() -> map(group);
+            case GroupNode group when group.isList() -> {
+                LogicalType element = member(group.getListElement());
+                yield element == null ? null : new ArrayType(element);
+            }
+            case GroupNode group when group.isMap() -> {
+                LogicalType key = member(group.getMapKey());
+                LogicalType value = member(group.getMapValue());
+                yield key == null || value == null ? null : new MapType(key, value);
+            }
             case GroupNode group when group.isStruct() -> row(group.children(), true);
             case GroupNode group -> null;
         };
-        return type == null ? null : type.copy(nullable);
+        return type == null ? null : type.copy(repetition == RepetitionType.OPTIONAL);
     }
 
-    private static LogicalType map(GroupNode map) {
-        if (!(map.getMapKey() instanceof PrimitiveNode key) || !(map.getMapValue() instanceof PrimitiveNode value)) {
+    private static LogicalType member(SchemaNode member) {
+        if (member == null) {
             return null;
         }
-        LogicalType keyType = primitive(key);
-        LogicalType valueType = primitive(value);
-        return keyType == null || valueType == null ? null : new MapType(keyType, valueType);
+        return type(member, member.repetitionType() == RepetitionType.REPEATED ? RepetitionType.REQUIRED : member.repetitionType());
     }
 
     private static LogicalType primitive(PrimitiveNode node) {
@@ -119,6 +130,6 @@ final class FlinkColumns {
             }
             default -> null;
         };
-        return type == null ? null : type.getLogicalType().copy(node.repetitionType() != RepetitionType.REQUIRED);
+        return type == null ? null : type.getLogicalType();
     }
 }

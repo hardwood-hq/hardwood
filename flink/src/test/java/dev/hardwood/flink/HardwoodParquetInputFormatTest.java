@@ -34,11 +34,12 @@ class HardwoodParquetInputFormatTest {
     private static final File RESOURCES = new File("../core/src/test/resources");
 
     @Test
-    void rejectsNestedCollections() {
-        RowType rowType = rowType(DataTypes.FIELD("mylist", DataTypes.ARRAY(DataTypes.ARRAY(DataTypes.INT()))));
+    void rejectsUnsupportedTypeAtAnyDepth() {
+        RowType rowType = rowType(DataTypes.FIELD("mylist",
+                DataTypes.ARRAY(DataTypes.MAP(DataTypes.STRING(), DataTypes.ROW(DataTypes.FIELD("i", DataTypes.INTERVAL(DataTypes.MONTH())))))));
         assertThatThrownBy(() -> HardwoodParquetInputFormat.builder(rowType, InternalTypeInfo.of(rowType)))
                 .isInstanceOf(UnsupportedOperationException.class)
-                .hasMessage("Flink type ARRAY<ARRAY<INT>> is not supported");
+                .hasMessage("Flink type INTERVAL MONTH is not supported");
     }
 
     @Test
@@ -66,11 +67,11 @@ class HardwoodParquetInputFormatTest {
     }
 
     @Test
-    void rejectsCollectionOfGroups() {
+    void rejectsGroupReadAsPrimitive() {
         RowType rowType = rowType(DataTypes.FIELD("mylist", DataTypes.ARRAY(DataTypes.INT())));
         assertThatThrownBy(() -> read(rowType, "list_of_lists_modern_test.parquet"))
-                .isInstanceOf(UnsupportedOperationException.class)
-                .hasMessage("Field mylist nests a group in a collection, which is not supported");
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Field mylist.list.element is a group and cannot be read as Flink type INT");
     }
 
     @Test

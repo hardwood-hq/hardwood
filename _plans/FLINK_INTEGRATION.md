@@ -3,7 +3,7 @@
 Tracking issue: #2237.
 
 The `hardwood-flink` module gives Flink jobs a Parquet source backed by Hardwood's column
-reader: the table format `hardwood-parquet` and a `BulkFormat` for `FileSource`. Stages 1 to 4
+reader: the table format `hardwood-parquet` and a `BulkFormat` for `FileSource`. Stages 1 to 5
 are done, the module as [FLINK_FORMAT.md](../_designs/FLINK_FORMAT.md) describes it; this
 plan orders the work after them.
 

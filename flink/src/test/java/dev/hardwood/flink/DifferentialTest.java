@@ -32,7 +32,9 @@ import static org.junit.jupiter.api.Assumptions.abort;
 /// Reads each Parquet fixture of the core module through Flink's `parquet` format and through
 /// [HardwoodParquetInputFormat], over the fields of the types both read, and compares the rows:
 /// once as one split with the default batch size, and as three splits with batches of three
-/// rows, read as a local file and through Flink's file system ([StreamOnlyFileSystem]).
+/// rows, read as a local file and through Flink's file system ([StreamOnlyFileSystem]). Where
+/// Flink's `parquet` fails on a fixture, its fields are compared one at a time, and the rows of
+/// a field Flink fails on are counted.
 class DifferentialTest {
 
     private static final Path FIXTURES = Path.of("../core/src/test/resources");
@@ -57,6 +59,24 @@ class DifferentialTest {
             "[lzo_codec.parquet: row group 0, column 'name', page 0] LZO compression is not supported",
             "snappy_understated_page_size.parquet",
             "[snappy_understated_page_size.parquet: row group 0, column 'id', page 0] Snappy decompression size mismatch: expected 80000, got 160000");
+
+    /// Fixtures Flink's `parquet` reads differently, with the rows to compare with instead, as
+    /// the fixture's generator documents them and PyArrow reads them: Flink's `parquet` reads a
+    /// repeated field outside a `LIST` or `MAP` group as an empty list, or as null where the
+    /// list is empty.
+    private static final Map<String, List<String>> FLINK_DIFFERS = Map.of(
+            "annotated_repeated_group_test.parquet", List.of(
+                    "([(1, x), (2, y)], [(1, x), (2, y)], [(1, x), (2, y)], [(1, x), (2, y)], [(1, x), (2, y)], [(1, x), (2, y)], ([(4)]))",
+                    "([], [], [], [], [], [], null)",
+                    "([(3, null)], [(3, null)], [(3, null)], [(3, null)], [(3, null)], [(3, null)], ([]))"),
+            "repeated_legacy_map_test.parquet", List.of(
+                    "(1, [{a=1, b=2}, {c=3}], [{a=1, b=2}, {c=3}])",
+                    "(2, [], [])"),
+            "repeated_variant_group_plain_test.parquet", List.of("(1, [(010000, 0c2a), (010000, 0c07)])"),
+            "unannotated_repeated_nested_test.parquet", List.of(
+                    "([([1, 2]), ([])], [([3])])",
+                    "([], null)"),
+            "unannotated_repeated_primitive_test.parquet", List.of("([42, 7])"));
 
     static Stream<String> fixtures() throws IOException {
         return Files.list(FIXTURES)
@@ -83,38 +103,58 @@ class DifferentialTest {
             abort("No field of a type both formats read");
         }
         List<FileSourceSplit> wholeFile = Rows.splits(file.toFile(), 1);
-        HardwoodParquetInputFormat hardwood = HardwoodParquetInputFormat.builder(rowType, InternalTypeInfo.of(rowType)).build();
         if (REFUSALS.containsKey(name)) {
+            HardwoodParquetInputFormat hardwood = HardwoodParquetInputFormat.builder(rowType, InternalTypeInfo.of(rowType)).build();
             assertThatThrownBy(() -> Rows.read(hardwood, rowType, wholeFile)).hasMessage(REFUSALS.get(name));
             return;
         }
-        List<String> expected;
-        try {
-            expected = Rows.read(flinkParquet(rowType), rowType, wholeFile);
-        }
-        catch (Exception e) {
-            // Without a reference, the rows Hardwood reads can only be counted.
-            assertThat(Rows.read(hardwood, rowType, wholeFile)).hasSize(Math.toIntExact(rowCount));
+        if (FLINK_DIFFERS.containsKey(name)) {
+            assertReadsAs(file, rowType, FLINK_DIFFERS.get(name));
             return;
         }
-        assertSameRows(Rows.read(hardwood, rowType, wholeFile), expected);
+        List<String> expected = flinkRows(rowType, wholeFile);
+        if (expected != null) {
+            assertReadsAs(file, rowType, expected);
+            return;
+        }
+        // Flink's parquet fails on a field: compare each field it reads, and count the rows of the others.
+        for (RowType.RowField field : rowType.getFields()) {
+            RowType single = new RowType(List.of(field));
+            List<String> fieldRows = flinkRows(single, wholeFile);
+            if (fieldRows != null) {
+                assertReadsAs(file, single, fieldRows);
+            }
+            else {
+                HardwoodParquetInputFormat hardwood = HardwoodParquetInputFormat.builder(single, InternalTypeInfo.of(single)).build();
+                assertThat(Rows.read(hardwood, single, wholeFile)).as(field.getName()).hasSize(Math.toIntExact(rowCount));
+            }
+        }
+    }
 
+    /// Reads `file` as `rowType` through [HardwoodParquetInputFormat] as one split, and as three
+    /// splits of three-row batches, local and through a Flink file system, comparing with `expected`.
+    private static void assertReadsAs(Path file, RowType rowType, List<String> expected) throws IOException {
+        HardwoodParquetInputFormat hardwood = HardwoodParquetInputFormat.builder(rowType, InternalTypeInfo.of(rowType)).build();
+        Rows.assertSameRows(Rows.read(hardwood, rowType, Rows.splits(file.toFile(), 1)), expected);
         HardwoodParquetInputFormat smallBatches = HardwoodParquetInputFormat.builder(rowType, InternalTypeInfo.of(rowType))
                 .batchSize(3)
                 .build();
-        assertSameRows(Rows.read(smallBatches, rowType, Rows.splits(file.toFile(), 3)), expected);
-        assertSameRows(Rows.read(smallBatches, rowType, Rows.streamOnlySplits(file.toFile(), 3)), expected);
+        Rows.assertSameRows(Rows.read(smallBatches, rowType, Rows.splits(file.toFile(), 3)), expected);
+        Rows.assertSameRows(Rows.read(smallBatches, rowType, Rows.streamOnlySplits(file.toFile(), 3)), expected);
     }
 
-    /// Compares row by row, reporting the first row that differs.
-    private static void assertSameRows(List<String> actual, List<String> expected) {
-        for (int i = 0; i < Math.min(actual.size(), expected.size()); i++) {
-            assertThat(actual.get(i)).as("row %d", i).isEqualTo(expected.get(i));
+    /// The rows Flink's `parquet` reads from `splits` as `rowType`, or `null` if it fails.
+    private static List<String> flinkRows(RowType rowType, List<FileSourceSplit> splits) {
+        try {
+            return Rows.read(flinkParquet(rowType), rowType, splits);
         }
-        assertThat(actual.size()).as("row count").isEqualTo(expected.size());
+        catch (Exception e) {
+            return null;
+        }
     }
 
-    private static ParquetColumnarRowInputFormat<FileSourceSplit> flinkParquet(RowType rowType) {
+    /// Flink's `parquet` format reading `rowType`, with its default options.
+    static ParquetColumnarRowInputFormat<FileSourceSplit> flinkParquet(RowType rowType) {
         return new ParquetColumnarRowInputFormat<>(new Configuration(), rowType, InternalTypeInfo.of(rowType), 2048, false, true);
     }
 }

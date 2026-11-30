@@ -28,6 +28,7 @@ import org.apache.flink.table.data.columnar.vector.writable.WritableColumnVector
 import org.apache.flink.table.types.logical.ArrayType;
 import org.apache.flink.table.types.logical.IntType;
 import org.apache.flink.table.types.logical.LogicalType;
+import org.apache.flink.table.types.logical.LogicalTypeRoot;
 import org.apache.flink.table.types.logical.MapType;
 import org.apache.flink.table.types.logical.MultisetType;
 import org.apache.flink.table.types.logical.RowType;
@@ -42,9 +43,12 @@ import dev.hardwood.schema.SchemaNode.PrimitiveNode;
 /// Reads one Flink field from the Hardwood column readers of the Parquet leaves beneath it,
 /// one batch of records at a time, into a Flink vector.
 ///
-/// Fields are a primitive (one leaf), an `ARRAY` of a primitive (one repeated leaf), a `MAP`
-/// or `MULTISET` of primitives (a key and a value leaf), or a `ROW` of fields. A field the
-/// file does not have reads as null.
+/// Fields are a primitive (one leaf), or any tree of `ARRAY`, `MAP`, `MULTISET` and `ROW`
+/// over primitives. A field the file does not have reads as null.
+///
+/// Each reader fills the items of one layer of its leaves' layer chain from the first: a
+/// top-level field the batch's records, a collection's members all child items of the batch's
+/// collections, which the collection's offsets divide among them.
 public abstract sealed class FieldReader {
 
     private FieldReader() {
@@ -53,8 +57,9 @@ public abstract sealed class FieldReader {
     /// Creates a vector holding `capacity` records of this field.
     public abstract WritableColumnVector createVector(int capacity);
 
-    /// Fills `vector`, created by [#createVector(int)] and reset, with the first `count`
-    /// records of the column readers' current batch.
+    /// Fills `vector`, created by [#createVector(int)] and reset, with the first `count` items
+    /// of this reader's layer in the column readers' current batch: for a top-level field, the
+    /// batch's records.
     public abstract void fill(WritableColumnVector vector, int count);
 
     /// Checks that this format reads fields of `type`.
@@ -62,28 +67,22 @@ public abstract sealed class FieldReader {
     /// @throws UnsupportedOperationException if it does not
     public static void checkSupported(LogicalType type) {
         switch (type.getTypeRoot()) {
-            case ARRAY -> checkPrimitive(((ArrayType) type).getElementType(), type);
+            case ARRAY -> checkSupported(((ArrayType) type).getElementType());
             case MAP -> {
-                checkPrimitive(((MapType) type).getKeyType(), type);
-                checkPrimitive(((MapType) type).getValueType(), type);
+                checkSupported(((MapType) type).getKeyType());
+                checkSupported(((MapType) type).getValueType());
             }
-            case MULTISET -> checkPrimitive(((MultisetType) type).getElementType(), type);
+            case MULTISET -> checkSupported(((MultisetType) type).getElementType());
             case ROW -> {
                 for (RowType.RowField field : ((RowType) type).getFields()) {
                     checkSupported(field.getType());
                 }
             }
-            default -> checkPrimitive(type, type);
-        }
-    }
-
-    private static void checkPrimitive(LogicalType type, LogicalType field) {
-        switch (type.getTypeRoot()) {
             case BOOLEAN, TINYINT, SMALLINT, INTEGER, DATE, TIME_WITHOUT_TIME_ZONE, BIGINT, FLOAT, DOUBLE,
                     CHAR, VARCHAR, BINARY, VARBINARY, TIMESTAMP_WITHOUT_TIME_ZONE, TIMESTAMP_WITH_LOCAL_TIME_ZONE,
                     DECIMAL -> {
             }
-            default -> throw new UnsupportedOperationException("Flink type " + field + " is not supported");
+            default -> throw new UnsupportedOperationException("Flink type " + type + " is not supported");
         }
     }
 
@@ -91,69 +90,114 @@ public abstract sealed class FieldReader {
     /// not have if `node` is `null`.
     ///
     /// @throws IllegalArgumentException if the Parquet field cannot be read as `type`
-    /// @throws UnsupportedOperationException if `type` nests collections in one another
     public static FieldReader create(ColumnReaders readers, LogicalType type, SchemaNode node, boolean utcTimestamps) {
-        return create(readers, type, node, 0, utcTimestamps);
+        return node == null
+                ? new Missing(type)
+                : create(readers, type, node, node.name(), node.repetitionType(), 0, utcTimestamps);
     }
 
-    /// @param enclosingLayers the layers Hardwood gives the groups enclosing `node`; the layer
-    ///        of `node` itself, if it has one, has this index in its leaves' layer chain
-    private static FieldReader create(ColumnReaders readers, LogicalType type, SchemaNode node,
-                                      int enclosingLayers, boolean utcTimestamps) {
-        if (node == null) {
-            return new Missing(type);
-        }
-        if (node.repetitionType() == RepetitionType.REPEATED) {
-            throw new IllegalArgumentException("Field " + node.name() + " is repeated and cannot be read as Flink type " + type);
+    /// @param path `node`'s path in the file schema, for messages
+    /// @param repetition `node`'s repetition as read here: `REQUIRED` for a repeated node whose
+    ///        repetition an enclosing collection already reads
+    /// @param layer the index, in the layer chain of the leaves beneath `node`, of the layer
+    ///        `node` contributes if it contributes one; the reader fills the items of this layer
+    private static FieldReader create(ColumnReaders readers, LogicalType type, SchemaNode node, String path,
+                                      RepetitionType repetition, int layer, boolean utcTimestamps) {
+        if (repetition == RepetitionType.REPEATED) {
+            // A repeated field outside a LIST or MAP group: a required list of the field.
+            if (type.getTypeRoot() != LogicalTypeRoot.ARRAY) {
+                throw new IllegalArgumentException("Field " + path + " is repeated and cannot be read as Flink type " + type);
+            }
+            FieldReader element = create(readers, ((ArrayType) type).getElementType(), node, path,
+                    RepetitionType.REQUIRED, layer + 1, utcTimestamps);
+            return new ListReader(element, anyLeaf(readers, node), layer);
         }
         return switch (type.getTypeRoot()) {
             case ARRAY -> {
-                GroupNode list = group(node, type, node instanceof GroupNode g && g.isList());
-                LogicalType elementType = ((ArrayType) type).getElementType();
-                Leaf element = leaf(readers, elementType, collectionMember(list.getListElement(), node), utcTimestamps);
-                yield new ListReader(element, enclosingLayers);
+                GroupNode list = group(node, path, type, node instanceof GroupNode g && g.isList());
+                SchemaNode element = member(list.getListElement(), path, "LIST", "element");
+                FieldReader elementReader = create(readers, ((ArrayType) type).getElementType(), element,
+                        memberPath(path, list, element), memberRepetition(element), layer + 1, utcTimestamps);
+                yield new ListReader(elementReader, anyLeaf(readers, list), layer);
             }
             case MAP, MULTISET -> {
-                GroupNode map = group(node, type, node instanceof GroupNode g && g.isMap());
+                GroupNode map = group(node, path, type, node instanceof GroupNode g && g.isMap());
                 LogicalType keyType = type instanceof MapType m ? m.getKeyType() : ((MultisetType) type).getElementType();
                 LogicalType valueType = type instanceof MapType m ? m.getValueType() : new IntType(false);
-                Leaf key = leaf(readers, keyType, collectionMember(map.getMapKey(), node), utcTimestamps);
-                Leaf value = leaf(readers, valueType, collectionMember(map.getMapValue(), node), utcTimestamps);
-                yield new MapReader(key, value, enclosingLayers);
+                SchemaNode key = member(map.getMapKey(), path, "MAP", "key");
+                SchemaNode value = map.getMapValue();
+                FieldReader keyReader = create(readers, keyType, key, memberPath(path, map, key), memberRepetition(key),
+                        layer + 1, utcTimestamps);
+                FieldReader valueReader = value == null
+                        ? new Missing(valueType)
+                        : create(readers, valueType, value, memberPath(path, map, value), memberRepetition(value),
+                                layer + 1, utcTimestamps);
+                yield new MapReader(keyReader, valueReader, anyLeaf(readers, map), layer);
             }
             case ROW -> {
-                GroupNode struct = group(node, type, node instanceof GroupNode g && g.isStruct());
-                boolean nullable = struct.repetitionType() == RepetitionType.OPTIONAL;
-                int childLayers = enclosingLayers + (nullable ? 1 : 0);
+                GroupNode struct = group(node, path, type, node instanceof GroupNode g && g.isStruct());
+                boolean nullable = repetition == RepetitionType.OPTIONAL;
+                int fieldLayer = nullable ? layer + 1 : layer;
                 List<FieldReader> fields = new ArrayList<>();
                 for (RowType.RowField field : ((RowType) type).getFields()) {
                     SchemaNode child = child(struct, field.getName());
-                    fields.add(create(readers, field.getType(), child, childLayers, utcTimestamps));
+                    fields.add(child == null
+                            ? new Missing(field.getType())
+                            : create(readers, field.getType(), child, path + "." + child.name(), child.repetitionType(),
+                                    fieldLayer, utcTimestamps));
                 }
-                yield new StructReader(fields, nullable ? enclosingLayers : -1);
+                yield new StructReader(fields, nullable ? anyLeaf(readers, struct) : null, layer);
             }
             default -> {
-                if (!(node instanceof PrimitiveNode)) {
-                    throw new IllegalArgumentException("Field " + node.name() + " is a group and cannot be read as Flink type " + type);
+                if (!(node instanceof PrimitiveNode primitive)) {
+                    throw new IllegalArgumentException("Field " + path + " is a group and cannot be read as Flink type " + type);
                 }
-                yield new Primitive(leaf(readers, type, (PrimitiveNode) node, utcTimestamps));
+                ColumnReader reader = readers.getColumnReader(primitive.column().fieldPath().toString());
+                yield new Primitive(new Leaf(reader, type, utcTimestamps));
             }
         };
     }
 
-    private static GroupNode group(SchemaNode node, LogicalType type, boolean matches) {
+    private static GroupNode group(SchemaNode node, String path, LogicalType type, boolean matches) {
         if (!matches) {
-            throw new IllegalArgumentException("Field " + node.name() + " cannot be read as Flink type " + type);
+            throw new IllegalArgumentException("Field " + path + " cannot be read as Flink type " + type);
         }
         return (GroupNode) node;
     }
 
-    private static PrimitiveNode collectionMember(SchemaNode member, SchemaNode collection) {
-        if (!(member instanceof PrimitiveNode primitive)) {
-            throw new UnsupportedOperationException(
-                    "Field " + collection.name() + " nests a group in a collection, which is not supported");
+    private static SchemaNode member(SchemaNode member, String collectionPath, String kind, String role) {
+        if (member == null) {
+            throw new IllegalArgumentException("Field " + collectionPath + " is a " + kind + " group of no " + role);
         }
-        return primitive;
+        return member;
+    }
+
+    /// The path of a list element or map member: beneath the collection's repeated field, or
+    /// that field itself.
+    private static String memberPath(String collectionPath, GroupNode collection, SchemaNode member) {
+        SchemaNode repeated = collection.children().get(0);
+        return repeated == member
+                ? collectionPath + "." + member.name()
+                : collectionPath + "." + repeated.name() + "." + member.name();
+    }
+
+    /// The repetition a list element or map member is read with: a repeated one is the
+    /// collection's own repeated field, whose repetition the collection reads.
+    private static RepetitionType memberRepetition(SchemaNode member) {
+        return member.repetitionType() == RepetitionType.REPEATED ? RepetitionType.REQUIRED : member.repetitionType();
+    }
+
+    /// Returns the column reader of the first leaf beneath `node`. All leaves beneath a node
+    /// are projected, as the read projects whole top-level fields, and share the node's layers.
+    private static ColumnReader anyLeaf(ColumnReaders readers, SchemaNode node) {
+        SchemaNode leaf = node;
+        while (leaf instanceof GroupNode group) {
+            if (group.children().isEmpty()) {
+                throw new IllegalArgumentException("Field " + group.name() + " is a group of no fields");
+            }
+            leaf = group.children().get(0);
+        }
+        return readers.getColumnReader(((PrimitiveNode) leaf).column().fieldPath().toString());
     }
 
     /// Returns the child of `struct` named `name`, or `null` if it has none.
@@ -171,11 +215,6 @@ public abstract sealed class FieldReader {
             }
         }
         return match;
-    }
-
-    private static Leaf leaf(ColumnReaders readers, LogicalType type, PrimitiveNode node, boolean utcTimestamps) {
-        ColumnReader reader = readers.getColumnReader(node.column().fieldPath().toString());
-        return new Leaf(reader, type, utcTimestamps);
     }
 
     /// Creates a vector of `capacity` records of `type` that holds nothing but nulls.
@@ -248,15 +287,17 @@ public abstract sealed class FieldReader {
         }
     }
 
-    /// An `ARRAY` of a primitive: one leaf whose values the field's repeated layer groups
-    /// into records.
+    /// An `ARRAY`: the element reader fills the child items the list's repeated layer groups
+    /// into lists.
     private static final class ListReader extends FieldReader {
 
-        private final Leaf element;
+        private final FieldReader element;
+        private final ColumnReader layers;
         private final int repeatedLayer;
 
-        private ListReader(Leaf element, int repeatedLayer) {
+        private ListReader(FieldReader element, ColumnReader layers, int repeatedLayer) {
             this.element = element;
+            this.layers = layers;
             this.repeatedLayer = repeatedLayer;
         }
 
@@ -268,33 +309,34 @@ public abstract sealed class FieldReader {
         @Override
         public void fill(WritableColumnVector vector, int count) {
             HeapArrayVector array = (HeapArrayVector) vector;
-            ColumnReader reader = element.reader();
-            int[] offsets = reader.getLayerOffsets(repeatedLayer);
-            int values = offsets[count] - offsets[0];
+            int[] offsets = layers.getLayerOffsets(repeatedLayer);
+            int values = offsets[count];
             WritableColumnVector child = childWithCapacity((WritableColumnVector) array.getChild(), element, values);
             array.setChild(child);
-            element.fill(child, values, offsets[0], reader.getLeafValidity());
+            element.fill(child, values);
             long[] starts = new long[count];
             long[] lengths = new long[count];
-            fillOffsets(offsets, count, starts, lengths);
+            setOffsets(offsets, count, starts, lengths);
             array.setOffsets(starts);
             array.setLengths(lengths);
             array.setSize(values);
-            Leaf.setNulls(array, count, 0, reader.getLayerValidity(repeatedLayer));
+            Leaf.setNulls(array, count, 0, layers.getLayerValidity(repeatedLayer));
         }
     }
 
-    /// A `MAP` or `MULTISET` of primitives: a key and a value leaf sharing the field's
+    /// A `MAP` or `MULTISET`: a key and a value reader filling the child items of the map's
     /// repeated layer.
     private static final class MapReader extends FieldReader {
 
-        private final Leaf key;
-        private final Leaf value;
+        private final FieldReader key;
+        private final FieldReader value;
+        private final ColumnReader layers;
         private final int repeatedLayer;
 
-        private MapReader(Leaf key, Leaf value, int repeatedLayer) {
+        private MapReader(FieldReader key, FieldReader value, ColumnReader layers, int repeatedLayer) {
             this.key = key;
             this.value = value;
+            this.layers = layers;
             this.repeatedLayer = repeatedLayer;
         }
 
@@ -306,53 +348,37 @@ public abstract sealed class FieldReader {
         @Override
         public void fill(WritableColumnVector vector, int count) {
             HeapMapVector map = (HeapMapVector) vector;
-            ColumnReader keyReader = key.reader();
-            int[] offsets = keyReader.getLayerOffsets(repeatedLayer);
-            int entries = offsets[count] - offsets[0];
+            int[] offsets = layers.getLayerOffsets(repeatedLayer);
+            int entries = offsets[count];
             WritableColumnVector keys = childWithCapacity((WritableColumnVector) map.getKeyColumnVector(), key, entries);
             WritableColumnVector values = childWithCapacity((WritableColumnVector) map.getValueColumnVector(), value, entries);
             map.setKeys(keys);
             map.setValues(values);
-            key.fill(keys, entries, offsets[0], keyReader.getLeafValidity());
-            value.fill(values, entries, offsets[0], value.reader().getLeafValidity());
+            key.fill(keys, entries);
+            value.fill(values, entries);
             long[] starts = new long[count];
             long[] lengths = new long[count];
-            fillOffsets(offsets, count, starts, lengths);
+            setOffsets(offsets, count, starts, lengths);
             map.setOffsets(starts);
             map.setLengths(lengths);
             map.setSize(entries);
-            Leaf.setNulls(map, count, 0, keyReader.getLayerValidity(repeatedLayer));
+            Leaf.setNulls(map, count, 0, layers.getLayerValidity(repeatedLayer));
         }
     }
 
-    /// A `ROW`: one reader per field. An optional Parquet group has a struct layer holding the
-    /// row's own nulls; a required one has none and is never null.
+    /// A `ROW`: one reader per field, filling the same items. An optional Parquet group has a
+    /// struct layer holding the row's own nulls; a required one has none and is never null.
     private static final class StructReader extends FieldReader {
 
         private final List<FieldReader> fields;
+        private final ColumnReader layers;
         private final int structLayer;
-        private final ColumnReader anyLeaf;
 
-        private StructReader(List<FieldReader> fields, int structLayer) {
+        /// @param layers a reader of the struct layer, or `null` if the group is required
+        private StructReader(List<FieldReader> fields, ColumnReader layers, int structLayer) {
             this.fields = fields;
+            this.layers = layers;
             this.structLayer = structLayer;
-            this.anyLeaf = structLayer >= 0 ? firstLeaf(fields) : null;
-        }
-
-        private static ColumnReader firstLeaf(List<FieldReader> fields) {
-            for (FieldReader field : fields) {
-                ColumnReader leaf = switch (field) {
-                    case Primitive p -> p.leaf.reader();
-                    case ListReader l -> l.element.reader();
-                    case MapReader m -> m.key.reader();
-                    case StructReader s -> firstLeaf(s.fields);
-                    case Missing missing -> null;
-                };
-                if (leaf != null) {
-                    return leaf;
-                }
-            }
-            return null;
         }
 
         @Override
@@ -372,27 +398,28 @@ public abstract sealed class FieldReader {
                 vectors[i].reset();
                 fields.get(i).fill(vectors[i], count);
             }
-            if (anyLeaf != null) {
-                Leaf.setNulls(row, count, 0, anyLeaf.getLayerValidity(structLayer));
+            if (layers != null) {
+                Leaf.setNulls(row, count, 0, layers.getLayerValidity(structLayer));
             }
         }
     }
 
-    private static void fillOffsets(int[] offsets, int count, long[] starts, long[] lengths) {
-        int first = offsets[0];
+    /// Sets the start and length of each of the `count` collections whose child items `offsets`
+    /// divides.
+    private static void setOffsets(int[] offsets, int count, long[] starts, long[] lengths) {
         for (int r = 0; r < count; r++) {
-            starts[r] = offsets[r] - first;
+            starts[r] = offsets[r];
             lengths[r] = offsets[r + 1] - offsets[r];
         }
     }
 
-    /// Returns `child`, reset, if it holds `values` values, else a new vector of `leaf` that does.
-    private static WritableColumnVector childWithCapacity(WritableColumnVector child, Leaf leaf, int values) {
+    /// Returns `child`, reset, if it holds `values` values, else a new vector of `reader` that does.
+    private static WritableColumnVector childWithCapacity(WritableColumnVector child, FieldReader reader, int values) {
         if (capacity(child) >= values) {
             child.reset();
             return child;
         }
-        return leaf.createVector(Math.max(values, capacity(child) * 2));
+        return reader.createVector(Math.max(values, capacity(child) * 2));
     }
 
     private static int capacity(ColumnVector vector) {

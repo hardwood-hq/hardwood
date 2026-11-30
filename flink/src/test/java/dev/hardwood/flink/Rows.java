@@ -26,6 +26,8 @@ import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.flink.table.types.logical.MapType;
 import org.apache.flink.table.types.logical.RowType;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 /// Reads the rows of a [BulkFormat] as strings, so that rows of two formats compare by value.
 final class Rows {
 
@@ -56,15 +58,30 @@ final class Rows {
         return splits;
     }
 
+    /// Compares row by row, reporting the first row that differs.
+    static void assertSameRows(List<String> actual, List<String> expected) {
+        for (int i = 0; i < Math.min(actual.size(), expected.size()); i++) {
+            assertThat(actual.get(i)).as("row %d", i).isEqualTo(expected.get(i));
+        }
+        assertThat(actual.size()).as("row count").isEqualTo(expected.size());
+    }
+
     /// Reads all rows of `splits`, in order, as strings.
     static List<String> read(BulkFormat<RowData, FileSourceSplit> format, RowType type, List<FileSourceSplit> splits)
+            throws IOException {
+        return read(format, type, splits, type);
+    }
+
+    /// Reads all rows of `splits`, of `type`, in order, as strings of `view` ([#toString(Object, LogicalType, LogicalType)]).
+    static List<String> read(BulkFormat<RowData, FileSourceSplit> format, RowType type, List<FileSourceSplit> splits,
+                             RowType view)
             throws IOException {
         List<String> rows = new ArrayList<>();
         for (FileSourceSplit split : splits) {
             try (BulkFormat.Reader<RowData> reader = format.createReader(new Configuration(), split)) {
                 for (BulkFormat.RecordIterator<RowData> batch = reader.readBatch(); batch != null; batch = reader.readBatch()) {
                     for (RecordAndPosition<RowData> record = batch.next(); record != null; record = batch.next()) {
-                        rows.add(toString(record.getRecord(), type));
+                        rows.add(toString(record.getRecord(), type, view));
                     }
                     batch.releaseBatch();
                 }
@@ -76,25 +93,41 @@ final class Rows {
     /// Renders `value`, of Flink's internal data structure for `type`, with map entries sorted
     /// and binary values in hex.
     static String toString(Object value, LogicalType type) {
+        return toString(value, type, type);
+    }
+
+    /// Renders `value`, of Flink's internal data structure for `type`, as a value of `view`, a
+    /// type of the same shape whose rows may name fewer, other or reordered fields: a row's
+    /// fields are taken by name, and a field `type` does not have renders as null.
+    static String toString(Object value, LogicalType type, LogicalType view) {
         if (value == null) {
             return "null";
         }
         return switch (type.getTypeRoot()) {
             case ROW -> {
                 RowType rowType = (RowType) type;
+                RowType viewType = (RowType) view;
                 List<String> fields = new ArrayList<>();
-                for (int i = 0; i < rowType.getFieldCount(); i++) {
+                for (RowType.RowField field : viewType.getFields()) {
+                    int i = rowType.getFieldNames().indexOf(field.getName());
+                    if (i < 0) {
+                        fields.add("null");
+                        continue;
+                    }
                     LogicalType fieldType = rowType.getTypeAt(i);
-                    fields.add(toString(RowData.createFieldGetter(fieldType, i).getFieldOrNull((RowData) value), fieldType));
+                    Object fieldValue = RowData.createFieldGetter(fieldType, i).getFieldOrNull((RowData) value);
+                    fields.add(toString(fieldValue, fieldType, field.getType()));
                 }
                 yield "(" + String.join(", ", fields) + ")";
             }
-            case ARRAY -> "[" + String.join(", ", elements((ArrayData) value, ((ArrayType) type).getElementType())) + "]";
+            case ARRAY -> "[" + String.join(", ", elements((ArrayData) value, ((ArrayType) type).getElementType(),
+                    ((ArrayType) view).getElementType())) + "]";
             case MAP -> {
                 MapType mapType = (MapType) type;
+                MapType mapView = (MapType) view;
                 MapData map = (MapData) value;
-                List<String> keys = elements(map.keyArray(), mapType.getKeyType());
-                List<String> values = elements(map.valueArray(), mapType.getValueType());
+                List<String> keys = elements(map.keyArray(), mapType.getKeyType(), mapView.getKeyType());
+                List<String> values = elements(map.valueArray(), mapType.getValueType(), mapView.getValueType());
                 List<String> entries = new ArrayList<>();
                 for (int i = 0; i < keys.size(); i++) {
                     entries.add(keys.get(i) + "=" + values.get(i));
@@ -107,11 +140,11 @@ final class Rows {
         };
     }
 
-    private static List<String> elements(ArrayData array, LogicalType elementType) {
+    private static List<String> elements(ArrayData array, LogicalType elementType, LogicalType elementView) {
         ArrayData.ElementGetter getter = ArrayData.createElementGetter(elementType);
         List<String> elements = new ArrayList<>();
         for (int i = 0; i < array.size(); i++) {
-            elements.add(toString(getter.getElementOrNull(array, i), elementType));
+            elements.add(toString(getter.getElementOrNull(array, i), elementType, elementView));
         }
         return elements;
     }

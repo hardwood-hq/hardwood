@@ -5,6 +5,7 @@ Describes how the `hardwood-flink` module reads Parquet files in Apache Flink: i
 Related documents:
 
 - [COLUMN_READER.md](COLUMN_READER.md): the `ColumnReaders` group and the layer model the format reads through
+- [NESTED_DECODE.md](NESTED_DECODE.md): how a leaf's layers derive from the schema, which the field readers follow
 - [THREADING.md](THREADING.md): contexts of zero threads
 - [INPUT_FILES.md](INPUT_FILES.md): the `InputFile` contract `FlinkInputFile` implements
 - [LOGICAL_TYPES.md](LOGICAL_TYPES.md): the Parquet annotations behind the type pairings
@@ -20,7 +21,7 @@ Related documents:
 | `HardwoodParquetFormatFactory` | `BulkReaderFormatFactory` of the table format `hardwood-parquet`, registered as a Flink `Factory` service; options `batch-size` and `utc-timezone`, named as the `parquet` format's |
 | `HardwoodParquetInputFormat` | `BulkFormat<RowData, FileSourceSplit>` for a row type, built through a builder |
 
-Everything else lives in `dev.hardwood.flink.internal`: `SplitReader` (one split's read), `FlinkInputFile` (a file read through a Flink file system), `Filter`, `FilterExpressions` and `FilterPredicates` (a query's filters), `FieldReader` (one top-level field), `Leaf` (one Parquet column into one Flink vector) and `DecimalVector`.
+Everything else lives in `dev.hardwood.flink.internal`: `SplitReader` (one split's read), `FlinkInputFile` (a file read through a Flink file system), `Filter`, `FilterExpressions` and `FilterPredicates` (a query's filters), `FieldReader` (one field, at any depth), `Leaf` (one Parquet column into one Flink vector) and `DecimalVector`.
 
 The factory implements no write side and no statistics reporting. Partition columns and metadata columns are added by the filesystem connector, so the format reads only the file's own fields.
 
@@ -65,17 +66,22 @@ Hardwood rejects an equality with a literal the column cannot store (finer than 
 
 ## Filling vectors
 
-`FieldReader` is a sealed hierarchy built once per split from the Flink type and the Parquet node:
+`FieldReader` is a sealed hierarchy built once per split from the Flink type and the Parquet node, recursively, so any tree of the readers below nests in any other:
 
-| Reader | Parquet field | Flink vector |
+| Reader | Parquet node | Flink vector |
 |---|---|---|
 | `Primitive` | a leaf without repetition | the leaf's heap vector |
-| `ListReader` | a `LIST` group of a primitive | `HeapArrayVector` |
-| `MapReader` | a `MAP` group of primitive key and value | `HeapMapVector` |
+| `ListReader` | a `LIST` group, or a repeated field outside a `LIST` or `MAP` group | `HeapArrayVector` |
+| `MapReader` | a `MAP` group | `HeapMapVector` |
 | `StructReader` | a group, fields matched by name | `HeapRowVector` |
 | `Missing` | absent from the file | vectors of nulls |
 
-Each group a leaf sits in contributes one layer to the leaf's layer chain when it is optional (a struct layer) or repeated (a repeated layer). The readers count these layers as they descend, so a collection reads its offsets and validity from its own layer, and an optional struct reads its nulls from its struct layer through any leaf beneath it. A required struct has no layer and is never null. A collection whose element, key or value is a group fails with `UnsupportedOperationException`; a repeated field read as a primitive or a `ROW` fails with `IllegalArgumentException`.
+Each reader sits at one index of the layer chain of the leaves beneath its node ([COLUMN_READER.md](COLUMN_READER.md#batch-model-and-layers)) and fills that layer's items, from the first: a top-level field the batch's records. A list or map node contributes a `REPEATED` layer at its index; its member readers sit one index further and fill all child items of the batch, which the layer's offsets divide among the collections. An optional group contributes a `STRUCT` layer holding the row's nulls, its fields one index further over the same items; a required group contributes none and is never null. A leaf's items are its values. This mirrors Hardwood's derivation of layers from the schema ([NESTED_DECODE.md](NESTED_DECODE.md#schema-to-layers)), which the readers must follow node for node:
+
+- A repeated field outside a `LIST` or `MAP` group is a required list of the field itself: its `REPEATED` layer, then the field read as required one index further.
+- A list element or map member that is the collection's repeated field (a two-level list, a legacy element the list's backward-compatibility rules select) is read as required, as the collection's layer already accounts for its repetition.
+
+A collection's offsets and validity, and an optional group's nulls, are read through the first leaf beneath its Parquet node: the read projects whole top-level fields, so every leaf beneath a node is read and shares the node's layers, and a `ROW` whose fields the file lacks still reads its own nulls. A repeated field read as other than an `ARRAY`, a group read as a primitive and a node of another shape than the Flink type fail with `IllegalArgumentException` naming the field's Parquet path.
 
 A collection's child vector holds the batch's element values; it is reused while large enough and replaced, at double the size, when not.
 
@@ -83,4 +89,4 @@ A collection's child vector holds the batch's element values; it is reused while
 
 `DecimalVector` holds a decimal's unscaled value in the heap vector of its physical type (`INT32`, `INT64` or bytes) and serves Flink's `getDecimal` from it, at any level of a row.
 
-Tests: `FilterPushdownTest` runs SQL with filters through `parquet` and `hardwood-parquet` over a fixture of the values in the table above and compares the rows; `FilterPredicatesTest` covers the conversion; `DifferentialTest` reads every core fixture through `parquet` and `hardwood-parquet` and compares the rows, as one split and as three splits of three-row batches, the latter also through a Flink file system of a scheme of its own (`StreamOnlyFileSystem`); `FlinkInputFileTest` reads ranges from eight threads at once; `FlinkNativeS3IT` and `FlinkHadoopS3IT` read a table on s3proxy through `flink-s3-fs-native` and through `flink-s3-fs-hadoop` with the `random` input policy, each loaded as a plugin, the latter on Java 21 to 23 only, as the plugin's Hadoop fails on later versions; `HardwoodParquetFormatFactoryTest` runs SQL over a partitioned table on a MiniCluster; `HardwoodParquetInputFormatTest` covers the rejections, a pushed filter's rows and checkpoint restore with and without one.
+Tests: `FilterPushdownTest` runs SQL with filters through `parquet` and `hardwood-parquet` over a fixture of the values in the table above and compares the rows; `FilterPredicatesTest` covers the conversion; `DifferentialTest` reads every core fixture through `parquet` and `hardwood-parquet` and compares the rows, as one split and as three splits of three-row batches, the latter also through a Flink file system of a scheme of its own (`StreamOnlyFileSystem`), field by field where `parquet` fails on a fixture, and against the documented rows where `parquet` misreads a repeated field outside a `LIST` or `MAP` group; `NestingTest` compares a fixture nesting lists, maps and rows in one another, with nulls and empty collections at every level, also with rows' fields reordered and absent; `FlinkInputFileTest` reads ranges from eight threads at once; `FlinkNativeS3IT` and `FlinkHadoopS3IT` read a table on s3proxy through `flink-s3-fs-native` and through `flink-s3-fs-hadoop` with the `random` input policy, each loaded as a plugin, the latter on Java 21 to 23 only, as the plugin's Hadoop fails on later versions; `HardwoodParquetFormatFactoryTest` runs SQL over a partitioned table on a MiniCluster; `HardwoodParquetInputFormatTest` covers the rejections, a pushed filter's rows and checkpoint restore with and without one.
