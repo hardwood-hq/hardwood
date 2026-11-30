@@ -152,7 +152,7 @@ A `LIST` column in which every row is a present list of exactly `k` present elem
 
 | Condition | Rule |
 |---|---|
-| Enabled | The reader option `hardwood.fixed-list-fast-path` is `"true"` (case-insensitive). The option is off by default; see [docs/content/reference/reader.md](../docs/content/reference/reader.md). `ParquetFileReader` resolves it and threads it to every nested column and its `PageDecoder`s. |
+| Enabled | Always, unless the internal system property `hardwood.internal.fixedListFastPath` is `"false"`, which tests and benchmarks set to compare against the regular path. `ParquetFileReader` resolves it at `open` and threads it to every nested column and its `PageDecoder`s. |
 | Element type | Physical type `BOOLEAN`, `INT32`, `INT64`, `FLOAT` or `DOUBLE`. |
 | Level geometry | `maxRepetitionLevel == 1`, and `maxDefinitionLevel == 2`, or `maxDefinitionLevel == 1` with a leaf whose own repetition is not `REPEATED`. |
 | Page format | `DataPageV2`: both level regions non-empty. `DataPageV1`: both level encodings `RLE` and both level regions non-empty. Legacy `BIT_PACKED` levels do not qualify. |

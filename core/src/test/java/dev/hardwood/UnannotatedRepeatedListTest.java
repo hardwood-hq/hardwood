@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetFileReader;
-import dev.hardwood.reader.ReaderConfig;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.row.PqIntList;
 import dev.hardwood.row.PqList;
@@ -86,12 +85,9 @@ class UnannotatedRepeatedListTest {
     @Test
     void annotatedRequiredListReadsThroughFixedSizeListFastPath() throws Exception {
         Path file = Paths.get("src/test/resources/unannotated_repeated_annotated_list_test.parquet");
-        ReaderConfig fastPathOn =
-                ReaderConfig.builder().option("hardwood.fixed-list-fast-path", "true").build();
-
         try (HardwoodContext context = HardwoodContext.create();
                 ParquetFileReader fileReader =
-                        ParquetFileReader.open(InputFile.of(file), context, fastPathOn);
+                        ParquetFileReader.open(InputFile.of(file), context);
                 RowReader rowReader = fileReader.rowReader()) {
 
             assertThat(rowReader.hasNext()).isTrue();

@@ -358,12 +358,11 @@ Sizing the decode pool is a resource concern and stays on the context. A behavio
 
 | Key | Default | Kind | Gates |
 |---|---|---|---|
-| `hardwood.fixed-list-fast-path` | `false` (opt-in) | Transitional: the default flips once the path is trusted, then the key is retired | The fixed-size-list decode fast path ([NESTED_DECODE.md](NESTED_DECODE.md)) |
 | `hardwood.metadata-filtering` | `true` | Permanent escape hatch for files with unreliable metadata | Every metadata-derived filter decision ([STATISTICS_PRUNING.md](STATISTICS_PRUNING.md)) |
 
-A stable knob that needs a typed contract stays typed on its builder and out of the map, as `batchSize(int)` does on the column-reader builders. The `hardwood.internal.*` system properties (`maxCoalescedBytes`, the largest request, S; `fetchAheadBytes`, the speculative data bytes one read holds, F; `indexWindowBytes`, the page-index window budget; `tailBytes`, the size of a file's tail; `maxFilesAhead`, the files a multi-file read opens ahead; `maxWorkingSetBytes` and `readAheadBytes`, the working-set limit and the read-ahead buffer ([VALUE_DECODE.md](VALUE_DECODE.md#page-decode)); `zeroThreads`, which makes every context one of zero threads so the test suites can run on them; and `batchSize`, which replaces the auto batch size so the test suites can run at small batch capacities) are overrides for tuning and testing and not part of `ReaderConfig`. The user-facing option reference is [reader.md](../docs/content/reference/reader.md#reader-options).
+A stable knob that needs a typed contract stays typed on its builder and out of the map, as `batchSize(int)` does on the column-reader builders. The `hardwood.internal.*` system properties (`maxCoalescedBytes`, the largest request, S; `fetchAheadBytes`, the speculative data bytes one read holds, F; `indexWindowBytes`, the page-index window budget; `tailBytes`, the size of a file's tail; `maxFilesAhead`, the files a multi-file read opens ahead; `maxWorkingSetBytes` and `readAheadBytes`, the working-set limit and the read-ahead buffer ([VALUE_DECODE.md](VALUE_DECODE.md#page-decode)); `zeroThreads`, which makes every context one of zero threads so the test suites can run on them; `fixedListFastPath`, which turns the fixed-size-list fast path off so tests and benchmarks can compare it with the regular path; and `batchSize`, which replaces the auto batch size so the test suites can run at small batch capacities) are overrides for tuning and testing and not part of `ReaderConfig`. The user-facing option reference is [reader.md](../docs/content/reference/reader.md#reader-options).
 
-Tests: `MetadataFilteringOptionTest`, `FixedSizeListFastPathReadTest`.
+Tests: `MetadataFilteringOptionTest`.
 
 ## Boundaries
 

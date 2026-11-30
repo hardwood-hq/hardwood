@@ -26,7 +26,6 @@ import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ParquetFileReader;
-import dev.hardwood.reader.ReaderConfig;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.row.PqDoubleList;
 import dev.hardwood.row.PqIntList;
@@ -92,7 +91,7 @@ class HeldRowValuesTest {
     /// row, is read as a fixed-width batch.
     @ParameterizedTest
     @CsvSource({ "true, false", "false, false", "true, true", "false, true" })
-    void flyweightsHeldAcrossBatchesReadTheirOwnRow(boolean dictionary, boolean fixedListFastPath) throws IOException {
+    void flyweightsHeldAcrossBatchesReadTheirOwnRow(boolean dictionary, boolean fixedListFastPath) throws Exception {
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, SCHEMA,
                 WriterConfig.builder().rowGroupTargetRows(ROW_GROUP_ROWS).build())) {
@@ -102,11 +101,20 @@ class HeldRowValuesTest {
             }
         }
 
+        List<Held> held = fixedListFastPath
+                ? readHeld(out, dictionary)
+                : FixedListFastPathOff.read(() -> readHeld(out, dictionary));
+        assertThat(held).hasSize(ROWS);
+        for (int row = 0; row < ROWS; row++) {
+            assertRow(held.get(row), row, dictionary);
+        }
+    }
+
+    /// Reads every row of `out`, holding each row's flyweights.
+    private static List<Held> readHeld(InMemoryOutputFile out, boolean dictionary) throws IOException {
         List<Held> held = new ArrayList<>(ROWS);
-        ReaderConfig config = ReaderConfig.builder()
-                .option("hardwood.fixed-list-fast-path", Boolean.toString(fixedListFastPath)).build();
         try (HardwoodContext context = HardwoodContext.create();
-             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()), context, config);
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()), context);
              RowReader rows = reader.rowReader()) {
             assertThat(reader.getFileMetaData().rowGroups()).hasSize(ROWS / ROW_GROUP_ROWS);
             for (ColumnChunk column : reader.getFileMetaData().rowGroups().get(0).columns()) {
@@ -124,11 +132,7 @@ class HeldRowValuesTest {
                         rows.getList("items").structs(), rows.getMap("counts")));
             }
         }
-
-        assertThat(held).hasSize(ROWS);
-        for (int row = 0; row < ROWS; row++) {
-            assertRow(held.get(row), row, dictionary);
-        }
+        return held;
     }
 
     /// The values of row `row`, so that a value read from another row differs: distinct per row on a

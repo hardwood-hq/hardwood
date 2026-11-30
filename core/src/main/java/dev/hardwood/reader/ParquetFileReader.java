@@ -107,6 +107,10 @@ public class ParquetFileReader implements Closeable {
     /// Internal system property replacing the auto batch size, see [#resolveBatchSize].
     private static final String BATCH_SIZE_OVERRIDE_PROPERTY = "hardwood.internal.batchSize";
 
+    /// Internal system property disabling the fixed-size-list read fast path, see
+    /// [#resolveFixedListFastPath].
+    private static final String FIXED_LIST_FAST_PATH_PROPERTY = "hardwood.internal.fixedListFastPath";
+
     private final List<InputFile> inputFiles;
     private final FileMetaData firstFileMetaData;
     private final FileMetadataCache fileMetadataCache;
@@ -167,11 +171,6 @@ public class ParquetFileReader implements Closeable {
         this.ownsInputFiles = ownsInputFiles;
     }
 
-    /// Reader option key: set to `"true"` to enable the fixed-size-list read
-    /// fast path (disabled by default). A transitional opt-in — string-keyed
-    /// via [ReaderConfig] so it can be retired without breaking callers.
-    private static final String FIXED_LIST_FAST_PATH_OPTION = "hardwood.fixed-list-fast-path";
-
     /// Reader option key: set to `"false"` to disable metadata-based filtering
     /// (enabled by default). With it disabled, no metadata-derived shortcut is
     /// taken for a filtered read — no row-group pruning from statistics, bloom
@@ -184,18 +183,24 @@ public class ParquetFileReader implements Closeable {
     /// The [ReaderConfig] option keys the reader recognises. Unknown keys are
     /// ignored (so a flag can be retired without breaking callers) but logged at
     /// `WARNING`, so a typo in a live key surfaces instead of taking the default.
-    private static final Set<String> KNOWN_READER_OPTIONS = Set.of(FIXED_LIST_FAST_PATH_OPTION,
-            METADATA_FILTERING_OPTION);
+    private static final Set<String> KNOWN_READER_OPTIONS = Set.of(METADATA_FILTERING_OPTION);
 
     private static final Lazy<System.Logger> LOG = Lazy.of(() -> System.getLogger(ParquetFileReader.class.getName()));
 
-    /// Resolves the fixed-size-list fast-path flag from a [ReaderConfig]. The fast
-    /// path is **opt-in**: it stays disabled unless the option is explicitly
-    /// `"true"`, so it is off by default while it matures and a caller must enable
-    /// it deliberately.
-    private static boolean resolveFixedListFastPath(ReaderConfig readerConfig) {
-        return "true".equalsIgnoreCase(
-                readerConfig.options().getOrDefault(FIXED_LIST_FAST_PATH_OPTION, "false"));
+    /// Whether the fixed-size-list read fast path may engage: always, unless
+    /// [#FIXED_LIST_FAST_PATH_PROPERTY] is `"false"`, which tests and benchmarks set to
+    /// compare against the regular reconstruction path. Any value other than `"true"` or
+    /// `"false"` is rejected rather than taken as either.
+    private static boolean resolveFixedListFastPath() {
+        String value = System.getProperty(FIXED_LIST_FAST_PATH_PROPERTY);
+        if (value == null || value.equalsIgnoreCase("true")) {
+            return true;
+        }
+        if (value.equalsIgnoreCase("false")) {
+            return false;
+        }
+        throw new IllegalArgumentException(
+                FIXED_LIST_FAST_PATH_PROPERTY + " must be true or false, but was: " + value);
     }
 
     /// Resolves the metadata-filtering flag from a [ReaderConfig]. Filtering
@@ -297,7 +302,7 @@ public class ParquetFileReader implements Closeable {
             throw new IllegalArgumentException("At least one file must be provided");
         }
         warnUnknownReaderOptions(readerConfig);
-        boolean fixedListFastPathEnabled = resolveFixedListFastPath(readerConfig);
+        boolean fixedListFastPathEnabled = resolveFixedListFastPath();
         boolean metadataFilteringEnabled = resolveMetadataFiltering(readerConfig);
         List<InputFile> files = List.copyOf(inputFiles);
         InputFile first = files.get(0);

@@ -28,7 +28,6 @@ import dev.hardwood.metadata.SchemaElement;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetReadException;
-import dev.hardwood.reader.ReaderConfig;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.reader.SchemaIncompatibleException;
 import dev.hardwood.row.PqList;
@@ -167,14 +166,14 @@ class FiniteVectorLogicalTypeTest {
 
     @Test
     void aVectorOfAnotherLengthIsAReadFailure() {
-        assertReadFails("finite_vector_wrong_length.parquet", ReaderConfig.defaults(),
+        assertReadFails("finite_vector_wrong_length.parquet",
                 "[finite_vector_wrong_length.parquet: row group 0, column 'vector.list.element', page 0] "
                         + "A FINITE_VECTOR(3) value holds 2 elements; every non-null vector holds exactly 3");
     }
 
     @Test
     void anEmptyVectorIsAReadFailure() {
-        assertReadFails("finite_vector_empty.parquet", ReaderConfig.defaults(),
+        assertReadFails("finite_vector_empty.parquet",
                 "[finite_vector_empty.parquet: row group 0, column 'vector.list.element', page 0] "
                         + "A FINITE_VECTOR(2) value holds 0 elements; every non-null vector holds exactly 2");
     }
@@ -182,7 +181,7 @@ class FiniteVectorLogicalTypeTest {
     @Test
     void aVectorSpanningPagesOfAnotherLengthIsAReadFailure() {
         // The vector of row 3 starts at level position 15, on the sixth page of three positions
-        assertReadFails("finite_vector_spanning_pages_wrong_length.parquet", ReaderConfig.defaults(),
+        assertReadFails("finite_vector_spanning_pages_wrong_length.parquet",
                 "[finite_vector_spanning_pages_wrong_length.parquet: row group 0, column 'vector.list.element', "
                         + "page 5] A FINITE_VECTOR(5) value holds 6 elements; every non-null vector holds exactly 5");
     }
@@ -190,7 +189,7 @@ class FiniteVectorLogicalTypeTest {
     /// A vector as a list element starts at repetition level 1, inside its record.
     @Test
     void aVectorInAListOfAnotherLengthIsAReadFailure() {
-        assertReadFails("finite_vector_nested_wrong_length.parquet", ReaderConfig.defaults(),
+        assertReadFails("finite_vector_nested_wrong_length.parquet",
                 "[finite_vector_nested_wrong_length.parquet: row group 0, column 'pairs.list.element.list.element', "
                         + "page 0] A FINITE_VECTOR(2) value holds 3 elements; every non-null vector holds exactly 2");
     }
@@ -198,7 +197,7 @@ class FiniteVectorLogicalTypeTest {
     /// An empty vector as a list element is one level below the element, under a present entry.
     @Test
     void anEmptyVectorInAListIsAReadFailure() {
-        assertReadFails("finite_vector_nested_empty.parquet", ReaderConfig.defaults(),
+        assertReadFails("finite_vector_nested_empty.parquet",
                 "[finite_vector_nested_empty.parquet: row group 0, column 'pairs.list.element.list.element', "
                         + "page 0] A FINITE_VECTOR(2) value holds 0 elements; every non-null vector holds exactly 2");
     }
@@ -206,7 +205,7 @@ class FiniteVectorLogicalTypeTest {
     /// The null struct of the second row is no vector; the vector of the third is one element short.
     @Test
     void aVectorInAStructOfAnotherLengthIsAReadFailure() {
-        assertReadFails("finite_vector_in_struct_wrong_length.parquet", ReaderConfig.defaults(),
+        assertReadFails("finite_vector_in_struct_wrong_length.parquet",
                 "[finite_vector_in_struct_wrong_length.parquet: row group 0, column 's.v.list.element', page 0] "
                         + "A FINITE_VECTOR(2) value holds 1 elements; every non-null vector holds exactly 2");
     }
@@ -215,17 +214,16 @@ class FiniteVectorLogicalTypeTest {
     /// every value is present, as every value of this fixture is.
     @Test
     void theColumnReaderChecksTheLength() {
-        ReaderConfig config = ReaderConfig.builder().option("hardwood.fixed-list-fast-path", "false").build();
-        assertThatThrownBy(() -> {
+        assertThatThrownBy(() -> FixedListFastPathOff.run(() -> {
             try (HardwoodContext context = HardwoodContext.create();
                  ParquetFileReader reader = ParquetFileReader.open(
-                         InputFile.of(RESOURCES.resolve("finite_vector_uniform_wrong_length.parquet")), context, config);
+                         InputFile.of(RESOURCES.resolve("finite_vector_uniform_wrong_length.parquet")), context);
                  ColumnReader column = reader.columnReader("vector.list.element")) {
                 while (column.nextBatch()) {
                     column.getRecordCount();
                 }
             }
-        })
+        }))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("[finite_vector_uniform_wrong_length.parquet: row group 0, column 'vector.list.element', "
                         + "page 0] A FINITE_VECTOR(3) value holds 2 elements; every non-null vector holds exactly 3");
@@ -236,11 +234,17 @@ class FiniteVectorLogicalTypeTest {
     @ParameterizedTest
     @ValueSource(booleans = { true, false })
     void uniformVectorsOfAnotherLengthAreAReadFailure(boolean fastPath) {
-        ReaderConfig config = ReaderConfig.builder()
-                .option("hardwood.fixed-list-fast-path", Boolean.toString(fastPath))
-                .build();
-        assertReadFails("finite_vector_uniform_wrong_length.parquet", config,
-                "[finite_vector_uniform_wrong_length.parquet: row group 0, column 'vector.list.element', page 0] "
+        String file = "finite_vector_uniform_wrong_length.parquet";
+        assertThatThrownBy(() -> {
+            if (fastPath) {
+                readAll(file);
+            }
+            else {
+                FixedListFastPathOff.run(() -> readAll(file));
+            }
+        })
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("[finite_vector_uniform_wrong_length.parquet: row group 0, column 'vector.list.element', page 0] "
                         + "A FINITE_VECTOR(3) value holds 2 elements; every non-null vector holds exactly 3");
     }
 
@@ -425,15 +429,15 @@ class FiniteVectorLogicalTypeTest {
                 .hasMessage("Schema element 'v': " + fault + "; a schema carries no annotation its field cannot carry");
     }
 
-    private static void assertReadFails(String file, ReaderConfig config, String message) {
-        assertThatThrownBy(() -> readAll(file, config))
+    private static void assertReadFails(String file, String message) {
+        assertThatThrownBy(() -> readAll(file))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage(message);
     }
 
-    private static void readAll(String file, ReaderConfig config) throws IOException {
+    private static void readAll(String file) throws IOException {
         try (HardwoodContext context = HardwoodContext.create();
-             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(RESOURCES.resolve(file)), context, config);
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(RESOURCES.resolve(file)), context);
              RowReader rows = reader.buildRowReader().build()) {
             while (rows.hasNext()) {
                 rows.next();

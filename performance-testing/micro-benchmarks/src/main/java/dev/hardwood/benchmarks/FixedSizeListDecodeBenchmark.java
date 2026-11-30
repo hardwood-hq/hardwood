@@ -44,7 +44,6 @@ import dev.hardwood.metadata.PageType;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ParquetFileReader;
-import dev.hardwood.reader.ReaderConfig;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 
@@ -81,6 +80,8 @@ public class FixedSizeListDecodeBenchmark {
 
     private static final String LIST_COLUMN = "vec.list.element";
     private static final String FLAT_COLUMN = "value";
+    /// Internal system property that turns the fast path off, read when a reader opens.
+    private static final String FAST_PATH_PROPERTY = "hardwood.internal.fixedListFastPath";
 
     @Param({})
     private String dataDir;
@@ -96,14 +97,10 @@ public class FixedSizeListDecodeBenchmark {
     private Path flatPath;
     private List<LevelRegion> levelRegions;
 
-    /// One shared context (thread pool + native pools) backs both configs. The
-    /// fast path explicitly enabled and disabled (the reconstruction baseline)
-    /// differ only in [ReaderConfig], measured on the same files. The fast path is
-    /// opt-in (off by default), so `fastConfig` sets the option rather than
-    /// relying on the defaults.
+    /// One shared context (thread pool + native pools) backs both the fast path and
+    /// the reconstruction baseline, which differ only in [#FAST_PATH_PROPERTY],
+    /// measured on the same files.
     private HardwoodContext context;
-    private ReaderConfig fastConfig;
-    private ReaderConfig noFastConfig;
 
     /// One page's raw, uncompressed level regions plus the counts the detector
     /// needs — copied out of the file so timing touches only in-memory bytes.
@@ -117,8 +114,6 @@ public class FixedSizeListDecodeBenchmark {
         flatPath = resolve("fixed_size_list_k" + k + "_flat.parquet");
         levelRegions = extractLevelRegions(listPath);
         context = HardwoodContext.create();
-        fastConfig = ReaderConfig.builder().option("hardwood.fixed-list-fast-path", "true").build();
-        noFastConfig = ReaderConfig.builder().option("hardwood.fixed-list-fast-path", "false").build();
     }
 
     @TearDown(Level.Trial)
@@ -128,27 +123,27 @@ public class FixedSizeListDecodeBenchmark {
 
     @Benchmark
     public double fastPathList() throws IOException {
-        return sumColumn(listPath, LIST_COLUMN, context, fastConfig);
+        return sumColumn(listPath, LIST_COLUMN, context, true);
     }
 
     @Benchmark
     public double naiveList() throws IOException {
-        return sumColumn(listPath, LIST_COLUMN, context, noFastConfig);
+        return sumColumn(listPath, LIST_COLUMN, context, false);
     }
 
     @Benchmark
     public double fastPathListV1() throws IOException {
-        return sumColumn(listPathV1, LIST_COLUMN, context, fastConfig);
+        return sumColumn(listPathV1, LIST_COLUMN, context, true);
     }
 
     @Benchmark
     public double naiveListV1() throws IOException {
-        return sumColumn(listPathV1, LIST_COLUMN, context, noFastConfig);
+        return sumColumn(listPathV1, LIST_COLUMN, context, false);
     }
 
     @Benchmark
     public double flatFloor() throws IOException {
-        return sumColumn(flatPath, FLAT_COLUMN, context, fastConfig);
+        return sumColumn(flatPath, FLAT_COLUMN, context, true);
     }
 
     @Benchmark
@@ -168,9 +163,10 @@ public class FixedSizeListDecodeBenchmark {
     }
 
     private static double sumColumn(Path path, String column, HardwoodContext context,
-                                    ReaderConfig config) throws IOException {
+                                    boolean fastPath) throws IOException {
+        System.setProperty(FAST_PATH_PROPERTY, Boolean.toString(fastPath));
         double sum = 0;
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path), context, config);
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path), context);
              ColumnReader col = reader.columnReader(column)) {
             while (col.nextBatch()) {
                 float[] values = col.getFloats();
