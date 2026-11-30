@@ -216,4 +216,31 @@ public interface ListBuilder {
     /// @throws IllegalArgumentException if the list's element is not a `MAP` group
     /// @throws IllegalStateException if this builder's scope has ended
     ListBuilder addMap(Consumer<MapBuilder> filler);
+
+    /// Appends an entry from a value whose type is known only at runtime, in the form
+    /// [dev.hardwood.row.PqList#get(int)] returns for the list's element type, so an element
+    /// read from one file can be written to another as it is:
+    ///
+    /// ```java
+    /// out.setList("tags", tags -> {
+    ///     for (Object element : in.getList("tags").values()) {
+    ///         tags.addValue(element);
+    ///     }
+    /// });
+    /// ```
+    ///
+    /// The value takes the form [StructBuilder#setValue(String, Object)] takes for a field of
+    /// the element's type, and is written through the `addX` for that form, with the same
+    /// checks. A `null` value appends a null entry, as [#addNull()] does. A value of any other
+    /// type is rejected rather than converted. A [dev.hardwood.row.PqStruct],
+    /// [dev.hardwood.row.PqList] or [dev.hardwood.row.PqMap] is copied as `setValue` copies one.
+    ///
+    /// @param value the value, or `null`
+    /// @return this builder, for chaining
+    /// @throws IllegalArgumentException if the value is not the form the element's type takes
+    ///         (a `PqVariant` among them, `VARIANT` values not being writable), a nested value
+    ///         is rejected as its typed setter rejects it, or the value is `null` and the
+    ///         list's element is `REQUIRED`
+    /// @throws IllegalStateException if this builder's scope has ended
+    ListBuilder addValue(Object value);
 }

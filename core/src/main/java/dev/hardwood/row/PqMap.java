@@ -187,13 +187,8 @@ public interface PqMap {
 
         /// Get the key, decoded to its logical-type representation.
         ///
-        /// Returns the same form as the typed key accessors above
-        /// (`Integer`, `Long`, `String`, `byte[]`) and additionally covers the
-        /// long-tail logical types not exposed individually — [LocalDate] for
-        /// DATE, [LocalTime] for TIME, [Instant] for TIMESTAMP, [BigDecimal]
-        /// for DECIMAL, [UUID] for UUID — with `byte[]` for un-annotated
-        /// BYTE_ARRAY / FIXED_LEN_BYTE_ARRAY columns. A key that is a group is
-        /// returned as a [PqStruct], a [PqList] or a [PqMap].
+        /// Returns the key in the form [FieldAccessor#getValue(String)] returns for a field of
+        /// the key's type.
         ///
         /// Use [#getRawKey] to obtain the underlying physical value instead.
         ///
@@ -329,11 +324,8 @@ public interface PqMap {
 
         /// Get the value, decoded to its logical-type representation.
         ///
-        /// Returns the same form as the typed value accessors above
-        /// (boxed primitive, `String`, [LocalDate], [LocalTime], [Instant],
-        /// [BigDecimal], [UUID], [PqInterval], [PqStruct], [PqList], [PqMap], [PqFile]),
-        /// with `byte[]` for un-annotated BYTE_ARRAY / FIXED_LEN_BYTE_ARRAY
-        /// columns.
+        /// Returns the value in the form [FieldAccessor#getValue(String)] returns for a field
+        /// of the value's type.
         ///
         /// Use [#getRawValue] to obtain the underlying physical value instead.
         ///

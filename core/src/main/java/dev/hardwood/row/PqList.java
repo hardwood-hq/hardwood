@@ -92,13 +92,8 @@ public interface PqList {
 
     /// Get an element by index, decoded to its logical-type representation.
     ///
-    /// Returns the value in the same form as the typed accessors below:
-    /// `Integer` / `Long` / `Float` / `Double` / `Boolean` for primitives,
-    /// `String` for STRING / ENUM / JSON, [LocalDate] for DATE, [LocalTime] for TIME,
-    /// [Instant] for TIMESTAMP, [BigDecimal] for DECIMAL, [UUID] for UUID,
-    /// [PqInterval] for INTERVAL, [PqFile] for FILE, and `byte[]` for BYTE_ARRAY /
-    /// FIXED_LEN_BYTE_ARRAY with no logical-type annotation. Nested groups surface as
-    /// [PqStruct] / [PqList] / [PqMap].
+    /// Returns the value in the form [FieldAccessor#getValue(String)] returns for a field of
+    /// the element's type.
     ///
     /// @param index the element index (0-based)
     /// @return the decoded element value, or null if the element is null
@@ -113,10 +108,7 @@ public interface PqList {
 
     /// View the elements as a [List], each decoded to its logical-type representation.
     ///
-    /// Element types match [#get]: `Integer` / `String` / [LocalDate] /
-    /// [Instant] / [BigDecimal] / [UUID] / [PqInterval] / etc., with
-    /// `byte[]` for un-annotated BYTE_ARRAY / FIXED_LEN_BYTE_ARRAY columns and
-    /// [PqStruct] / [PqList] / [PqMap] for nested groups. The returned list is
+    /// Element types are those [#get] returns. The returned list is
     /// a live view: each `get(int)` decodes lazily on demand.
     List<Object> values();
 

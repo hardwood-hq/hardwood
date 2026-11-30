@@ -364,7 +364,7 @@ The row-oriented layer takes physical values through the setter named for the ty
 | `FILE` | group | `setFile` | `PqFile` |
 | any | any | `setValue` | the form `getValue` returns, below |
 
-`ListBuilder` has the same set as `addInt`, `addString`, `addStruct`, `addFile`, `addNull`, … and `MapBuilder` has `addEntry`, whose entry struct declares the two fields `key` and `value`.
+`ListBuilder` has the same set as `addInt`, `addString`, `addStruct`, `addFile`, `addNull`, …, `addValue`, and `MapBuilder` has `addEntry`, whose entry struct declares the two fields `key` and `value`.
 
 `ListBuilder` also appends a whole array of primitives in one call. Each element of the array is appended in order, with the checks of the single-element form; an empty array appends nothing, and a `null` array fails with `IllegalArgumentException`. An array holds no null entry; `addNull()` appends one.
 
@@ -395,6 +395,8 @@ Timestamp columns split by `isAdjustedToUTC`, mirroring the reader's split betwe
 | struct group, `LIST`, `MAP` | `PqStruct`, `PqList`, `PqMap` |
 
 A `PqStruct` is copied by name: each field the target struct declares takes the source's field of that name, a field the source lacks stays unset, and a source field the target does not declare is not written. A `PqList`'s elements and a `PqMap`'s entries are copied in order the same way. A `PqVariant` is rejected.
+
+`ListBuilder.addValue(Object)` appends one element in the form `PqList.get` returns for the element type, which is the form `setValue` takes for a field of that type, and writes it through that type's `addX`, with its checks. A `null` appends a null element, as `addNull()` does; a value of any other Java type fails with `IllegalArgumentException`.
 
 A timestamp column's physical type sets the range of values it holds; its unit sets the precision on either:
 

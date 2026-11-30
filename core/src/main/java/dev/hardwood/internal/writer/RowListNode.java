@@ -237,6 +237,13 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
         return counted();
     }
 
+    @Override
+    public ListBuilder addValue(Object value) {
+        ensureActive();
+        element.writeValue("addValue", value);
+        return counted();
+    }
+
     /// A LIST group takes a [PqList], whose elements are copied in order, each written as the
     /// element its form names.
     @Override
