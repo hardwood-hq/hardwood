@@ -125,12 +125,28 @@ public final class ProjectedSchema {
         if (requests.requestsAll()) {
             return createAllColumnsProjection(schema);
         }
-        return resolve(schema, requests, completeContainers);
+        return resolve(schema, requests, completeContainers ? ContainerGroups.of(schema) : ContainerGroups.NONE);
+    }
+
+    /// Resolves `requests` against `schema`, completing the groups `containers` lists: a reader
+    /// resolving many projections against one schema finds its container groups once.
+    ///
+    /// @param schema the file schema
+    /// @param requests the requested names and leaf columns
+    /// @param containers the container groups of `schema` to complete, or [ContainerGroups#NONE]
+    ///        to keep the projection literal
+    /// @return the resolved projection
+    /// @throws IllegalArgumentException if a requested name is not found in the schema
+    public static ProjectedSchema create(FileSchema schema, ColumnRequests requests, ContainerGroups containers) {
+        if (requests.requestsAll()) {
+            return createAllColumnsProjection(schema);
+        }
+        return resolve(schema, requests, containers);
     }
 
     /// Requests may repeat or overlap: a column selected by several of them is projected once,
     /// and takes its [#exposedColumn] position from the first.
-    private static ProjectedSchema resolve(FileSchema schema, ColumnRequests requests, boolean completeContainers) {
+    private static ProjectedSchema resolve(FileSchema schema, ColumnRequests requests, ContainerGroups containers) {
         int originalCount = schema.getColumnCount();
         int fieldCount = schema.getRootNode().children().size();
         int[] requestByOriginal = new int[originalCount];
@@ -160,13 +176,9 @@ public final class ProjectedSchema {
             requested.addAll(leaves);
         }
 
-        // Enforce structural invariants on special groups: a MAP cannot be
-        // assembled without its key column, and a VARIANT or FILE group is read atomically.
-        // Pull in the required sibling leaves whenever any part of such a group
-        // is projected.
-        if (completeContainers) {
-            enforceGroupInvariants(schema.getRootNode(), requestByOriginal);
-        }
+        // A MAP cannot be assembled without its key column, and a VARIANT or FILE group is read
+        // whole: pull in those leaves wherever part of such a group is projected.
+        containers.complete(requested, requestByOriginal);
 
         int projectedCount = 0;
         for (int request : requestByOriginal) {
@@ -346,36 +358,6 @@ public final class ProjectedSchema {
         }
     }
 
-    /// Walks the schema tree and, for any special group that has at least one
-    /// projected leaf, pulls in the sibling leaves the group cannot be read
-    /// without: a MAP's `key` column, and every leaf of a VARIANT (which is
-    /// reassembled atomically). Without this, a sub-field projection such as
-    /// `people.key_value.value.age` or `var.typed_value` would leave the reader
-    /// unable to assemble the map or the variant.
-    /// Pulled-in leaves take the position of the first request that selects anything in the
-    /// group, so they sit with the rest of it.
-    private static void enforceGroupInvariants(SchemaNode node, int[] requestByOriginal) {
-        if (!(node instanceof SchemaNode.GroupNode group)) {
-            return;
-        }
-        for (SchemaNode child : group.children()) {
-            enforceGroupInvariants(child, requestByOriginal);
-        }
-        int request = firstRequest(group, requestByOriginal);
-        if (request < 0) {
-            return;
-        }
-        if (group.isVariant() || group.isFile()) {
-            addAllLeaves(group, request, requestByOriginal);
-        }
-        else if (group.isMap()) {
-            SchemaNode key = group.getMapKey();
-            if (key != null) {
-                addAllLeaves(key, request, requestByOriginal);
-            }
-        }
-    }
-
     /// The first request selecting a leaf under `node`, or -1 if none does.
     private static int firstRequest(SchemaNode node, int[] requestByOriginal) {
         return switch (node) {
@@ -391,22 +373,6 @@ public final class ProjectedSchema {
                 yield first;
             }
         };
-    }
-
-    /// Assigns `request` to every leaf under `node` no request selected yet.
-    private static void addAllLeaves(SchemaNode node, int request, int[] requestByOriginal) {
-        switch (node) {
-            case SchemaNode.PrimitiveNode prim -> {
-                if (requestByOriginal[prim.columnIndex()] < 0) {
-                    requestByOriginal[prim.columnIndex()] = request;
-                }
-            }
-            case SchemaNode.GroupNode group -> {
-                for (SchemaNode child : group.children()) {
-                    addAllLeaves(child, request, requestByOriginal);
-                }
-            }
-        }
     }
 
     /// Returns the original file schema.
