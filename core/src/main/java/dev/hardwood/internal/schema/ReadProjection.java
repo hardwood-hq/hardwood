@@ -9,7 +9,6 @@ package dev.hardwood.internal.schema;
 
 import java.util.Arrays;
 
-import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
 
 /// The columns a read exposes and the columns it decodes.
@@ -54,15 +53,15 @@ public record ReadProjection(ProjectedSchema payload, ProjectedSchema decoded) {
     /// @param schema the file schema
     /// @param requests the columns to expose
     /// @param predicateColumns the predicate's leaf columns
-    /// @param completeContainers as for [ProjectedSchema#create(FileSchema, ColumnProjection, boolean)]
+    /// @param containers as for [ProjectedSchema#create(FileSchema, ColumnRequests, ContainerGroups)]
     public static ReadProjection withPredicateColumns(FileSchema schema, ColumnRequests requests,
-            int[] predicateColumns, boolean completeContainers) {
-        ProjectedSchema payload = ProjectedSchema.create(schema, requests, completeContainers);
+            int[] predicateColumns, ContainerGroups containers) {
+        ProjectedSchema payload = ProjectedSchema.create(schema, requests, containers);
         if (requests.requestsAll() || projectsAll(payload, predicateColumns)) {
             return of(payload);
         }
         ProjectedSchema all = ProjectedSchema.create(schema, requests.plusColumns(predicateColumns),
-                completeContainers);
+                containers);
         if (all.getProjectedColumnCount() == payload.getProjectedColumnCount()) {
             return of(payload);
         }

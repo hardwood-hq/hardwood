@@ -65,7 +65,7 @@ All three name maps are `InternedNameMap`s, built once from the projected names.
 
 The index is not `ColumnSchema.columnIndex()`, the leaf's position in the file schema. The two agree only for a flat file read with `ColumnProjection.all()`; under a projection or on a nested file they differ, and a leaf index passed to an accessor reads another field or fails.
 
-Names are single path segments. Dot notation belongs to `ColumnProjection`: `columns("address.city")` projects one leaf, and the row reaches it as `getStruct("address").getString("city")`; `getString("address.city")` on the row raises as an unprojected name. A struct reached through a narrowed projection reports only the children the projection reaches. Row assembly projects with `completeContainers = true`, so projecting any part of a `MAP` pulls in its key column and projecting any part of a `VARIANT` or a `FILE` group pulls in all its leaves.
+Names are single path segments. Dot notation belongs to `ColumnProjection`: `columns("address.city")` projects one leaf, and the row reaches it as `getStruct("address").getString("city")`; `getString("address.city")` on the row raises as an unprojected name. A struct reached through a narrowed projection reports only the children the projection reaches. Row assembly completes container groups: projecting any part of a `MAP` pulls in its key column, and projecting any part of a `VARIANT` or a `FILE` group pulls in all its leaves. The reader finds these groups once per schema (`ContainerGroups`), and a read completes only the groups enclosing a leaf it projects.
 
 ### Values and nullness
 

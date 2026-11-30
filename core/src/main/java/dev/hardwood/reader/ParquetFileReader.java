@@ -38,6 +38,7 @@ import dev.hardwood.internal.reader.plan.FileMetadataCache;
 import dev.hardwood.internal.reader.row.FlatRowReader;
 import dev.hardwood.internal.reader.row.NestedRowReader;
 import dev.hardwood.internal.schema.ColumnRequests;
+import dev.hardwood.internal.schema.ContainerGroups;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.ReadProjection;
 import dev.hardwood.internal.util.Lazy;
@@ -113,6 +114,9 @@ public class ParquetFileReader implements Closeable {
     /// The layers of each of [#schema]'s columns, which every read of the reader shares; computed
     /// by the first read, so that an open for the metadata alone does not.
     private final Lazy<NestedLevelComputer.Layers[]> layers;
+    /// The MAP, VARIANT and FILE groups of [#schema] a row read completes, found on the first
+    /// row read rather than by each.
+    private final Lazy<ContainerGroups> containerGroups;
     private final HardwoodContextImpl context;
     private final boolean fixedListFastPathEnabled;
     private final boolean metadataFilteringEnabled;
@@ -155,6 +159,7 @@ public class ParquetFileReader implements Closeable {
         this.fileMetadataCache = new FileMetadataCache(inputFiles, firstFile, firstFileFooter, context);
         this.schema = firstFileFooter.schema();
         this.layers = Lazy.of(() -> NestedLevelComputer.computeLayers(schema));
+        this.containerGroups = Lazy.of(() -> ContainerGroups.of(schema));
         this.context = context;
         this.fixedListFastPathEnabled = fixedListFastPathEnabled;
         this.metadataFilteringEnabled = metadataFilteringEnabled;
@@ -527,7 +532,8 @@ public class ParquetFileReader implements Closeable {
         }
         long skip = Math.max(0, rowsInSubset - tailRows);
 
-        ProjectedSchema projectedSchema = ProjectedSchema.create(schema, projection, true);
+        ProjectedSchema projectedSchema = ProjectedSchema.create(schema, ColumnRequests.of(projection),
+                containerGroups.get());
         PreparedRead read = prepare(subset, ReadProjection.of(projectedSchema), null, true, 0, skip);
         RowReader reader = createRowReader(read, schema, ReadProjection.of(projectedSchema), null, 0, subset);
         return discardLeadingRows(reader, read.leadingRows());
@@ -569,9 +575,10 @@ public class ParquetFileReader implements Closeable {
         // filter reaches a column the read does not expose. See
         // `_designs/RECORD_FILTERING.md`.
         ReadProjection readProjection = resolved == null
-                ? ReadProjection.of(ProjectedSchema.create(schema, projection, true))
+                ? ReadProjection.of(ProjectedSchema.create(schema, ColumnRequests.of(projection),
+                        containerGroups.get()))
                 : ReadProjection.withPredicateColumns(schema, ColumnRequests.of(projection),
-                        SelectionEngine.predicateColumns(resolved), true);
+                        SelectionEngine.predicateColumns(resolved), containerGroups.get());
 
         PreparedRead read = prepare(firstFileRowGroups, readProjection, resolved, metadataFilteringEnabled, maxRows,
                 physicalSkip);
@@ -736,9 +743,9 @@ public class ParquetFileReader implements Closeable {
         // columns through one shared read (single read ⇒ all columns stay
         // row-aligned regardless of per-column page-skip capability), then
         // compact each exposed column to the matching records per batch.
-        // `false`: the columnar paths read individual leaves, so the projection stays literal.
+        // The columnar paths read individual leaves, so the projection stays literal.
         ReadProjection readProjection = ReadProjection.withPredicateColumns(schema, requests,
-                SelectionEngine.predicateColumns(resolved), false);
+                SelectionEngine.predicateColumns(resolved), ContainerGroups.NONE);
         return openRead(readProjection, resolved, rowGroups, batchSize);
     }
 
