@@ -104,9 +104,8 @@ public final class BinaryPageValues {
     ///
     /// @throws ParquetReadException if the value section does not hold exactly the page's values
     public static BinaryPageValues plain(PhysicalType type, int width, int[] definitionLevels, int maxDefinitionLevel,
-                                  int numValues, byte[] data, int offset, int limit,
+                                  int numValues, int nonNull, byte[] data, int offset, int limit,
                                   PageDecoder.LevelScratch scratch) {
-        int nonNull = FlatPageValues.countNonNull(definitionLevels, maxDefinitionLevel, numValues);
         boolean allPresent = nonNull == numValues;
         int[] prefix = null;
         int end;
@@ -143,8 +142,8 @@ public final class BinaryPageValues {
     ///
     /// @throws ParquetReadException if the value section does not hold exactly the page's values
     public static BinaryPageValues byteStreamSplit(int width, int[] definitionLevels, int maxDefinitionLevel, int numValues,
-                                            byte[] data, int offset, int limit, PageDecoder.LevelScratch scratch) {
-        int nonNull = FlatPageValues.countNonNull(definitionLevels, maxDefinitionLevel, numValues);
+                                            int nonNull, byte[] data, int offset, int limit,
+                                            PageDecoder.LevelScratch scratch) {
         long bytes = (long) nonNull * width;
         if (bytes != limit - offset) {
             throw new ParquetReadException("BYTE_STREAM_SPLIT value section holds " + (limit - offset)
@@ -168,9 +167,8 @@ public final class BinaryPageValues {
     /// copies the bytes from where they lie.
     ///
     /// @throws ParquetReadException if the value section does not hold exactly the page's values
-    static BinaryPageValues deltaLength(int[] definitionLevels, int maxDefinitionLevel, int numValues, byte[] data,
-                                        int offset, int limit, PageDecoder.LevelScratch scratch) {
-        int nonNull = FlatPageValues.countNonNull(definitionLevels, maxDefinitionLevel, numValues);
+    static BinaryPageValues deltaLength(int[] definitionLevels, int maxDefinitionLevel, int numValues, int nonNull,
+                                        byte[] data, int offset, int limit, PageDecoder.LevelScratch scratch) {
         int[] lengths = scratch.lengths(nonNull);
         // The lengths' header is there even when no value is
         DeltaBinaryPackedDecoder lengthDecoder = new DeltaBinaryPackedDecoder(data, offset, limit);
@@ -199,9 +197,8 @@ public final class BinaryPageValues {
     ///
     /// @throws ParquetReadException if the value section is malformed
     static BinaryPageValues deltaByteArray(int width, int[] definitionLevels, int maxDefinitionLevel, int numValues,
-                                           byte[] data, int offset, int limit, PageDecoder.LevelScratch scratch,
-                                           LongConsumer chargeValues) {
-        int nonNull = FlatPageValues.countNonNull(definitionLevels, maxDefinitionLevel, numValues);
+                                           int nonNull, byte[] data, int offset, int limit,
+                                           PageDecoder.LevelScratch scratch, LongConsumer chargeValues) {
         int[] prefixLengths = scratch.prefixLengths(nonNull);
         int[] suffixLengths = scratch.lengths(nonNull);
         // Both lengths' headers are there even when no value is
@@ -336,9 +333,8 @@ public final class BinaryPageValues {
     /// ids are checked against the dictionary as a fill decodes them.
     ///
     /// @throws ParquetReadException if the section's bit width is missing or above `32`
-    static BinaryPageValues ids(int[] definitionLevels, int maxDefinitionLevel, int numValues, byte[] data,
-                                int offset, int limit, Dictionary.ByteArrayDictionary dictionary) {
-        int idCount = FlatPageValues.countNonNull(definitionLevels, maxDefinitionLevel, numValues);
+    static BinaryPageValues ids(int[] definitionLevels, int maxDefinitionLevel, int numValues, int idCount,
+                                byte[] data, int offset, int limit, Dictionary.ByteArrayDictionary dictionary) {
         DictionaryIndices indices = DictionaryIndices.ofDictionaryPage(data, offset, limit, idCount,
                 dictionary.size());
         return new BinaryPageValues(Kind.IDS, numValues, definitionLevels, maxDefinitionLevel, idCount,

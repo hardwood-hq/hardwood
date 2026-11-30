@@ -104,9 +104,10 @@ public final class FlatPageValues {
     /// `PLAIN` values of `type` in `[offset, limit)` of `data`, which must hold every non-null value.
     ///
     /// @throws ParquetReadException if the value section does not end with the page's values
-    public static FlatPageValues plain(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel, int numValues,
+    public static FlatPageValues plain(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
+                                int numValues, int nonNull,
                                 byte[] data, int offset, int limit) {
-        int nonNull = checkPlainSize(type, definitionLevels, maxDefinitionLevel, numValues, limit - offset);
+        checkPlainSize(type, nonNull, limit - offset);
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, data, offset, null, null,
                 null, 0, 0, nonNull, 0);
     }
@@ -117,28 +118,26 @@ public final class FlatPageValues {
     ///
     /// @throws ParquetReadException if the value section does not end with the page's values
     /// @throws IllegalArgumentException if `values` is neither direct nor backed by an array
-    static FlatPageValues plain(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel, int numValues,
+    static FlatPageValues plain(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
+                                int numValues, int nonNull,
                                 ByteBuffer values) {
         if (values.hasArray()) {
             int offset = values.arrayOffset() + values.position();
-            return plain(type, definitionLevels, maxDefinitionLevel, numValues, values.array(), offset,
+            return plain(type, definitionLevels, maxDefinitionLevel, numValues, nonNull, values.array(), offset,
                     offset + values.remaining());
         }
         if (!values.isDirect()) {
             throw new IllegalArgumentException("PLAIN values must be in a direct buffer or an array, not in "
                     + values.getClass().getSimpleName());
         }
-        int nonNull = checkPlainSize(type, definitionLevels, maxDefinitionLevel, numValues, values.remaining());
+        checkPlainSize(type, nonNull, values.remaining());
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, null, 0,
                 values.slice().order(ByteOrder.LITTLE_ENDIAN), null, null, 0, 0, nonNull, 0);
     }
 
-    /// Checks that a `PLAIN` value section of `length` bytes holds exactly the page's values.
-    ///
-    /// @return the page's non-null values
-    private static int checkPlainSize(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
-                                       int numValues, int length) {
-        int nonNull = countNonNull(definitionLevels, maxDefinitionLevel, numValues);
+    /// Checks that a `PLAIN` value section of `length` bytes holds exactly the page's `nonNull`
+    /// values.
+    private static void checkPlainSize(PhysicalType type, int nonNull, int length) {
         long bytes = type == PhysicalType.BOOLEAN ? (nonNull + 7L) / 8 : (long) nonNull * width(type);
         if (bytes > length) {
             throw new ParquetReadException("Unexpected EOF while reading " + type + " values");
@@ -147,18 +146,18 @@ public final class FlatPageValues {
             throw new ParquetReadException("PLAIN value section does not end with its " + nonNull + " " + type
                     + " values; leftover bytes: " + (length - bytes));
         }
-        return nonNull;
     }
 
     /// `DELTA_BINARY_PACKED` values of `type` (`INT32` or `INT64`) from `offset` in `data`, ending
     /// at `limit`. The fill decodes them in order; a cursor that starts past the page's first value
     /// decodes the values before it and passes over them.
-    static FlatPageValues delta(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel, int numValues,
+    static FlatPageValues delta(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
+                                int numValues, int nonNull,
                                 byte[] data, int offset, int limit) {
         // The stream header is read and checked here, so a malformed one fails with the page
         new DeltaBinaryPackedDecoder(data, offset, limit);
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, data, offset, null, null,
-                null, 0, 0, countNonNull(definitionLevels, maxDefinitionLevel, numValues), limit);
+                null, 0, 0, nonNull, limit);
     }
 
     /// `ALP` values of `type` (`FLOAT` or `DOUBLE`) from `offset` in `data`, ending at `limit`. Every
@@ -166,8 +165,7 @@ public final class FlatPageValues {
     ///
     /// @throws ParquetReadException if the value section is malformed
     static FlatPageValues alp(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel, int numValues,
-                              byte[] data, int offset, int limit) {
-        int nonNull = countNonNull(definitionLevels, maxDefinitionLevel, numValues);
+                              int nonNull, byte[] data, int offset, int limit) {
         new AlpDecoder(data, offset, limit, nonNull, type).validate();
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, data, offset, null, null,
                 null, 0, limit, nonNull, 0);
@@ -178,8 +176,7 @@ public final class FlatPageValues {
     ///
     /// @throws ParquetReadException if the value section does not hold exactly the page's values
     static FlatPageValues byteStreamSplit(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
-                                          int numValues, byte[] data, int offset, int limit) {
-        int nonNull = countNonNull(definitionLevels, maxDefinitionLevel, numValues);
+                                          int numValues, int nonNull, byte[] data, int offset, int limit) {
         long bytes = (long) nonNull * width(type);
         if (bytes != limit - offset) {
             throw new ParquetReadException("BYTE_STREAM_SPLIT value section holds " + (limit - offset)
@@ -195,7 +192,8 @@ public final class FlatPageValues {
     ///
     /// @throws ParquetReadException if the section's bit width is missing or above `32`
     static FlatPageValues dictionary(PhysicalType type, int numValues, int[] definitionLevels,
-                                     int maxDefinitionLevel, byte[] data, int offset, int limit,
+                                     int maxDefinitionLevel, int nonNull, byte[] data, int offset,
+                                     int limit,
                                      Dictionary dictionary) {
         Object values = switch (dictionary) {
             case Dictionary.IntDictionary d when type == PhysicalType.INT32 -> d.values();
@@ -204,7 +202,6 @@ public final class FlatPageValues {
             case Dictionary.DoubleDictionary d when type == PhysicalType.DOUBLE -> d.values();
             default -> throw new ParquetReadException("A " + type + " page refers to a dictionary of another type");
         };
-        int nonNull = countNonNull(definitionLevels, maxDefinitionLevel, numValues);
         DictionaryIndices indices = DictionaryIndices.ofDictionaryPage(data, offset, limit, nonNull, dictionary.size());
         return new FlatPageValues(type, numValues, definitionLevels, maxDefinitionLevel, null, 0, null, indices, values,
                 0, 0, nonNull, 0);
@@ -213,16 +210,16 @@ public final class FlatPageValues {
     private static final boolean[] BOOLEAN_IDS = { false, true };
 
     /// `RLE` booleans in `[offset, limit)` of `data`, one bit-wide `0` or `1` per non-null value.
-    static FlatPageValues rleBooleans(int numValues, int[] definitionLevels, int maxDefinitionLevel, byte[] data,
+    static FlatPageValues rleBooleans(int numValues, int[] definitionLevels, int maxDefinitionLevel,
+                                      int nonNull, byte[] data,
                                       int offset, int limit) {
-        int nonNull = countNonNull(definitionLevels, maxDefinitionLevel, numValues);
         DictionaryIndices indices = DictionaryIndices.of(data, offset, limit, 1, nonNull, BOOLEAN_IDS.length);
         return new FlatPageValues(PhysicalType.BOOLEAN, numValues, definitionLevels, maxDefinitionLevel, null, 0, null,
                 indices, BOOLEAN_IDS, 0, 0, nonNull, 0);
     }
 
     /// The non-null values among a page's first `numValues`.
-    static int countNonNull(int[] definitionLevels, int maxDefinitionLevel, int numValues) {
+    public static int countNonNull(int[] definitionLevels, int maxDefinitionLevel, int numValues) {
         return countNonNull(definitionLevels, maxDefinitionLevel, 0, numValues);
     }
 

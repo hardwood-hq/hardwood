@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
+import dev.hardwood.internal.reader.decode.FlatPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.plan.BatchPlan;
@@ -111,7 +112,7 @@ class BinaryFillChunksTest {
             }
         }
         byte[] bytes = data.toByteArray();
-        return BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, definitionLevels(page), 1, page.size(), bytes, 0,
+        return BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, definitionLevels(page), 1, page.size(), FlatPageValues.countNonNull(definitionLevels(page), 1, page.size()), bytes, 0,
                 bytes.length, new PageDecoder.LevelScratch());
     }
 }

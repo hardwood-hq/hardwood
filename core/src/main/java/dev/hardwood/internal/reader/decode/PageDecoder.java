@@ -334,11 +334,11 @@ public class PageDecoder {
             Arrays.fill(repetitionLevels, 0, numValues, 0);
         }
         FlatPageValues flat = binaryWidth < 0
-                ? FlatPageValues.plain(column.type(), definitionLevels, maxDefLevel, numValues, NO_BYTES, 0, 0)
+                ? FlatPageValues.plain(column.type(), definitionLevels, maxDefLevel, numValues, 0, NO_BYTES, 0, 0)
                 : null;
         BinaryPageValues binary = binaryWidth < 0
                 ? null
-                : BinaryPageValues.plain(column.type(), binaryWidth, definitionLevels, maxDefLevel, numValues,
+                : BinaryPageValues.plain(column.type(), binaryWidth, definitionLevels, maxDefLevel, numValues, 0,
                         NO_BYTES, 0, 0, scratch);
         return new InPlaceNestedPage(numValues, definitionLevels, repetitionLevels, 0, flat, binary, null);
     }
@@ -358,22 +358,24 @@ public class PageDecoder {
         return switch (page.encoding) {
             case PLAIN -> page.storedValues != null
                     ? FlatPageValues.plain(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
-                            page.storedValues)
+                            page.nonNull, page.storedValues)
                     : FlatPageValues.plain(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
+                            page.nonNull,
                             page.data, page.valuesOffset, page.limit);
             case RLE -> {
                 int rleLength = readSectionLength(page.data, page.valuesOffset, page.limit, "RLE boolean values");
                 int rleOffset = page.valuesOffset + Integer.BYTES;
-                yield FlatPageValues.rleBooleans(page.numValues, page.definitionLevels, maxDefLevel, page.data,
-                        rleOffset, rleOffset + rleLength);
+                yield FlatPageValues.rleBooleans(page.numValues, page.definitionLevels, maxDefLevel, page.nonNull,
+                        page.data, rleOffset, rleOffset + rleLength);
             }
             case DELTA_BINARY_PACKED -> FlatPageValues.delta(column.type(), page.definitionLevels, maxDefLevel,
-                    page.numValues, page.data, page.valuesOffset, page.limit);
+                    page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit);
             case ALP -> FlatPageValues.alp(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
-                    page.data, page.valuesOffset, page.limit);
+                    page.nonNull, page.data, page.valuesOffset, page.limit);
             case BYTE_STREAM_SPLIT -> FlatPageValues.byteStreamSplit(column.type(), page.definitionLevels,
-                    maxDefLevel, page.numValues, page.data, page.valuesOffset, page.limit);
+                    maxDefLevel, page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit);
             default -> FlatPageValues.dictionary(column.type(), page.numValues, page.definitionLevels, maxDefLevel,
+                    page.nonNull,
                     page.data, page.valuesOffset, page.limit, dictionary);
         };
     }
@@ -383,20 +385,20 @@ public class PageDecoder {
         int maxDefLevel = column.maxDefinitionLevel();
         return switch (page.encoding) {
             case PLAIN -> BinaryPageValues.plain(column.type(), binaryWidth, page.definitionLevels, maxDefLevel,
-                    page.numValues, page.data, page.valuesOffset, page.limit, scratch);
+                    page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch);
             case BYTE_STREAM_SPLIT -> BinaryPageValues.byteStreamSplit(binaryWidth, page.definitionLevels,
-                    maxDefLevel, page.numValues, page.data, page.valuesOffset, page.limit, scratch);
+                    maxDefLevel, page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch);
             case DELTA_LENGTH_BYTE_ARRAY -> BinaryPageValues.deltaLength(page.definitionLevels, maxDefLevel,
-                    page.numValues, page.data, page.valuesOffset, page.limit, scratch);
+                    page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch);
             case DELTA_BYTE_ARRAY -> BinaryPageValues.deltaByteArray(binaryWidth, page.definitionLevels,
-                    maxDefLevel, page.numValues, page.data, page.valuesOffset, page.limit, scratch,
+                    maxDefLevel, page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch,
                     valueBytes -> workingSet.page(page.numValues, page.uncompressedSize, page.decodedBytes,
                             page.encoding, kept, valueBytes));
             default -> {
                 if (!(dictionary instanceof Dictionary.ByteArrayDictionary binaryDictionary)) {
                     throw new ParquetReadException("A " + column.type() + " page refers to a dictionary of another type");
                 }
-                yield BinaryPageValues.ids(page.definitionLevels, maxDefLevel, page.numValues, page.data,
+                yield BinaryPageValues.ids(page.definitionLevels, maxDefLevel, page.numValues, page.nonNull, page.data,
                         page.valuesOffset, page.limit, binaryDictionary);
             }
         };
@@ -409,10 +411,13 @@ public class PageDecoder {
     ///        values are stored uncompressed and read without a copy ([#readsStoredValues]); `null`
     ///        when the values are in `data`
     /// @param definitionLevels `null` when every value is present, and for a fixed-size-list page
+    /// @param nonNull the page's values that are present, counted as its definition levels were
+    ///        decoded
     /// @param repetitionLevels `null` for a column without repetition, and for a fixed-size-list page
     /// @param fixedListK the elements per record of a fixed-size-list page, `0` for any other page
     private record InPlacePage(Encoding encoding, byte[] data, int limit, int valuesOffset, ByteBuffer storedValues,
-                               int numValues, int[] definitionLevels, int[] repetitionLevels, int fixedListK, int compressedSize,
+                               int numValues, int[] definitionLevels, int nonNull, int[] repetitionLevels,
+                               int fixedListK, int compressedSize,
                                int uncompressedSize, long decodedBytes, PageDecodedEvent event) {
 
         void commit(ColumnSchema column) {
@@ -699,18 +704,21 @@ public class PageDecoder {
                                PageDecodedEvent event, LevelScratch scratch) {
         int[] repetitionLevels = null;
         int[] definitionLevels = null;
+        int nonNull = numValues;
         if (k == 0) {
             if (column.maxRepetitionLevel() > 0) {
                 repetitionLevels = decodeRepetitionLevels(repData, repOffset, repLength, repBitPacked, numValues,
                         column.maxRepetitionLevel(), scratch);
             }
             if (column.maxDefinitionLevel() > 0) {
-                definitionLevels = decodeDefinitionLevels(defData, defOffset, defLength, defBitPacked, numValues,
-                        scratch);
+                DefinitionLevels decoded = decodeDefinitionLevels(defData, defOffset, defLength, defBitPacked,
+                        numValues, scratch);
+                definitionLevels = decoded.levels();
+                nonNull = decoded.nonNull();
             }
         }
         return new InPlacePage(encoding, data, limit, valuesOffset, storedValues, numValues, definitionLevels,
-                repetitionLevels, k, compressedSize, uncompressedSize, decodedBytes, event);
+                nonNull, repetitionLevels, k, compressedSize, uncompressedSize, decodedBytes, event);
     }
 
     /// Decodes repetition levels in the RLE/bit-packing hybrid, or in the deprecated `BIT_PACKED`
@@ -786,25 +794,33 @@ public class PageDecoder {
     /// record boundaries are preserved.
     ///
     /// Levels in the deprecated `BIT_PACKED` encoding, where `bitPacked`, are always materialized.
-    private int[] decodeDefinitionLevels(byte[] levelData, int offset, int length, boolean bitPacked, int numValues,
-            LevelScratch scratch) {
+    private DefinitionLevels decodeDefinitionLevels(byte[] levelData, int offset, int length, boolean bitPacked,
+                                                    int numValues, LevelScratch scratch) {
         int maxDef = column.maxDefinitionLevel();
         int bitWidth = getBitWidth(maxDef);
         if (bitPacked) {
             int[] levels = scratch.definitionLevels(numValues);
             BitPackedLevelDecoder.decode(levelData, offset, bitWidth, levels, numValues);
             requireWithinMaximum(levels, numValues, maxDef, "definition");
-            return levels;
+            return new DefinitionLevels(levels, FlatPageValues.countNonNull(levels, maxDef, numValues));
         }
         RleBitPackingHybridDecoder decoder = new RleBitPackingHybridDecoder(levelData, offset, length, bitWidth);
         // The probe loads the first run; if it is not the all-present fast path,
-        // readInts below resumes from that same loaded run on the same instance.
+        // the read below resumes from that same loaded run on the same instance.
         if (decoder.isSingleRleRunOf(maxDef, numValues)) {
-            return null;
+            return new DefinitionLevels(null, numValues);
         }
         int[] levels = scratch.definitionLevels(numValues);
-        readWithinMaximum(decoder, levels, numValues, maxDef, "definition");
-        return levels;
+        long result = decoder.readLevelsCounting(levels, numValues, maxDef);
+        if (canExceed(maxDef)) {
+            requireWithinMaximum(RleBitPackingHybridDecoder.largest(result), maxDef, "definition");
+        }
+        return new DefinitionLevels(levels, RleBitPackingHybridDecoder.counted(result));
+    }
+
+    /// A page's decoded definition levels, `null` when every value is present, and how many of its
+    /// values are present.
+    private record DefinitionLevels(int[] levels, int nonNull) {
     }
 
     private int getBitWidth(int maxValue) {

@@ -59,7 +59,7 @@ public class RleBitPackingHybridDecoder {
     ///
     /// @throws ParquetReadException if the stream ends before `count` values
     public void readInts(int[] buffer, int offset, int count) {
-        decode(buffer, offset, count, false);
+        decode(buffer, offset, count, false, -1);
     }
 
     /// Decodes the next `count` values into `buffer` from `0`, as [#readInts] does, and returns
@@ -69,17 +69,39 @@ public class RleBitPackingHybridDecoder {
     ///
     /// @throws ParquetReadException if the stream ends before `count` values
     public int readLevels(int[] buffer, int count) {
-        return decode(buffer, 0, count, true);
+        return largest(decode(buffer, 0, count, true, -1));
     }
 
-    /// Decodes `count` values into `buffer` from `offset`; with `trackMax`, returns the largest
-    /// of them, otherwise `0`.
-    private int decode(int[] buffer, int offset, int count, boolean trackMax) {
+    /// Decodes the next `count` values into `buffer` from `0`, as [#readLevels] does, and returns
+    /// both the largest of them and how many equal `counted`, packed: [#largest] and [#counted]
+    /// take them apart. An RLE run contributes once; the values of a bit-packed run are compared
+    /// in the same loop that takes their maximum, right after they are unpacked.
+    ///
+    /// @throws ParquetReadException if the stream ends before `count` values
+    public long readLevelsCounting(int[] buffer, int count, int counted) {
+        return decode(buffer, 0, count, true, counted);
+    }
+
+    /// The largest value of a [#readLevelsCounting] result.
+    public static int largest(long result) {
+        return (int) (result >>> 32);
+    }
+
+    /// The number of counted values of a [#readLevelsCounting] result.
+    public static int counted(long result) {
+        return (int) result;
+    }
+
+    /// Decodes `count` values into `buffer` from `offset`; returns, packed as [#readLevelsCounting]
+    /// does, the largest of them where `trackMax`, otherwise `0`, and how many equal `counted`,
+    /// `0` where `counted` is negative. A stream of bit width 0 writes nothing and returns `0`.
+    private long decode(int[] buffer, int offset, int count, boolean trackMax, int counted) {
         if (bitWidth == 0) {
             return 0;
         }
 
         int max = 0;
+        int equal = 0;
         int outPos = offset;
         int remaining = count;
 
@@ -97,10 +119,16 @@ public class RleBitPackingHybridDecoder {
                 Arrays.fill(buffer, outPos, outPos + toRead, currentValue);
                 decoded = toRead;
                 max = Math.max(max, currentValue);
+                equal += currentValue == counted ? toRead : 0;
             }
             else {
                 decoded = decodeBitPacked(buffer, outPos, toRead);
-                if (trackMax) {
+                if (counted >= 0) {
+                    long maxAndEqual = maxAndCount(buffer, outPos, decoded, counted);
+                    max = Math.max(max, largest(maxAndEqual));
+                    equal += counted(maxAndEqual);
+                }
+                else if (trackMax) {
                     max = Math.max(max, max(buffer, outPos, decoded));
                 }
             }
@@ -119,7 +147,20 @@ public class RleBitPackingHybridDecoder {
             throw new ParquetReadException("Insufficient RLE/Bit-Packing data: decoded "
                     + (count - remaining) + " of " + count + " requested values");
         }
-        return trackMax ? max : 0;
+        return (trackMax ? (long) max << 32 : 0L) | (equal & 0xFFFFFFFFL);
+    }
+
+    /// The largest of the `count` values in `buffer` from `from`, and how many equal `value`,
+    /// packed as [#readLevelsCounting] packs them; computed in one loop without a branch.
+    private static long maxAndCount(int[] buffer, int from, int count, int value) {
+        int max = 0;
+        int equal = 0;
+        for (int i = from, end = from + count; i < end; i++) {
+            int v = buffer[i];
+            max = Math.max(max, v);
+            equal += ((v ^ value) - 1) >>> 31;
+        }
+        return (long) max << 32 | (equal & 0xFFFFFFFFL);
     }
 
     /// The largest of the `count` values in `buffer` from `from`, `0` where there are none.
