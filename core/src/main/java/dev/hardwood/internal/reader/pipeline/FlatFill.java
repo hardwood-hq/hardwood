@@ -164,17 +164,33 @@ public final class FlatFill {
                 }
                 return;
             }
-            for (int i = 0; i < length; i++) {
-                int bit = destPos + i;
-                if (defLevels[srcPos + i] < maxDefinitionLevel) {
-                    if (words == null) {
-                        install(bit);
+            int end = destPos + length;
+            int bit = destPos;
+            while (bit < end) {
+                int wordEnd = Math.min(end, (bit | 63) + 1);
+                long word = presentBits(defLevels, srcPos + bit - destPos, bit, wordEnd);
+                if (words == null) {
+                    long nulls = ~word & (~0L << bit) & (~0L >>> -wordEnd);
+                    if (nulls != 0) {
+                        install((bit & ~63) + Long.numberOfTrailingZeros(nulls));
                     }
                 }
-                else if (words != null) {
-                    or(bit >>> 6, 1L << bit);
+                if (words != null && word != 0) {
+                    or(bit >>> 6, word);
                 }
+                bit = wordEnd;
             }
+        }
+
+        /// The bits `[from, to)`, all within one word, of the values whose definition levels start
+        /// at `src`: set where the level is the maximum. Computed from the sign bit of the
+        /// difference rather than compared, so the loop does not branch on the levels.
+        private long presentBits(int[] defLevels, int src, int from, int to) {
+            long word = 0;
+            for (int bit = from; bit < to; bit++, src++) {
+                word |= (long) ((defLevels[src] - maxDefinitionLevel) >>> 31 ^ 1) << bit;
+            }
+            return word;
         }
 
         /// Takes the cell's bitmap at the segment's first null, `bit`, and sets the bits of the
