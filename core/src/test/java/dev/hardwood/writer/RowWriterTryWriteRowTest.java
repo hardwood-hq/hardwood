@@ -189,7 +189,7 @@ class RowWriterTryWriteRowTest {
                                 "Field v: value has finer precision than the column's TIMESTAMP(MILLIS) unit. "
                                         + "Truncate it at the call site (for example "
                                         + "Instant.truncatedTo(ChronoUnit.MILLIS)), declare the column at a finer unit, "
-                                        + "or configure WriterConfig.precisionLossPolicy(TRUNCATE)");
+                                        + "or configure WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)");
                     });
             rows.writeRow(row -> row.setTimestamp("v", Instant.ofEpochSecond(2)));
         }
@@ -379,7 +379,7 @@ class RowWriterTryWriteRowTest {
                         assertThat(rejected.message()).isEqualTo("Field v: 1.234 cannot be rescaled to the column's "
                                 + "DECIMAL(5, 2) without dropping digits. Rescale it at the call site (for example "
                                 + "BigDecimal.setScale(2, RoundingMode.HALF_UP)), declare a finer scale, or configure "
-                                + "WriterConfig.precisionLossPolicy(TRUNCATE)");
+                                + "WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)");
                     });
             rows.writeRow(row -> row.setDecimal("v", new BigDecimal("1.23")));
         }

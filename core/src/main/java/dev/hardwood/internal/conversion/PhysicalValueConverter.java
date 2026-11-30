@@ -36,7 +36,9 @@ import dev.hardwood.writer.PrecisionLossPolicy;
 /// A value the column can hold only approximately — an [Instant] with sub-millisecond
 /// precision into a `TIMESTAMP(MILLIS)` column, a [BigDecimal] whose rescale to the declared
 /// scale would drop digits — is governed by the caller's [PrecisionLossPolicy]: rejected
-/// under [PrecisionLossPolicy#REJECT], narrowed under [PrecisionLossPolicy#TRUNCATE]. A value
+/// under [PrecisionLossPolicy#REJECT], narrowed under [PrecisionLossPolicy#ROUND] and
+/// [PrecisionLossPolicy#TRUNCATE]. Whether the narrowed value fits is checked as a magnitude, so
+/// one that rounds past the column's range is rejected under every policy. A value
 /// that happens to be exact at the column's unit or scale is written under either.
 ///
 /// Each method takes the field's name so the message names the field the caller set.
@@ -63,8 +65,16 @@ public final class PhysicalValueConverter {
     /// Time of day in the column's unit. The caller narrows to `int` for an `INT32` `TIME`
     /// column, whose only valid unit is `MILLIS`.
     public static long timeToLong(String field, LocalTime value, TimeUnit unit, PrecisionLossPolicy policy) {
-        return narrow(field, value.toNanoOfDay(), nanosPerUnit(unit), "TIME", unit, policy);
+        long nanosPerUnit = nanosPerUnit(unit);
+        long units = narrow(field, value.toNanoOfDay(), nanosPerUnit, "TIME", unit, policy);
+        if (units == NANOS_PER_DAY / nanosPerUnit) {
+            throw new RejectedRecordException(field, "Field " + field + ": " + value
+                    + " rounds to 24:00, outside the range of a TIME(" + unit + ") column");
+        }
+        return units;
     }
+
+    private static final long NANOS_PER_DAY = 86_400_000_000_000L;
 
     /// Offset from the Unix epoch in the column's unit, for a UTC-adjusted `TIMESTAMP`.
     public static long timestampToLong(String field, Instant value, TimeUnit unit, PrecisionLossPolicy policy) {
@@ -94,14 +104,17 @@ public final class PhysicalValueConverter {
 
     /// A whole-second count and a nanosecond-of-second as the 96-bit count of the column's unit.
     /// The nanosecond part is never negative, so dropping its sub-unit digits floors the value, as
-    /// [#epochOffset] does.
+    /// [#epochOffset] does. A unit count of the second rounded up to the next second carries into
+    /// it; every [Instant] and its next second fit the column.
     private static byte[] fixed12Offset(String field, long epochSecond, int nano, TimeUnit unit,
                                         PrecisionLossPolicy policy) {
         long nanosPerUnit = nanosPerUnit(unit);
-        if (nano % nanosPerUnit != 0 && policy == PrecisionLossPolicy.REJECT) {
-            throw finerThanUnit(field, "TIMESTAMP", unit);
+        long units = nano / nanosPerUnit;
+        units += roundingStep(field, nano % nanosPerUnit, nanosPerUnit, units, "TIMESTAMP", unit, policy);
+        if (units == 1_000_000_000L / nanosPerUnit) {
+            return Flba12Timestamps.encode(epochSecond + 1, 0, unit);
         }
-        return Flba12Timestamps.encode(epochSecond, (int) (nano / nanosPerUnit), unit);
+        return Flba12Timestamps.encode(epochSecond, (int) units, unit);
     }
 
     /// Combines a whole-second count and a nanosecond-of-second into the column's unit. The
@@ -111,36 +124,56 @@ public final class PhysicalValueConverter {
     ///
     /// The magnitude is checked before the precision: a `TIMESTAMP(NANOS)` column spans only
     /// about 1677 to 2262, and a value outside its unit's range is unrepresentable rather than
-    /// merely too precise, so it is reported the same way under either policy.
+    /// merely too precise, so it is reported the same way under every policy, as is one that
+    /// rounds past the range.
     private static long epochOffset(String field, Object value, long epochSecond, int nano, TimeUnit unit,
                                     PrecisionLossPolicy policy) {
         long nanosPerUnit = nanosPerUnit(unit);
         long units = nano / nanosPerUnit;
-        long offset;
+        long perSecond = 1_000_000_000L / nanosPerUnit;
         try {
-            offset = Math.addExact(Math.multiplyExact(epochSecond, 1_000_000_000L / nanosPerUnit), units);
+            // Before the epoch the start of the lowest second the range reaches into lies below it,
+            // so the offset is counted back from the next second, as Instant.toEpochMilli() does
+            long offset = epochSecond < 0 && units > 0
+                    ? Math.addExact(Math.multiplyExact(epochSecond + 1, perSecond), units - perSecond)
+                    : Math.addExact(Math.multiplyExact(epochSecond, perSecond), units);
+            return Math.addExact(offset,
+                    roundingStep(field, nano % nanosPerUnit, nanosPerUnit, offset, "TIMESTAMP", unit, policy));
         }
         catch (ArithmeticException e) {
             throw new RejectedRecordException(field, "Field " + field + ": " + value
                     + " is outside the range an INT64 TIMESTAMP(" + unit + ") column can represent;"
                     + " a FIXED_LEN_BYTE_ARRAY(12) column holds it", e);
         }
-        if (nano % nanosPerUnit != 0 && policy == PrecisionLossPolicy.REJECT) {
-            throw finerThanUnit(field, "TIMESTAMP", unit);
-        }
-        return offset;
     }
 
-    /// `nanos / divisor`, with a non-zero remainder either rejected or dropped as the policy
-    /// says. `nanos` is a non-negative sub-unit count, so the division floors. A time of day
-    /// cannot overflow its unit — the largest is under 24 hours — so only precision is at
-    /// stake here.
+    /// `nanos / divisor`, with a non-zero remainder rejected, dropped or rounded as the policy
+    /// says. `nanos` is a non-negative sub-unit count, so the division floors.
     private static long narrow(String field, long nanos, long divisor, String annotation, TimeUnit unit,
                                PrecisionLossPolicy policy) {
-        if (nanos % divisor != 0 && policy == PrecisionLossPolicy.REJECT) {
-            throw finerThanUnit(field, annotation, unit);
+        long units = nanos / divisor;
+        return units + roundingStep(field, nanos % divisor, divisor, units, annotation, unit, policy);
+    }
+
+    /// What the policy adds to `floor`, a count of whole units below the value by `remainder`
+    /// of a unit of `divisor`: nothing where the value is exact or [PrecisionLossPolicy#TRUNCATE]
+    /// drops the remainder, and under [PrecisionLossPolicy#ROUND] one where the value lies nearer
+    /// the next unit, or halfway to it from an odd `floor`.
+    ///
+    /// @throws RejectedRecordException under [PrecisionLossPolicy#REJECT] for an inexact value
+    private static long roundingStep(String field, long remainder, long divisor, long floor, String annotation,
+                                     TimeUnit unit, PrecisionLossPolicy policy) {
+        if (remainder == 0) {
+            return 0;
         }
-        return nanos / divisor;
+        return switch (policy) {
+            case REJECT -> throw finerThanUnit(field, annotation, unit);
+            case TRUNCATE -> 0;
+            case ROUND -> {
+                long twice = 2 * remainder;
+                yield twice > divisor || (twice == divisor && (floor & 1) != 0) ? 1 : 0;
+            }
+        };
     }
 
     /// The rejection for a value the column could hold only by dropping digits, naming every
@@ -149,7 +182,7 @@ public final class PhysicalValueConverter {
         return new RejectedRecordException(field, "Field " + field + ": value has finer precision than the column's "
                 + annotation + "(" + unit + ") unit. Truncate it at the call site (for example "
                 + "Instant.truncatedTo(ChronoUnit.MILLIS)), declare the column at a finer unit, or "
-                + "configure WriterConfig.precisionLossPolicy(TRUNCATE)");
+                + "configure WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)");
     }
 
     private static long nanosPerUnit(TimeUnit unit) {
@@ -219,31 +252,88 @@ public final class PhysicalValueConverter {
     }
 
     /// Rescales to the column's declared scale — rejecting a rescale that would drop digits,
-    /// or dropping them toward zero, as the policy says — and checks the result against the
+    /// rounding them half to even, or dropping them toward zero, as the policy says — and checks
+    /// the result against the
     /// declared precision, which no policy relaxes.
     private static BigInteger decimalToUnscaled(String field, BigDecimal value, LogicalType.DecimalType type,
                                                 PrecisionLossPolicy policy) {
-        BigDecimal rescaled;
-        if (policy == PrecisionLossPolicy.TRUNCATE) {
-            rescaled = value.setScale(type.scale(), RoundingMode.DOWN);
-        }
-        else {
-            try {
-                rescaled = value.setScale(type.scale());
+        BigDecimal rescaled = switch (policy) {
+            case TRUNCATE -> value.setScale(type.scale(), RoundingMode.DOWN);
+            case ROUND -> value.setScale(type.scale(), RoundingMode.HALF_EVEN);
+            case REJECT -> {
+                try {
+                    yield value.setScale(type.scale());
+                }
+                catch (ArithmeticException e) {
+                    throw new RejectedRecordException(field, "Field " + field + ": " + value
+                            + " cannot be rescaled to the column's " + type + " without dropping digits. Rescale "
+                            + "it at the call site (for example BigDecimal.setScale(" + type.scale()
+                            + ", RoundingMode.HALF_UP)), declare a finer scale, or configure "
+                            + "WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)", e);
+                }
             }
-            catch (ArithmeticException e) {
-                throw new RejectedRecordException(field, "Field " + field + ": " + value
-                        + " cannot be rescaled to the column's " + type + " without dropping digits. Rescale it "
-                        + "at the call site (for example BigDecimal.setScale(" + type.scale()
-                        + ", RoundingMode.HALF_UP)), declare a finer scale, or configure "
-                        + "WriterConfig.precisionLossPolicy(TRUNCATE)", e);
-            }
-        }
+        };
         if (rescaled.precision() > type.precision()) {
             throw new RejectedRecordException(field, "Field " + field + ": " + value + " has precision "
                     + rescaled.precision() + ", exceeding the column's " + type);
         }
         return rescaled.unscaledValue();
+    }
+
+    /// The largest finite half-precision value.
+    private static final float MAX_FLOAT16 = 65504f;
+
+    /// The bits of the half-precision value a `FLOAT16` column stores for `value`.
+    ///
+    /// A value no half equals is rejected under [PrecisionLossPolicy#REJECT]. Under
+    /// [PrecisionLossPolicy#ROUND] it is written as the nearest half, ties to the even one, which
+    /// is IEEE 754's default and what [Float#floatToFloat16] returns. Under
+    /// [PrecisionLossPolicy#TRUNCATE] it is narrowed toward zero to the nearest half no larger in
+    /// magnitude, as a decimal drops its digits beyond the scale. Either way a value below the
+    /// smallest half may become a zero of its sign.
+    ///
+    /// A finite value of magnitude `2^16` or more, whose exponent no half has, is out of range under
+    /// every policy. One between 65504, the largest finite half, and `2^16` narrows to 65504 under
+    /// [PrecisionLossPolicy#TRUNCATE], and rounds to 65504 under [PrecisionLossPolicy#ROUND] below
+    /// 65520, the midpoint to the next power of two, and past every finite half from there, which
+    /// is out of range too. NaN and the infinities have halves of their own.
+    public static short floatToFloat16(String field, float value, PrecisionLossPolicy policy) {
+        if (Float.isFinite(value) && Math.abs(value) >= 0x1p16f) {
+            throw new RejectedRecordException(field, "Field " + field + ": " + value
+                    + " is too large in magnitude for a FLOAT16 column, whose largest finite value is 65504");
+        }
+        short half = Float.floatToFloat16(value);
+        float written = Float.float16ToFloat(half);
+        if (Float.isNaN(value) || written == value) {
+            return half;
+        }
+        return switch (policy) {
+            case REJECT -> throw inexactFloat16(field, value);
+            case ROUND -> {
+                if (Float.isInfinite(written)) {
+                    throw new RejectedRecordException(field, "Field " + field + ": " + value
+                            + " rounds past the largest finite FLOAT16 value, 65504");
+                }
+                yield half;
+            }
+            // The JDK rounds to the nearest half; one that lies further from zero than the value is
+            // one step past the half toward zero, and a half's magnitude is its bits without the sign
+            case TRUNCATE -> Math.abs(written) > Math.abs(value) ? (short) (half - 1) : half;
+        };
+    }
+
+    private static RejectedRecordException inexactFloat16(String field, float value) {
+        if (Math.abs(value) > MAX_FLOAT16) {
+            // the nearest half, the way out for a value within the range, is an infinity here
+            return new RejectedRecordException(field, "Field " + field + ": " + value
+                    + " has no exact FLOAT16 representation and lies beyond the largest finite one, 65504. "
+                    + "Clamp it at the call site, declare a FLOAT column, or configure "
+                    + "WriterConfig.precisionLossPolicy(TRUNCATE), which writes " + Math.copySign(MAX_FLOAT16, value));
+        }
+        return new RejectedRecordException(field, "Field " + field + ": " + value
+                + " has no exact FLOAT16 representation. Round it at the call site (for example "
+                + "Float.float16ToFloat(Float.floatToFloat16(value))), declare a FLOAT column, or configure "
+                + "WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)");
     }
 
     /// The 16 big-endian bytes of a `UUID`, most significant half first.

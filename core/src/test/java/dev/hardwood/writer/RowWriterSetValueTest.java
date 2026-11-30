@@ -259,7 +259,9 @@ class RowWriterSetValueTest {
     void rejectsAFloat16ValueAHalfCannotHold() {
         assertThatThrownBy(() -> writeWith("half", 0.1f))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Field half: 0.1 has no exact FLOAT16 representation");
+                .hasMessage("Field half: 0.1 has no exact FLOAT16 representation. Round it at the call site "
+                        + "(for example Float.float16ToFloat(Float.floatToFloat16(value))), declare a FLOAT column, "
+                        + "or configure WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)");
     }
 
     @Test

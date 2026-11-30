@@ -73,7 +73,7 @@ rows.writeRow(row -> row
 
 A setter that does not fit the field's declared type is rejected, as is a value outside the range the field's annotation declares; see [Value Ranges](../reference/writer.md#value-ranges).
 
-A value carrying more precision than its column can hold — an `Instant` with microseconds written to a `TIMESTAMP(MILLIS)` column — is rejected by default. Configure `precisionLossPolicy(PrecisionLossPolicy.TRUNCATE)` to drop the digits that do not fit instead.
+A value carrying more precision than its column can hold — an `Instant` with microseconds written to a `TIMESTAMP(MILLIS)` column — is rejected by default. Configure `precisionLossPolicy(PrecisionLossPolicy.ROUND)` to write the nearest value the column holds instead, or `PrecisionLossPolicy.TRUNCATE` to drop the digits that do not fit.
 
 ## Nulls and Unset Fields
 

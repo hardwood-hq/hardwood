@@ -126,4 +126,21 @@ A `FLOAT16` element halves the size of a vector:
         element -> element.primitive(LogicalType.float16()))
 ```
 
-It reads through the same `floats()` view, widened to `float`. The row writer takes each element as a `Float` through `addValue`, or as its two little-endian bytes through `addBinary`; the columnar writer takes the two-byte values through `fixed(...)`. A value without an exact half-precision representation is rejected.
+It reads through the same `floats()` view, widened to `float`. A model's `float` output almost never has an exact half-precision representation, and the row writer rejects such a value by default. Configure `PrecisionLossPolicy.ROUND` to have `addFloats` write each value as the nearest half-precision value instead, as numpy and PyArrow convert to half precision:
+
+```java
+WriterConfig config = WriterConfig.builder()
+        .precisionLossPolicy(PrecisionLossPolicy.ROUND)
+        .build();
+try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(Path.of("documents.parquet")), schema, config)) {
+    RowWriter rows = writer.rowWriter();
+    for (Document document : documents) {
+        float[] embedding = model.embed(document.text());
+        rows.writeRow(row -> row
+                .setLong("id", document.id())
+                .setList("embedding", values -> values.addFloats(embedding)));
+    }
+}
+```
+
+A value of magnitude 65520 or more rounds past the largest finite half-precision value and fails the record; see [Logical types and row setters](../reference/writer.md#logical-types-and-row-setters). The columnar writer takes each element as its two little-endian bytes, through `fixed(...)`.

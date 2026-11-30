@@ -50,7 +50,7 @@ class RowWriterConversionTest {
                 .hasMessage("Field v: value has finer precision than the column's TIMESTAMP(MILLIS) unit. "
                          + "Truncate it at the call site (for example "
                          + "Instant.truncatedTo(ChronoUnit.MILLIS)), declare the column at a finer unit, "
-                         + "or configure WriterConfig.precisionLossPolicy(TRUNCATE)")
+                         + "or configure WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)")
                 ;
     }
 
@@ -63,7 +63,7 @@ class RowWriterConversionTest {
                 .hasMessage("Field v: value has finer precision than the column's TIME(MILLIS) unit. "
                          + "Truncate it at the call site (for example "
                          + "Instant.truncatedTo(ChronoUnit.MILLIS)), declare the column at a finer unit, "
-                         + "or configure WriterConfig.precisionLossPolicy(TRUNCATE)");
+                         + "or configure WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)");
     }
 
     @Test
@@ -90,7 +90,7 @@ class RowWriterConversionTest {
                 .hasMessage("Field v: 1.005 cannot be rescaled to the column's DECIMAL(18, 2) without "
                          + "dropping digits. Rescale it at the call site (for example "
                          + "BigDecimal.setScale(2, RoundingMode.HALF_UP)), declare a finer scale, or "
-                         + "configure WriterConfig.precisionLossPolicy(TRUNCATE)");
+                         + "configure WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)");
     }
 
     @Test
@@ -192,6 +192,113 @@ class RowWriterConversionTest {
                 .isEqualTo(new BigDecimal("-1.00"));
     }
 
+    /// The lowest instant an `INT64` timestamp holds lies within a second whose start it cannot
+    /// hold; the instant is written all the same.
+    @Test
+    void theLowestInstantOfTheUnitsRangeIsWritten() throws Exception {
+        for (TimeUnit unit : List.of(TimeUnit.MILLIS, TimeUnit.MICROS)) {
+            long perSecond = unit == TimeUnit.MILLIS ? 1_000L : 1_000_000L;
+            Instant lowest = Instant.ofEpochSecond(Math.floorDiv(Long.MIN_VALUE, perSecond),
+                    Math.floorMod(Long.MIN_VALUE, perSecond) * (1_000_000_000L / perSecond));
+            FileSchema schema = single(PhysicalType.INT64, LogicalType.timestamp(true, unit));
+
+            try (ParquetFileReader reader = open(write(schema, row -> row.setTimestamp("v", lowest)));
+                    RowReader rows = reader.rowReader()) {
+                rows.next();
+                assertThat(rows.getLong("v")).isEqualTo(Long.MIN_VALUE);
+            }
+        }
+    }
+
+    // ==================== ROUND ====================
+
+    /// Under [PrecisionLossPolicy#ROUND] an instant goes to the nearest unit, and one halfway
+    /// between two to the even one, before the epoch as after it.
+    @Test
+    void roundPolicyRoundsAnInstantHalfToEven() throws Exception {
+        FileSchema schema = single(PhysicalType.INT64, LogicalType.timestamp(true, TimeUnit.MILLIS));
+
+        assertThat(readMillis(schema, Instant.ofEpochSecond(0, 400_000))).isEqualTo(0L);
+        assertThat(readMillis(schema, Instant.ofEpochSecond(0, 600_000))).isEqualTo(1L);
+        assertThat(readMillis(schema, Instant.ofEpochSecond(0, 500_000))).isEqualTo(0L);
+        assertThat(readMillis(schema, Instant.ofEpochSecond(0, 1_500_000))).isEqualTo(2L);
+        // -0.5 ms lies halfway between -1 ms and 0, the even one
+        assertThat(readMillis(schema, Instant.ofEpochSecond(-1, 999_500_000))).isEqualTo(0L);
+        assertThat(readMillis(schema, Instant.ofEpochSecond(-1, 998_500_000))).isEqualTo(-2L);
+    }
+
+    /// A `FIXED_LEN_BYTE_ARRAY(12)` timestamp stores a second and a count of units within it;
+    /// rounding the count up to a whole second carries into the second.
+    @Test
+    void roundPolicyCarriesIntoTheNextSecond() throws Exception {
+        FileSchema schema = single(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.timestamp(true, TimeUnit.MICROS));
+
+        InMemoryOutputFile out = write(schema, rounding(),
+                row -> row.setTimestamp("v", Instant.ofEpochSecond(-6, 999_999_600)));
+
+        try (ParquetFileReader reader = open(out); RowReader rows = reader.rowReader()) {
+            rows.next();
+            assertThat(rows.getTimestamp("v")).isEqualTo(Instant.ofEpochSecond(-5));
+        }
+    }
+
+    @Test
+    void roundPolicyRoundsATimeOfDayAndRejectsMidnight() throws Exception {
+        FileSchema schema = single(PhysicalType.INT32, LogicalType.time(true, TimeUnit.MILLIS));
+
+        InMemoryOutputFile out = write(schema, rounding(), row -> row.setTime("v", LocalTime.of(1, 2, 3, 4_600_000)));
+        try (ParquetFileReader reader = open(out); RowReader rows = reader.rowReader()) {
+            rows.next();
+            assertThat(rows.getTime("v")).isEqualTo(LocalTime.of(1, 2, 3, 5_000_000));
+        }
+        assertThatThrownBy(() -> write(schema, rounding(), row -> row.setTime("v", LocalTime.of(23, 59, 59, 999_600_000))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Field v: 23:59:59.999600 rounds to 24:00, outside the range of a TIME(MILLIS) column");
+    }
+
+    /// A decimal is rescaled half to even; one that rounds up past the declared precision is
+    /// out of range.
+    @Test
+    void roundPolicyRescalesADecimalHalfToEven() throws Exception {
+        FileSchema schema = single(PhysicalType.INT64, LogicalType.decimal(4, 2));
+
+        assertThat(readDecimal(write(schema, rounding(), row -> row.setDecimal("v", new BigDecimal("1.005")))))
+                .isEqualTo(new BigDecimal("1.00"));
+        assertThat(readDecimal(write(schema, rounding(), row -> row.setDecimal("v", new BigDecimal("-1.015")))))
+                .isEqualTo(new BigDecimal("-1.02"));
+        assertThat(readDecimal(write(schema, rounding(), row -> row.setDecimal("v", new BigDecimal("1.0051")))))
+                .isEqualTo(new BigDecimal("1.01"));
+        assertThatThrownBy(() -> write(schema, rounding(), row -> row.setDecimal("v", new BigDecimal("99.995"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Field v: 99.995 has precision 5, exceeding the column's DECIMAL(4, 2)");
+    }
+
+    /// An instant whose units floor to the largest `INT64` but round up past it is out of range,
+    /// which `TRUNCATE` writes.
+    @Test
+    void roundPolicyRejectsAnInstantRoundingPastTheRange() throws Exception {
+        FileSchema schema = single(PhysicalType.INT64, LogicalType.timestamp(true, TimeUnit.MICROS));
+        Instant last = Instant.ofEpochSecond(Long.MAX_VALUE / 1_000_000, (Long.MAX_VALUE % 1_000_000) * 1_000 + 600);
+
+        assertThatThrownBy(() -> write(schema, rounding(), row -> row.setTimestamp("v", last)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Field v: " + last + " is outside the range an INT64 TIMESTAMP(MICROS) column can "
+                        + "represent; a FIXED_LEN_BYTE_ARRAY(12) column holds it");
+        try (ParquetFileReader reader = open(write(schema, truncating(), row -> row.setTimestamp("v", last)));
+                RowReader rows = reader.rowReader()) {
+            rows.next();
+            assertThat(rows.getLong("v")).isEqualTo(Long.MAX_VALUE);
+        }
+    }
+
+    private static long readMillis(FileSchema schema, Instant moment) throws Exception {
+        try (ParquetFileReader reader = open(write(schema, rounding(), row -> row.setTimestamp("v", moment)));
+                RowReader rows = reader.rowReader()) {
+            rows.next();
+            return rows.getLong("v");
+        }
+    }
+
     /// The policy governs precision, not magnitude: a value the column cannot represent at
     /// all is rejected under `TRUNCATE` too, because no narrowing would preserve it.
     @Test
@@ -222,7 +329,7 @@ class RowWriterConversionTest {
         FileSchema localNanos = single(PhysicalType.INT64, LogicalType.timestamp(false, TimeUnit.NANOS));
         Instant beyondNanos = LocalDateTime.of(2263, 1, 1, 0, 0).toInstant(ZoneOffset.UTC);
 
-        for (WriterConfig config : List.of(WriterConfig.defaults(), truncating())) {
+        for (WriterConfig config : List.of(WriterConfig.defaults(), truncating(), rounding())) {
             assertThatThrownBy(() -> write(nanos, config, row -> row.setTimestamp("v", beyondNanos)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("Field v: 2263-01-01T00:00:00Z is outside the range an INT64 TIMESTAMP(NANOS) "
@@ -274,7 +381,7 @@ class RowWriterConversionTest {
                 .hasMessage("Field v: value has finer precision than the column's TIMESTAMP(MILLIS) unit. "
                          + "Truncate it at the call site (for example "
                          + "Instant.truncatedTo(ChronoUnit.MILLIS)), declare the column at a finer unit, "
-                         + "or configure WriterConfig.precisionLossPolicy(TRUNCATE)")
+                         + "or configure WriterConfig.precisionLossPolicy(ROUND or TRUNCATE)")
                 ;
     }
 
@@ -395,6 +502,10 @@ class RowWriterConversionTest {
 
     private static WriterConfig truncating() {
         return WriterConfig.builder().precisionLossPolicy(PrecisionLossPolicy.TRUNCATE).build();
+    }
+
+    private static WriterConfig rounding() {
+        return WriterConfig.builder().precisionLossPolicy(PrecisionLossPolicy.ROUND).build();
     }
 
     private static InMemoryOutputFile write(FileSchema schema, Consumer<StructBuilder> filler)

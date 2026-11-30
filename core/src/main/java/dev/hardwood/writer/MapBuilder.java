@@ -74,7 +74,7 @@ public interface MapBuilder {
     /// @see #addIntKey(int)
     ValueStage addLongKey(long key);
 
-    /// Starts an entry with a `FLOAT` key.
+    /// Starts an entry with a `FLOAT` or `FLOAT16` key, as [ListBuilder#addFloat(float)] appends one.
     ///
     /// @see #addIntKey(int)
     ValueStage addFloatKey(float key);
@@ -219,7 +219,8 @@ public interface MapBuilder {
         /// @see #setIntValue(int)
         MapBuilder setLongValue(long value);
 
-        /// Completes the entry with a `FLOAT` value.
+        /// Completes the entry with a `FLOAT` or `FLOAT16` value, as [ListBuilder#addFloat(float)]
+        /// appends one.
         ///
         /// @see #setIntValue(int)
         MapBuilder setFloatValue(float value);

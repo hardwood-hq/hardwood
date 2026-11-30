@@ -362,6 +362,7 @@ The row-oriented layer takes physical values through the setter named for the ty
 | any | `INT32` | `setInt` | `int` |
 | any | `INT64` | `setLong` | `long` |
 | none | `FLOAT` | `setFloat` | `float` |
+| `FLOAT16` | `FIXED_LEN_BYTE_ARRAY(2)` | `setFloat` | `float`, narrowed under `PrecisionLossPolicy` |
 | none | `DOUBLE` | `setDouble` | `double` |
 | `STRING`, `ENUM` or `JSON` | `BYTE_ARRAY` | `setString` | `String` (written as UTF-8) |
 | any | `BYTE_ARRAY`<br>`FIXED_LEN_BYTE_ARRAY` | `setBinary` | `byte[]` |
@@ -397,7 +398,7 @@ A map whose `key_value` group holds only a key completes an entry with its key, 
 | `BOOLEAN` | `addBooleans` | `boolean...` |
 | `INT32`, any annotation | `addInts` | `int...` |
 | `INT64`, any annotation | `addLongs` | `long...` |
-| `FLOAT` | `addFloats` | `float...` |
+| `FLOAT`, `FLOAT16` | `addFloats` | `float...` |
 | `DOUBLE` | `addDoubles` | `double...` |
 
 A `FILE` group is set only through `setFile` / `addFile`; `setStruct` / `addStruct` on one throws. A group read from an existing file may declare fewer children, and a value setting a field the group has no child for is rejected. The columnar API writes a `FILE` group's children as ordinary columns, addressed as `photo.uri`, `photo.offset` and so on, and rejects a batch holding a present value that is not valid under the rules in [FILE groups](accessors.md#file-groups).
@@ -417,7 +418,7 @@ Timestamp columns split by `isAdjustedToUTC`, mirroring the reader's split betwe
 | `STRING`, `ENUM`, `JSON` | `String` |
 | `DATE`, `TIME`, `DECIMAL`, `UUID`, `INTERVAL` | `LocalDate`, `LocalTime`, `BigDecimal`, `UUID`, `PqInterval` |
 | `TIMESTAMP(isAdjustedToUTC = true / false)` | `Instant` / `LocalDateTime` |
-| `FLOAT16` | `Float`; a value without an exact half-precision representation is rejected |
+| `FLOAT16` | `Float`, written as `setFloat` writes it |
 | other `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` | `byte[]` |
 | `FILE` group | `PqFile` |
 | struct group, `LIST` or `FINITE_VECTOR`, `MAP` | `PqStruct`, `PqList`, `PqMap` |
@@ -460,9 +461,10 @@ An annotation over binary *content* is not a range, and the writer does not insp
 | Policy | Behaviour |
 |---|---|
 | `REJECT` (default) | Reject a value carrying digits the column's unit or scale cannot hold, naming the field. A value that is exact at the column's unit or scale is written normally. |
-| `TRUNCATE` | Drop the digits that do not fit: a `TIME` / `TIMESTAMP` value is floored to the column's unit, a `DECIMAL` rescaled with `RoundingMode.DOWN`. |
+| `TRUNCATE` | Drop the digits that do not fit: a `TIME` / `TIMESTAMP` value is floored to the column's unit, a `DECIMAL` rescaled with `RoundingMode.DOWN`, a `FLOAT16` value written as the nearest half-precision value toward zero. |
+| `ROUND` | Write the nearest value the column holds, a value halfway between two going to the even one: a `TIME` / `TIMESTAMP` value rounded to the column's unit, a `DECIMAL` rescaled with `RoundingMode.HALF_EVEN`, a `FLOAT16` value written as the nearest half-precision value, as `Float.floatToFloat16` converts it. |
 
-A value the column cannot represent at all, such as a `LocalDate` beyond the `INT32` day range or an unscaled decimal wider than the declared precision, is rejected under either policy.
+A value the column cannot represent at all, such as a `LocalDate` beyond the `INT32` day range, an unscaled decimal wider than the declared precision or a `FLOAT16` value of magnitude 65536 or more, is rejected under every policy. So is a value `ROUND` carries past the column's range: `99.995` into a `DECIMAL(4, 2)`, a time of day that rounds to 24:00, a `FLOAT16` value of magnitude 65520 or more. A `FLOAT16` value below the smallest half-precision value is a precision loss: `TRUNCATE` writes it as a zero of its sign, and `ROUND` does so up to half the smallest value, that half included.
 
 ## Statistics Written
 

@@ -59,7 +59,8 @@ public interface ListBuilder {
     /// @see #addInt(int)
     ListBuilder addLong(long value);
 
-    /// Appends a `FLOAT` entry.
+    /// Appends a `FLOAT` entry, or a `FLOAT16` one, whose value is narrowed as
+    /// [StructBuilder#setFloat(String, float)] narrows it.
     ///
     /// @see #addInt(int)
     ListBuilder addFloat(float value);
@@ -96,7 +97,7 @@ public interface ListBuilder {
     /// @see #addInts(int...)
     ListBuilder addLongs(long... values);
 
-    /// Appends a `FLOAT` entry for each of `values`, in order, each checked as
+    /// Appends a `FLOAT` or `FLOAT16` entry for each of `values`, in order, each checked as
     /// [#addFloat(float)] checks one.
     ///
     /// ```java

@@ -101,10 +101,10 @@ class ListBuilderBulkAppendTest {
     void aTypeMismatchNamesTheVerbAsTheSingleElementFormDoes() throws IOException {
         write(rows -> assertThatThrownBy(() -> rows.writeRow(row -> row.setList("ints", l -> l.addFloat(1f))))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Field ints.list.element is INT32; addFloat requires a FLOAT column"));
+                .hasMessage("Field ints.list.element is INT32; addFloat requires a FLOAT or FLOAT16 column"));
         write(rows -> assertThatThrownBy(() -> rows.writeRow(row -> row.setList("ints", l -> l.addFloats(1f))))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Field ints.list.element is INT32; addFloats requires a FLOAT column"));
+                .hasMessage("Field ints.list.element is INT32; addFloats requires a FLOAT or FLOAT16 column"));
         write(rows -> assertThatThrownBy(() -> rows.writeRow(row -> row.setList("bools", l -> l.addLongs(1L))))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Field bools.list.element is BOOLEAN; addLongs requires an INT64 column"));
