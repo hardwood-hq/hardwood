@@ -29,7 +29,6 @@ import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ParquetFileReader;
-import dev.hardwood.reader.ReaderConfig;
 
 /// Measures the price the fixed-size-list detector pays on a page that is *almost*
 /// fixed-width: every row is a present list of length `k` except one row of a
@@ -62,6 +61,8 @@ public class FixedSizeListFallbackBenchmark {
 
     private static final String LIST_COLUMN = "vec.list.element";
     private static final String FLAT_COLUMN = "value";
+    /// Internal system property that turns the fast path off, read when a reader opens.
+    private static final String FAST_PATH_PROPERTY = "hardwood.internal.fixedListFastPath";
 
     @Param({})
     private String dataDir;
@@ -75,16 +76,12 @@ public class FixedSizeListFallbackBenchmark {
     private Path listPath;
     private Path flatPath;
     private HardwoodContext context;
-    private ReaderConfig fastConfig;
-    private ReaderConfig noFastConfig;
 
     @Setup(Level.Trial)
     public void setup() {
         listPath = resolve("nonfixed_k" + k + "_" + differPos + ".parquet");
         flatPath = resolve("nonfixed_k" + k + "_flat.parquet");
         context = HardwoodContext.create();
-        fastConfig = ReaderConfig.builder().option("hardwood.fixed-list-fast-path", "true").build();
-        noFastConfig = ReaderConfig.builder().option("hardwood.fixed-list-fast-path", "false").build();
     }
 
     @TearDown(Level.Trial)
@@ -96,25 +93,26 @@ public class FixedSizeListFallbackBenchmark {
     /// back to the regular decode.
     @Benchmark
     public double detectorThenFallback() throws IOException {
-        return sumColumn(listPath, LIST_COLUMN, fastConfig);
+        return sumColumn(listPath, LIST_COLUMN, true);
     }
 
     /// Fast path off: the regular decode with no detector — the baseline the price
     /// is measured against.
     @Benchmark
     public double regularNoDetector() throws IOException {
-        return sumColumn(listPath, LIST_COLUMN, noFastConfig);
+        return sumColumn(listPath, LIST_COLUMN, false);
     }
 
     /// The same values as a plain float column — the decode floor.
     @Benchmark
     public double flatFloor() throws IOException {
-        return sumColumn(flatPath, FLAT_COLUMN, fastConfig);
+        return sumColumn(flatPath, FLAT_COLUMN, true);
     }
 
-    private double sumColumn(Path path, String column, ReaderConfig config) throws IOException {
+    private double sumColumn(Path path, String column, boolean fastPath) throws IOException {
+        System.setProperty(FAST_PATH_PROPERTY, Boolean.toString(fastPath));
         double sum = 0;
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path), context, config);
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path), context);
              ColumnReader col = reader.columnReader(column)) {
             while (col.nextBatch()) {
                 float[] values = (float[]) col.getFloats();

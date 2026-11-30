@@ -21,7 +21,7 @@ import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ReaderConfig;
 
 ReaderConfig config = ReaderConfig.builder()
-        .option("hardwood.fixed-list-fast-path", "true")
+        .option("hardwood.metadata-filtering", "false")
         .build();
 
 try (HardwoodContext context = HardwoodContext.create();
@@ -36,7 +36,6 @@ Options are string-keyed and keys are matched case-sensitively; boolean option v
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `hardwood.fixed-list-fast-path` | `false` | Set to `"true"` to decode fixed-size `LIST` columns (e.g. embedding vectors, where every row holds the same number of non-null elements) without reconstructing per-row definition and repetition levels. |
 | `hardwood.metadata-filtering` | `true` | Set to `"false"` to disable metadata-based filtering: no row groups or pages are skipped from min/max statistics, bloom filters, dictionary pages, or page indexes, and filter predicates are instead evaluated against every decoded row. Filtered results then depend only on the data pages, for files whose footer or page-index metadata is unreliable. |
 
 ## Context Threads

@@ -19,16 +19,16 @@ import org.junit.jupiter.params.provider.ValueSource;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetFileReader;
-import dev.hardwood.reader.ReaderConfig;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.row.PqFloatList;
 import dev.hardwood.row.PqList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// End-to-end coverage for the fixed-size-list read fast path. Each configuration
 /// is written as both `DataPageV2` and `DataPageV1`; both engage the fast path
-/// (via separate decode seams). The `fixedSizeListFastPathEnabled` switch is the
+/// (via separate decode seams). [FixedListFastPathOff] is the
 /// fast-vs-reconstruction control, and values are cross-checked against the known
 /// generator formula, together proving the fast path is a transparent,
 /// bitwise-identical optimization.
@@ -39,12 +39,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FixedSizeListFastPathReadTest {
 
     private static final String COLUMN = "vec.list.element";
-
-    /// The fast path is opt-in (off by default), so every read here that means to
-    /// exercise it must enable it explicitly — otherwise these assertions would
-    /// pass vacuously against the regular reconstruction path.
-    private static final ReaderConfig FAST_PATH_ON =
-            ReaderConfig.builder().option("hardwood.fixed-list-fast-path", "true").build();
 
     @ParameterizedTest
     @ValueSource(ints = {1, 4, 8, 768})
@@ -72,20 +66,17 @@ class FixedSizeListFastPathReadTest {
         }
     }
 
-    /// The fast-vs-regular correctness control: with the fast path disabled via
-    /// the context option the same file decodes via record reconstruction, and
+    /// The fast-vs-regular correctness control: with the fast path turned off through
+    /// the internal system property the same file decodes via record reconstruction, and
     /// its output must be identical. Covers both page versions.
     @ParameterizedTest
     @ValueSource(strings = {"v1", "v2"})
     void fastPathMatchesReconstructionPath(String version) throws Exception {
         List<float[]> viaFast;
         List<float[]> viaRegular;
-        // One shared context (one thread pool) backs both configs — the point of
-        // splitting behaviour (ReaderConfig) from resources (HardwoodContext).
         try (HardwoodContext context = HardwoodContext.create()) {
-            viaFast = readVectors(resource(4, version), 4, context, FAST_PATH_ON);
-            viaRegular = readVectors(resource(4, version), 4, context,
-                    ReaderConfig.builder().option("hardwood.fixed-list-fast-path", "false").build());
+            viaFast = readVectors(resource(4, version), 4, context);
+            viaRegular = FixedListFastPathOff.read(() -> readVectors(resource(4, version), 4, context));
         }
         assertThat(viaFast).as("%s fast vs reconstruction record count", version).hasSameSizeAs(viaRegular);
         for (int r = 0; r < viaFast.size(); r++) {
@@ -102,7 +93,7 @@ class FixedSizeListFastPathReadTest {
     void rowReaderMatchesExpectedValues(int k) throws Exception {
         try (HardwoodContext context = HardwoodContext.create();
              ParquetFileReader reader =
-                     ParquetFileReader.open(InputFile.of(resource(k, "v2")), context, FAST_PATH_ON);
+                     ParquetFileReader.open(InputFile.of(resource(k, "v2")), context);
              RowReader rows = reader.rowReader()) {
             int r = 0;
             while (rows.hasNext()) {
@@ -137,9 +128,8 @@ class FixedSizeListFastPathReadTest {
         List<float[]> viaFast;
         List<float[]> viaRegular;
         try (HardwoodContext context = HardwoodContext.create()) {
-            viaFast = readMixedRecords(fixture, COLUMN, 32, context, FAST_PATH_ON);
-            viaRegular = readMixedRecords(fixture, COLUMN, 32, context,
-                    ReaderConfig.builder().option("hardwood.fixed-list-fast-path", "false").build());
+            viaFast = readMixedRecords(fixture, COLUMN, 32, context);
+            viaRegular = FixedListFastPathOff.read(() -> readMixedRecords(fixture, COLUMN, 32, context));
         }
 
         assertThat(viaFast).as("fast vs reconstruction record count").hasSameSizeAs(viaRegular);
@@ -189,7 +179,7 @@ class FixedSizeListFastPathReadTest {
         List<float[]> snapshots = new ArrayList<>();
         List<float[]> viaFast = new ArrayList<>();
         try (HardwoodContext context = HardwoodContext.create();
-             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context, FAST_PATH_ON);
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
              ColumnReader col = reader.buildColumnReader(COLUMN).batchSize(batchSize).build()) {
             while (col.nextBatch()) {
                 int recordCount = col.getRecordCount();
@@ -220,8 +210,7 @@ class FixedSizeListFastPathReadTest {
         // Cross-check the reconstruction path and the deterministic generator formula.
         List<float[]> viaRegular;
         try (HardwoodContext context = HardwoodContext.create()) {
-            viaRegular = readMixedRecords(file, COLUMN, batchSize, context,
-                    ReaderConfig.builder().option("hardwood.fixed-list-fast-path", "false").build());
+            viaRegular = FixedListFastPathOff.read(() -> readMixedRecords(file, COLUMN, batchSize, context));
         }
         assertThat(viaFast).as("fast vs reconstruction record count").hasSameSizeAs(viaRegular);
         for (int r = 0; r < viaFast.size(); r++) {
@@ -235,12 +224,32 @@ class FixedSizeListFastPathReadTest {
         }
     }
 
+    /// A value of the internal property other than `true` or `false` fails the open rather than
+    /// being taken as either.
+    @Test
+    void invalidFastPathPropertyIsRejected() {
+        String previous = System.setProperty("hardwood.internal.fixedListFastPath", "maybe");
+        try {
+            assertThatThrownBy(() -> ParquetFileReader.open(InputFile.of(resource(4, "v2"))))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("hardwood.internal.fixedListFastPath must be true or false, but was: maybe");
+        }
+        finally {
+            if (previous == null) {
+                System.clearProperty("hardwood.internal.fixedListFastPath");
+            }
+            else {
+                System.setProperty("hardwood.internal.fixedListFastPath", previous);
+            }
+        }
+    }
+
     /// Reads a nullable fixed-size-list column record by record, returning `null`
     /// for a null row and the element slice otherwise, flattened across batches.
     private static List<float[]> readMixedRecords(Path file, String column, int batchSize,
-                                                  HardwoodContext context, ReaderConfig config) throws Exception {
+                                                  HardwoodContext context) throws Exception {
         List<float[]> records = new ArrayList<>();
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context, config);
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
              ColumnReader col = reader.buildColumnReader(column).batchSize(batchSize).build()) {
             while (col.nextBatch()) {
                 int recordCount = col.getRecordCount();
@@ -266,14 +275,13 @@ class FixedSizeListFastPathReadTest {
     /// which may legitimately differ between the fast and regular paths.
     private static List<float[]> readVectors(Path file, int k) throws Exception {
         try (HardwoodContext context = HardwoodContext.create()) {
-            return readVectors(file, k, context, FAST_PATH_ON);
+            return readVectors(file, k, context);
         }
     }
 
-    private static List<float[]> readVectors(Path file, int k, HardwoodContext context,
-                                             ReaderConfig config) throws Exception {
+    private static List<float[]> readVectors(Path file, int k, HardwoodContext context) throws Exception {
         List<float[]> records = new ArrayList<>();
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context, config);
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
              ColumnReader col = reader.columnReader(COLUMN)) {
             while (col.nextBatch()) {
                 assertThat(col.getLayerCount()).isEqualTo(1);

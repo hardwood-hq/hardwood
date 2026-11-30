@@ -115,7 +115,7 @@ try (ColumnReader column = reader.columnReader("embedding.list.element")) {
 }
 ```
 
-With the `hardwood.fixed-list-fast-path` option set, a page whose vectors are all present is decoded without per-row levels; see [reader options](../reference/reader.md).
+A page whose vectors are all present is decoded without per-row levels.
 
 ## Half-Precision Vectors
 
