@@ -66,6 +66,20 @@ class RleBitPackingHybridDecoderReadLevelsTest {
         assertThat(max).isEqualTo(2);
     }
 
+    /// [RleBitPackingHybridDecoder#readLevelsCounting] decodes the same values, reports the same
+    /// maximum, and counts the values equal to the one asked for, over RLE and bit-packed runs.
+    @Test
+    void countsTheValuesEqualToTheOneAskedFor() {
+        int[] values = IntStream.range(0, 1000).map(i -> i % 7 == 0 ? 2 : (i / 50) % 3).toArray();
+        int[] levels = new int[values.length];
+
+        long result = decoder(values, 2).readLevelsCounting(levels, values.length, 2);
+
+        assertThat(levels).containsExactly(values);
+        assertThat(RleBitPackingHybridDecoder.largest(result)).isEqualTo(2);
+        assertThat(RleBitPackingHybridDecoder.counted(result)).isEqualTo((int) Arrays.stream(values).filter(v -> v == 2).count());
+    }
+
     private static int readLevels(int[] values, int bitWidth, int count) {
         return decoder(values, bitWidth).readLevels(new int[count], count);
     }
