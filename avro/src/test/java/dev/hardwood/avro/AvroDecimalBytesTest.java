@@ -75,7 +75,7 @@ class AvroDecimalBytesTest {
                 writer.rowWriter().writeRow(r -> r
                         .setDecimal("d", value)
                         .setList("ds", l -> l.addDecimal(value))
-                        .setMap("dm", m -> m.addEntry(e -> e.setString("key", "k").setDecimal("value", value))));
+                        .setMap("dm", m -> m.addStringKey("k").setDecimalValue(value)));
             }
         }
 

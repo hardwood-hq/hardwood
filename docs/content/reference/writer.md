@@ -364,7 +364,18 @@ The row-oriented layer takes physical values through the setter named for the ty
 | `FILE` | group | `setFile` | `PqFile` |
 | any | any | `setValue` | the form `getValue` returns, below |
 
-`ListBuilder` has the same set as `addInt`, `addString`, `addStruct`, `addFile`, `addNull`, …, `addValue`, and `MapBuilder` has `addEntry`, whose entry struct declares the two fields `key` and `value`.
+`ListBuilder` has the same set as `addInt`, `addString`, `addStruct`, `addFile`, `addNull`, …, `addValue`.
+
+`MapBuilder` writes an entry in two calls. An `addXKey` call (`addIntKey`, `addStringKey`, `addStructKey`, `addFileKey`, …, `addKey`) takes the key and returns a `MapBuilder.ValueStage`; one `setXValue` call on it (`setIntValue`, `setStringValue`, `setStructValue`, `setFileValue`, `setNullValue`, …, `setValue`) takes the value and returns the `MapBuilder`. `X` is the same set of types the `StructBuilder` setters take, and `addKey` / `setValue` take the forms `setValue` takes. The key is the first field of the map's `key_value` group and the value the second, whatever their names. A `null` key fails the record.
+
+| Call | Throws `IllegalStateException` |
+|---|---|
+| `addXKey` | the previous key's value is pending |
+| `setXValue` | no key awaits a value, such as a second value for one key |
+| the filler returning | the last key's value is pending |
+| any `MapBuilder` or `ValueStage` call from within one of the map's key or value fillers | always |
+
+A map whose `key_value` group holds only a key completes an entry with its key, and its `setXValue` calls throw `IllegalArgumentException`.
 
 `ListBuilder` also appends a whole array of primitives in one call. Each element of the array is appended in order, with the checks of the single-element form; an empty array appends nothing, and a `null` array fails with `IllegalArgumentException`. An array holds no null entry; `addNull()` appends one.
 
@@ -549,9 +560,9 @@ Every other failure throws and fails the writer, as it does under `writeRow`: a 
 | Exception | When |
 |---|---|
 | `UnsupportedOperationException` | Something the format allows and the writer does not produce, such as a schema with no columns, an `INT96` column, the `LZ4` or `LZO` codec, or a [schema shape](#schema-shapes) outside what it writes. For a codec whose library is missing, the message names the dependency to add |
-| `IllegalArgumentException` | The input does not fit the schema, the schema is one the format does not allow, or a configuration value lies outside what it accepts, such as a `MAP` key that is not `REQUIRED`, a setter that does not fit the column's type, a column left unset or set twice, a value outside the range its annotation declares, a `REQUIRED` field a record leaves unset, a row out of the declared sort order, or a compression level outside the codec's range |
+| `IllegalArgumentException` | The input does not fit the schema, the schema is one the format does not allow, or a configuration value lies outside what it accepts, such as a `MAP` key that is not `REQUIRED`, a `MAP` entry of more than two fields, a setter that does not fit the column's type, a column left unset or set twice, a value outside the range its annotation declares, a `REQUIRED` field a record leaves unset, a row out of the declared sort order, or a compression level outside the codec's range |
 | `IndexOutOfBoundsException` | A leaf-column index outside `[0, leaf column count)` on a `ColumnBatch` setter, or a field index outside `[0, getFieldCount())` on a `StructBuilder` setter |
-| `IllegalStateException` | A call the writer's state does not allow at that point, such as a write after `close()` or after the writer has failed, using both write APIs on one file, or using a `ColumnBatch` after it has been submitted |
+| `IllegalStateException` | A call the writer's state does not allow at that point, such as a write after `close()` or after the writer has failed, using both write APIs on one file, using a `ColumnBatch` after it has been submitted, or a `MapBuilder` call out of order ([Logical Types and Row Setters](#logical-types-and-row-setters)) |
 | `IOException` | The destination cannot be created, written, or finalized; an in-memory file would pass `Integer.MAX_VALUE - 8` bytes |
 | `ParquetWriteException` | The file could not be produced for a reason that is neither the caller's input nor the destination: a compression codec that rejects a page body. Unchecked |
 
@@ -559,7 +570,7 @@ Every other failure throws and fails the writer, as it does under `writeRow`: a 
 
 Repetition is writable wherever a `LIST` or `MAP` annotation accounts for it. An annotated group is `REQUIRED` or `OPTIONAL` and holds exactly one `REPEATED` entry, which for a `MAP` is a group of `key` and `value`. That admits the canonical three-level `LIST` and two-level `MAP` layouts `FileSchema.builder` declares, and the legacy two-level lists a schema read from an existing file may carry: `LIST { repeated element }`, whose entry is the element, and `LIST { repeated group element { … } }`, whose entry is an element struct.
 
-A `repeated` field outside a `LIST` or `MAP` group is rejected with `UnsupportedOperationException` when the writer is created. An annotated group that is itself `REPEATED`, holds other than one field, or holds an entry that is not `REPEATED` (or for a `MAP`, is not a group), a `MAP` whose entry group has no fields or whose key is not `REQUIRED`, and a `FILE` group with no children are rejected with `IllegalArgumentException`. A key-only map needs a `REQUIRED` key too, and an `OPTIONAL` key is rejected even if every key value would be present. These rules apply to schemas read from existing files as well as built ones.
+A `repeated` field outside a `LIST` or `MAP` group is rejected with `UnsupportedOperationException` when the writer is created. An annotated group that is itself `REPEATED`, holds other than one field, or holds an entry that is not `REPEATED` (or for a `MAP`, is not a group), a `MAP` whose entry group has no fields, more than two fields, or a key that is not `REQUIRED`, and a `FILE` group with no children are rejected with `IllegalArgumentException`. A key-only map needs a `REQUIRED` key too, and an `OPTIONAL` key is rejected even if every key value would be present. These rules apply to schemas read from existing files as well as built ones.
 
 The row API reaches a list's values through an element node below the entry, which the legacy two-level lists do not have, so `rowWriter()` refuses those two shapes and `columnWriter()` writes them. `rowWriter()` also requires sibling field names to be unique, which the `ColumnBatch` indices and dotted paths do not.
 

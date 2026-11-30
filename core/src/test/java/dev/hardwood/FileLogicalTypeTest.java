@@ -86,8 +86,8 @@ class FileLogicalTypeTest {
                         .setStruct("meta", meta -> meta.setFile("thumbnail", form))
                         .setList("attachments", list -> list.addFile(form).addFile(null).addFile(form))
                         .setMap("renditions", map -> map
-                                .addEntry(entry -> entry.setString("key", "a").setFile("value", form))
-                                .addEntry(entry -> entry.setString("key", "b").setFile("value", null))));
+                                .addStringKey("a").setFileValue(form)
+                                .addStringKey("b").setFileValue(null)));
             }
             // A row whose FILE fields are all null.
             writer.rowWriter().writeRow(row -> row.setInt("id", FORMS.size()));
@@ -252,7 +252,7 @@ class FileLogicalTypeTest {
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
             writer.rowWriter().writeRow(row -> row
                     .setList("tags", list -> list.addInt(1))
-                    .setMap("labels", map -> map.addEntry(entry -> entry.setString("key", "a").setInt("value", 1))));
+                    .setMap("labels", map -> map.addStringKey("a").setIntValue(1)));
         }
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()));
              RowReader rows = reader.rowReader()) {
@@ -384,8 +384,7 @@ class FileLogicalTypeTest {
                         .setList("attachments", list -> list
                                 .addFile(heldValue(row, 2, dictionary))
                                 .addFile(heldValue(row, 3, dictionary)))
-                        .setMap("renditions", map -> map.addEntry(entry -> entry
-                                .setString("key", "a").setFile("value", heldValue(row, 4, dictionary)))));
+                        .setMap("renditions", map -> map.addStringKey("a").setFileValue(heldValue(row, 4, dictionary))));
             }
         }
         List<PqFile> held = new ArrayList<>(rowCount * 5);

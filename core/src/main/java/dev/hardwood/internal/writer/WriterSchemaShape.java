@@ -59,9 +59,11 @@ import dev.hardwood.schema.SchemaNode;
 /// schema disagree — a second repetition with no layer behind it, or a layer over a field
 /// that repeats not at all.
 ///
-/// **A `MAP` entry holds a `REQUIRED` key.** The format requires a key in every entry, so an
-/// entry group whose key is `OPTIONAL` describes a map that may hold null keys, which readers
-/// reject, and one with no fields at all has no column to carry the map's entries or nulls.
+/// **A `MAP` entry holds a `REQUIRED` key and at most a value.** The format requires a key in
+/// every entry, so an entry group whose key is `OPTIONAL` describes a map that may hold null
+/// keys, which readers reject, and one with no fields at all has no column to carry the map's
+/// entries or nulls. The key and the value are the entry's first and second field, resolved by
+/// position, so a third field is one no reader resolves and no row builder fills.
 /// [FileSchema.Builder] always declares a required key; a schema read through
 /// [FileSchema#fromSchemaElements] need not have one.
 ///
@@ -156,7 +158,8 @@ public final class WriterSchemaShape {
     ///        makes this group that annotation's entry scaffolding
     /// @throws UnsupportedOperationException if the group is `REPEATED` outside a `LIST` or `MAP`
     /// @throws IllegalArgumentException if the group is a `LIST` or `MAP` whose own repetition or
-    ///         entry the annotation cannot account for, a `MAP` without a `REQUIRED` key, or a
+    ///         entry the annotation cannot account for, a `MAP` without a `REQUIRED` key or with
+    ///         a field besides its key and value, or a
     ///         `FILE` group with no children
     public static void requireWritableGroup(SchemaNode.GroupNode group, String path,
                                             boolean parentIsAnnotatedGroup) {
@@ -206,7 +209,8 @@ public final class WriterSchemaShape {
         }
     }
 
-    /// Rejects a `MAP` whose entry group has no key, or a key that is not `REQUIRED`.
+    /// Rejects a `MAP` whose entry group has no key, a key that is not `REQUIRED`, or a field
+    /// besides the key and the value.
     ///
     /// @param map the `MAP` group, whose entry is known to be a `REPEATED` group
     /// @param entryPath the entry group's dotted path
@@ -219,6 +223,11 @@ public final class WriterSchemaShape {
         if (key.repetitionType() != RepetitionType.REQUIRED) {
             throw new IllegalArgumentException("MAP key " + childPath(entryPath, key.name())
                     + " is " + key.repetitionType() + " rather than REQUIRED; a map key must always be present");
+        }
+        int fields = ((SchemaNode.GroupNode) map.children().get(0)).children().size();
+        if (fields > 2) {
+            throw new IllegalArgumentException("MAP entry " + entryPath + " holds " + fields
+                    + " fields where the layout allows a key and at most a value");
         }
     }
 

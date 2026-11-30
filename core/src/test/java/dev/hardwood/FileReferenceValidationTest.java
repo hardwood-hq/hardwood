@@ -142,8 +142,7 @@ class FileReferenceValidationTest {
             writer.rowWriter().writeRow(row -> row
                     .setStruct("meta", meta -> meta.setStruct("photo", photo -> photo.setLong("size", 3)))
                     .setList("attachments", list -> list.addStruct(element -> element.setLong("size", 3)))
-                    .setMap("renditions", map -> map.addEntry(entry -> entry.setString("key", "a")
-                            .setStruct("value", value -> value.setLong("size", 3)))));
+                    .setMap("renditions", map -> map.addStringKey("a").setStructValue(value -> value.setLong("size", 3))));
         }
         byte[] nested = FooterRewriter.rewrite(InMemoryFiles.toByteArray(out),
                 annotating("photo", "element", "value"));

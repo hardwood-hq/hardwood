@@ -142,11 +142,18 @@ rows.writeRow(row -> row
                 .addString("+49 30 1234")
                 .addString("+49 30 5678"))
         .setMap("props", props -> props
-                .addEntry(entry -> entry.setString("key", "reads").setLong("value", 12))
-                .addEntry(entry -> entry.setString("key", "writes").setNull("value"))));
+                .addStringKey("reads").setLongValue(12)
+                .addStringKey("writes").setNullValue()));
 ```
 
-A map entry is a struct with the two fields `key` and `value`, so `addEntry` takes a `StructBuilder` like any other struct.
+A map entry is written as a key followed by exactly one value: `addXKey` takes the key and `setXValue` the value, named as the reader's `PqMap.Entry` accessors are. A null value is `setNullValue()`. A struct, list or map key or value takes a filler, as a nested field does:
+
+```java
+rows.writeRow(row -> row
+        .setMap("by_point", m -> m
+                .addStructKey(point -> point.setInt("x", 1).setInt("y", 2))
+                .setListValue(values -> values.addFloats(1f, 2f))));
+```
 
 Lists distinguish three states, and each has its own spelling:
 
@@ -179,7 +186,7 @@ rows.writeRow(row -> row
 
 `rowWriter()` rejects the legacy two-level lists, naming the group; [Column by Column](write-column-by-column.md) writes them. See [Schema Shapes](../reference/writer.md#schema-shapes).
 
-A builder is valid only inside the filler it was handed to. Retaining one and using it after its scope has ended is rejected rather than writing into a later record.
+A builder is valid only inside the filler it was handed to. A retained one used while no filler of its field is running throws `IllegalStateException`.
 
 ## Addressing Fields by Index
 

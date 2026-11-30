@@ -230,6 +230,23 @@ class WriterSchemaShapeTest {
         }
     }
 
+    /// The key and value are the entry's first and second field, so a third field is one no
+    /// reader resolves.
+    @Test
+    void rejectsAMapEntryOfMoreThanTwoFields() {
+        FileSchema schema = FileSchema.fromSchemaElements(List.of(
+                SchemaElements.root("schema", 1),
+                SchemaElements.group("props", RepetitionType.OPTIONAL, 1, LogicalType.map()),
+                SchemaElements.group("key_value", RepetitionType.REPEATED, 3),
+                SchemaElements.primitive("key", PhysicalType.INT32, RepetitionType.REQUIRED),
+                SchemaElements.primitive("value", PhysicalType.INT32, RepetitionType.OPTIONAL),
+                SchemaElements.primitive("extra", PhysicalType.INT32, RepetitionType.OPTIONAL)));
+
+        assertThatThrownBy(() -> ParquetFileWriter.create(OutputFile.inMemory(), schema))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("MAP entry props.key_value holds 3 fields where the layout allows a key and at most a value");
+    }
+
     @ParameterizedTest
     @CsvSource({ "false, false", "false, true", "true, false", "true, true" })
     void rejectsAMapWithAnOptionalKeyBeforeOpeningTheDestination(boolean nested, boolean keyOnly) {

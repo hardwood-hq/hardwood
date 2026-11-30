@@ -186,8 +186,8 @@ class HeldRowValuesTest {
         }
         else {
             r.setMap("counts", m -> m
-                    .addEntry(e -> e.setString("key", "k-" + value(row, 14, dictionary)).setLong("value", value(row, 15, dictionary)))
-                    .addEntry(e -> e.setString("key", "absent").setNull("value")));
+                    .addStringKey("k-" + value(row, 14, dictionary)).setLongValue(value(row, 15, dictionary))
+                    .addStringKey("absent").setNullValue());
         }
     }
 
@@ -280,8 +280,7 @@ class HeldRowValuesTest {
                 writer.rowWriter().writeRow(r -> r
                         .setStruct("v", v -> setVariant(v, row * 3))
                         .setList("vs", l -> l.addStruct(v -> setVariant(v, row * 3 + 1)))
-                        .setMap("vm", m -> m.addEntry(e -> e.setString("key", "k")
-                                .setStruct("value", v -> setVariant(v, row * 3 + 2)))));
+                        .setMap("vm", m -> m.addStringKey("k").setStructValue(v -> setVariant(v, row * 3 + 2))));
             }
         }
 

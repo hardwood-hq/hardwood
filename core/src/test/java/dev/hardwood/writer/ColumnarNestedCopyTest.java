@@ -96,8 +96,7 @@ class ColumnarNestedCopyTest {
                                         t.addString("a" + id + "-" + e);
                                     }
                                 })
-                                .setMap("props", p -> p.addEntry(
-                                        e -> e.setString("key", "x" + id).setLong("value", id)));
+                                .setMap("props", p -> p.addStringKey("x" + id).setLongValue(id));
                         // An absent struct, an empty list and an absent map.
                         case 1 -> row.setList("tags", t -> { });
                         // A present struct whose OPTIONAL leaf is unset, and an empty map.
@@ -107,8 +106,7 @@ class ColumnarNestedCopyTest {
                         // A null list distinct from case 1's empty one, and a null map value.
                         default -> row
                                 .setNull("tags")
-                                .setMap("props", p -> p.addEntry(
-                                        e -> e.setString("key", "y" + id).setNull("value")));
+                                .setMap("props", p -> p.addStringKey("y" + id).setNullValue());
                     }
                 });
             }

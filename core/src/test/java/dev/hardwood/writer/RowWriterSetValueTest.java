@@ -316,8 +316,8 @@ class RowWriterSetValueTest {
                         .addStruct(point -> point.setDouble("x", 1.0))
                         .addNull())
                 .setMap("counts", counts -> counts
-                        .addEntry(entry -> entry.setString("key", "a").setLong("value", 1L))
-                        .addEntry(entry -> entry.setString("key", "b").setNull("value")))
+                        .addStringKey("a").setLongValue(1L)
+                        .addStringKey("b").setNullValue())
                 .setFile("attachment", PqFile.external("s3://bucket/doc.pdf", 9));
     }
 

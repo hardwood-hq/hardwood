@@ -97,8 +97,7 @@ class RowWriterFieldIndexTest {
         assertThat(byIndex).isEqualTo(byName);
     }
 
-    /// The group verbs too, including a `MAP` entry — whose `key` and `value` are positions
-    /// `0` and `1` of the struct the entry builder hands over.
+    /// The group verbs too.
     @Test
     void nestedSettersByIndexProduceTheSameFileAsByName() throws Exception {
         FileSchema schema = nestedSchema();
@@ -108,8 +107,7 @@ class RowWriterFieldIndexTest {
                     .setInt("id", 1)
                     .setStruct("address", address -> address.setString("city", "Berlin"))
                     .setList("tags", tags -> tags.addString("a").addString("b"))
-                    .setMap("props", props -> props.addEntry(
-                            entry -> entry.setString("key", "x").setLong("value", 7))));
+                    .setMap("props", props -> props.addStringKey("x").setLongValue(7)));
             rows.writeRow(row -> row.setInt("id", 2).setList("tags", tags -> { }));
         });
 
@@ -118,8 +116,7 @@ class RowWriterFieldIndexTest {
                     .setInt(0, 1)
                     .setStruct(1, address -> address.setString(0, "Berlin"))
                     .setList(2, tags -> tags.addString("a").addString("b"))
-                    .setMap(3, props -> props.addEntry(
-                            entry -> entry.setString(0, "x").setLong(1, 7))));
+                    .setMap(3, props -> props.addStringKey("x").setLongValue(7)));
             rows.writeRow(row -> row.setInt(0, 2).setList(2, tags -> { }));
         });
 
@@ -136,15 +133,13 @@ class RowWriterFieldIndexTest {
                 .setInt(0, 1)
                 .setStruct("address", address -> address.setString(0, "Berlin"))
                 .setList(2, tags -> tags.addString("a"))
-                .setMap("props", props -> props.addEntry(
-                        entry -> entry.setString(0, "x").setLong("value", 7)))));
+                .setMap(3, props -> props.addStringKey("x").setLongValue(7))));
 
         byte[] byName = writeRows(schema, rows -> rows.writeRow(row -> row
                 .setInt("id", 1)
                 .setStruct("address", address -> address.setString("city", "Berlin"))
                 .setList("tags", tags -> tags.addString("a"))
-                .setMap("props", props -> props.addEntry(
-                        entry -> entry.setString("key", "x").setLong("value", 7)))));
+                .setMap("props", props -> props.addStringKey("x").setLongValue(7))));
 
         assertThat(mixed).isEqualTo(byName);
     }
@@ -155,7 +150,6 @@ class RowWriterFieldIndexTest {
 
         AtomicReference<String[]> record = new AtomicReference<>();
         AtomicReference<String[]> address = new AtomicReference<>();
-        AtomicReference<String[]> entry = new AtomicReference<>();
 
         writeRows(schema, rows -> rows.writeRow(row -> {
             record.set(fieldNames(row));
@@ -164,15 +158,11 @@ class RowWriterFieldIndexTest {
                         address.set(fieldNames(nested));
                         nested.setString("city", "Berlin");
                     })
-                    .setMap("props", props -> props.addEntry(keyValue -> {
-                        entry.set(fieldNames(keyValue));
-                        keyValue.setString("key", "x").setLong("value", 7);
-                    }));
+                    .setMap("props", props -> props.addStringKey("x").setLongValue(7));
         }));
 
         assertThat(record.get()).containsExactly("id", "address", "tags", "props");
         assertThat(address.get()).containsExactly("city");
-        assertThat(entry.get()).containsExactly("key", "value");
     }
 
     /// The motivating shape: a row read back by index and written forward through the same

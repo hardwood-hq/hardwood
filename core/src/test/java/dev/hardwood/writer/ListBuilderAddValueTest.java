@@ -86,8 +86,8 @@ class ListBuilderAddValueTest {
                         .addStruct(point -> point.setDouble("x", -2.0)))
                 .setList("props", l -> l
                         .addMap(m -> m
-                                .addEntry(entry -> entry.setString("key", "a").setLong("value", 1L))
-                                .addEntry(entry -> entry.setString("key", "b").setNull("value")))
+                                .addStringKey("a").setLongValue(1L)
+                                .addStringKey("b").setNullValue())
                         .addNull())
                 .setList("files", l -> l.addFile(PqFile.external("s3://bucket/doc.pdf", 9)).addNull())
                 .setList("nothing", l -> l.addNull()));
