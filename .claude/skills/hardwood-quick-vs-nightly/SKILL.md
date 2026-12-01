@@ -1,13 +1,14 @@
 ---
 name: hardwood-quick-vs-nightly
-description: Time a Hardwood branch on the N300, with the quick regression profile or with one or more named regression benchmarks, and compare it with the latest nightly results of the same machine, as a table of latest nightly value (with its commit), this run and the delta per contender. Use whenever the user asks to "run the quick profile", "check my branch for regressions", "compare against nightly", "quick vs nightly", "how does this branch compare with main's nightly numbers", "run the nested (or filter, s3, …) benchmark against nightly", or wants a regression check of committed work before opening or merging a PR.
+description: Time a Hardwood branch on a homelab benchmarking box (the N300 by default, or ryzen-9950x), with the quick regression profile or with one or more named regression benchmarks, and compare it with the latest nightly results of the same machine, as a table of latest nightly value (with its commit), this run and the delta per contender. Use whenever the user asks to "run the quick profile", "check my branch for regressions", "compare against nightly", "quick vs nightly", "how does this branch compare with main's nightly numbers", "run the nested (or filter, s3, …) benchmark against nightly", or wants a regression check of committed work before opening or merging a PR.
 ---
 
 # Quick profile against the nightly history
 
-Times the committed `HEAD` of the current Hardwood checkout on the N300, then shows each
-contender against the latest nightly value of the same contender, definition and machine from
-`hardwood-benchmark-results`. A snapshot build of a new commit takes up to 3 minutes (about
+Times the committed `HEAD` of the current Hardwood checkout on a benchmarking box, then shows
+each contender against the latest nightly value of the same contender, definition and machine
+from `hardwood-benchmark-results`. The box is the N300 unless the user names `ryzen-9950x`
+(AVX-512, 16 cores); either box compares only with its own nightly history. A snapshot build of a new commit takes up to 3 minutes (about
 30 seconds when the box's checkout is close to it); then, in the quick profile, which measures
 each contender as its nightly preset does but in one fork and without gates:
 
@@ -35,7 +36,10 @@ each contender as its nightly preset does but in one fork and without gates:
 
 How the regression suite works, and what a contender, epoch and machine epoch are, is in
 hardwood-benchmarks' `_designs/REGRESSION_SUITE.md`. The box's access, layout and sharing
-rules are the `n300-profiling` skill's; follow them.
+rules are the `n300-profiling` skill's, and hold for `ryzen-9950x` too; follow them.
+
+**The box.** `build@<box>`, by its name (`n300` or `ryzen-9950x`), never an address; key
+`/workspace/_tmp/<box>-claude`. If the name doesn't resolve or the key is missing, ask the user.
 
 ## What it compares, and what it does not
 
@@ -64,19 +68,19 @@ rules are the `n300-profiling` skill's; follow them.
    branch):
 
    ```sh
-   git remote get-url box >/dev/null 2>&1 || git remote add box "build@<n300_host>:projects/hardwood"
-   GIT_SSH_COMMAND="ssh -i /workspace/_tmp/n300-claude" git push -f box HEAD:refs/heads/quick-vs-nightly
+   BOX=n300; K=/workspace/_tmp/$BOX-claude
+   GIT_SSH_COMMAND="ssh -i $K -o IdentitiesOnly=yes" git push -f "build@$BOX:projects/hardwood" HEAD:refs/heads/quick-vs-nightly
    ```
 
-3. **Copy the script and start it detached**, then poll its log. It refuses rather than waits
-   when the box is busy, inside the nightly window (02:30–06:30 box time) or held by the
-   nightly job, so report a refusal and stop.
+3. **Copy the script and start it as a unit of its own**, then poll its log. A transient system
+   unit run as `build` outlives the SSH session that starts it, on a box without lingering user
+   services too. The script refuses rather than waits when the box is busy, inside the nightly
+   window (02:30–06:30 box time) or held by the nightly job, so report a refusal and stop.
 
    ```sh
-   K=/workspace/_tmp/n300-claude
-   ssh -i $K build@<n300_host> 'mkdir -p ~/scratch/quick-vs-nightly'
-   scp -i $K .claude/skills/hardwood-quick-vs-nightly/scripts/quick-vs-nightly.sh build@<n300_host>:scratch/quick-vs-nightly/
-   ssh -i $K build@<n300_host> 'setsid nohup bash -lc "bash ~/scratch/quick-vs-nightly/quick-vs-nightly.sh <sha> wall" > ~/scratch/quick-vs-nightly/last.out 2>&1 < /dev/null & disown; sleep 5; cat ~/scratch/quick-vs-nightly/last.out'
+   ssh -i $K build@$BOX 'mkdir -p ~/scratch/quick-vs-nightly'
+   scp -i $K .claude/skills/hardwood-quick-vs-nightly/scripts/quick-vs-nightly.sh build@$BOX:scratch/quick-vs-nightly/
+   ssh -i $K build@$BOX 'sudo -n systemd-run --quiet --collect --uid=build --gid=build --unit=quick-vs-nightly /bin/bash -lc "bash ~/scratch/quick-vs-nightly/quick-vs-nightly.sh <sha> wall > ~/scratch/quick-vs-nightly/last.out 2>&1"; sleep 5; cat ~/scratch/quick-vs-nightly/last.out'
    ```
 
    `wall` is the metric; pass `cpu`, `alloc` or `live` when the user asks about those (an
@@ -88,8 +92,8 @@ rules are the `n300-profiling` skill's; follow them.
    the foreground; tell the user the expected time and report progress if asked:
 
    ```sh
-   until ssh -i $K build@<n300_host> 'grep -qE "^(DONE|REFUSED|FAILED)" ~/scratch/quick-vs-nightly/last.out'; do sleep 30; done
-   ssh -i $K build@<n300_host> 'cat ~/scratch/quick-vs-nightly/last.out'
+   until ssh -i $K build@$BOX 'grep -qE "^(DONE|REFUSED|FAILED)" ~/scratch/quick-vs-nightly/last.out'; do sleep 30; done
+   ssh -i $K build@$BOX 'cat ~/scratch/quick-vs-nightly/last.out'
    ```
 
 5. **Report.** Put the table into the reply itself, as the script printed it: it is Markdown,
