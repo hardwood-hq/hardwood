@@ -84,7 +84,7 @@ class BinaryFillChunksTest {
 
     /// Places one page of `length` values, page ordinal `index`, into `cell`.
     private static Segment place(Cell cell, BatchPlan.RowGroupBatches rowGroup, int index, int length) {
-        PageTask task = new PageTask(new PageInfo(null, null, null, null, PageRowMask.ALL, length),
+        PageTask task = new PageTask(new PageInfo(PageRowMask.ALL, length),
                 "f.parquet", 0, index, rowGroup, null, cell.records());
         Segment segment = cell.add(task, 0, length);
         task.segments.add(segment);

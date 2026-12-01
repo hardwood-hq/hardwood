@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.decode.ChunkPages;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.decode.ReferencePageDecoder;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader;
 import dev.hardwood.metadata.FileMetaData;
@@ -57,7 +56,7 @@ class NestedV1MidRecordPagesTest {
             ColumnSchema column = schema.getColumn(tags);
             for (RowGroup rowGroup : meta.rowGroups()) {
                 assertThat(rowGroup.columns().get(tags).offsetIndexOffset()).as("offset index").isNull();
-                for (PageInfo pageInfo : ChunkPages.of(file, column, rowGroup.columns().get(tags), context)) {
+                for (ChunkPages.Page pageInfo : ChunkPages.of(file, column, rowGroup.columns().get(tags), context)) {
                     ReferencePageDecoder.DecodedPage page = new ReferencePageDecoder(pageInfo.columnSchema(),
                             pageInfo.columnMetaData().codec(), context.decompressorFactory())
                             .decode(pageInfo.pageData(), pageInfo.dictionary());

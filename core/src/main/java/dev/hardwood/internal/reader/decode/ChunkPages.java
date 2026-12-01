@@ -16,7 +16,6 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.internal.reader.batch.Dictionary;
-import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.PageType;
@@ -30,13 +29,27 @@ public final class ChunkPages {
     private ChunkPages() {
     }
 
+    /// A data page of the chunk, with what decoding it takes.
+    ///
+    /// @param dataPage the page's bytes with its parsed header
+    /// @param dictionary the chunk's dictionary, `null` for a chunk without one
+    /// @param numValues the values the page's header declares
+    public record Page(DataPage dataPage, ColumnSchema columnSchema, ColumnMetaData columnMetaData,
+                       Dictionary dictionary, int numValues) {
+
+        /// The page's bytes, header first.
+        public ByteBuffer pageData() {
+            return dataPage.bytes();
+        }
+    }
+
     /// The data pages of `chunk`, the chunk of `column` in `file`, in file order.
-    public static List<PageInfo> of(InputFile file, ColumnSchema column, ColumnChunk chunk,
+    public static List<Page> of(InputFile file, ColumnSchema column, ColumnChunk chunk,
                                     HardwoodContextImpl context) throws IOException {
         ColumnMetaData metaData = chunk.metaData();
         int length = Math.toIntExact(metaData.totalCompressedSize());
         ByteBuffer bytes = file.readRange(chunk.chunkStartOffset(), length);
-        List<PageInfo> pages = new ArrayList<>();
+        List<Page> pages = new ArrayList<>();
         Dictionary dictionary = null;
         int position = 0;
         while (position < length) {
@@ -54,8 +67,7 @@ public final class ChunkPages {
             else if (header.type() == PageType.DATA_PAGE || header.type() == PageType.DATA_PAGE_V2) {
                 int values = header.type() == PageType.DATA_PAGE ? header.dataPageHeader().numValues()
                         : header.dataPageHeaderV2().numValues();
-                pages.add(new PageInfo(new DataPage(header, headerSize, page), column, metaData, dictionary,
-                        PageRowMask.ALL, PageInfo.keptRecords(column, PageRowMask.ALL, values)));
+                pages.add(new Page(new DataPage(header, headerSize, page), column, metaData, dictionary, values));
             }
             position += pageSize;
         }

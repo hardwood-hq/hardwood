@@ -410,10 +410,10 @@ final class PageTracker {
                 throw columns.withContext(tracked.column(), e, tracked.unit().listing().file().name(),
                         tracked.unit().listing().rowGroup(), tracked.page().pageIndex());
             }
-            NestedPageTask task = cells.nestedTask(tracked, dataPage,
-                    tracked.dictionary() == null ? null : tracked.dictionary().output().value());
+            NestedPageTask task = cells.nestedTask(tracked, dataPage);
             try {
-                task.decodeAndMeasure(buffers);
+                task.decodeAndMeasure(dataPage,
+                        tracked.dictionary() == null ? null : tracked.dictionary().output().value(), buffers);
             }
             catch (RuntimeException e) {
                 throw columns.withContext(tracked.column(), e, task);

@@ -36,7 +36,6 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.decode.ChunkPages;
 import dev.hardwood.internal.reader.decode.PageReads;
 import dev.hardwood.internal.reader.decode.PageDecoder;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
@@ -110,7 +109,7 @@ public class FixedWidthDecodeBenchmark {
 
     private HardwoodContextImpl context;
     private InputFile inputFile;
-    private List<PageInfo> pages;
+    private List<ChunkPages.Page> pages;
     private final PageReads reads = new PageReads();
 
     @Setup
@@ -299,7 +298,7 @@ public class FixedWidthDecodeBenchmark {
     @Benchmark
     public void decodePages(Blackhole blackhole) {
         context.decode(buffers -> {
-            for (PageInfo page : pages) {
+            for (ChunkPages.Page page : pages) {
                 PageDecoder decoder = new PageDecoder(page.columnMetaData(), page.columnSchema(),
                         context.decompressorFactory());
                 blackhole.consume(reads.read(decoder, page.columnSchema(), page.pageData(), page.dictionary(),
