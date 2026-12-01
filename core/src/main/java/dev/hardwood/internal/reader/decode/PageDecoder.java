@@ -39,10 +39,10 @@ import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 
-/// Reads the data pages of one column chunk in place: a page's header and levels, and the value
-/// reader its fill writes the values with ([NumericPageValues], [BinaryPageValues]), through
-/// [#decodeFlat], [#decodeFlatBinary] and [#decodeNestedInPlace]. A page no reader takes is
-/// refused before it is decompressed.
+/// Reads the data pages of one column chunk: a page's header and levels, and the value reader its
+/// fill writes the values with ([NumericPageValues], [BinaryPageValues]), through [#decode], and
+/// a null placeholder page through [#nulls]. A page no reader takes is refused before it is
+/// decompressed.
 ///
 /// Page location is the read's ([dev.hardwood.internal.reader.engine.ReadEngine]), dictionary
 /// parsing [DictionaryParser]'s.
@@ -189,8 +189,8 @@ public class PageDecoder {
             return levelBytes;
         }
 
-        /// A buffer for a page's decompressed bytes, which a page read in two passes keeps until
-        /// its cells are filled.
+        /// A buffer for the decompressed bytes of a page that outlives its task, which the page
+        /// keeps until its cells are filled.
         byte[] bytes(int size) {
             if (bytes == null || bytes.length < size) {
                 bytes = new byte[size];
@@ -199,18 +199,18 @@ public class PageDecoder {
         }
     }
 
-    /// A data page of a column decoded through levels, read in two passes: its levels decoded and
-    /// its values left in its own decompressed bytes, or in the fetched page for values stored
-    /// uncompressed ([#readsStoredValues]), which the fill reads in place.
+    /// A decoded data page: its levels, and the reader of its values, which a fill reads straight
+    /// from the page's decompressed bytes, or from the fetched page for values stored uncompressed
+    /// ([#readsStoredValues]).
     ///
     /// @param definitionLevels `null` when every value is present
     /// @param repetitionLevels `null` for a column without repetition
-    /// @param flat the values of a fixed-width numeric column, `null` for a binary one
+    /// @param numeric the values of a fixed-width numeric or boolean column, `null` for a binary one
     /// @param binary the values of a binary column, `null` for a numeric one
     /// @param runs where a masked page's kept values lie in the page, its levels and size those of
     ///        the kept values only; `null` for an unmasked page
-    public record InPlaceNestedPage(int size, int[] definitionLevels, int[] repetitionLevels, int fixedListK,
-                             NumericPageValues flat, BinaryPageValues binary, KeptRuns runs) {
+    public record DecodedPage(int size, int[] definitionLevels, int[] repetitionLevels, int fixedListK,
+                              NumericPageValues numeric, BinaryPageValues binary, KeptRuns runs) {
     }
 
     private final ColumnMetaData columnMetaData;
@@ -268,70 +268,42 @@ public class PageDecoder {
         };
     }
 
-    /// Reads a data page (`V1` or `V2`) of a fixed-width numeric or boolean column without
-    /// repetition whose values a fill reads in place, in any encoding the format defines for its
-    /// type.
+    /// Reads a data page (`V1` or `V2`), in any encoding the format defines for its type: its
+    /// levels into `scratch`, and the reader its fill writes its values with, over its decompressed
+    /// bytes or the fetched page for values stored uncompressed ([#readsStoredValues]). A page the
+    /// fixed-size-list fast path takes keeps no levels and carries its `k`.
     ///
-    /// The returned values hold `scratch`'s definition levels and the task's
-    /// [#transientBytes] or the fetched page, until the fill is done.
+    /// The returned page holds `scratch`'s levels and, for a binary column, its byte prefix, and its
+    /// bytes until its fill is done: the task's [#transientBytes] or the fetched page, or
+    /// `scratch`'s own buffer where `outlivesTask`.
     ///
+    /// @param outlivesTask whether the page's values are filled after its task ends: its bytes are
+    ///        then decompressed or copied into `scratch`'s own buffer
     /// @throws ParquetReadException if the page is malformed, or its encoding is not defined over
     ///         the column's type
-    public NumericPageValues decodeFlat(DataPage dataPage, Dictionary dictionary, LevelScratch scratch,
-                              DecodeBuffers buffers) {
-        requireColumn(binaryWidth < 0 && column.maxRepetitionLevel() == 0, "decodeFlat");
-        InPlacePage page = readInPlace(dataPage, dictionary, scratch, false, buffers);
-        NumericPageValues values = numericValues(page, dictionary, scratch);
+    public DecodedPage decode(DataPage dataPage, Dictionary dictionary, LevelScratch scratch, DecodeBuffers buffers,
+                              boolean outlivesTask) {
+        ParsedPage page = read(dataPage, dictionary, scratch, outlivesTask, buffers);
+        NumericPageValues numeric = binaryWidth < 0 ? numericValues(page, dictionary) : null;
+        BinaryPageValues binary = binaryWidth < 0 ? null : binaryValues(page, dictionary, scratch, outlivesTask);
         page.commit(column);
-        return values;
+        return new DecodedPage(page.numValues, page.definitionLevels, page.repetitionLevels,
+                page.fixedListK, numeric, binary, null);
     }
 
-    /// Reads a data page (`V1` or `V2`) of a binary column without repetition whose values a fill
-    /// reads in place, in any encoding the format defines for its type.
-    ///
-    /// The returned values hold `scratch`'s definition levels and byte prefix, and the
-    /// task's [#transientBytes] or the fetched page, until the fill is done.
-    ///
-    /// @throws ParquetReadException as [#decodeFlat] does
-    public BinaryPageValues decodeFlatBinary(DataPage dataPage, Dictionary dictionary, LevelScratch scratch,
-                                      DecodeBuffers buffers) {
-        requireColumn(binaryWidth >= 0 && column.maxRepetitionLevel() == 0, "decodeFlatBinary");
-        InPlacePage page = readInPlace(dataPage, dictionary, scratch, false, buffers);
-        BinaryPageValues values = binaryValues(page, dictionary, scratch, false);
-        page.commit(column);
-        return values;
-    }
-
-    /// Reads the levels of a data page (`V1` or `V2`) of a column decoded through levels, in any
-    /// encoding the format defines for its type, and leaves its values in place in `scratch`'s own
-    /// byte buffer, or in the fetched page for values stored uncompressed ([#readsStoredValues]),
-    /// for a fill to read later ([InPlaceNestedPage]). A page the fixed-size-list fast
-    /// path takes keeps no levels and carries its `k`.
-    ///
-    /// @throws ParquetReadException as [#decodeFlat] does
-    public InPlaceNestedPage decodeNestedInPlace(DataPage dataPage, Dictionary dictionary, LevelScratch scratch,
-                                          DecodeBuffers buffers) {
-        InPlacePage page = readInPlace(dataPage, dictionary, scratch, true, buffers);
-        NumericPageValues flat = binaryWidth < 0 ? numericValues(page, dictionary, scratch) : null;
-        BinaryPageValues binary = binaryWidth < 0 ? null : binaryValues(page, dictionary, scratch, true);
-        page.commit(column);
-        return new InPlaceNestedPage(page.numValues, page.definitionLevels, page.repetitionLevels,
-                page.fixedListK, flat, binary, null);
-    }
-
-    /// The values of a null placeholder page, every one null, for a fill that reads them in place:
-    /// all-zero definition (and repetition) levels in `scratch` and no value bytes. The page's
+    /// A null placeholder page, every value null: all-zero definition (and repetition) levels in
+    /// `scratch` and no value bytes. The page's
     /// levels and batches are charged to the read's working set first, as a decoded page's are.
     ///
-    /// @param kept whether the column keeps the page's levels past its task
+    /// @param outlivesTask whether the page's levels are filled after its task ends
     /// @throws IllegalStateException for a required column, which a placeholder cannot stand in for
     /// @throws ParquetReadException if the read's working set would exceed its limit
-    public InPlaceNestedPage nullsInPlace(int numValues, LevelScratch scratch, boolean kept) {
+    public DecodedPage nulls(int numValues, LevelScratch scratch, boolean outlivesTask) {
         int maxDefLevel = column.maxDefinitionLevel();
         if (maxDefLevel == 0) {
             throw new IllegalStateException("Cannot create a null placeholder page for a required column");
         }
-        workingSet.page(numValues, 0, 0, Encoding.PLAIN, kept);
+        workingSet.page(numValues, 0, 0, Encoding.PLAIN, outlivesTask);
         int[] definitionLevels = scratch.definitionLevels(numValues);
         Arrays.fill(definitionLevels, 0, numValues, 0);
         int[] repetitionLevels = null;
@@ -339,7 +311,7 @@ public class PageDecoder {
             repetitionLevels = scratch.repetitionLevels(numValues);
             Arrays.fill(repetitionLevels, 0, numValues, 0);
         }
-        NumericPageValues flat = binaryWidth < 0
+        NumericPageValues numeric = binaryWidth < 0
                 ? NumericPageValues.of(column.type(), definitionLevels, maxDefLevel, numValues, 0,
                         plainDecoder(0, ByteBuffer.wrap(NO_BYTES)))
                 : null;
@@ -347,26 +319,18 @@ public class PageDecoder {
                 ? null
                 : BinaryPageValues.of(definitionLevels, maxDefLevel, numValues, 0,
                         plainBinaryDecoder(definitionLevels, numValues, 0, NO_BYTES, 0, 0, scratch));
-        return new InPlaceNestedPage(numValues, definitionLevels, repetitionLevels, 0, flat, binary, null);
+        return new DecodedPage(numValues, definitionLevels, repetitionLevels, 0, numeric, binary, null);
     }
 
     private static final byte[] NO_BYTES = new byte[0];
 
-    /// Fails an entry point called for a column it does not read, which is the caller's error.
-    private void requireColumn(boolean served, String entryPoint) {
-        if (!served) {
-            throw new IllegalStateException(entryPoint + " does not read a column of type " + column.type()
-                    + " with maximum repetition level " + column.maxRepetitionLevel());
-        }
-    }
-
-    private NumericPageValues numericValues(InPlacePage page, Dictionary dictionary, LevelScratch scratch) {
+    private NumericPageValues numericValues(ParsedPage page, Dictionary dictionary) {
         return NumericPageValues.of(column.type(), page.definitionLevels, column.maxDefinitionLevel(),
                 page.numValues, page.nonNull, numericDecoder(page, dictionary));
     }
 
     /// The decoder of a numeric page's encoding over its value section, which checks the section.
-    private ValueDecoder numericDecoder(InPlacePage page, Dictionary dictionary) {
+    private ValueDecoder numericDecoder(ParsedPage page, Dictionary dictionary) {
         PhysicalType type = column.type();
         return switch (page.encoding) {
             case PLAIN -> plainDecoder(page.nonNull, page.storedValues != null
@@ -394,16 +358,16 @@ public class PageDecoder {
                 : PlainDecoder.of(column.type(), nonNull, values);
     }
 
-    private BinaryPageValues binaryValues(InPlacePage page, Dictionary dictionary, LevelScratch scratch,
-                                          boolean kept) {
+    private BinaryPageValues binaryValues(ParsedPage page, Dictionary dictionary, LevelScratch scratch,
+                                          boolean outlivesTask) {
         return BinaryPageValues.of(page.definitionLevels, column.maxDefinitionLevel(), page.numValues, page.nonNull,
-                binaryDecoder(page, dictionary, scratch, kept));
+                binaryDecoder(page, dictionary, scratch, outlivesTask));
     }
 
     /// The decoder of a binary page's encoding over its value section, which checks the section and
     /// measures the page's rows.
-    private BinaryDecoder binaryDecoder(InPlacePage page, Dictionary dictionary, LevelScratch scratch,
-                                        boolean kept) {
+    private BinaryDecoder binaryDecoder(ParsedPage page, Dictionary dictionary, LevelScratch scratch,
+                                        boolean outlivesTask) {
         int maxDefLevel = column.maxDefinitionLevel();
         return switch (page.encoding) {
             case PLAIN -> plainBinaryDecoder(page.definitionLevels, page.numValues, page.nonNull, page.data,
@@ -415,7 +379,7 @@ public class PageDecoder {
             case DELTA_BYTE_ARRAY -> VariableWidthDecoder.deltaByteArray(binaryWidth, page.definitionLevels,
                     maxDefLevel, page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch,
                     valueBytes -> workingSet.page(page.numValues, page.uncompressedSize, page.decodedBytes,
-                            page.encoding, kept, valueBytes));
+                            page.encoding, outlivesTask, valueBytes));
             default -> {
                 if (!(dictionary instanceof Dictionary.ByteArrayDictionary binaryDictionary)) {
                     throw new ParquetReadException("A " + column.type() + " page refers to a dictionary of another type");
@@ -437,7 +401,7 @@ public class PageDecoder {
                         nonNull, data, offset, limit, scratch);
     }
 
-    /// A data page read for a fill that reads its values in place: its values `[valuesOffset,
+    /// A data page as read before its values' reader is built: its values `[valuesOffset,
     /// limit)` of `data`, or `storedValues`, its decoded levels, and the decode event that spans it.
     ///
     /// @param storedValues the value section where it lies in the fetched page, for a page whose
@@ -448,10 +412,10 @@ public class PageDecoder {
     ///        decoded
     /// @param repetitionLevels `null` for a column without repetition, and for a fixed-size-list page
     /// @param fixedListK the elements per record of a fixed-size-list page, `0` for any other page
-    private record InPlacePage(Encoding encoding, byte[] data, int limit, int valuesOffset, ByteBuffer storedValues,
-                               int numValues, int[] definitionLevels, int nonNull, int[] repetitionLevels,
-                               int fixedListK, int compressedSize,
-                               int uncompressedSize, long decodedBytes, PageDecodedEvent event) {
+    private record ParsedPage(Encoding encoding, byte[] data, int limit, int valuesOffset, ByteBuffer storedValues,
+                              int numValues, int[] definitionLevels, int nonNull, int[] repetitionLevels,
+                              int fixedListK, int compressedSize,
+                              int uncompressedSize, long decodedBytes, PageDecodedEvent event) {
 
         void commit(ColumnSchema column) {
             event.column = column.name();
@@ -473,11 +437,11 @@ public class PageDecoder {
     /// Takes a data page whose header its fetch plan parsed, refuses it before decompressing it if its encoding is not
     /// defined over the column's type ([#requireReader]), and decodes its levels.
     ///
-    /// @param ownBytes whether the values must outlive the task: they are then decompressed or
+    /// @param outlivesTask whether the values must outlive the task: they are then decompressed or
     ///        copied into `scratch`'s own buffer rather than the task's [#transientBytes]
     /// @param buffers the buffers of the task decoding the page
-    private InPlacePage readInPlace(DataPage dataPage, Dictionary dictionary, LevelScratch scratch,
-                                    boolean ownBytes, DecodeBuffers buffers) {
+    private ParsedPage read(DataPage dataPage, Dictionary dictionary, LevelScratch scratch,
+                           boolean outlivesTask, DecodeBuffers buffers) {
         PageHeader pageHeader = dataPage.header();
         if (pageHeader.type() == PageType.DATA_PAGE) {
             DataPageHeader header = pageHeader.dataPageHeader();
@@ -501,22 +465,22 @@ public class PageDecoder {
         }
         int uncompressedSize = pageHeader.uncompressedPageSize();
         return pageHeader.type() == PageType.DATA_PAGE
-                ? readV1InPlace(pageHeader.dataPageHeader(), pageData, uncompressedSize, compressedSize, event,
-                        scratch, ownBytes, buffers)
-                : readV2InPlace(pageHeader.dataPageHeaderV2(), pageData, uncompressedSize, compressedSize, event,
-                        scratch, ownBytes, buffers);
+                ? readV1(pageHeader.dataPageHeader(), pageData, uncompressedSize, compressedSize, event,
+                        scratch, outlivesTask, buffers)
+                : readV2(pageHeader.dataPageHeaderV2(), pageData, uncompressedSize, compressedSize, event,
+                        scratch, outlivesTask, buffers);
     }
 
-    private InPlacePage readV1InPlace(DataPageHeader header, ByteBuffer pageData, int limit, int compressedSize,
-                                      PageDecodedEvent event, LevelScratch scratch, boolean ownBytes,
-                                      DecodeBuffers buffers) {
+    private ParsedPage readV1(DataPageHeader header, ByteBuffer pageData, int limit, int compressedSize,
+                             PageDecodedEvent event, LevelScratch scratch, boolean outlivesTask,
+                             DecodeBuffers buffers) {
         CodecExpansion.requireWithinExpansion("Data page's uncompressed_page_size", columnMetaData.codec(),
                 pageData.remaining(), limit);
         boolean stored = columnMetaData.codec() == CompressionCodec.UNCOMPRESSED
                 && readsStoredValues(header.encoding());
         if (!stored) {
-            // Charged before it is decompressed; a page read in place, once its levels are known
-            workingSet.page(header.numValues(), limit, limit, header.encoding(), ownBytes);
+            // Charged before it is decompressed; a stored page, once its levels are known
+            workingSet.page(header.numValues(), limit, limit, header.encoding(), outlivesTask);
         }
         byte[] data;
         ByteBuffer body;
@@ -527,7 +491,7 @@ public class PageDecoder {
         else {
             Decompressor decompressor = decompressorFactory.getDecompressor(columnMetaData.codec());
             data = decompressor.decompress(pageData, limit,
-                    ownBytes ? scratch.bytes(limit) : transientBytes(buffers, limit), buffers);
+                    outlivesTask ? scratch.bytes(limit) : transientBytes(buffers, limit), buffers);
             body = ByteBuffer.wrap(data, 0, limit).order(ByteOrder.LITTLE_ENDIAN);
         }
         int numValues = header.numValues();
@@ -555,7 +519,7 @@ public class PageDecoder {
         ByteBuffer storedValues = null;
         if (stored) {
             // The level sections are decoded from a copy, and the values read where they lie
-            workingSet.page(numValues, limit, offset, header.encoding(), ownBytes);
+            workingSet.page(numValues, limit, offset, header.encoding(), outlivesTask);
             data = scratch.levelBytes(offset);
             body.get(0, data, 0, offset);
             storedValues = body.slice(offset, limit - offset);
@@ -572,9 +536,9 @@ public class PageDecoder {
                 stored ? offset : limit, event, scratch);
     }
 
-    private InPlacePage readV2InPlace(DataPageHeaderV2 header, ByteBuffer pageData, int uncompressedPageSize,
-                                      int compressedSize, PageDecodedEvent event, LevelScratch scratch,
-                                      boolean ownBytes, DecodeBuffers buffers) {
+    private ParsedPage readV2(DataPageHeaderV2 header, ByteBuffer pageData, int uncompressedPageSize,
+                             int compressedSize, PageDecodedEvent event, LevelScratch scratch,
+                             boolean outlivesTask, DecodeBuffers buffers) {
         int repLength = header.repetitionLevelsByteLength();
         int defLength = header.definitionLevelsByteLength();
         // Checked before the level sections size an array from them
@@ -588,7 +552,7 @@ public class PageDecoder {
         boolean compressed = isValueRegionCompressed(header, storedValuesLength);
         boolean valuesInPlace = readsStoredValues(header.encoding())
                 && (!compressed || columnMetaData.codec() == CompressionCodec.UNCOMPRESSED);
-        boolean storedInPlace = !valuesInPlace && !compressed && !ownBytes && pageData.hasArray();
+        boolean storedInPlace = !valuesInPlace && !compressed && !outlivesTask && pageData.hasArray();
         int valuesLength = uncompressedPageSize - repLength - defLength;
         if (compressed) {
             if (valuesLength < 0) {
@@ -603,7 +567,7 @@ public class PageDecoder {
         // The levels are copied; the values decompressed or copied, unless read where they lie
         long decodedBytes = valuesOffset
                 + (valuesInPlace || storedInPlace ? 0 : compressed ? Math.max(0, valuesLength) : storedValuesLength);
-        workingSet.page(numValues, uncompressedPageSize, decodedBytes, header.encoding(), ownBytes);
+        workingSet.page(numValues, uncompressedPageSize, decodedBytes, header.encoding(), outlivesTask);
         // The level sections are never compressed: they are decoded from the page's bytes
         byte[] levelData = scratch.levelBytes(valuesOffset);
         pageData.get(pageData.position(), levelData, 0, valuesOffset);
@@ -625,7 +589,7 @@ public class PageDecoder {
             ByteBuffer compressedValues = pageData.slice(valuesOffset, storedValuesLength);
             Decompressor decompressor = decompressorFactory.getDecompressor(columnMetaData.codec());
             data = decompressor.decompress(compressedValues, valuesLength,
-                    ownBytes ? scratch.bytes(valuesLength) : transientBytes(buffers, valuesLength), buffers);
+                    outlivesTask ? scratch.bytes(valuesLength) : transientBytes(buffers, valuesLength), buffers);
             offset = 0;
             limit = valuesLength;
         }
@@ -728,12 +692,12 @@ public class PageDecoder {
     }
 
     /// Decodes a page's levels into `scratch`, none for a fixed-size-list page.
-    private InPlacePage levels(Encoding encoding, byte[] data, int limit, int valuesOffset, ByteBuffer storedValues,
-                               int numValues,
-                               byte[] repData, int repOffset, int repLength, boolean repBitPacked, byte[] defData,
-                               int defOffset, int defLength, boolean defBitPacked, int k, int compressedSize,
-                               int uncompressedSize, long decodedBytes,
-                               PageDecodedEvent event, LevelScratch scratch) {
+    private ParsedPage levels(Encoding encoding, byte[] data, int limit, int valuesOffset, ByteBuffer storedValues,
+                             int numValues,
+                             byte[] repData, int repOffset, int repLength, boolean repBitPacked, byte[] defData,
+                             int defOffset, int defLength, boolean defBitPacked, int k, int compressedSize,
+                             int uncompressedSize, long decodedBytes,
+                             PageDecodedEvent event, LevelScratch scratch) {
         int[] repetitionLevels = null;
         int[] definitionLevels = null;
         int nonNull = numValues;
@@ -749,7 +713,7 @@ public class PageDecoder {
                 nonNull = decoded.nonNull();
             }
         }
-        return new InPlacePage(encoding, data, limit, valuesOffset, storedValues, numValues, definitionLevels,
+        return new ParsedPage(encoding, data, limit, valuesOffset, storedValues, numValues, definitionLevels,
                 nonNull, repetitionLevels, k, compressedSize, uncompressedSize, decodedBytes, event);
     }
 

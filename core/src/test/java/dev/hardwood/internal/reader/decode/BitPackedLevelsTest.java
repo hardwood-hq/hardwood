@@ -97,7 +97,7 @@ class BitPackedLevelsTest {
         assertThat(decodeFixedListShape(DataPages.page(Encoding.PLAIN, Encoding.RLE, Encoding.RLE, 32, rle))
                 .fixedListK()).isEqualTo(2);
 
-        PageDecoder.InPlaceNestedPage page = decodeFixedListShape(
+        PageDecoder.DecodedPage page = decodeFixedListShape(
                 DataPages.page(Encoding.PLAIN, Encoding.BIT_PACKED, Encoding.BIT_PACKED, 32, bitPacked));
         assertThat(page.fixedListK()).isZero();
         assertThat(copy(page.repetitionLevels(), page.size())).containsExactly(repetitionLevels);
@@ -175,8 +175,8 @@ class BitPackedLevelsTest {
         ColumnSchema column = DataPages.repeated(PhysicalType.INT32, null);
         PageDecoder decoder = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED);
         return TestDecodeBuffers.decode(buffers -> {
-            PageDecoder.InPlaceNestedPage decoded = decoder.decodeNestedInPlace(DataPage.parse(page, 0), null,
-                    new PageDecoder.LevelScratch(), buffers);
+            PageDecoder.DecodedPage decoded = decoder.decode(DataPage.parse(page, 0), null,
+                    new PageDecoder.LevelScratch(), buffers, true);
             int size = decoded.size();
             return new Levels(copy(decoded.repetitionLevels(), size), copy(decoded.definitionLevels(), size),
                     (int[]) DataPages.values(decoded, column));
@@ -185,12 +185,12 @@ class BitPackedLevelsTest {
 
     /// Decodes `page` over the `INT32` element of an optional list of required elements, the
     /// level shape the fixed-size-list fast path takes, with the fast path enabled.
-    private static PageDecoder.InPlaceNestedPage decodeFixedListShape(ByteBuffer page) {
+    private static PageDecoder.DecodedPage decodeFixedListShape(ByteBuffer page) {
         ColumnSchema column = new ColumnSchema(FieldPath.of("c", "list", "element"), PhysicalType.INT32,
                 RepetitionType.REQUIRED, null, 0, 2, 1, null, null);
         PageDecoder decoder = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED);
-        return TestDecodeBuffers.decode(buffers -> decoder.decodeNestedInPlace(DataPage.parse(page, 0), null,
-                new PageDecoder.LevelScratch(), buffers));
+        return TestDecodeBuffers.decode(buffers -> decoder.decode(DataPage.parse(page, 0), null,
+                new PageDecoder.LevelScratch(), buffers, true));
     }
 
     private static int[] copy(int[] levels, int size) {

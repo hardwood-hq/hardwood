@@ -15,9 +15,9 @@ import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.batch.PlainBytes;
 import dev.hardwood.schema.ColumnSchema;
 
-/// Reads a data page through [PageDecoder]'s in-place entry points and writes its values as a fill
-/// does, into arrays it reuses across pages, for benchmarks outside the reader's package.
-public final class InPlacePageReads {
+/// Reads a data page through [PageDecoder#decode] and writes its values as a fill
+/// does, into arrays it reuses across pages, for profiling outside the reader's package.
+public final class PageReads {
 
     private final PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
     private Object numbers;
@@ -32,15 +32,10 @@ public final class InPlacePageReads {
     /// copies them.
     public Object read(PageDecoder decoder, ColumnSchema column, ByteBuffer page, Dictionary dictionary,
                        DecodeBuffers buffers) {
-        DataPage dataPage = DataPage.parse(page, 0);
-        if (column.maxRepetitionLevel() > 0) {
-            PageDecoder.InPlaceNestedPage nested = decoder.decodeNestedInPlace(dataPage, dictionary, scratch, buffers);
-            return nested.flat() != null ? write(nested.flat(), column) : write(nested.binary());
-        }
-        return switch (column.type()) {
-            case BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY, INT96 -> write(decoder.decodeFlatBinary(dataPage, dictionary, scratch, buffers));
-            default -> write(decoder.decodeFlat(dataPage, dictionary, scratch, buffers), column);
-        };
+        // a column with repetition is read as a nested column is, its page outliving its task
+        PageDecoder.DecodedPage decoded = decoder.decode(DataPage.parse(page, 0), dictionary, scratch, buffers,
+                column.maxRepetitionLevel() > 0);
+        return decoded.numeric() != null ? write(decoded.numeric(), column) : write(decoded.binary());
     }
 
     private Object write(NumericPageValues values, ColumnSchema column) {

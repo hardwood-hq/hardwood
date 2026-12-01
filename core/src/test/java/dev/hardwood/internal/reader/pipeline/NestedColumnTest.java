@@ -68,7 +68,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// The fixtures cover lists, maps and structs, pages beginning inside a record, pages holding no
 /// record start, dictionary and plain binary leaves, fixed-size lists, and nested leaves in every
-/// encoding read in place, read in every index mode and under a row cap.
+/// encoding, read in every index mode and under a row cap.
 class NestedColumnTest {
 
     private static final String RESOURCES = "src/test/resources/";

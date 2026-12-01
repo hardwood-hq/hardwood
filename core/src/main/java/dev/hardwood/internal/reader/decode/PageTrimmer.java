@@ -10,7 +10,7 @@ package dev.hardwood.internal.reader.decode;
 import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.reader.ParquetReadException;
 
-/// Trims a page read in place to the records its [PageRowMask] keeps, so the page reaches its
+/// Trims a decoded page to the records its [PageRowMask] keeps, so the page reaches its
 /// measure and fill unmasked. A nested column trims every masked page on its page's job
 /// ([dev.hardwood.internal.reader.pipeline.NestedPageTask#decodeAndMeasure]), and then keeps every
 /// value it is given. Flat columns are not trimmed: their fills copy each kept interval.
@@ -26,14 +26,14 @@ public final class PageTrimmer {
     private PageTrimmer() {
     }
 
-    /// Returns the view of a page read in place that holds only the values of the records `mask`
+    /// Returns the view of `page` that holds only the values of the records `mask`
     /// keeps: their levels, copied into `scratch`'s kept-level arrays, and where they lie in the
     /// page ([KeptRuns]). The page's own levels and values stay as they are, for its fill.
     ///
     /// @throws IllegalArgumentException if `mask` is [PageRowMask#ALL]
     /// @throws ParquetReadException if the page's first repetition level is not `0`, or the
     ///         mask selects records past the last one the page holds
-    public static PageDecoder.InPlaceNestedPage trim(PageDecoder.InPlaceNestedPage page, PageRowMask mask,
+    public static PageDecoder.DecodedPage trim(PageDecoder.DecodedPage page, PageRowMask mask,
                                               PageDecoder.LevelScratch scratch) {
         if (mask.isAll()) {
             throw new IllegalArgumentException("PageRowMask.ALL keeps the page as is; nothing to trim");
@@ -62,8 +62,8 @@ public final class PageTrimmer {
                 page.definitionLevels() == null ? null : scratch.keptDefinitionLevels(kept));
         int[] repetitionLevels = keep(page.repetitionLevels(), starts, lengths, count, kept,
                 page.repetitionLevels() == null ? null : scratch.keptRepetitionLevels(kept));
-        return new PageDecoder.InPlaceNestedPage(kept, definitionLevels, repetitionLevels, page.fixedListK(),
-                page.flat(), page.binary(), runs);
+        return new PageDecoder.DecodedPage(kept, definitionLevels, repetitionLevels, page.fixedListK(),
+                page.numeric(), page.binary(), runs);
     }
 
     /// Copies the levels of the kept runs into `dest`; `null` for a page without such levels.

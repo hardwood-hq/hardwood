@@ -230,7 +230,7 @@ class ColumnPlacerTest {
         BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 2, "c");
-        PageDecoder.InPlaceNestedPage page = new PageDecoder.InPlaceNestedPage(9, null, null, 3, null, null, null);
+        PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(9, null, null, 3, null, null, null);
 
         placer.place(task(rowGroup, PageInfo.UNKNOWN_RECORDS),
                 PageMeasure.of(page, PageInfo.UNKNOWN_RECORDS, new PageDecoder.LevelScratch()), true);
@@ -249,7 +249,7 @@ class ColumnPlacerTest {
         BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 2, "c");
-        PageDecoder.InPlaceNestedPage page = new PageDecoder.InPlaceNestedPage(3, null, null, 0, null, null, null);
+        PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(3, null, null, 0, null, null, null);
 
         placer.place(task(rowGroup, 3), PageMeasure.of(page, 3, new PageDecoder.LevelScratch()), false);
 
@@ -416,7 +416,7 @@ class ColumnPlacerTest {
 
     /// The measure of a page of a column with repetition whose levels are `repetitionLevels`.
     private static PageMeasure measure(int... repetitionLevels) {
-        PageDecoder.InPlaceNestedPage page = new PageDecoder.InPlaceNestedPage(repetitionLevels.length, null,
+        PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(repetitionLevels.length, null,
                 repetitionLevels, 0, null, null, null);
         return PageMeasure.of(page, PageInfo.UNKNOWN_RECORDS, new PageDecoder.LevelScratch());
     }
@@ -425,7 +425,7 @@ class ColumnPlacerTest {
     /// trimmed to the records `mask` keeps.
     private static PageMeasure maskedMeasure(PageRowMask mask, int... repetitionLevels) {
         PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
-        PageDecoder.InPlaceNestedPage page = new PageDecoder.InPlaceNestedPage(repetitionLevels.length, null,
+        PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(repetitionLevels.length, null,
                 repetitionLevels, 0, null, null, null);
         return PageMeasure.of(PageTrimmer.trim(page, mask, scratch), PageInfo.UNKNOWN_RECORDS, scratch);
     }

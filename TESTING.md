@@ -86,7 +86,7 @@ The suites that compare the values a read returns run a second time with the int
 
 | Module | Capacity | Tests |
 |--------|----------|-------|
-| `core` | 7 | the differential, nested, fixed-size-list, filter, dictionary and multi-file read suites, and `EncodingRoundTripTest`, every in-place encoding over flat, repeated and struct leaves |
+| `core` | 7 | the differential, nested, fixed-size-list, filter, dictionary and multi-file read suites, and `EncodingRoundTripTest`, every encoding over flat, repeated and struct leaves |
 | `core` | 1 | the nested and `V1` subset of them, including `NestedV1MidRecordPagesTest`, whose pages begin inside a record, and `EncodingRoundTripTest` |
 | `parquet-testing-runner` | 7 | `ParquetComparisonTest` and `ParquetColumnComparisonTest` |
 

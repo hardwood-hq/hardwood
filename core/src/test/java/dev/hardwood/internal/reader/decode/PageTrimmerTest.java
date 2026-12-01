@@ -24,19 +24,19 @@ import dev.hardwood.reader.ParquetReadException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// [PageTrimmer] on pages read in place: the trimmed page holds the kept values' levels, and its
+/// [PageTrimmer] on decoded pages: the trimmed page holds the kept values' levels, and its
 /// kept runs lead a fill to the kept values where they lie in the page.
 class PageTrimmerTest {
 
     /// Records `[10, 11]`, `[20]`, `[30, 31, 32]`, `[40]`, as values with their levels.
-    private static PageDecoder.InPlaceNestedPage fourRecords() {
+    private static PageDecoder.DecodedPage fourRecords() {
         return intPage(new int[]{ 10, 11, 20, 30, 31, 32, 40 }, new int[]{ 3, 3, 3, 3, 3, 3, 3 },
                 new int[]{ 0, 1, 0, 0, 1, 1, 0 }, 3, 0);
     }
 
     @Test
     void testKeepsRecordsOfEachInterval() {
-        PageDecoder.InPlaceNestedPage trimmed = trim(fourRecords(), 0, 1, 2, 3);
+        PageDecoder.DecodedPage trimmed = trim(fourRecords(), 0, 1, 2, 3);
 
         assertThat(trimmed.size()).isEqualTo(5);
         assertThat(keptInts(trimmed)).containsExactly(10, 11, 30, 31, 32);
@@ -46,7 +46,7 @@ class PageTrimmerTest {
 
     @Test
     void testKeepsTrailingRecords() {
-        PageDecoder.InPlaceNestedPage trimmed = trim(fourRecords(), 2, 4);
+        PageDecoder.DecodedPage trimmed = trim(fourRecords(), 2, 4);
 
         assertThat(trimmed.size()).isEqualTo(4);
         assertThat(keptInts(trimmed)).containsExactly(30, 31, 32, 40);
@@ -61,9 +61,9 @@ class PageTrimmerTest {
         byte[] plain = { 1, 0, 0, 0, 'a', 1, 0, 0, 0, 'b', 1, 0, 0, 0, 'c' };
         BinaryPageValues values = DataPages.binaryPlain(PhysicalType.BYTE_ARRAY, 0, def, 3, 4, NumericPageValues.countNonNull(def, 3, 4), plain, 0,
                 plain.length, new PageDecoder.LevelScratch());
-        PageDecoder.InPlaceNestedPage page = new PageDecoder.InPlaceNestedPage(4, def, rep, 0, null, values, null);
+        PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(4, def, rep, 0, null, values, null);
 
-        PageDecoder.InPlaceNestedPage trimmed = trim(page, 1, 3);
+        PageDecoder.DecodedPage trimmed = trim(page, 1, 3);
 
         assertThat(trimmed.size()).isEqualTo(3);
         assertThat(keptBytes(trimmed, 3)).isDeepEqualTo(new byte[][]{ { 'b' }, null, { 'c' } });
@@ -79,9 +79,9 @@ class PageTrimmerTest {
         int[] rep = { 0, 0, 0, 1 };
         int[] def = { 3, 3, 1, 3 };
         BinaryPageValues values = idsPage(def, 4, dictionary, 0, 1, 2);
-        PageDecoder.InPlaceNestedPage page = new PageDecoder.InPlaceNestedPage(4, def, rep, 0, null, values, null);
+        PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(4, def, rep, 0, null, values, null);
 
-        PageDecoder.InPlaceNestedPage trimmed = trim(page, 1, 3);
+        PageDecoder.DecodedPage trimmed = trim(page, 1, 3);
 
         assertThat(trimmed.size()).isEqualTo(3);
         assertThat(keptBytes(trimmed, 3)).isDeepEqualTo(new byte[][]{ { 'b' }, null, { 'c' } });
@@ -91,9 +91,9 @@ class PageTrimmerTest {
     /// A fixed-width page carries no levels: record `r` is values `[r * k, (r + 1) * k)`.
     @Test
     void testKeepsFixedWidthRecords() {
-        PageDecoder.InPlaceNestedPage page = intPage(new int[]{ 0, 5, 10, 15, 20, 25, 30, 35 }, null, null, 2, 2);
+        PageDecoder.DecodedPage page = intPage(new int[]{ 0, 5, 10, 15, 20, 25, 30, 35 }, null, null, 2, 2);
 
-        PageDecoder.InPlaceNestedPage trimmed = trim(page, 1, 2, 3, 4);
+        PageDecoder.DecodedPage trimmed = trim(page, 1, 2, 3, 4);
 
         assertThat(trimmed.size()).isEqualTo(4);
         assertThat(trimmed.fixedListK()).isEqualTo(2);
@@ -105,10 +105,10 @@ class PageTrimmerTest {
     /// A column with no repeated ancestor, read as a nested column, has one value per record.
     @Test
     void testKeepsValuesOfColumnWithoutRepetition() {
-        PageDecoder.InPlaceNestedPage page = intPage(new int[]{ 100, 0, 102, 103, 104 }, new int[]{ 1, 0, 1, 1, 1 },
+        PageDecoder.DecodedPage page = intPage(new int[]{ 100, 0, 102, 103, 104 }, new int[]{ 1, 0, 1, 1, 1 },
                 null, 1, 0);
 
-        PageDecoder.InPlaceNestedPage trimmed = trim(page, 1, 2, 4, 5);
+        PageDecoder.DecodedPage trimmed = trim(page, 1, 2, 4, 5);
 
         assertThat(trimmed.size()).isEqualTo(2);
         assertThat(keptInts(trimmed)).containsExactly(0, 104);
@@ -121,10 +121,10 @@ class PageTrimmerTest {
     @Test
     void testSkipsNullsOfDroppedRecords() {
         // Records [10, null], [null], [30, 31], [null, 41], [50]
-        PageDecoder.InPlaceNestedPage page = intPage(new int[]{ 10, 0, 0, 30, 31, 0, 41, 50 },
+        PageDecoder.DecodedPage page = intPage(new int[]{ 10, 0, 0, 30, 31, 0, 41, 50 },
                 new int[]{ 3, 2, 1, 3, 3, 2, 3, 3 }, new int[]{ 0, 1, 0, 0, 1, 0, 1, 0 }, 3, 0);
 
-        PageDecoder.InPlaceNestedPage trimmed = trim(page, 2, 3, 4, 5);
+        PageDecoder.DecodedPage trimmed = trim(page, 2, 3, 4, 5);
 
         assertThat(trimmed.size()).isEqualTo(3);
         assertThat(keptInts(trimmed)).containsExactly(30, 31, 50);
@@ -135,10 +135,10 @@ class PageTrimmerTest {
     /// A column without repetition skips the nulls of its dropped values too.
     @Test
     void testSkipsNullsOfDroppedValuesWithoutRepetition() {
-        PageDecoder.InPlaceNestedPage page = intPage(new int[]{ 0, 101, 0, 0, 104, 105 }, new int[]{ 0, 1, 0, 0, 1, 1 },
+        PageDecoder.DecodedPage page = intPage(new int[]{ 0, 101, 0, 0, 104, 105 }, new int[]{ 0, 1, 0, 0, 1, 1 },
                 null, 1, 0);
 
-        PageDecoder.InPlaceNestedPage trimmed = trim(page, 1, 2, 3, 6);
+        PageDecoder.DecodedPage trimmed = trim(page, 1, 2, 3, 6);
 
         assertThat(trimmed.size()).isEqualTo(4);
         assertThat(keptInts(trimmed)).containsExactly(101, 0, 104, 105);
@@ -155,9 +155,9 @@ class PageTrimmerTest {
         byte[] plain = plain("a", "bb", "ccc", "dddd", "e");
         BinaryPageValues values = DataPages.binaryPlain(PhysicalType.BYTE_ARRAY, 0, def, 3, 7, NumericPageValues.countNonNull(def, 3, 7), plain, 0,
                 plain.length, new PageDecoder.LevelScratch());
-        PageDecoder.InPlaceNestedPage page = new PageDecoder.InPlaceNestedPage(7, def, rep, 0, null, values, null);
+        PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(7, def, rep, 0, null, values, null);
 
-        PageDecoder.InPlaceNestedPage trimmed = trim(page, 0, 1, 2, 3, 4, 5);
+        PageDecoder.DecodedPage trimmed = trim(page, 0, 1, 2, 3, 4, 5);
         KeptRuns runs = trimmed.runs();
 
         assertThat(trimmed.size()).isEqualTo(4);
@@ -178,9 +178,9 @@ class PageTrimmerTest {
         int[] rep = { 0, 0, 1, 0, 0 };
         int[] def = { 1, 3, 2, 3, 3 };
         BinaryPageValues values = idsPage(def, 5, dictionary, 0, 2, 1);
-        PageDecoder.InPlaceNestedPage page = new PageDecoder.InPlaceNestedPage(5, def, rep, 0, null, values, null);
+        PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(5, def, rep, 0, null, values, null);
 
-        PageDecoder.InPlaceNestedPage trimmed = trim(page, 3, 4);
+        PageDecoder.DecodedPage trimmed = trim(page, 3, 4);
 
         assertThat(trimmed.size()).isEqualTo(1);
         assertThat(keptBytes(trimmed, 3)).isDeepEqualTo(new byte[][]{ { 'b' } });
@@ -204,7 +204,7 @@ class PageTrimmerTest {
 
     @Test
     void testRejectsMaskPastLastRecordOfFixedWidthPage() {
-        PageDecoder.InPlaceNestedPage page = intPage(new int[]{ 0, 5, 10, 15 }, null, null, 2, 2);
+        PageDecoder.DecodedPage page = intPage(new int[]{ 0, 5, 10, 15 }, null, null, 2, 2);
 
         assertThatThrownBy(() -> trim(page, 1, 3))
                 .isInstanceOf(ParquetReadException.class)
@@ -213,7 +213,7 @@ class PageTrimmerTest {
 
     @Test
     void testRejectsPageStartingMidRecord() {
-        PageDecoder.InPlaceNestedPage page = intPage(new int[]{ 1, 2, 3 }, null, new int[]{ 1, 0, 1 }, 3, 0);
+        PageDecoder.DecodedPage page = intPage(new int[]{ 1, 2, 3 }, null, new int[]{ 1, 0, 1 }, 3, 0);
 
         assertThatThrownBy(() -> trim(page, 0, 1))
                 .isInstanceOf(ParquetReadException.class)
@@ -227,7 +227,7 @@ class PageTrimmerTest {
                 .hasMessage("PageRowMask.ALL keeps the page as is; nothing to trim");
     }
 
-    private static PageDecoder.InPlaceNestedPage trim(PageDecoder.InPlaceNestedPage page, int... intervals) {
+    private static PageDecoder.DecodedPage trim(PageDecoder.DecodedPage page, int... intervals) {
         return PageTrimmer.trim(page, PageRowMask.of(intervals), new PageDecoder.LevelScratch());
     }
 
@@ -241,7 +241,7 @@ class PageTrimmerTest {
     }
 
     /// A page of `INT32` values in place, the present ones as `PLAIN` bytes.
-    private static PageDecoder.InPlaceNestedPage intPage(int[] values, int[] def, int[] rep, int maxDef, int k) {
+    private static PageDecoder.DecodedPage intPage(int[] values, int[] def, int[] rep, int maxDef, int k) {
         ByteBuffer plain = ByteBuffer.allocate(values.length * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < values.length; i++) {
             if (def == null || def[i] == maxDef) {
@@ -250,13 +250,13 @@ class PageTrimmerTest {
         }
         NumericPageValues flat = DataPages.numericPlain(PhysicalType.INT32, def, maxDef, values.length, NumericPageValues.countNonNull(def, maxDef, values.length), plain.array(), 0,
                 plain.position());
-        return new PageDecoder.InPlaceNestedPage(values.length, def, rep, k, flat, null, null);
+        return new PageDecoder.DecodedPage(values.length, def, rep, k, flat, null, null);
     }
 
     /// The kept values of a trimmed numeric page, read through its runs as a fill reads them.
-    private static int[] keptInts(PageDecoder.InPlaceNestedPage trimmed) {
+    private static int[] keptInts(PageDecoder.DecodedPage trimmed) {
         int[] out = new int[trimmed.size()];
-        NumericPageValues values = trimmed.flat().cursor();
+        NumericPageValues values = trimmed.numeric().cursor();
         KeptRuns runs = trimmed.runs();
         int kept = 0;
         while (kept < trimmed.size()) {
@@ -269,7 +269,7 @@ class PageTrimmerTest {
     }
 
     /// The kept values of a trimmed binary page, `null` at a null, read through its runs.
-    private static byte[][] keptBytes(PageDecoder.InPlaceNestedPage trimmed, int maxDef) {
+    private static byte[][] keptBytes(PageDecoder.DecodedPage trimmed, int maxDef) {
         int size = trimmed.size();
         BinaryPageValues values = trimmed.binary().cursor();
         KeptRuns runs = trimmed.runs();

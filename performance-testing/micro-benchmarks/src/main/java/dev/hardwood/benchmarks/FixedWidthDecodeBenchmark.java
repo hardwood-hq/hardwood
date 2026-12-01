@@ -34,7 +34,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.decode.ChunkPages;
-import dev.hardwood.internal.reader.decode.InPlacePageReads;
+import dev.hardwood.internal.reader.decode.PageReads;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.metadata.ColumnMetaData;
@@ -56,8 +56,8 @@ import dev.hardwood.writer.WriterConfig;
 /// Measures the decode of the pages of a fixed-width column, numeric or `FIXED_LEN_BYTE_ARRAY`, in
 /// ns per value, for each encoding the column's type takes, with and without nulls.
 ///
-/// Each page is read through [PageDecoder]'s in-place entry point and its values written as a
-/// fill writes them ([InPlacePageReads]), so the measured path is the reader's own. The file is
+/// Each page is read through [PageDecoder#decode] and its values written as a
+/// fill writes them ([PageReads]), so the measured path is the reader's own. The file is
 /// written `UNCOMPRESSED` in setup, so that no codec hides the decode. Two differences between the
 /// encodings remain besides the decode: a numeric `PLAIN` page of an `UNCOMPRESSED` chunk is read
 /// where it lies, and every other page is copied into the task's buffer first (one memcpy per
@@ -111,7 +111,7 @@ public class FixedWidthDecodeBenchmark {
     private HardwoodContextImpl context;
     private InputFile inputFile;
     private List<PageInfo> pages;
-    private final InPlacePageReads reads = new InPlacePageReads();
+    private final PageReads reads = new PageReads();
 
     @Setup
     public void setup() throws IOException {

@@ -99,7 +99,7 @@ class BinaryFillChunksTest {
         return levels;
     }
 
-    /// The page as an in-place `PLAIN` page: length-prefixed values of its non-null rows.
+    /// The page as a `PLAIN` page: length-prefixed values of its non-null rows.
     private static BinaryPageValues plain(List<String> page) {
         ByteArrayOutputStream data = new ByteArrayOutputStream();
         for (String value : page) {

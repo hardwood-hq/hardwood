@@ -47,7 +47,7 @@ public final class PageMeasure {
     private final boolean allPresent;
     /// The page's binary values, `null` for a column of another type.
     private final BinaryPageValues binary;
-    /// Where a masked page read in place keeps its values, `null` for any other page.
+    /// Where a masked page keeps its values, `null` for any other page.
     private KeptRuns runs;
 
     private PageMeasure(int values, int records, int leadingValues, int firstRepetitionLevel, int[] recordStarts,
@@ -62,10 +62,10 @@ public final class PageMeasure {
         this.binary = binary;
     }
 
-    /// Measures a page read in two passes from its levels, before its values are decoded.
+    /// Measures a page that outlives its task from its levels, before its values are decoded.
     ///
     /// @throws ParquetReadException if the page's records disagree with its metadata
-    static PageMeasure of(PageDecoder.InPlaceNestedPage page, int metadataRecords, PageDecoder.LevelScratch scratch) {
+    static PageMeasure of(PageDecoder.DecodedPage page, int metadataRecords, PageDecoder.LevelScratch scratch) {
         PageMeasure measure = of(page.size(), page.fixedListK(), page.repetitionLevels(),
                 page.definitionLevels() == null, page.binary(), metadataRecords, scratch);
         measure.runs = page.runs();

@@ -7,7 +7,7 @@ Related documents:
 - [FETCH_PLANNING.md](FETCH_PLANNING.md): which bytes a read requests and in which requests (the per-row-group steps, page-index windows, coalescing, the file's tail, page masks)
 - [COLUMN_READER.md](COLUMN_READER.md): what a batch holds and how the column reader exposes it
 - [ROW_READER.md](ROW_READER.md): how the row reader presents batches as rows
-- [VALUE_DECODE.md](VALUE_DECODE.md): how a page's values are read in place
+- [VALUE_DECODE.md](VALUE_DECODE.md): how a page's levels and values are decoded
 - [NESTED_DECODE.md](NESTED_DECODE.md): how pages become nested batches
 - [RECORD_FILTERING.md](RECORD_FILTERING.md): filter evaluation over the published batches
 - [THREADING.md](THREADING.md): which thread runs each of the read's jobs, and a context of zero threads
@@ -123,7 +123,7 @@ fetch jobs ─→ ranges arrive ─→ decode job: decode into cells (flat) / de
                     publish in plan order ─→ BatchExchange ─→ consumer
 ```
 
-A column builds a new `PageDecoder` for each column chunk its pages come from, since a decoder checks a page against its own chunk's metadata ([VALUE_DECODE.md](VALUE_DECODE.md#page-decode)). A page reaches its column from the unit's plan, listed from its OffsetIndex, or from a scan of its chunk ([FETCH_PLANNING.md](FETCH_PLANNING.md#pages)). A scan emits a null placeholder for a page inline statistics prove holds no matching row, read by a decode job as a page of all-zero definition levels and no value bytes, without decompression (`PageDecoder.nullsInPlace`), which keeps the column row-aligned ([STATISTICS_PRUNING.md](STATISTICS_PRUNING.md)).
+A column builds a new `PageDecoder` for each column chunk its pages come from, since a decoder checks a page against its own chunk's metadata ([VALUE_DECODE.md](VALUE_DECODE.md#page-decode)). A page reaches its column from the unit's plan, listed from its OffsetIndex, or from a scan of its chunk ([FETCH_PLANNING.md](FETCH_PLANNING.md#pages)). A scan emits a null placeholder for a page inline statistics prove holds no matching row, read by a decode job as a page of all-zero definition levels and no value bytes, without decompression (`PageDecoder.nulls`), which keeps the column row-aligned ([STATISTICS_PRUNING.md](STATISTICS_PRUNING.md)).
 
 **Placement.** A column's pages are placed in page order, a column's chunks unit after unit, through the column's `ColumnPlacer`: following the unit's batches from the batch plan, it splits the page's kept records into one `Segment` per batch they fall into, opens a `Cell` at a batch's first record and seals it when the batch holds every record the plan puts in it. A flat page's kept records are known from its metadata (`PageInfo.records()`), so a flat page is placed as soon as its predecessors are, and its decode waits for its placement as for its bytes. A filter-only column a unit does not read ([RECORD_FILTERING.md](RECORD_FILTERING.md#filter-only-column-skip)) places nothing and closes the batch where the plan closes it. A placement lets go of each page as it places it, so a page's state lives from its tracking until its decode.
 
@@ -137,7 +137,7 @@ A column builds a new `PageDecoder` for each column chunk its pages come from, s
 
 **Binary cells.** A binary column's cell has the plan-sized arrays of any flat cell, and its plain values' bytes, which the plan cannot size. Each segment copies its own into chunks it adds to the batch's buffers ([COLUMN_READER.md](COLUMN_READER.md#variable-length)), so a segment is filled like any other, within its page's decode, and no fill waits for another's bytes. Where the column's reader takes windows (`ViewDemand`), the cell's completion also builds the batch's window, the view of every value laid out in value order, so a published batch is never revisited for it.
 
-**Decoding.** Every page is read in place: its values are written once, from the decompressed page straight into the batch arrays, with no page-sized value array between ([VALUE_DECODE.md](VALUE_DECODE.md#page-decode)). A flat page's decode reads its levels and locates its values, dictionary ids included (`PageDecoder.decodeFlat`, `decodeFlatBinary`), and each segment's fill reads its rows from the page through the page's value reader (`NumericPageValues`, `BinaryPageValues`). A page that holds a different number of values than the rows its metadata gave its placement fails before it fills anything. A page no in-place reader takes is refused before it is decompressed ([VALUE_DECODE.md](VALUE_DECODE.md#encodings-and-readers)).
+**Decoding.** A page's values are written once, from the decompressed page straight into the batch arrays, with no page-sized value array between ([VALUE_DECODE.md](VALUE_DECODE.md#page-decode)). A flat page's decode reads its levels and locates its values, dictionary ids included (`PageDecoder.decode`), and each segment's fill reads its rows from the page through the page's value reader (`NumericPageValues`, `BinaryPageValues`). A page that holds a different number of values than the rows its metadata gave its placement fails before it fills anything. A page no reader takes is refused before it is decompressed ([VALUE_DECODE.md](VALUE_DECODE.md#encodings-and-readers)).
 
 **Scratch.** A page's levels and decompressed bytes live in scratch whose lifetime matches the longest reader of the page:
 
