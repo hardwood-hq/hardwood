@@ -10,32 +10,19 @@ package dev.hardwood.internal.encoding.simd;
 /// Scalar (non-SIMD) implementation of vectorizable operations.
 ///
 /// This is the fallback implementation used when the Vector API implementation is
-/// not in effect (see [VectorSupport]). The implementations here use
-/// loop unrolling and other scalar optimizations for reasonable performance.
+/// not in effect (see [VectorSupport]). Its loops are kept plain, one accumulator and no
+/// manual unrolling, so that C2 can vectorise them itself.
 public final class ScalarOperations implements SimdOperations {
 
     /// Counts each level as `1` or `0` from a sign bit, without a branch: a branch per level
-    /// mispredicts wherever nulls are scattered. Levels are at least `0`.
+    /// mispredicts wherever nulls are scattered, and C2 vectorises this arithmetic form but
+    /// not a comparison (`level == maxDef ? 1 : 0`). Levels are at least `0`.
     @Override
     public int countNonNulls(int[] defLevels, int from, int to, int maxDef) {
-        int count0 = 0, count1 = 0, count2 = 0, count3 = 0;
-        int i = from;
-
-        // Process 8 elements at a time with 4 accumulators to minimize dependencies
-        for (; i + 8 <= to; i += 8) {
-            count0 += isMax(defLevels[i], maxDef) + isMax(defLevels[i + 4], maxDef);
-            count1 += isMax(defLevels[i + 1], maxDef) + isMax(defLevels[i + 5], maxDef);
-            count2 += isMax(defLevels[i + 2], maxDef) + isMax(defLevels[i + 6], maxDef);
-            count3 += isMax(defLevels[i + 3], maxDef) + isMax(defLevels[i + 7], maxDef);
-        }
-
-        int count = count0 + count1 + count2 + count3;
-
-        // Handle remaining elements
-        for (; i < to; i++) {
+        int count = 0;
+        for (int i = from; i < to; i++) {
             count += isMax(defLevels[i], maxDef);
         }
-
         return count;
     }
 
