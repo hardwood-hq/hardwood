@@ -14,7 +14,7 @@ import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.batch.PlainBytes;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
 
-/// Fills a [Segment] of a flat binary column's cell from its page's [BinaryPageValues], and
+/// Fills a [FlatSegment] of a flat binary column's cell from its page's [BinaryPageValues], and
 /// finishes the cell's [BinaryBatchValues].
 ///
 /// The entry ids, the views and the validity are sized by the plan's records: whichever segment
@@ -49,7 +49,8 @@ public final class BinaryFill implements FlatFill.Run {
     /// Fills `segment` from `values` into the cell's batch `out`.
     ///
     /// @param maxDefinitionLevel the column's, below which a value is null
-    public static void fill(Segment segment, BinaryPageValues values, BinaryBatchValues out, int maxDefinitionLevel) {
+    public static void fill(FlatSegment segment, BinaryPageValues values, BinaryBatchValues out,
+                            int maxDefinitionLevel) {
         FlatFill.ValidityWriter validity = new FlatFill.ValidityWriter(segment, maxDefinitionLevel);
         Dictionary.ByteArrayDictionary dictionary = values.dictionary();
         if (dictionary != null) {
@@ -68,7 +69,7 @@ public final class BinaryFill implements FlatFill.Run {
     }
 
     /// The bytes of the segment's plain values.
-    private static long measure(Segment segment, BinaryPageValues values) {
+    private static long measure(FlatSegment segment, BinaryPageValues values) {
         long[] bytes = new long[1];
         FlatFill.forEachRun(segment, (pageRow, destPos, length) -> bytes[0] += values.bytes(pageRow, pageRow + length));
         return bytes[0];
@@ -88,10 +89,10 @@ public final class BinaryFill implements FlatFill.Run {
     /// Finishes a completed cell's batch: in a batch with entry ids, the values of the segments
     /// that wrote none have none, the ids are complete when every segment wrote them, and `demand`
     /// decides whether the batch gets its window now ([BinaryBatchValues#finishFill]).
-    public static void finish(Cell cell, BinaryBatchValues out, BinaryBatchValues.ViewDemand demand) {
+    public static void finish(FlatCell cell, BinaryBatchValues out, BinaryBatchValues.ViewDemand demand) {
         if (out.dictionary != null) {
             boolean complete = true;
-            for (Segment segment : cell.segments()) {
+            for (FlatSegment segment : cell.segments()) {
                 if (!segment.wroteIds) {
                     Arrays.fill(out.dictIndices, segment.cellOffset, segment.cellOffset + segment.records(), -1);
                     complete = false;

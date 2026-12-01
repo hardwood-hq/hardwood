@@ -15,7 +15,7 @@ import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 
 /// One page of a decoded column on its way into batches: the page, where it came from, its place
-/// in the read's row order, the decoder its job decodes it with, and the [Segment]s the column
+/// in the read's row order, the decoder its job decodes it with, and the [FlatSegment]s the column
 /// placed it as.
 ///
 /// The column creates and places it under the read's lock, and the read hands it to its job
@@ -36,7 +36,7 @@ public class PageTask {
     /// record. Pages reach the decode pool in this order across the read's columns.
     final long firstRow;
     /// The segments the page was placed as, in page order.
-    final List<Segment> segments = new ArrayList<>(2);
+    final List<FlatSegment> segments = new ArrayList<>(2);
 
     public PageTask(PageInfo info, String fileName, int rowGroup, int pageIndex, BatchPlan.RowGroupBatches batches,
                     PageDecoder decoder, long firstRow) {
@@ -70,7 +70,7 @@ public class PageTask {
     }
 
     /// The segments the page was placed as, in page order.
-    public List<Segment> segments() {
+    public List<FlatSegment> segments() {
         return segments;
     }
 

@@ -7,16 +7,16 @@
  */
 package dev.hardwood.internal.reader.pipeline;
 
-/// The part of one page that goes into one [Cell]: a range of the page's kept records, and where
+/// The part of one page that goes into one [FlatCell]: a range of the page's kept records, and where
 /// it lands in the cell.
 ///
 /// A page splits into one segment per batch it touches, in page order. The cell offset is a
 /// running sum over the cell's segments in page order, assigned when the segment is placed. Every
 /// segment of a cell writes a disjoint range of the cell's values, and only the words at the
 /// edges of its validity bits are shared with a neighbour.
-public final class Segment {
+public final class FlatSegment {
 
-    final Cell cell;
+    final FlatCell cell;
     final PageTask page;
     /// The page's kept records `[recordStart, recordEnd)`.
     final int recordStart;
@@ -32,7 +32,7 @@ public final class Segment {
     /// segment's values as having none.
     boolean wroteIds;
 
-    Segment(Cell cell, PageTask page, int recordStart, int recordEnd, int cellOffset) {
+    FlatSegment(FlatCell cell, PageTask page, int recordStart, int recordEnd, int cellOffset) {
         this.cell = cell;
         this.page = page;
         this.recordStart = recordStart;
@@ -44,7 +44,7 @@ public final class Segment {
         return recordEnd - recordStart;
     }
 
-    public Cell cell() {
+    public FlatCell cell() {
         return cell;
     }
 }

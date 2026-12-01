@@ -20,7 +20,7 @@ import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.schema.ColumnSchema;
 
 /// A flat column's batch under construction: the work of one column for one batch of the
-/// batch plan, the [FlatBatch] it fills and the [Segment]s placed into it in page order.
+/// batch plan, the [FlatBatch] it fills and the [FlatSegment]s placed into it in page order.
 ///
 /// A cell goes through these steps, each once:
 ///
@@ -40,7 +40,7 @@ import dev.hardwood.schema.ColumnSchema;
 /// the cell's values without a lock; the validity words at the edges of a segment's bits are
 /// merged atomically ([FlatFill]). A binary column's segments copy their plain bytes into chunks
 /// of their own ([BinaryFill]), so no fill waits for another.
-public final class Cell implements BatchCell<FlatBatch> {
+public final class FlatCell implements BatchCell<FlatBatch> {
 
     /// [#plannedRecords] of a cell whose batch the plan leaves open past the row group it opens in.
     static final int UNKNOWN_RECORDS = -1;
@@ -49,7 +49,7 @@ public final class Cell implements BatchCell<FlatBatch> {
 
     static {
         try {
-            VALIDITY = MethodHandles.lookup().findVarHandle(Cell.class, "validity", long[].class);
+            VALIDITY = MethodHandles.lookup().findVarHandle(FlatCell.class, "validity", long[].class);
         }
         catch (ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
@@ -78,7 +78,7 @@ public final class Cell implements BatchCell<FlatBatch> {
     private final ReentrantLock allocation = new ReentrantLock();
 
     /// Guarded by the column lock: the segments placed, in page order, and their records.
-    private final List<Segment> segments = new ArrayList<>();
+    private final List<FlatSegment> segments = new ArrayList<>();
     private int records;
     /// The page of the last segment placed, which a failure while completing the cell is placed
     /// with.
@@ -93,7 +93,7 @@ public final class Cell implements BatchCell<FlatBatch> {
     @SuppressWarnings("unused")
     private volatile long[] validity;
 
-    public Cell(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow) {
+    public FlatCell(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow) {
         this.fileName = fileName;
         this.alwaysMatches = alwaysMatches;
         this.plannedRecords = plannedRecords;
@@ -106,13 +106,13 @@ public final class Cell implements BatchCell<FlatBatch> {
     /// segment placed so far.
     ///
     /// @throws IllegalStateException if the batch cannot take them
-    public Segment add(PageTask page, int recordStart, int recordEnd) {
+    public FlatSegment add(PageTask page, int recordStart, int recordEnd) {
         int count = recordEnd - recordStart;
         if (count > capacity - records) {
             throw new IllegalStateException("Batch plan mismatch: a batch of " + capacity
                     + " rows cannot take " + count + " more after " + records);
         }
-        Segment segment = new Segment(this, page, recordStart, recordEnd, records);
+        FlatSegment segment = new FlatSegment(this, page, recordStart, recordEnd, records);
         records += count;
         segments.add(segment);
         lastPage = page;
@@ -192,7 +192,7 @@ public final class Cell implements BatchCell<FlatBatch> {
     }
 
     /// The segments placed, in page order.
-    List<Segment> segments() {
+    List<FlatSegment> segments() {
         return segments;
     }
 

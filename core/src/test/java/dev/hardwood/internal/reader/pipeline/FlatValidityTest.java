@@ -41,13 +41,13 @@ class FlatValidityTest {
         for (int length : SEGMENTS) {
             total += length;
         }
-        Cell cell = new Cell("f.parquet", false, total, total, 0);
+        FlatCell cell = new FlatCell("f.parquet", false, total, total, 0);
         Random random = new Random(pattern);
         boolean[] expected = new boolean[total];
         int dest = 0;
         for (int s = 0; s < SEGMENTS.length; s++) {
             int length = SEGMENTS[s];
-            Segment segment = cell.add(null, 0, length);
+            FlatSegment segment = cell.add(null, 0, length);
             // The page holds the segment's values with skipped rows between runs, as a masked page does
             int gap = 3;
             int[] levels = new int[length + 2 * gap];
