@@ -101,7 +101,7 @@ class FixedSizeListEngagementTest {
             PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
 
             for (RowGroup rowGroup : reader.getFileMetaData().rowGroups()) {
-                for (PageInfo pageInfo : ChunkPages.of(inputFile, columnSchema, rowGroup.columns().get(leaf), context)) {
+                for (ChunkPages.Page pageInfo : ChunkPages.of(inputFile, columnSchema, rowGroup.columns().get(leaf), context)) {
                     PageDecoder decoder = new PageDecoder(
                             pageInfo.columnMetaData(), pageInfo.columnSchema(),
                             context.decompressorFactory(), false);
@@ -144,7 +144,7 @@ class FixedSizeListEngagementTest {
             }
             ColumnChunk chunk = rowGroup.columns().get(leaf);
             ColumnSchema columnSchema = schema.getColumn(leaf);
-            PageInfo pageInfo = ChunkPages.of(inputFile, columnSchema, chunk, context).getFirst();
+            ChunkPages.Page pageInfo = ChunkPages.of(inputFile, columnSchema, chunk, context).getFirst();
             PageDecoder decoder = new PageDecoder(
                     pageInfo.columnMetaData(), pageInfo.columnSchema(),
                     context.decompressorFactory(), fastPath);
@@ -171,7 +171,7 @@ class FixedSizeListEngagementTest {
             List<RowGroup> rowGroups = reader.getFileMetaData().rowGroups();
             for (RowGroup rowGroup : rowGroups) {
                 ColumnChunk chunk = rowGroup.columns().get(leaf);
-                for (PageInfo pageInfo : ChunkPages.of(inputFile, columnSchema, chunk, context)) {
+                for (ChunkPages.Page pageInfo : ChunkPages.of(inputFile, columnSchema, chunk, context)) {
                     PageDecoder decoder = new PageDecoder(
                             pageInfo.columnMetaData(), pageInfo.columnSchema(),
                             context.decompressorFactory(), true);

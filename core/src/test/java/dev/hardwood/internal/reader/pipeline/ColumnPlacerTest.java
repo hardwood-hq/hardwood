@@ -410,7 +410,7 @@ class ColumnPlacerTest {
 
     /// A page of a column with repetition, placed through its measure, at `pageIndex` of its chunk.
     private PageTask nestedPage(BatchPlan.RowGroupBatches batches, int pageIndex) {
-        PageInfo info = new PageInfo(null, null, null, null, PageRowMask.ALL, PageInfo.UNKNOWN_RECORDS);
+        PageInfo info = new PageInfo(PageRowMask.ALL, PageInfo.UNKNOWN_RECORDS);
         return new PageTask(info, batches.fileName(), batches.workItemIndex(), pageIndex, batches, null, 0);
     }
 
@@ -431,7 +431,7 @@ class ColumnPlacerTest {
     }
 
     private static PageTask task(BatchPlan.RowGroupBatches batches, int records) {
-        PageInfo info = new PageInfo(null, null, null, null, PageRowMask.ALL, records);
+        PageInfo info = new PageInfo(PageRowMask.ALL, records);
         return new PageTask(info, batches.fileName(), batches.workItemIndex(), 0, batches, null, 0);
     }
 

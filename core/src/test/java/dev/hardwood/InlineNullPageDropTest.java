@@ -29,7 +29,6 @@ import dev.hardwood.internal.predicate.LogContext;
 import dev.hardwood.internal.predicate.PageDropPredicates;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.decode.ChunkPages;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.thrift.PageHeaderReader;
 import dev.hardwood.internal.thrift.ThriftCompactReader;
 import dev.hardwood.metadata.ColumnChunk;
@@ -236,7 +235,7 @@ class InlineNullPageDropTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create();
              InputFile inputFile = InputFile.of(file)) {
             inputFile.open();
-            List<PageInfo> pages = ChunkPages.of(inputFile, columnSchema, columnChunk, context);
+            List<ChunkPages.Page> pages = ChunkPages.of(inputFile, columnSchema, columnChunk, context);
             for (int i = 0; i < pages.size(); i++) {
                 LogContext page = new LogContext(inputFile.name(), 0).withColumn(columnSchema.fieldPath())
                         .withPageIndex(i);

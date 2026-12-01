@@ -36,7 +36,6 @@ import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.internal.reader.decode.ChunkPages;
 import dev.hardwood.internal.reader.decode.FixedSizeListDetector;
 import dev.hardwood.internal.reader.decode.FixedSizeListShape;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.thrift.PageHeaderReader;
 import dev.hardwood.internal.thrift.ThriftCompactReader;
 import dev.hardwood.metadata.ColumnChunk;
@@ -196,7 +195,7 @@ public class FixedSizeListDecodeBenchmark {
                 for (int col = 0; col < rowGroup.columns().size(); col++) {
                     ColumnChunk chunk = rowGroup.columns().get(col);
                     ColumnSchema columnSchema = schema.getColumn(col);
-                    for (PageInfo pageInfo : ChunkPages.of(inputFile, columnSchema, chunk, context)) {
+                    for (ChunkPages.Page pageInfo : ChunkPages.of(inputFile, columnSchema, chunk, context)) {
                         ByteBuffer pageBuffer = pageInfo.pageData();
                         ThriftCompactReader headerReader = new ThriftCompactReader(pageBuffer, 0);
                         PageHeader header = PageHeaderReader.read(headerReader);

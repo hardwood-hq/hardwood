@@ -611,8 +611,8 @@ public class PageDecoder {
 
     /// Whether a page in `encoding` whose value section is stored uncompressed is read where it
     /// lies in the fetched page, rather than from a copy: `PLAIN` values of a fixed-width numeric or
-    /// boolean column, which [PlainDecoder] reads from a buffer of any kind. The fetched page
-    /// outlives every fill of the page, through its [PageInfo].
+    /// boolean column, which [PlainDecoder] reads from a buffer of any kind. The fetched page stays
+    /// reachable until the page's last fill through the decoder, which holds a slice of it.
     private boolean readsStoredValues(Encoding encoding) {
         return encoding == Encoding.PLAIN && binaryWidth < 0;
     }

@@ -26,7 +26,6 @@ import dev.hardwood.internal.io.MappedInputFile;
 import dev.hardwood.internal.reader.decode.ChunkPages;
 import dev.hardwood.internal.reader.decode.PageReads;
 import dev.hardwood.internal.reader.decode.PageDecoder;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.FileMetaData;
 import dev.hardwood.metadata.RowGroup;
@@ -164,10 +163,10 @@ public class PageDecodeAllocationProfileTest {
                 for (int colIdx = 0; colIdx < rowGroup.columns().size(); colIdx++) {
                     ColumnChunk columnChunk = rowGroup.columns().get(colIdx);
                     ColumnSchema columnSchema = schema.getColumn(colIdx);
-                    List<PageInfo> pages = ChunkPages.of(inputFile, columnSchema, columnChunk, context);
+                    List<ChunkPages.Page> pages = ChunkPages.of(inputFile, columnSchema, columnChunk, context);
 
                     PageReads reads = new PageReads();
-                    for (PageInfo pageInfo : pages) {
+                    for (ChunkPages.Page pageInfo : pages) {
                         // Warm up: read once to load classes and JIT, and to size the reused arrays
                         PageDecoder warmupReader = new PageDecoder(
                                 pageInfo.columnMetaData(), pageInfo.columnSchema(),
@@ -195,7 +194,7 @@ public class PageDecodeAllocationProfileTest {
                         }
 
                         long allocated = minAllocated;
-                        int numValues = pageInfo.records();
+                        int numValues = pageInfo.numValues();
                         int uncompressedSize = estimatePageDataSize(values, numValues);
 
                         pageProfiles.add(new PageProfile(

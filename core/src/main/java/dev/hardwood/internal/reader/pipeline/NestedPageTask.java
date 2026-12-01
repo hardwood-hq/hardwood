@@ -11,7 +11,9 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.hardwood.internal.DecodeBuffers;
+import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
+import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageInfo;
@@ -32,6 +34,7 @@ public final class NestedPageTask extends PageTask {
 
     /// The page's levels, record starts and byte prefix, which outlive its task.
     final PageDecoder.LevelScratch scratch;
+    private final long keptBytes;
     /// Segments placed from the page whose cells are not filled yet; the page's scratch goes back
     /// to its column's pool once its placement has ended and the count is back at zero.
     final AtomicInteger unfilledSegments = new AtomicInteger();
@@ -48,27 +51,35 @@ public final class NestedPageTask extends PageTask {
     private NumericPageValues parkedNumeric;
 
     public NestedPageTask(PageInfo info, String fileName, int rowGroup, int pageIndex, BatchPlan.RowGroupBatches batches,
-                          PageDecoder decoder, long firstRow, PageDecoder.LevelScratch scratch) {
+                          PageDecoder decoder, long firstRow, PageDecoder.LevelScratch scratch, long keptBytes) {
         super(info, fileName, rowGroup, pageIndex, batches, decoder, firstRow);
         this.scratch = scratch;
+        this.keptBytes = keptBytes;
+    }
+
+    /// What the column keeps of the page until the cells it is placed into are filled, in bytes
+    /// ([dev.hardwood.internal.reader.memory.WorkingSet.Column#keptPage]).
+    public long keptBytes() {
+        return keptBytes;
     }
 
     public PageMeasure measure() {
         return measure;
     }
 
-    /// Decodes the page's levels into its scratch, its values left in its decompressed bytes, trims
-    /// it to its mask and measures it; the page is then ready to be placed.
-    public void decodeAndMeasure(DecodeBuffers buffers) {
+    /// Decodes the page, `page` with `dictionary` (`null` for a null placeholder, and for a chunk
+    /// without a dictionary respectively), its levels into its scratch and its values left in its
+    /// decompressed bytes, trims it to its mask and measures it; the page is then ready to be placed.
+    public void decodeAndMeasure(DataPage page, Dictionary dictionary, DecodeBuffers buffers) {
         PageRowMask mask = info.mask();
-        PageDecoder.DecodedPage page = info.isNullPlaceholder()
+        PageDecoder.DecodedPage decodedPage = info.isNullPlaceholder()
                 ? decoder.nulls(info.placeholderNumValues(), scratch, true)
-                : decoder.decode(info.dataPage(), info.dictionary(), scratch, buffers, true);
+                : decoder.decode(page, dictionary, scratch, buffers, true);
         if (!mask.isAll()) {
-            page = PageTrimmer.trim(page, mask, scratch);
+            decodedPage = PageTrimmer.trim(decodedPage, mask, scratch);
         }
-        decoded = page;
-        measure = PageMeasure.of(page, info.records(), scratch);
+        decoded = decodedPage;
+        measure = PageMeasure.of(decodedPage, info.records(), scratch);
     }
 
     /// A cursor over the page's binary values for a fill that reads from page row `row` on: the

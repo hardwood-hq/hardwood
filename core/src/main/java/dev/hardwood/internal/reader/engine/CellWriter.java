@@ -200,20 +200,20 @@ final class CellWriter {
         tracked.decoder(placement.decoder());
         if (!columns.nested(column)) {
             Unit.Batched u = placement.unit();
-            tracked.ready(new PageTask(info(column, tracked, null, null), u.batches().fileName(), u.listing().rowGroup(),
+            tracked.ready(new PageTask(info(column, tracked), u.batches().fileName(), u.listing().rowGroup(),
                     tracked.page().pageIndex(), u.batches(), tracked.decoder(),
                     u.batches().readRowsBefore() + tracked.page().location().firstRowIndex()));
         }
         placement.add(tracked);
     }
 
-    private PageInfo info(int column, TrackedPage tracked, DataPage page, Dictionary dictionary) {
+    private PageInfo info(int column, TrackedPage tracked) {
         if (tracked.placeholder() > 0) {
-            return PageInfo.nullPlaceholder(tracked.placeholder(), columns.schema(column), tracked.unit().listing().chunks()[column].metaData(),
+            return PageInfo.nullPlaceholder(tracked.placeholder(),
                     PageInfo.keptRecords(columns.schema(column), PageRowMask.ALL, tracked.placeholder()));
         }
-        return new PageInfo(page, columns.schema(column), tracked.unit().listing().chunks()[column].metaData(), dictionary,
-                tracked.page().mask(), PageInfo.keptRecords(columns.schema(column), tracked.page().mask(), tracked.page().rows()));
+        return new PageInfo(tracked.page().mask(),
+                PageInfo.keptRecords(columns.schema(column), tracked.page().mask(), tracked.page().rows()));
     }
 
     /// Whether `column`'s placement has ended: it has placed its last row, or met a failure.
@@ -230,14 +230,19 @@ final class CellWriter {
         return !placers.isEmpty() && stoppedBelow == placers.size();
     }
 
-    /// The task of a page decoded through levels whose bytes are `page`, on a job.
-    NestedPageTask nestedTask(TrackedPage tracked, DataPage page, Dictionary dictionary) {
+    /// The task of a page decoded through levels whose bytes are `page` (`null` for a null
+    /// placeholder), on a job.
+    NestedPageTask nestedTask(TrackedPage tracked, DataPage page) {
         PageDecoder.LevelScratch levels = scratch.get(tracked.column()).poll();
         Unit.Batched u = tracked.unit();
-        return new NestedPageTask(info(tracked.column(), tracked, page, dictionary), u.batches().fileName(), u.listing().rowGroup(),
+        WorkingSet.Column workingSet = columns.workingSet(tracked.column());
+        long keptBytes = page == null
+                ? workingSet.keptPage(tracked.placeholder(), 0, Encoding.PLAIN)
+                : workingSet.keptPage(page.numValues(), page.header().uncompressedPageSize(), page.encoding());
+        return new NestedPageTask(info(tracked.column(), tracked), u.batches().fileName(), u.listing().rowGroup(),
                 tracked.page().pageIndex(), u.batches(), tracked.decoder(),
                 u.batches().readRowsBefore() + tracked.page().location().firstRowIndex(),
-                levels != null ? levels : new PageDecoder.LevelScratch());
+                levels != null ? levels : new PageDecoder.LevelScratch(), keptBytes);
     }
 
     /// Places the column's pages that can be, in order, moving on to its next chunk once one has
@@ -526,18 +531,10 @@ final class CellWriter {
         public void add(NestedCell cell, PageTask page, int recordStart, int recordEnd, int valueStart,
                         int valueEnd) {
             WorkingSet.Column workingSet = columns.workingSet(column);
-            cell.add((NestedPageTask) page, recordStart, recordEnd, valueStart, valueEnd, keptPage(workingSet, page.info()));
+            NestedPageTask nested = (NestedPageTask) page;
+            cell.add(nested, recordStart, recordEnd, valueStart, valueEnd, nested.keptBytes());
             // before the cell's fill allocates its batch: the column keeps every page it has values of
             workingSet.openBatch(cell.keptBytes(), cell.pages());
-        }
-
-        /// What the column keeps of the page `info` describes until the cells it is placed into fill.
-        private static long keptPage(WorkingSet.Column workingSet, PageInfo info) {
-            if (info.isNullPlaceholder()) {
-                return workingSet.keptPage(info.placeholderNumValues(), 0, Encoding.PLAIN);
-            }
-            DataPage page = info.dataPage();
-            return workingSet.keptPage(page.numValues(), page.header().uncompressedPageSize(), page.encoding());
         }
 
         @Override

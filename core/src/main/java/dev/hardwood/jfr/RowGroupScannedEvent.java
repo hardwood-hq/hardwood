@@ -16,8 +16,8 @@ import jdk.jfr.StackTrace;
 
 /// JFR event emitted when all pages in a row group column chunk have been scanned.
 ///
-/// Scanning reads page headers and parses dictionary pages upfront, producing
-/// `PageInfo` records for on-demand decoding. A high page count relative
+/// Scanning reads page headers and parses dictionary pages upfront, locating each
+/// page for on-demand decoding. A high page count relative
 /// to the row group size may indicate small page sizes or high cardinality
 /// dictionary encoding.
 @Name("dev.hardwood.RowGroupScanned")

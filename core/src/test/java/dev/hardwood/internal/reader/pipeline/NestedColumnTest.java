@@ -34,7 +34,6 @@ import dev.hardwood.internal.reader.batch.NestedBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.decode.ChunkPages;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.decode.ReferencePageDecoder;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
@@ -196,7 +195,7 @@ class NestedColumnTest {
             FileMetaData meta = ParquetMetadataReader.readMetadata(inputFile);
             FileSchema schema = FileSchema.fromSchemaElements(meta.schema());
             ColumnSchema tags = schema.getColumn("tags.list.element");
-            for (PageInfo page : ChunkPages.of(inputFile, tags, meta.rowGroups().get(0).columns().get(tags.columnIndex()),
+            for (ChunkPages.Page page : ChunkPages.of(inputFile, tags, meta.rowGroups().get(0).columns().get(tags.columnIndex()),
                     context)) {
                 int[] repetitionLevels = new ReferencePageDecoder(tags, page.columnMetaData().codec(),
                         context.decompressorFactory()).decode(page.pageData(), page.dictionary()).repetitionLevels();
@@ -257,7 +256,7 @@ class NestedColumnTest {
             for (int g = 0; g < meta.rowGroups().size(); g++) {
                 RowGroup rowGroup = meta.rowGroups().get(g);
                 ReferenceChunk chunk = new ReferenceChunk(column);
-                for (PageInfo page : ChunkPages.of(inputFile, column, rowGroup.columns().get(columnIndex), context)) {
+                for (ChunkPages.Page page : ChunkPages.of(inputFile, column, rowGroup.columns().get(columnIndex), context)) {
                     chunk.add(new ReferencePageDecoder(column, page.columnMetaData().codec(),
                             context.decompressorFactory()).decode(page.pageData(), page.dictionary()));
                 }

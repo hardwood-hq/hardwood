@@ -198,8 +198,8 @@ class NestedFillMaskedPageTest {
     /// A measured page, trimmed to the records of `mask` unless it is `null`.
     private static NestedPageTask page(PageDecoder.DecodedPage decoded, int[] mask,
                                        PageDecoder.LevelScratch scratch) {
-        PageInfo info = new PageInfo(null, null, null, null, PageRowMask.ALL, PageInfo.UNKNOWN_RECORDS);
-        NestedPageTask page = new NestedPageTask(info, "test.parquet", 0, 0, null, null, 0, scratch);
+        PageInfo info = new PageInfo(PageRowMask.ALL, PageInfo.UNKNOWN_RECORDS);
+        NestedPageTask page = new NestedPageTask(info, "test.parquet", 0, 0, null, null, 0, scratch, 0);
         page.decoded = mask == null ? decoded : PageTrimmer.trim(decoded, PageRowMask.of(mask), scratch);
         page.measure = PageMeasure.of(page.decoded, PageInfo.UNKNOWN_RECORDS, scratch);
         page.measured = true;
