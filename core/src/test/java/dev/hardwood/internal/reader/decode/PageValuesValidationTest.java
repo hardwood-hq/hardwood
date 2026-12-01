@@ -298,9 +298,9 @@ class PageValuesValidationTest {
         byte[] allPresent = DataPages.dictionaryIds(2, allIds);
         int from = DictionaryIndices.CHUNK - 5;
 
-        byte[][] sparse = DataPages.values(BinaryPageValues.ids(definitionLevels, 1, numValues, NumericPageValues.countNonNull(definitionLevels, 1, numValues), withNulls, 0,
+        byte[][] sparse = DataPages.values(DataPages.binaryIds(definitionLevels, 1, numValues, NumericPageValues.countNonNull(definitionLevels, 1, numValues), withNulls, 0,
                 withNulls.length, dictionary), 1, from);
-        byte[][] dense = DataPages.values(BinaryPageValues.ids(null, 0, numValues, NumericPageValues.countNonNull(null, 0, numValues), allPresent, 0,
+        byte[][] dense = DataPages.values(DataPages.binaryIds(null, 0, numValues, NumericPageValues.countNonNull(null, 0, numValues), allPresent, 0,
                 allPresent.length, dictionary), 0, from);
 
         for (int r = from; r < numValues; r++) {

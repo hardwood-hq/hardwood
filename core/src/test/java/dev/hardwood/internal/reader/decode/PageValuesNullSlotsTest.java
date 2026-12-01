@@ -161,7 +161,7 @@ class PageValuesNullSlotsTest {
             plain[i] = (byte) (i * 29 + 7);
         }
         BinaryPageValues values = encoding == Encoding.PLAIN
-                ? BinaryPageValues.plain(PhysicalType.FIXED_LEN_BYTE_ARRAY, WIDTH, definition,
+                ? DataPages.binaryPlain(PhysicalType.FIXED_LEN_BYTE_ARRAY, WIDTH, definition,
                         levels.maxDefinitionLevel(), definition.length, NumericPageValues.countNonNull(definition, levels.maxDefinitionLevel(), definition.length), plain, 0, plain.length,
                         new PageDecoder.LevelScratch())
                 : byteStreamSplit(plain, present, definition, levels.maxDefinitionLevel());
@@ -251,7 +251,7 @@ class PageValuesNullSlotsTest {
     private static BinaryPageValues byteStreamSplit(byte[] plain, int present, int[] definition,
                                                     int maxDefinitionLevel) {
         byte[] split = ByteStreamSplitEncoder.encode(plain, 0, present, WIDTH);
-        return BinaryPageValues.byteStreamSplit(WIDTH, definition, maxDefinitionLevel, definition.length, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), split, 0,
+        return DataPages.binarySplit(WIDTH, definition, maxDefinitionLevel, definition.length, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), split, 0,
                 split.length, new PageDecoder.LevelScratch());
     }
 

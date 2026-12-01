@@ -57,7 +57,7 @@ class KeptRunsTest {
         // Page values: "a", "bb", null, "ccc", "dddd", "e", "ff", "ggg", "h", "ii", "jjj"
         int[] def = { 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1 };
         byte[] plain = plain("a", "bb", "ccc", "dddd", "e", "ff", "ggg", "h", "ii", "jjj");
-        BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, 1, def.length, NumericPageValues.countNonNull(def, 1, def.length), plain, 0,
+        BinaryPageValues values = DataPages.binaryPlain(PhysicalType.BYTE_ARRAY, 0, def, 1, def.length, NumericPageValues.countNonNull(def, 1, def.length), plain, 0,
                 plain.length, new PageDecoder.LevelScratch());
         KeptRuns runs = threeRuns();
 

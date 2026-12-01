@@ -46,9 +46,6 @@ public final class DataPages {
     private DataPages() {
     }
 
-    /// A required column `c` of `type`.
-    ///
-    /// @param typeLength the column's value width for `FIXED_LEN_BYTE_ARRAY`, `null` otherwise
     /// `PLAIN` values of a numeric `type` in `[offset, limit)` of `data`.
     public static NumericPageValues numericPlain(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
                                                  int numValues, int nonNull, byte[] data, int offset, int limit) {
@@ -74,6 +71,39 @@ public final class DataPages {
                 DictionaryDecoder.booleans(nonNull, data, offset, limit));
     }
 
+    /// `PLAIN` binary values of `type` in `[offset, limit)` of `data`: length-prefixed when `width`
+    /// is `0`, `width` bytes each otherwise.
+    public static BinaryPageValues binaryPlain(PhysicalType type, int width, int[] definitionLevels,
+                                               int maxDefinitionLevel, int numValues, int nonNull, byte[] data,
+                                               int offset, int limit, PageDecoder.LevelScratch scratch) {
+        BinaryDecoder decoder = width == 0
+                ? VariableWidthDecoder.plain(type, definitionLevels, maxDefinitionLevel, numValues, nonNull, data,
+                        offset, limit, scratch)
+                : FixedWidthBinaryDecoder.plain(type, width, definitionLevels, maxDefinitionLevel, numValues, nonNull,
+                        data, offset, limit, scratch);
+        return BinaryPageValues.of(definitionLevels, maxDefinitionLevel, numValues, nonNull, decoder);
+    }
+
+    /// `BYTE_STREAM_SPLIT` binary values `width` bytes wide in `[offset, limit)` of `data`.
+    public static BinaryPageValues binarySplit(int width, int[] definitionLevels, int maxDefinitionLevel,
+                                               int numValues, int nonNull, byte[] data, int offset, int limit,
+                                               PageDecoder.LevelScratch scratch) {
+        return BinaryPageValues.of(definitionLevels, maxDefinitionLevel, numValues, nonNull,
+                FixedWidthBinaryDecoder.byteStreamSplit(width, definitionLevels, maxDefinitionLevel, numValues, nonNull, data,
+                        offset, limit, scratch));
+    }
+
+    /// Dictionary ids of a binary page in `[offset, limit)` of `data`.
+    public static BinaryPageValues binaryIds(int[] definitionLevels, int maxDefinitionLevel, int numValues,
+                                             int idCount, byte[] data, int offset, int limit,
+                                             Dictionary.ByteArrayDictionary dictionary) {
+        return BinaryPageValues.of(definitionLevels, maxDefinitionLevel, numValues, idCount,
+                BinaryIdsDecoder.of(idCount, data, offset, limit, dictionary));
+    }
+
+    /// A required column `c` of `type`.
+    ///
+    /// @param typeLength the column's value width for `FIXED_LEN_BYTE_ARRAY`, `null` otherwise
     public static ColumnSchema required(PhysicalType type, Integer typeLength) {
         return new ColumnSchema(FieldPath.of("c"), type, RepetitionType.REQUIRED, typeLength, 0, 0, 0, null, null);
     }
