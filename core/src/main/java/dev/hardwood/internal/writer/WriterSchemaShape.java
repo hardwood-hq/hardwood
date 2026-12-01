@@ -8,6 +8,9 @@
 package dev.hardwood.internal.writer;
 
 import dev.hardwood.internal.encoding.LevelEncoder;
+import dev.hardwood.internal.schema.VariantGroups;
+import dev.hardwood.internal.schema.VariantSpecVersions;
+import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
@@ -159,8 +162,8 @@ public final class WriterSchemaShape {
     /// @throws UnsupportedOperationException if the group is `REPEATED` outside a `LIST` or `MAP`
     /// @throws IllegalArgumentException if the group is a `LIST` or `MAP` whose own repetition or
     ///         entry the annotation cannot account for, a `MAP` without a `REQUIRED` key or with
-    ///         a field besides its key and value, or a
-    ///         `FILE` group with no children
+    ///         a field besides its key and value, a `FILE` group with no children, or a
+    ///         `VARIANT` group whose children are not a Variant group's
     public static void requireWritableGroup(SchemaNode.GroupNode group, String path,
                                             boolean parentIsAnnotatedGroup) {
         if (group.isList() || group.isMap()) {
@@ -176,6 +179,14 @@ public final class WriterSchemaShape {
         if (group.isFile() && group.children().isEmpty()) {
             throw new IllegalArgumentException("Group " + path + " is annotated FILE but has no children;"
                     + " none of its values could be read back as written");
+        }
+        // FileSchema.Builder declares no VARIANT group, so only a schema from fromSchemaElements has one.
+        if (group.logicalType() instanceof LogicalType.VariantType variant
+                && variant.specVersion() == VariantSpecVersions.SUPPORTED) {
+            String fault = VariantGroups.fault(group, path);
+            if (fault != null) {
+                throw new IllegalArgumentException(fault);
+            }
         }
     }
 

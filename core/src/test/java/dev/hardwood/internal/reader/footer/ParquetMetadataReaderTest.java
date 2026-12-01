@@ -19,7 +19,6 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.metadata.FileMetaData;
-import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ParquetFileReader;
@@ -92,15 +91,12 @@ class ParquetMetadataReaderTest {
     @Test
     void aSchemaTheModelRefusesIsAMalformedFooter() {
         FileMetaData metaData = new FileMetaData(2, List.of(
-                SchemaElements.root("root", 1),
-                SchemaElements.group("v", RepetitionType.OPTIONAL, 2, LogicalType.variant(1)),
-                SchemaElements.primitive("metadata", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED),
-                SchemaElements.primitive("payload", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL)),
+                SchemaElements.primitive("root", PhysicalType.INT32, RepetitionType.REQUIRED)),
                 0, List.of(), Map.of(), null, List.of());
 
         assertThatThrownBy(() -> ParquetMetadataReader.schemaOf(metaData))
                 .isExactlyInstanceOf(ParquetReadException.class)
-                .hasMessage("FileMetaData.schema \u2014 Variant group 'v' expected child 'value', found: payload")
+                .hasMessage("FileMetaData.schema \u2014 Root schema element must be a group")
                 .hasCauseInstanceOf(IllegalArgumentException.class);
     }
 }

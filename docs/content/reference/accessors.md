@@ -183,8 +183,11 @@ The bytes a valid value refers to:
 | `uri`, `offset`, `size` | bytes `[offset, offset + size)` of the object at `uri` | `PqFile.external(uri, offset, size)` |
 
 Every value of a group with no children is invalid. `getFile`, `files()`, `getFileValue()` and the
-generic accessors throw `ParquetReadException` for an invalid value. A group whose children do not
-match the table fails when the file is opened.
+generic accessors throw `ParquetReadException` for an invalid value. Hardwood drops the `FILE`
+annotation from a group with a child the table does not list, a child listed twice, or a child of
+another type or repetition, as it drops other annotations a field cannot carry (see
+[Type mismatches](#type-mismatches)). The group then reads as a plain group, and the file's other
+columns read as declared.
 
 `checksum` holds a token `<algorithm>:<digest>`. For `MD5`, `CRC32`, `CRC32C` and `SHA-256` the
 digest is lowercase hex of 32, 8, 8 and 64 characters; an `ETAG` digest, and the digest of any other

@@ -7,22 +7,34 @@
  */
 package dev.hardwood.schema;
 
+import java.io.IOException;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.OutputFile;
 import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.SchemaElement;
+import dev.hardwood.writer.ParquetFileWriter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// Round-trips the `VARIANT` logical-type annotation through schema construction
-/// and exercises the Variant group shape validation in [FileSchema].
+/// Round-trips the `VARIANT` logical-type annotation through schema construction, and exercises
+/// the Variant group shape validation, which the writer applies to a schema built from elements.
 class VariantSchemaTest {
+
+    /// Builds a schema of `elements`, which `fromSchemaElements` accepts whatever the children of
+    /// a Variant group, and opens a writer of it.
+    private static void write(List<SchemaElement> elements) throws IOException {
+        FileSchema schema = FileSchema.fromSchemaElements(elements);
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema)) {
+            assertThat(writer).isNotNull();
+        }
+    }
 
     private static SchemaElement primChild(String name, PhysicalType type) {
         return SchemaElements.primitive(name, type, RepetitionType.REQUIRED);
@@ -63,7 +75,7 @@ class VariantSchemaTest {
         SchemaElement variant = SchemaElements.group("v", RepetitionType.OPTIONAL, 1, LogicalType.variant(1));
         SchemaElement metadata = primChild("metadata", PhysicalType.BYTE_ARRAY);
 
-        assertThatThrownBy(() -> FileSchema.fromSchemaElements(List.of(root, variant, metadata)))
+        assertThatThrownBy(() -> write(List.of(root, variant, metadata)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Variant group 'v' must have 2 or 3 children (metadata, value[, typed_value]), "
                          + "found: 1");
@@ -76,7 +88,7 @@ class VariantSchemaTest {
         SchemaElement metadata = primChild("metadata", PhysicalType.BYTE_ARRAY);
         SchemaElement misnamed = primChild("payload", PhysicalType.BYTE_ARRAY);
 
-        assertThatThrownBy(() -> FileSchema.fromSchemaElements(List.of(root, variant, metadata, misnamed)))
+        assertThatThrownBy(() -> write(List.of(root, variant, metadata, misnamed)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Variant group 'v' expected child 'value', found: payload");
     }
@@ -88,7 +100,7 @@ class VariantSchemaTest {
         SchemaElement metadata = primChild("metadata", PhysicalType.BYTE_ARRAY);
         SchemaElement wrongType = primChild("value", PhysicalType.INT32);
 
-        assertThatThrownBy(() -> FileSchema.fromSchemaElements(List.of(root, variant, metadata, wrongType)))
+        assertThatThrownBy(() -> write(List.of(root, variant, metadata, wrongType)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Variant group 'v' child 'value' must be a BYTE_ARRAY primitive");
     }

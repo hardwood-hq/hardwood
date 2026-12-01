@@ -20,6 +20,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.thrift.FooterRewriter;
 import dev.hardwood.metadata.FileMetaData;
+import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.SchemaElement;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,36 +31,26 @@ class ParquetFileReaderFooterFailureTest {
 
     private static final Path VARIANT_FIXTURE = Path.of("src/test/resources/variant_test.parquet");
     private static final String MALFORMED_SCHEMA_MESSAGE =
-            "[<memory>] FileMetaData.schema \u2014 Variant group 'var' expected child 'metadata', found: invalid_metadata";
+            "[<memory>] FileMetaData.schema \u2014 Root schema element must be a group";
 
-    private static byte[] malformedVariantSchema() throws IOException {
+    /// The Variant fixture with its root element given a physical type, which the schema model
+    /// refuses.
+    private static byte[] malformedSchema() throws IOException {
         byte[] validFile = Files.readAllBytes(VARIANT_FIXTURE);
         return FooterRewriter.rewrite(validFile, metaData -> {
             List<SchemaElement> schema = new ArrayList<>(metaData.schema());
-            int metadataIndex = -1;
-            for (int i = 0; i < schema.size(); i++) {
-                if (schema.get(i).name().equals("metadata")) {
-                    metadataIndex = i;
-                    break;
-                }
-            }
-            if (metadataIndex < 0) {
-                throw new AssertionError("Variant fixture has no metadata child");
-            }
-
-            SchemaElement metadata = schema.get(metadataIndex);
-            schema.set(metadataIndex, new SchemaElement("invalid_metadata", metadata.type(),
-                    metadata.typeLength(), metadata.repetitionType(), metadata.numChildren(),
-                    metadata.convertedType(), metadata.scale(), metadata.precision(), metadata.fieldId(),
-                    metadata.logicalType()));
+            SchemaElement root = schema.get(0);
+            schema.set(0, new SchemaElement(root.name(), PhysicalType.INT32, root.typeLength(),
+                    root.repetitionType(), root.numChildren(), root.convertedType(), root.scale(),
+                    root.precision(), root.fieldId(), root.logicalType()));
             return new FileMetaData(metaData.version(), schema, metaData.numRows(), metaData.rowGroups(),
                     metaData.keyValueMetadata(), metaData.createdBy(), metaData.columnOrders());
         });
     }
 
     @Test
-    void malformedVariantSchemaOnEagerOpenIsAReadFailure() throws IOException {
-        byte[] malformed = malformedVariantSchema();
+    void malformedSchemaOnEagerOpenIsAReadFailure() throws IOException {
+        byte[] malformed = malformedSchema();
 
         assertThatThrownBy(() -> ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(malformed))))
                 .isInstanceOf(ParquetReadException.class)
@@ -67,8 +58,8 @@ class ParquetFileReaderFooterFailureTest {
     }
 
     @Test
-    void malformedVariantSchemaOnLazyLoadIsCachedAsAReadFailure() throws IOException {
-        byte[] malformed = malformedVariantSchema();
+    void malformedSchemaOnLazyLoadIsCachedAsAReadFailure() throws IOException {
+        byte[] malformed = malformedSchema();
         CountingInputFile invalid = new CountingInputFile(ByteBuffer.wrap(malformed));
 
         try (ParquetFileReader reader = ParquetFileReader.openAll(
