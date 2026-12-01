@@ -21,7 +21,7 @@ import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
-import dev.hardwood.reader.SchemaIncompatibleException;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
@@ -202,7 +202,7 @@ public final class AvroSchemaConverter {
     private AvroPlanNode convertList(SchemaNode.GroupNode listGroup, String path) {
         SchemaNode element = listGroup.getListElement();
         if (element == null) {
-            throw new SchemaIncompatibleException("LIST group '" + path
+            throw new ParquetReadException("LIST group '" + path
                     + "' has no element");
         }
         // The list column is only reached when it has a projected leaf; prune the
@@ -218,7 +218,7 @@ public final class AvroSchemaConverter {
         SchemaNode keyNode = mapGroup.getMapKey();
         SchemaNode valueNode = mapGroup.getMapValue();
         if (keyNode == null) {
-            throw new SchemaIncompatibleException("MAP group '" + path
+            throw new ParquetReadException("MAP group '" + path
                     + "' must contain a repeated key/value group with a key");
         }
         requireAvroStringKey(keyNode, path);

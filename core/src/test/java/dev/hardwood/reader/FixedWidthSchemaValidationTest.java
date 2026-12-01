@@ -62,7 +62,7 @@ class FixedWidthSchemaValidationTest {
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
             assertThatThrownBy(() -> reader.buildRowReader().projection(ColumnProjection.columns("digest")).build())
-                    .isInstanceOf(SchemaIncompatibleException.class)
+                    .isExactlyInstanceOf(ParquetReadException.class)
                     .hasMessage("[no-width.parquet] Column 'digest' is a FIXED_LEN_BYTE_ARRAY "
                             + "that declares no type length");
         }
@@ -74,7 +74,7 @@ class FixedWidthSchemaValidationTest {
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
             assertThatThrownBy(() -> reader.buildRowReader().projection(ColumnProjection.columns("digest")).build())
-                    .isInstanceOf(SchemaIncompatibleException.class)
+                    .isExactlyInstanceOf(ParquetReadException.class)
                     .hasMessage("[zero-width.parquet] Column 'digest' declares a FIXED_LEN_BYTE_ARRAY "
                             + "type length of 0, which must be positive");
         }
@@ -86,7 +86,7 @@ class FixedWidthSchemaValidationTest {
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
             assertThatThrownBy(() -> reader.columnReaders(ColumnProjection.columns("digest")))
-                    .isInstanceOf(SchemaIncompatibleException.class)
+                    .isExactlyInstanceOf(ParquetReadException.class)
                     .hasMessage("[negative-width.parquet] Column 'digest' declares a FIXED_LEN_BYTE_ARRAY "
                             + "type length of -4, which must be positive");
         }
@@ -109,7 +109,7 @@ class FixedWidthSchemaValidationTest {
             assertThat(page).as("digest's dictionary page").isNotNull();
 
             assertThatThrownBy(() -> DictionaryParser.parse(page, digest, chunk.metaData(), context))
-                    .isInstanceOf(SchemaIncompatibleException.class)
+                    .isExactlyInstanceOf(ParquetReadException.class)
                     .hasMessage("Column 'digest' is a FIXED_LEN_BYTE_ARRAY that declares no type length");
         }
     }
@@ -123,7 +123,7 @@ class FixedWidthSchemaValidationTest {
                     .projection(ColumnProjection.columns("id"))
                     .filter(FilterPredicate.gt("price", new BigDecimal("1.00")))
                     .build())
-                            .isInstanceOf(SchemaIncompatibleException.class)
+                            .isExactlyInstanceOf(ParquetReadException.class)
                             .hasMessage("[no-decimal-width.parquet] Column 'price' is a FIXED_LEN_BYTE_ARRAY "
                                     + "that declares no type length");
         }

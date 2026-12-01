@@ -561,7 +561,7 @@ public class ParquetFileReader implements Closeable {
             FilterPredicateResolver.requireDistinctlyNamedPaths(resolved, schema);
             return resolved;
         }
-        catch (SchemaIncompatibleException e) {
+        catch (ParquetReadException e) {
             throw ExceptionContext.addFileContext(inputFiles.get(0).name(), e);
         }
     }

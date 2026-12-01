@@ -90,12 +90,11 @@ public final class SchemaCompatibility {
     /// consumers downstream of here, and a read of a single file would otherwise reach
     /// them with nothing having said so.
     ///
-    /// @throws SchemaIncompatibleException if a touched column cannot be decoded under
-    ///         the schema the file declares for it
+    /// @throws ParquetReadException if a touched column cannot be decoded under the schema
+    ///         the file declares for it, or lies below a malformed `VARIANT` group
     /// @throws UnsupportedOperationException if a touched column lies below one of
     ///         `unreadableGroups`, a list of variants in the bare repeated form or a `VARIANT`
     ///         group of an unsupported specification version ([UnreadableGroups])
-    /// @throws ParquetReadException if a touched column lies below a malformed `VARIANT` group
     void validateReferenceColumns(String fileName, UnreadableGroups unreadableGroups) {
         for (int originalIndex = touchedColumns.nextSetBit(0); originalIndex >= 0;
                 originalIndex = touchedColumns.nextSetBit(originalIndex + 1)) {
@@ -329,7 +328,7 @@ public final class SchemaCompatibility {
         /// Writers that omit the (Thrift-required) path leave nothing to compare, and
         /// are left to the type checks alone.
         ///
-        /// @throws SchemaIncompatibleException if a chunk disagrees with the schema
+        /// @throws ParquetReadException if a chunk disagrees with the schema
         public void verify(RowGroup rowGroup, int rowGroupIndex, InputFile inputFile) {
             List<ColumnChunk> chunks = rowGroup.columns();
             int chunkCount = chunks.size();
@@ -337,7 +336,7 @@ public final class SchemaCompatibility {
                 int fileOrdinal = fileOrdinals[i];
                 FieldPath schemaPath = schemaPaths[i];
                 if (fileOrdinal >= chunkCount) {
-                    throw new SchemaIncompatibleException(
+                    throw new ParquetReadException(
                             ExceptionContext.filePrefix(inputFile.name())
                                     + "Row group " + rowGroupIndex + " lists " + chunkCount
                                     + " column chunks, but the schema declares '"
@@ -347,7 +346,7 @@ public final class SchemaCompatibility {
                 if (chunkPath.isEmpty() || chunkPath.equals(schemaPath)) {
                     continue;
                 }
-                throw new SchemaIncompatibleException(
+                throw new ParquetReadException(
                         ExceptionContext.filePrefix(inputFile.name())
                                 + "Row group " + rowGroupIndex + " lists column '" + chunkPath
                                 + "' where the schema declares '" + schemaPath + "'");

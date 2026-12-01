@@ -9,7 +9,7 @@ package dev.hardwood.internal.schema;
 
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.metadata.PhysicalType;
-import dev.hardwood.reader.SchemaIncompatibleException;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 
 /// Checks that a `FIXED_LEN_BYTE_ARRAY` column carries the width every decode of its
@@ -38,7 +38,7 @@ public final class FixedWidthValidator {
     ///
     /// @param fileName the file the column was read from, for the message; may be `null`
     /// @param column the column to check
-    /// @throws SchemaIncompatibleException if the column is fixed-width and its declared
+    /// @throws ParquetReadException if the column is fixed-width and its declared
     ///         width is absent or not positive
     public static void validate(String fileName, ColumnSchema column) {
         if (column.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY) {
@@ -51,15 +51,15 @@ public final class FixedWidthValidator {
     /// @param fileName the file the column was read from, for the message; may be `null`
     /// @param column the fixed-width column whose width is needed
     /// @return the column's positive byte width
-    /// @throws SchemaIncompatibleException if the declared width is absent or not positive
+    /// @throws ParquetReadException if the declared width is absent or not positive
     public static int requireWidth(String fileName, ColumnSchema column) {
         Integer width = column.typeLength();
         if (width == null) {
-            throw new SchemaIncompatibleException(ExceptionContext.filePrefix(fileName)
+            throw new ParquetReadException(ExceptionContext.filePrefix(fileName)
                     + "Column '" + column.fieldPath() + "' is a FIXED_LEN_BYTE_ARRAY that declares no type length");
         }
         if (width <= 0) {
-            throw new SchemaIncompatibleException(ExceptionContext.filePrefix(fileName)
+            throw new ParquetReadException(ExceptionContext.filePrefix(fileName)
                     + "Column '" + column.fieldPath() + "' declares a FIXED_LEN_BYTE_ARRAY type length of "
                     + width + ", which must be positive");
         }

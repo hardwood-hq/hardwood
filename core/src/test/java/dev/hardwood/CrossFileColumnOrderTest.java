@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.reader.SchemaIncompatibleException;
 import dev.hardwood.schema.ColumnProjection;
@@ -265,7 +266,7 @@ class CrossFileColumnOrderTest {
                         reader.next();
                     }
                 }
-            }).isInstanceOf(SchemaIncompatibleException.class)
+            }).isExactlyInstanceOf(ParquetReadException.class)
                     .hasMessage("[compat_chunk_path_swapped.parquet] Row group 0 lists column 'b'"
                             + " where the schema declares 'a'");
         }

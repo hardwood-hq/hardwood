@@ -234,7 +234,7 @@ public class PageDecoder {
     ///
     /// @param fixedListFastPathEnabled whether the fixed-size-list fast path may engage
     /// @param workingSet the read's handle for this column
-    /// @throws dev.hardwood.reader.SchemaIncompatibleException if the column is a
+    /// @throws dev.hardwood.reader.ParquetReadException if the column is a
     ///         `FIXED_LEN_BYTE_ARRAY` whose width is absent or not positive
     public PageDecoder(ColumnMetaData columnMetaData, ColumnSchema column, DecompressorFactory decompressorFactory,
                        boolean fixedListFastPathEnabled, WorkingSet.Column workingSet) {

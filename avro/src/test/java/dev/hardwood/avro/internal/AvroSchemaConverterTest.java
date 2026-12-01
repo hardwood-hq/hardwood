@@ -21,7 +21,7 @@ import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.SchemaElement;
-import dev.hardwood.reader.SchemaIncompatibleException;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
 
@@ -534,7 +534,7 @@ class AvroSchemaConverterTest {
         FileSchema schema = FileSchema.fromSchemaElements(List.of(rootElement, list));
 
         assertThatThrownBy(() -> AvroSchemaConverter.plan(schema, ColumnProjection.all()))
-                .isInstanceOf(SchemaIncompatibleException.class)
+                .isExactlyInstanceOf(ParquetReadException.class)
                 .hasMessage("LIST group 'items' has no element")
                 ;
     }
@@ -547,7 +547,7 @@ class AvroSchemaConverterTest {
         FileSchema schema = FileSchema.fromSchemaElements(List.of(rootElement, map, keyValue));
 
         assertThatThrownBy(() -> AvroSchemaConverter.plan(schema, ColumnProjection.all()))
-                .isInstanceOf(SchemaIncompatibleException.class)
+                .isExactlyInstanceOf(ParquetReadException.class)
                 .hasMessage("MAP group 'attributes' must contain a repeated key/value group with a key");
     }
 
@@ -561,7 +561,7 @@ class AvroSchemaConverterTest {
                         null, null, null, null, null, null)));
 
         assertThatThrownBy(() -> AvroSchemaConverter.plan(schema, ColumnProjection.all()))
-                .isInstanceOf(SchemaIncompatibleException.class)
+                .isExactlyInstanceOf(ParquetReadException.class)
                 .hasMessage("Column 'id' is a FIXED_LEN_BYTE_ARRAY that declares no type length");
     }
 
@@ -573,7 +573,7 @@ class AvroSchemaConverterTest {
                         null, null, null, null, null, LogicalType.decimal(4, 2))));
 
         assertThatThrownBy(() -> AvroSchemaConverter.plan(schema, ColumnProjection.all()))
-                .isInstanceOf(SchemaIncompatibleException.class)
+                .isExactlyInstanceOf(ParquetReadException.class)
                 .hasMessage("Column 'amount' declares a FIXED_LEN_BYTE_ARRAY type length of 0, which must be positive");
     }
 
@@ -620,7 +620,7 @@ class AvroSchemaConverterTest {
         FileSchema schema = FileSchema.fromSchemaElements(List.of(rootElement, holder, list));
 
         assertThatThrownBy(() -> AvroSchemaConverter.plan(schema, ColumnProjection.all()))
-                .isInstanceOf(SchemaIncompatibleException.class)
+                .isExactlyInstanceOf(ParquetReadException.class)
                 .hasMessage("LIST group 'holder.items' has no element");
     }
 
