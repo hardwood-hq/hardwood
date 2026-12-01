@@ -229,27 +229,10 @@ public class PageDecoder {
     /// Where the decoder charges each page before decoding it.
     private final WorkingSet.Column workingSet;
 
-    /// Constructor for page decoding, with the fixed-size-list fast path enabled.
-    public PageDecoder(ColumnMetaData columnMetaData, ColumnSchema column, DecompressorFactory decompressorFactory) {
-        this(columnMetaData, column, decompressorFactory, true);
-    }
-
-    /// Constructor for page decoding.
+    /// A decoder of one column chunk's data pages, which charges each page to `workingSet` before
+    /// decoding it.
     ///
-    /// @param columnMetaData metadata for the column
-    /// @param column column schema
-    /// @param decompressorFactory factory for creating decompressors
     /// @param fixedListFastPathEnabled whether the fixed-size-list fast path may engage
-    /// @throws dev.hardwood.reader.SchemaIncompatibleException if the column is a
-    ///         `FIXED_LEN_BYTE_ARRAY` whose width is absent or not positive
-    public PageDecoder(ColumnMetaData columnMetaData, ColumnSchema column, DecompressorFactory decompressorFactory,
-                       boolean fixedListFastPathEnabled) {
-        this(columnMetaData, column, decompressorFactory, fixedListFastPathEnabled, WorkingSet.standalone(column));
-    }
-
-    /// Constructor for the page decoding of a read, which charges each page to the read's
-    /// working set before decoding it.
-    ///
     /// @param workingSet the read's handle for this column
     /// @throws dev.hardwood.reader.SchemaIncompatibleException if the column is a
     ///         `FIXED_LEN_BYTE_ARRAY` whose width is absent or not positive
@@ -819,11 +802,8 @@ public class PageDecoder {
     private record DefinitionLevels(int[] levels, int nonNull) {
     }
 
-    private int getBitWidth(int maxValue) {
-        if (maxValue == 0) {
-            return 0;
-        }
-        return 32 - Integer.numberOfLeadingZeros(maxValue);
+    private static int getBitWidth(int maxValue) {
+        return Integer.SIZE - Integer.numberOfLeadingZeros(maxValue);
     }
 
     /// The fixed-size-list fast path is restricted to primitive numeric element

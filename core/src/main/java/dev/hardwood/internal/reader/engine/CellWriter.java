@@ -195,7 +195,7 @@ final class CellWriter {
         ColumnMetaData meta = placement.unit().listing().chunks()[column].metaData();
         if (placement.decoder() == null) {
             placement.decoder(new PageDecoder(meta, columns.schema(column), decompressors,
-                    !columns.nested(column) || fixedListFastPathEnabled, columns.workingSet(column)));
+                    fixedListFastPathEnabled, columns.workingSet(column)));
         }
         tracked.decoder(placement.decoder());
         if (!columns.nested(column)) {

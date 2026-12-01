@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.TestDecodeBuffers;
+import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ParquetFileReader;
@@ -104,7 +105,7 @@ class FixedSizeListEngagementTest {
                 for (ChunkPages.Page pageInfo : ChunkPages.of(inputFile, columnSchema, rowGroup.columns().get(leaf), context)) {
                     PageDecoder decoder = new PageDecoder(
                             pageInfo.columnMetaData(), pageInfo.columnSchema(),
-                            context.decompressorFactory(), false);
+                            context.decompressorFactory(), false, WorkingSet.standalone(columnSchema));
                     PageDecoder.DecodedPage page = decoder.decode(pageInfo.dataPage(),
                             pageInfo.dictionary(), scratch, TestDecodeBuffers.create(), true);
 
@@ -147,7 +148,7 @@ class FixedSizeListEngagementTest {
             ChunkPages.Page pageInfo = ChunkPages.of(inputFile, columnSchema, chunk, context).getFirst();
             PageDecoder decoder = new PageDecoder(
                     pageInfo.columnMetaData(), pageInfo.columnSchema(),
-                    context.decompressorFactory(), fastPath);
+                    context.decompressorFactory(), fastPath, WorkingSet.standalone(columnSchema));
             return decoder.decode(pageInfo.dataPage(), pageInfo.dictionary(),
                     new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true).fixedListK();
         }
@@ -174,7 +175,7 @@ class FixedSizeListEngagementTest {
                 for (ChunkPages.Page pageInfo : ChunkPages.of(inputFile, columnSchema, chunk, context)) {
                     PageDecoder decoder = new PageDecoder(
                             pageInfo.columnMetaData(), pageInfo.columnSchema(),
-                            context.decompressorFactory(), true);
+                            context.decompressorFactory(), true, WorkingSet.standalone(columnSchema));
                     result.add(decoder.decode(pageInfo.dataPage(), pageInfo.dictionary(),
                             new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true).fixedListK());
                 }

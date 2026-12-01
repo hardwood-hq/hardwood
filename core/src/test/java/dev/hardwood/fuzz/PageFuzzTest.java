@@ -66,7 +66,8 @@ class PageFuzzTest {
     private static void decode(ChunkInput input) {
         ColumnSchema column = input.column();
         ColumnMetaData metaData = metaData(input);
-        PageDecoder decoder = new PageDecoder(metaData, column, CONTEXT.decompressorFactory());
+        PageDecoder decoder = new PageDecoder(metaData, column, CONTEXT.decompressorFactory(), true,
+                WorkingSet.standalone(column));
         ByteBuffer pages = input.pages();
         Dictionary dictionary = null;
         int at = 0;
