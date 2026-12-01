@@ -34,8 +34,9 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.compression.Decompressor;
 import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.internal.reader.decode.ChunkPages;
-import dev.hardwood.internal.reader.decode.PageReads;
 import dev.hardwood.internal.reader.decode.PageDecoder;
+import dev.hardwood.internal.reader.decode.PageReads;
+import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.thrift.PageHeaderReader;
 import dev.hardwood.internal.thrift.ThriftCompactReader;
 import dev.hardwood.metadata.ColumnChunk;
@@ -153,7 +154,8 @@ public class PageHandlingBenchmark {
     public void b_decodePages(Blackhole blackhole) throws IOException {
         context.decode(buffers -> {
             for (ChunkPages.Page pageInfo : allPages) {
-                PageDecoder pageDecoder = new PageDecoder(pageInfo.columnMetaData(), pageInfo.columnSchema(), context.decompressorFactory());
+                PageDecoder pageDecoder = new PageDecoder(pageInfo.columnMetaData(), pageInfo.columnSchema(),
+                        context.decompressorFactory(), true, WorkingSet.standalone(pageInfo.columnSchema()));
                 blackhole.consume(reads.read(pageDecoder, pageInfo.columnSchema(), pageInfo.pageData(),
                         pageInfo.dictionary(), buffers));
             }

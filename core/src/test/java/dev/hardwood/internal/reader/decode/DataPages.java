@@ -176,7 +176,7 @@ public final class DataPages {
 
     /// A decoder of a chunk of `column` that no page here outgrows.
     public static PageDecoder decoder(ColumnSchema column, CompressionCodec codec) {
-        return new PageDecoder(metaData(column, codec), column, new DecompressorFactory(null));
+        return decoder(column, codec, WorkingSet.standalone(column));
     }
 
     /// A decoder of `column` whose pages are charged to `workingSet`.
