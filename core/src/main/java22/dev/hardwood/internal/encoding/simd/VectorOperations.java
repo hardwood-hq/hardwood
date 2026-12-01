@@ -40,8 +40,10 @@ public final class VectorOperations implements SimdOperations {
         int count = 0;
         int i = from;
 
-        // Main SIMD loop
-        for (; i + INT_VECTOR_LENGTH <= to; i += INT_VECTOR_LENGTH) {
+        // A counted loop (`i < upper`), which C2 unrolls and keeps the bounds checks out of;
+        // `i + INT_VECTOR_LENGTH <= to` is not one, since the addition may overflow.
+        int upper = i + INT_SPECIES.loopBound(to - i);
+        for (; i < upper; i += INT_VECTOR_LENGTH) {
             IntVector vec = IntVector.fromArray(INT_SPECIES, defLevels, i);
             VectorMask<Integer> mask = vec.eq(maxDefVec);
             count += mask.trueCount();
