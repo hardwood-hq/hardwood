@@ -161,17 +161,18 @@ class StoredValuesInPlaceTest {
     }
 
     @Test
-    void copiesUncompressedV1ValuesFromAReadOnlyHeapBuffer() {
+    void readsUncompressedV1ValuesFromAReadOnlyHeapBufferWhereTheyLie() {
         ColumnSchema column = DataPages.optional(PhysicalType.FLOAT, null);
         ByteBuffer heap = DataPages.page(Encoding.PLAIN, VALUES.length, DataPages.concat(
                 DataPages.levelSection(1, 1, 1, 1, 1), PlainEncoder.encodeFloats(VALUES, 0, VALUES.length)));
-        // A read-only heap buffer exposes no array, and is neither read through one nor in place
         NumericPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
                 .decodeFlat(DataPage.parse(heap.asReadOnlyBuffer(), 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
 
         overwriteLastValue(heap, 9.5f);
 
-        assertThat((float[]) DataPages.values(values, PhysicalType.FLOAT)).containsExactly(VALUES);
+        float[] expected = VALUES.clone();
+        expected[expected.length - 1] = 9.5f;
+        assertThat((float[]) DataPages.values(values, PhysicalType.FLOAT)).containsExactly(expected);
     }
 
     /// The page in a direct buffer, as a slice of a file's mapping holds it.

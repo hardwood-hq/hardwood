@@ -202,7 +202,7 @@ class PageValuesNullSlotsTest {
     private static NumericPageValues plainValues(PhysicalType type, int[] definition, int maxDefinitionLevel,
                                               int present) {
         byte[] data = plain(type, present);
-        return NumericPageValues.plain(type, definition, maxDefinitionLevel, definition.length, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), data, 0, data.length);
+        return DataPages.numericPlain(type, definition, maxDefinitionLevel, definition.length, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), data, 0, data.length);
     }
 
     /// A page whose `present` values are ids [#id] into a dictionary of [#ENTRIES] entries, each
@@ -215,11 +215,11 @@ class PageValuesNullSlotsTest {
         }
         if (type == PhysicalType.BOOLEAN) {
             byte[] section = DataPages.dictionaryIds(1, ids);
-            return NumericPageValues.rleBooleans(definition.length, definition, maxDefinitionLevel, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), section, 1,
+            return DataPages.rleBooleans(definition.length, definition, maxDefinitionLevel, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), section, 1,
                     section.length);
         }
         byte[] section = DataPages.dictionaryIds(3, ids);
-        return NumericPageValues.dictionary(type, definition.length, definition, maxDefinitionLevel, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), section, 0,
+        return DataPages.numericDictionary(type, definition.length, definition, maxDefinitionLevel, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), section, 0,
                 section.length, dictionary(type));
     }
 

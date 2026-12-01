@@ -248,7 +248,7 @@ class PageTrimmerTest {
                 plain.putInt(values[i]);
             }
         }
-        NumericPageValues flat = NumericPageValues.plain(PhysicalType.INT32, def, maxDef, values.length, NumericPageValues.countNonNull(def, maxDef, values.length), plain.array(), 0,
+        NumericPageValues flat = DataPages.numericPlain(PhysicalType.INT32, def, maxDef, values.length, NumericPageValues.countNonNull(def, maxDef, values.length), plain.array(), 0,
                 plain.position());
         return new PageDecoder.InPlaceNestedPage(values.length, def, rep, k, flat, null, null);
     }

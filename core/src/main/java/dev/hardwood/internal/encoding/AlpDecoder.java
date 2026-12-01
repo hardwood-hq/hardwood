@@ -34,7 +34,7 @@ import dev.hardwood.reader.ParquetReadException;
 /// Supports FLOAT and DOUBLE physical types.
 ///
 /// @see <a href="https://github.com/apache/parquet-format/blob/master/AlpEncoding.md">ALP Encoding</a>
-public class AlpDecoder {
+public class AlpDecoder implements ValueDecoder {
 
     private static final VarHandle LONG_LE =
             MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
@@ -47,10 +47,15 @@ public class AlpDecoder {
     private static final int MAX_ONE_READ_WIDTH = Long.SIZE - 7;
 
     private final byte[] data;
+    /// Where the header starts and the values' type, for [#copy()].
+    private final int offset;
+    private final PhysicalType type;
     private final int limit;
     /// Bytes per value: 4 for FLOAT, 8 for DOUBLE. Also the width of the frame of reference.
     private final int valueWidth;
     private final int vectorSize;
+    /// `log2` of the vector size, a power of two, so that a value's vector is a shift.
+    private final int logVectorSize;
     private final int numElements;
     private final int numVectors;
     private final int offsetsStart;
@@ -66,6 +71,13 @@ public class AlpDecoder {
 
     private byte[] tailBytes;
 
+    /// The values read or passed over so far, the vector in the vector buffer, and the buffer,
+    /// made on the first read: only the array of the decoder's type is ever made.
+    private int pos;
+    private int bufferedVector = -1;
+    private float[] floatBuffer;
+    private double[] doubleBuffer;
+
     /// Reads and checks the page header and that the offset array fits the page. The vectors are
     /// checked as they are decoded.
     ///
@@ -77,6 +89,8 @@ public class AlpDecoder {
     /// @param type the physical type of the values, `FLOAT` or `DOUBLE`
     public AlpDecoder(byte[] data, int offset, int limit, int numNonNullValues, PhysicalType type) {
         this.data = data;
+        this.offset = offset;
+        this.type = type;
         this.limit = limit;
         this.valueWidth = switch (type) {
             case FLOAT -> Float.BYTES;
@@ -108,6 +122,7 @@ public class AlpDecoder {
                     + " values, but the page has " + numNonNullValues + " non-null values");
         }
         this.vectorSize = 1 << logVectorSize;
+        this.logVectorSize = logVectorSize;
         this.numVectors = Math.toIntExact(((long) numElements + vectorSize - 1) >>> logVectorSize);
         this.offsetsStart = offset + AlpFormat.HEADER_SIZE;
         long offsetsBytes = (long) numVectors * AlpFormat.OFFSET_SIZE;
@@ -117,9 +132,73 @@ public class AlpDecoder {
         }
     }
 
+    /// A decoder of a page's `ALP` values whose every vector header is checked ([#validate]), so
+    /// that the page fails when it is read rather than when a vector is decoded.
+    ///
+    /// @throws ParquetReadException if the value section is malformed
+    public static AlpDecoder validated(byte[] data, int offset, int limit, int numNonNullValues, PhysicalType type) {
+        AlpDecoder decoder = new AlpDecoder(data, offset, limit, numNonNullValues, type);
+        decoder.validate();
+        return decoder;
+    }
+
     /// The values of each vector but the last.
     public int vectorSize() {
         return vectorSize;
+    }
+
+    /// Writes the next `n` values of a [#validate]d `FLOAT` page to `out` from `destPos`, from the
+    /// vectors that hold them, each decoded once into the decoder's vector buffer.
+    @Override
+    public void readFloats(float[] out, int destPos, int n) {
+        if (valueWidth != Float.BYTES) {
+            throw new IllegalStateException("An ALP decoder of " + type + " values does not decode FLOAT values");
+        }
+        if (floatBuffer == null) {
+            floatBuffer = new float[vectorSize];
+        }
+        read(out, destPos, n);
+    }
+
+    /// Writes the next `n` values of a [#validate]d `DOUBLE` page as [#readFloats] does.
+    @Override
+    public void readDoubles(double[] out, int destPos, int n) {
+        if (valueWidth != Double.BYTES) {
+            throw new IllegalStateException("An ALP decoder of " + type + " values does not decode DOUBLE values");
+        }
+        if (doubleBuffer == null) {
+            doubleBuffer = new double[vectorSize];
+        }
+        read(out, destPos, n);
+    }
+
+    /// Copies the next `n` values to `out` from `destPos` out of the vector buffer, decoding each
+    /// vector they lie in that is not already there.
+    private void read(Object out, int destPos, int n) {
+        while (n > 0) {
+            int vector = pos >>> logVectorSize;
+            if (vector != bufferedVector) {
+                decodeVector(vector, floatBuffer, doubleBuffer);
+                bufferedVector = vector;
+            }
+            int at = pos - (vector << logVectorSize);
+            int k = Math.min(n, vectorSize - at);
+            System.arraycopy(doubleBuffer != null ? doubleBuffer : floatBuffer, at, out, destPos, k);
+            pos += k;
+            destPos += k;
+            n -= k;
+        }
+    }
+
+    @Override
+    public void skip(int n) {
+        pos += n;
+    }
+
+    /// A decoder of the same page positioned at its first value; it reads the page header again.
+    @Override
+    public AlpDecoder copy() {
+        return new AlpDecoder(data, offset, limit, numElements, type);
     }
 
     /// Checks every vector's header, its exception positions, and that the vectors end the page,
