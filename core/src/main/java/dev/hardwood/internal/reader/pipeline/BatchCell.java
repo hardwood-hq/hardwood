@@ -11,7 +11,7 @@ import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.NestedBatch;
 
 /// A column's batch under construction: the work of one decoded column for one batch of the batch
-/// plan, as its publish order sees it. A [Cell] fills a flat column's [FlatBatch], a
+/// plan, as its publish order sees it. A [FlatCell] fills a flat column's [FlatBatch], a
 /// [NestedCell] a [NestedBatch] of a column decoded through levels. The cell ends at publish; the
 /// column's batch it filled goes on to the consumer.
 ///

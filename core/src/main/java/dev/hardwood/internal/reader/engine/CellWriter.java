@@ -32,13 +32,13 @@ import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.reader.pipeline.BatchCell;
 import dev.hardwood.internal.reader.pipeline.BinaryFill;
-import dev.hardwood.internal.reader.pipeline.Cell;
 import dev.hardwood.internal.reader.pipeline.ColumnPlacer;
+import dev.hardwood.internal.reader.pipeline.FlatCell;
 import dev.hardwood.internal.reader.pipeline.FlatFill;
+import dev.hardwood.internal.reader.pipeline.FlatSegment;
 import dev.hardwood.internal.reader.pipeline.NestedCell;
 import dev.hardwood.internal.reader.pipeline.NestedPageTask;
 import dev.hardwood.internal.reader.pipeline.PageTask;
-import dev.hardwood.internal.reader.pipeline.Segment;
 import dev.hardwood.internal.reader.pipeline.SegmentFillException;
 import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.metadata.ColumnMetaData;
@@ -374,8 +374,8 @@ final class CellWriter {
 
     /// Decodes a placed flat page, `page` where it is read from its bytes, and fills its segments,
     /// on a job; returns the cells whose last fill it was, completed.
-    List<Cell> decode(int column, PageTask task, Supplier<DataPage> page, Dictionary dictionary, DecodeBuffers buffers)
-            throws Exception {
+    List<FlatCell> decode(int column, PageTask task, Supplier<DataPage> page, Dictionary dictionary,
+                          DecodeBuffers buffers) throws Exception {
         PageDecoder.LevelScratch levels = FlatFill.scratch(buffers);
         try {
             boolean binary = BinaryBatchValues.holds(columns.schema(column).type());
@@ -388,9 +388,9 @@ final class CellWriter {
             BinaryPageValues bytes = decoded.binary();
             checkRows(task.info(), binary ? bytes.size() : fixed.size());
             int maxDefinitionLevel = columns.schema(column).maxDefinitionLevel();
-            List<Cell> completed = new ArrayList<>(1);
-            for (Segment segment : task.segments()) {
-                Cell cell = segment.cell();
+            List<FlatCell> completed = new ArrayList<>(1);
+            for (FlatSegment segment : task.segments()) {
+                FlatCell cell = segment.cell();
                 FlatBatch batch = cell.allocate(exchange(column), columns.schema(column));
                 if (binary) {
                     BinaryFill.fill(segment, bytes, (BinaryBatchValues) batch.values, maxDefinitionLevel);
@@ -445,7 +445,7 @@ final class CellWriter {
     }
 
     /// Completes the column's batch of a flat cell once its last fill and its seal are both done.
-    private void complete(int column, Cell cell) {
+    private void complete(int column, FlatCell cell) {
         FlatBatch batch = cell.allocate(exchange(column), columns.schema(column));
         int records = cell.records();
         batch.recordCount = records;
@@ -480,7 +480,7 @@ final class CellWriter {
     }
 
     /// What the placer's decisions do to one flat column; under the read's lock.
-    private final class Sink implements ColumnPlacer.Sink<Cell> {
+    private final class Sink implements ColumnPlacer.Sink<FlatCell> {
 
         private final int column;
 
@@ -489,19 +489,19 @@ final class CellWriter {
         }
 
         @Override
-        public Cell open(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow) {
-            Cell cell = new Cell(fileName, alwaysMatches, plannedRecords, capacity, firstRow);
+        public FlatCell open(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow) {
+            FlatCell cell = new FlatCell(fileName, alwaysMatches, plannedRecords, capacity, firstRow);
             publisher.open(column, cell);
             return cell;
         }
 
         @Override
-        public void add(Cell cell, PageTask page, int recordStart, int recordEnd, int valueStart, int valueEnd) {
+        public void add(FlatCell cell, PageTask page, int recordStart, int recordEnd, int valueStart, int valueEnd) {
             page.segments().add(cell.add(page, recordStart, recordEnd));
         }
 
         @Override
-        public void sealed(Cell cell) {
+        public void sealed(FlatCell cell) {
             if (cell.pending().decrementAndGet() == 0) {
                 complete(column, cell);
                 publisher.completed(column, cell);

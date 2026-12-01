@@ -49,7 +49,7 @@ public final class ColumnPlacer<C> {
         /// Opens the cell of a batch whose first record is the read's row `firstRow`.
         ///
         /// @param plannedRecords the records the plan puts in the batch when the plan closes it in
-        ///        the row group it opens in, [Cell#UNKNOWN_RECORDS] otherwise
+        ///        the row group it opens in, [FlatCell#UNKNOWN_RECORDS] otherwise
         /// @param capacity the records a cell of a column without repetition takes: the planned
         ///        records, or the batch capacity when the plan leaves the batch open
         C open(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow);
@@ -317,7 +317,7 @@ public final class ColumnPlacer<C> {
     private C open() {
         boolean closes = rowGroupBatches.closes(segment);
         C cell = sink.open(rowGroupBatches.fileName(), rowGroupBatches.alwaysMatches(),
-                closes ? segmentRowsLeft : Cell.UNKNOWN_RECORDS, closes ? segmentRowsLeft : batchCapacity,
+                closes ? segmentRowsLeft : FlatCell.UNKNOWN_RECORDS, closes ? segmentRowsLeft : batchCapacity,
                 nextRow());
         openCell = cell;
         return cell;

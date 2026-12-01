@@ -461,7 +461,8 @@ class ColumnPlacerTest {
         public TestCell open(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow) {
             TestCell cell = new TestCell("cell " + cells.size(), fileName);
             cells.add(cell);
-            opened.add(cell.name + ": planned " + (plannedRecords == Cell.UNKNOWN_RECORDS ? "unknown" : plannedRecords)
+            opened.add(cell.name + ": planned "
+                    + (plannedRecords == FlatCell.UNKNOWN_RECORDS ? "unknown" : plannedRecords)
                     + ", from row " + firstRow);
             return cell;
         }

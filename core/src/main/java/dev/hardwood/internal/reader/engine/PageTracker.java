@@ -24,7 +24,7 @@ import dev.hardwood.internal.reader.decode.PageFormatProbe;
 import dev.hardwood.internal.reader.fetch.FileRange;
 import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.reader.memory.WorkingSet;
-import dev.hardwood.internal.reader.pipeline.Cell;
+import dev.hardwood.internal.reader.pipeline.FlatCell;
 import dev.hardwood.internal.reader.pipeline.NestedPageTask;
 import dev.hardwood.internal.reader.plan.NeededPage;
 import dev.hardwood.jfr.RowGroupScannedEvent;
@@ -393,7 +393,7 @@ final class PageTracker {
             // its ranges are held by the batch of its last row until every column has published it,
             // as R holds the bytes fetched ahead of the consumer
             publisher.hold(tracked.column(), tracked.task().segments().getLast().cell(), tracked.ranges());
-            for (Cell cell : completed) {
+            for (FlatCell cell : completed) {
                 publisher.completed(tracked.column(), cell);
             }
         }, t -> failed(tracked, t)));

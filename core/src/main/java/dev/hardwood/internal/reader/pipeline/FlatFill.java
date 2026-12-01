@@ -17,7 +17,7 @@ import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.select.PageRowMask;
 
-/// Fills a [Segment] of a flat fixed-width column's cell from its page's values in place
+/// Fills a [FlatSegment] of a flat fixed-width column's cell from its page's values in place
 /// ([NumericPageValues]).
 ///
 /// A flat page keeps its mask: the segment's kept records `[recordStart, recordEnd)` are walked
@@ -32,7 +32,7 @@ import dev.hardwood.internal.reader.select.PageRowMask;
 /// boundary, with an atomic OR, and every other word plainly: only it touches those.
 ///
 /// Validity is a set bit per present value. The cell's bitmap is installed by the first segment
-/// that meets a null ([Cell#installValidity]); a segment without a null writes no bit, and the
+/// that meets a null ([FlatCell#installValidity]); a segment without a null writes no bit, and the
 /// cell's completion sets the bits of every such segment once the bitmap exists
 /// ([#backfillValidity]). A cell that meets no null publishes `null`, the representation of
 /// "every value present".
@@ -57,7 +57,7 @@ public final class FlatFill {
     /// Fills `segment` from its page's `values`, read in place, into the cell's array `out`.
     ///
     /// @param maxDefinitionLevel the column's, below which a value is null
-    public static void fill(Segment segment, NumericPageValues values, Object out, int maxDefinitionLevel) {
+    public static void fill(FlatSegment segment, NumericPageValues values, Object out, int maxDefinitionLevel) {
         ValidityWriter validity = new ValidityWriter(segment, maxDefinitionLevel);
         forEachRun(segment, (pageRow, destPos, length) -> {
             values.copy(pageRow, out, destPos, length);
@@ -71,7 +71,7 @@ public final class FlatFill {
     /// @param levels the page's definition levels, or `null` for a page without any, every
     ///        value of which is at `maxDefinitionLevel`
     /// @param out the cell's levels, or `null` for a column that keeps none, which copies nothing
-    public static void copyDefinitionLevels(Segment segment, int[] levels, int[] out, int maxDefinitionLevel) {
+    public static void copyDefinitionLevels(FlatSegment segment, int[] levels, int[] out, int maxDefinitionLevel) {
         if (out == null) {
             return;
         }
@@ -94,7 +94,7 @@ public final class FlatFill {
 
     /// Walks the segment's kept records `[recordStart, recordEnd)` through its page's mask, in
     /// page order, as runs of consecutive page rows.
-    static void forEachRun(Segment segment, Run run) {
+    static void forEachRun(FlatSegment segment, Run run) {
         PageRowMask mask = segment.page.info.mask();
         int from = segment.recordStart;
         int to = segment.recordEnd;
@@ -119,12 +119,12 @@ public final class FlatFill {
     /// Sets the validity bits of every segment of `cell` that wrote none, as it held no null, once
     /// a segment installed the cell's bitmap. Runs on the task that completes the cell, after every
     /// fill of it.
-    public static void backfillValidity(Cell cell) {
+    public static void backfillValidity(FlatCell cell) {
         long[] validity = cell.validity();
         if (validity == null) {
             return;
         }
-        for (Segment segment : cell.segments()) {
+        for (FlatSegment segment : cell.segments()) {
             if (!segment.wroteValidity) {
                 BitmapWords.setRange(validity, segment.cellOffset, segment.cellOffset + segment.records());
             }
@@ -134,7 +134,7 @@ public final class FlatFill {
     /// Writes one segment's validity bits, run by run, into its cell's bitmap.
     static final class ValidityWriter {
 
-        private final Segment segment;
+        private final FlatSegment segment;
         private final int maxDefinitionLevel;
         /// The segment's first and last word, and whether a neighbour may share each.
         private final int firstWord;
@@ -144,7 +144,7 @@ public final class FlatFill {
         /// The cell's bitmap, `null` until the segment meets its first null.
         private long[] words;
 
-        ValidityWriter(Segment segment, int maxDefinitionLevel) {
+        ValidityWriter(FlatSegment segment, int maxDefinitionLevel) {
             this.segment = segment;
             this.maxDefinitionLevel = maxDefinitionLevel;
             int start = segment.cellOffset;
