@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Decode-level engagement checks for the fixed-size-list fast path. The fast
 /// path is transparent at the public API (levels are synthesized on demand), so
 /// engagement is observed here at its source — `fixedListK` on the page
-/// [PageDecoder#decodeNestedInPlace] reads — rather than through any user-visible difference.
+/// [PageDecoder#decode] reads — rather than through any user-visible difference.
 class FixedSizeListEngagementTest {
 
     private static final Path FIXED_WIDTH_FLOAT = Paths.get("src/test/resources/fixed_size_list_k4_v2.parquet");
@@ -105,8 +105,8 @@ class FixedSizeListEngagementTest {
                     PageDecoder decoder = new PageDecoder(
                             pageInfo.columnMetaData(), pageInfo.columnSchema(),
                             context.decompressorFactory(), false);
-                    PageDecoder.InPlaceNestedPage page = decoder.decodeNestedInPlace(pageInfo.dataPage(),
-                            pageInfo.dictionary(), scratch, TestDecodeBuffers.create());
+                    PageDecoder.DecodedPage page = decoder.decode(pageInfo.dataPage(),
+                            pageInfo.dictionary(), scratch, TestDecodeBuffers.create(), true);
 
                     assertThat(page.repetitionLevels()).isSameAs(scratch.repetitionLevels(page.size()));
                     if (page.definitionLevels() != null) {
@@ -148,8 +148,8 @@ class FixedSizeListEngagementTest {
             PageDecoder decoder = new PageDecoder(
                     pageInfo.columnMetaData(), pageInfo.columnSchema(),
                     context.decompressorFactory(), fastPath);
-            return decoder.decodeNestedInPlace(pageInfo.dataPage(), pageInfo.dictionary(),
-                    new PageDecoder.LevelScratch(), TestDecodeBuffers.create()).fixedListK();
+            return decoder.decode(pageInfo.dataPage(), pageInfo.dictionary(),
+                    new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true).fixedListK();
         }
         finally {
             inputFile.close();
@@ -175,8 +175,8 @@ class FixedSizeListEngagementTest {
                     PageDecoder decoder = new PageDecoder(
                             pageInfo.columnMetaData(), pageInfo.columnSchema(),
                             context.decompressorFactory(), true);
-                    result.add(decoder.decodeNestedInPlace(pageInfo.dataPage(), pageInfo.dictionary(),
-                            new PageDecoder.LevelScratch(), TestDecodeBuffers.create()).fixedListK());
+                    result.add(decoder.decode(pageInfo.dataPage(), pageInfo.dictionary(),
+                            new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true).fixedListK());
                 }
             }
         }

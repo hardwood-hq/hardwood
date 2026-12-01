@@ -41,7 +41,7 @@ import dev.hardwood.schema.ColumnSchema;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// The in-place readers against [ReferencePageDecoder], over every encoding each physical type
+/// The value readers against [ReferencePageDecoder], over every encoding each physical type
 /// takes, three column shapes (required, optional with nulls, a list's elements with null and
 /// empty lists and null elements) and four page forms: `V1` uncompressed and Snappy-compressed,
 /// `V2` with its values compressed and `V2` with its values stored under a codec. The uncompressed
@@ -50,7 +50,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// compressed in a chunk with codec `UNCOMPRESSED`, as parquet-java writes one. Each page is read from its first entry and through cursors starting at
 /// every entry, as a fill that starts mid-page reads it, and a flat column also through the
 /// nested entry point, as a struct leaf is read.
-class InPlaceReaderOracleTest {
+class PageReaderOracleTest {
 
     private static final int FLBA_WIDTH = 3;
 
@@ -122,19 +122,19 @@ class InPlaceReaderOracleTest {
         PageDecoder decoder = DataPages.decoder(column, codec);
 
         assertThat(DataPages.read(decoder, column, page.duplicate(), dictionary)).isEqualTo(expected);
-        PageDecoder.InPlaceNestedPage nested = decoder.decodeNestedInPlace(DataPage.parse(page.duplicate(), 0), dictionary,
-                new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
+        PageDecoder.DecodedPage nested = decoder.decode(DataPage.parse(page.duplicate(), 0), dictionary,
+                new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true);
         int size = levels.size();
         for (int from = 0; from < size; from++) {
-            Object read = nested.flat() != null
-                    ? DataPages.values(nested.flat(), type, from)
+            Object read = nested.numeric() != null
+                    ? DataPages.values(nested.numeric(), type, from)
                     : DataPages.values(nested.binary(), column.maxDefinitionLevel(), from);
             assertThat(read).as("cursor from entry %d", from).isEqualTo(tail(expected, from));
         }
         // One cursor read in runs with gaps, as a masked page's fill reads it
         for (int[] runs : RUNS) {
-            Object read = nested.flat() != null
-                    ? DataPages.valuesInRuns(nested.flat(), type, runs[0], runs[1])
+            Object read = nested.numeric() != null
+                    ? DataPages.valuesInRuns(nested.numeric(), type, runs[0], runs[1])
                     : DataPages.valuesInRuns(nested.binary(), column.maxDefinitionLevel(), runs[0], runs[1]);
             assertThat(read).as("runs of %d, %d passed over", runs[0], runs[1])
                     .isEqualTo(kept(expected, runs[0], runs[1]));

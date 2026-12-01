@@ -376,13 +376,11 @@ final class CellWriter {
             boolean binary = BinaryBatchValues.holds(columns.schema(column).type());
             PageInfo info = task.info();
             // a page its inline statistics drop decodes as nulls, without bytes
-            PageDecoder.InPlaceNestedPage nulls = info.isNullPlaceholder()
-                    ? task.decoder().nullsInPlace(info.placeholderNumValues(), levels, false) : null;
-            DataPage dataPage = nulls == null ? page.get() : null;
-            NumericPageValues fixed = binary ? null : nulls != null ? nulls.flat()
-                    : task.decoder().decodeFlat(dataPage, dictionary, levels, buffers);
-            BinaryPageValues bytes = !binary ? null : nulls != null ? nulls.binary()
-                    : task.decoder().decodeFlatBinary(dataPage, dictionary, levels, buffers);
+            PageDecoder.DecodedPage decoded = info.isNullPlaceholder()
+                    ? task.decoder().nulls(info.placeholderNumValues(), levels, false)
+                    : task.decoder().decode(page.get(), dictionary, levels, buffers, false);
+            NumericPageValues fixed = decoded.numeric();
+            BinaryPageValues bytes = decoded.binary();
             checkRows(task.info(), binary ? bytes.size() : fixed.size());
             int maxDefinitionLevel = columns.schema(column).maxDefinitionLevel();
             List<Cell> completed = new ArrayList<>(1);

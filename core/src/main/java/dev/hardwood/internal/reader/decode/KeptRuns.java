@@ -7,8 +7,8 @@
  */
 package dev.hardwood.internal.reader.decode;
 
-/// Where the values a [dev.hardwood.internal.reader.select.PageRowMask] keeps of a page read in
-/// place lie in the page: runs of consecutive page positions, in page order. Kept position `i` of
+/// Where the values a [dev.hardwood.internal.reader.select.PageRowMask] keeps of a decoded page lie
+/// in the page: runs of consecutive page positions, in page order. Kept position `i` of
 /// the page's trimmed view is the `i`th position over the runs.
 public final class KeptRuns {
 

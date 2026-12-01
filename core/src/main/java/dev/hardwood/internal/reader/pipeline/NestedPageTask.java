@@ -27,7 +27,7 @@ import dev.hardwood.internal.reader.select.PageRowMask;
 /// through a cursor of its own. A cursor starting at the page's first row passes over every value
 /// before the segment, so a page placed into many cells would be read from its start once per
 /// cell. A fill therefore hands its cursor back to the page once it is done ([#parkCursor]), and
-/// the fill of a later segment takes it up where it stopped ([#binaryCursor], [#flatCursor]).
+/// the fill of a later segment takes it up where it stopped ([#binaryCursor], [#numericCursor]).
 public final class NestedPageTask extends PageTask {
 
     /// The page's levels, record starts and byte prefix, which outlive its task.
@@ -35,9 +35,9 @@ public final class NestedPageTask extends PageTask {
     /// Segments placed from the page whose cells are not filled yet; the page's scratch goes back
     /// to its column's pool once its placement has ended and the count is back at zero.
     final AtomicInteger unfilledSegments = new AtomicInteger();
-    /// The page read in two passes: its levels, kept to its mask's records, and its values in
-    /// place in its scratch's bytes or the fetched page; written by its task before it is measured.
-    PageDecoder.InPlaceNestedPage inPlace;
+    /// The decoded page: its levels, kept to its mask's records, and the reader of its values in
+    /// its scratch's bytes or the fetched page; written by its task before it is measured.
+    PageDecoder.DecodedPage decoded;
     /// The page's measure; written by its task before [#measured] is set.
     PageMeasure measure;
     /// Guarded by the column lock: whether the page is measured, so that it can be placed.
@@ -45,7 +45,7 @@ public final class NestedPageTask extends PageTask {
     /// Guarded by the page: the cursor of the last fill done, which no fill reads from until one
     /// takes it, `null` where none is parked or another fill took it.
     private BinaryPageValues parkedBinary;
-    private NumericPageValues parkedFlat;
+    private NumericPageValues parkedNumeric;
 
     public NestedPageTask(PageInfo info, String fileName, int rowGroup, int pageIndex, BatchPlan.RowGroupBatches batches,
                           PageDecoder decoder, long firstRow, PageDecoder.LevelScratch scratch) {
@@ -57,17 +57,17 @@ public final class NestedPageTask extends PageTask {
         return measure;
     }
 
-    /// Decodes the page's levels into its scratch, its values left in place, trims it to its mask
-    /// and measures it; the page is then ready to be placed.
+    /// Decodes the page's levels into its scratch, its values left in its decompressed bytes, trims
+    /// it to its mask and measures it; the page is then ready to be placed.
     public void decodeAndMeasure(DecodeBuffers buffers) {
         PageRowMask mask = info.mask();
-        PageDecoder.InPlaceNestedPage page = info.isNullPlaceholder()
-                ? decoder.nullsInPlace(info.placeholderNumValues(), scratch, true)
-                : decoder.decodeNestedInPlace(info.dataPage(), info.dictionary(), scratch, buffers);
+        PageDecoder.DecodedPage page = info.isNullPlaceholder()
+                ? decoder.nulls(info.placeholderNumValues(), scratch, true)
+                : decoder.decode(info.dataPage(), info.dictionary(), scratch, buffers, true);
         if (!mask.isAll()) {
             page = PageTrimmer.trim(page, mask, scratch);
         }
-        inPlace = page;
+        decoded = page;
         measure = PageMeasure.of(page, info.records(), scratch);
     }
 
@@ -83,15 +83,15 @@ public final class NestedPageTask extends PageTask {
         return measure.binary().cursor();
     }
 
-    /// A cursor over the page's values read in place, for a fill that reads from page row `row`
+    /// A cursor over the page's numeric values, for a fill that reads from page row `row`
     /// on, as [#binaryCursor] gives one.
-    synchronized NumericPageValues flatCursor(int row) {
-        NumericPageValues parked = parkedFlat;
+    synchronized NumericPageValues numericCursor(int row) {
+        NumericPageValues parked = parkedNumeric;
         if (parked != null && parked.row() <= row) {
-            parkedFlat = null;
+            parkedNumeric = null;
             return parked;
         }
-        return inPlace.flat().cursor();
+        return decoded.numeric().cursor();
     }
 
     /// Hands back the cursor of a fill that is done reading it, for the fill of a later segment.
@@ -103,8 +103,8 @@ public final class NestedPageTask extends PageTask {
     }
 
     synchronized void parkCursor(NumericPageValues cursor) {
-        if (parkedFlat == null || parkedFlat.row() < cursor.row()) {
-            parkedFlat = cursor;
+        if (parkedNumeric == null || parkedNumeric.row() < cursor.row()) {
+            parkedNumeric = cursor;
         }
     }
 
@@ -112,9 +112,9 @@ public final class NestedPageTask extends PageTask {
     public void releaseScratch(ArrayBlockingQueue<PageDecoder.LevelScratch> pool) {
         synchronized (this) {
             parkedBinary = null;
-            parkedFlat = null;
+            parkedNumeric = null;
         }
-        inPlace = null;
+        decoded = null;
         measure = null;
         scratch.trim();
         pool.offer(scratch);

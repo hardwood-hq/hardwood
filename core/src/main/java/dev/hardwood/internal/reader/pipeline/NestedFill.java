@@ -122,7 +122,7 @@ final class NestedFill {
             for (int i = 0; i < segments.size(); i++) {
                 NestedSegment segment = segments.get(i);
                 try {
-                    dest += copyInPlace(segment, out, dest, slotLevel);
+                    dest += copyNumeric(segment, out, dest, slotLevel);
                 }
                 catch (RuntimeException e) {
                     throw new SegmentFillException(segment.page, e);
@@ -240,7 +240,7 @@ final class NestedFill {
                                   boolean[] wroteIds, int index, int valueStart, int slotLevel) {
         // Each fill reads through a cursor of its own, two cells sharing the page may be filled
         // from it at once, and takes up the cursor of an earlier segment's fill where it can
-        KeptRuns runs = segment.page.inPlace.runs();
+        KeptRuns runs = segment.page.decoded.runs();
         BinaryPageValues values = segment.page.binaryCursor(firstPageRow(segment, runs));
         Dictionary.ByteArrayDictionary dictionary = values.dictionary();
         int[] ids = null;
@@ -281,14 +281,14 @@ final class NestedFill {
         return runs == null || kept == segment.valueEnd ? kept : runs.pagePosition(runs.runOf(kept), kept);
     }
 
-    /// Writes a segment of a page read in place straight from the page's bytes, through the kept
-    /// runs of a masked page, from value `valueStart`. A row whose definition level is below
+    /// Writes a segment of a numeric page straight from the page's bytes, through the kept runs of
+    /// a masked page, from value `valueStart`. A row whose definition level is below
     /// `slotLevel` takes no value slot.
     ///
     /// @return the value slots written
-    private static int copyInPlace(NestedSegment segment, Object out, int valueStart, int slotLevel) {
-        KeptRuns runs = segment.page.inPlace.runs();
-        NumericPageValues values = segment.page.flatCursor(firstPageRow(segment, runs));
+    private static int copyNumeric(NestedSegment segment, Object out, int valueStart, int slotLevel) {
+        KeptRuns runs = segment.page.decoded.runs();
+        NumericPageValues values = segment.page.numericCursor(firstPageRow(segment, runs));
         int written;
         if (runs == null) {
             written = values.copy(segment.valueStart, out, valueStart, segment.values(), slotLevel);
@@ -311,13 +311,13 @@ final class NestedFill {
     /// Writes the segment's levels into the arrays given, each `null` when it is not written.
     private static void copyLevels(NestedSegment segment, int[] definitionLevels, int[] repetitionLevels,
                                    int maxDefinitionLevel) {
-        PageDecoder.InPlaceNestedPage inPlace = segment.page.inPlace;
+        PageDecoder.DecodedPage decoded = segment.page.decoded;
         int from = segment.valueStart;
         int dest = segment.cellValueOffset;
         int length = segment.values();
-        int k = inPlace.fixedListK();
+        int k = decoded.fixedListK();
         if (definitionLevels != null) {
-            int[] pageDefinitionLevels = inPlace.definitionLevels();
+            int[] pageDefinitionLevels = decoded.definitionLevels();
             if (k == 0 && pageDefinitionLevels != null) {
                 System.arraycopy(pageDefinitionLevels, from, definitionLevels, dest, length);
             }
@@ -326,7 +326,7 @@ final class NestedFill {
             }
         }
         if (repetitionLevels != null) {
-            int[] pageRepetitionLevels = inPlace.repetitionLevels();
+            int[] pageRepetitionLevels = decoded.repetitionLevels();
             if (k > 0) {
                 // A fixed-size-list page's records are k-value runs from its first value
                 Arrays.fill(repetitionLevels, dest, dest + length, 1);

@@ -29,7 +29,7 @@ import dev.hardwood.metadata.PageType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.schema.ColumnSchema;
 
-/// The reference the in-place readers are checked against: decodes a data page whole, into its
+/// The reference the value readers are checked against: decodes a data page whole, into its
 /// levels and one value per level entry.
 ///
 /// It reads well-formed pages of every encoding the format defines and checks nothing a

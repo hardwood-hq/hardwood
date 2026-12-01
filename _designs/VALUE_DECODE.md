@@ -1,6 +1,6 @@
 # Value decode
 
-Describes how the bytes of one data page become typed Java values: how every reader parses page headers, the page header and decompression hand-off in `PageDecoder`, the in-place value readers and the decoder each encoding drives, dictionary pages and the per-chunk reuse of dictionary strings, the leaf classification (`LeafKind`) both row readers decode through, and the Vector API kernel with its scalar fallback.
+Describes how the bytes of one data page become typed Java values: how every reader parses page headers, the page header and decompression hand-off in `PageDecoder`, the value readers and the decoder each encoding drives, dictionary pages and the per-chunk reuse of dictionary strings, the leaf classification (`LeafKind`) both row readers decode through, and the Vector API kernel with its scalar fallback.
 
 Related documents:
 
@@ -29,18 +29,18 @@ Tests: `PageFormatProbeTest`, `PageHeaderParseTest`, `DictionaryParserTest`, `Pa
 
 ## Page decode
 
-`PageDecoder` is built per column chunk from the column's `ColumnSchema`, its `ColumnMetaData` (for the codec) and the context's `DecompressorFactory`. It refuses a `FIXED_LEN_BYTE_ARRAY` column without a positive width (`FixedWidthValidator`, as the read does before it starts), so every page of the column, null placeholders included, is read at the column's width. Every data page is read in place: a decode job takes the page's header as its fetch plan parsed it, reads its levels and locates its values, and the fills write each value once, from the page's value section straight into the batch arrays, with no page-sized value array between. The value section is the decompressed page, or the fetched page itself where its values are stored uncompressed and read where they lie ([Stored values](#page-decode)).
+`PageDecoder` is built per column chunk from the column's `ColumnSchema`, its `ColumnMetaData` (for the codec) and the context's `DecompressorFactory`. It refuses a `FIXED_LEN_BYTE_ARRAY` column without a positive width (`FixedWidthValidator`, as the read does before it starts), so every page of the column, null placeholders included, is read at the column's width. A decode job takes the page's header as its fetch plan parsed it, reads its levels and locates its values, and the fills write each value once, from the page's value section straight into the batch arrays, with no page-sized value array between. The value section is the decompressed page, or the fetched page itself where its values are stored uncompressed and read where they lie ([Stored values](#page-decode)).
 
-The steps, in order (`PageDecoder.readInPlace`):
+The steps, in order (`PageDecoder.read`):
 
-1. Take the page header the fetch plan parsed (`PageHeaderReader`) to locate the page and admit its task, handed over with the page's bytes as a `DataPage`, so it is parsed once. A header whose sizes exceed the [page limit](#page-decode) is refused as it is parsed, and a data page declaring more values than its column chunk's `num_values` before anything is sized from it: the two then disagree about the column. A page that is not a data page, or whose encoding has no in-place reader for the column's type, is refused before anything is decompressed ([Refusal](#encodings-and-readers)).
+1. Take the page header the fetch plan parsed (`PageHeaderReader`) to locate the page and admit its task, handed over with the page's bytes as a `DataPage`, so it is parsed once. A header whose sizes exceed the [page limit](#page-decode) is refused as it is parsed, and a data page declaring more values than its column chunk's `num_values` before anything is sized from it: the two then disagree about the column. A page that is not a data page, or whose encoding has no reader for the column's type, is refused before anything is decompressed ([Refusal](#encodings-and-readers)).
 2. Slice the body without copying. If the header carries a CRC, check it over the stored (compressed) body (`CrcValidator`); a mismatch raises `ParquetReadException`.
 3. Decompress and split the body by page type:
 
 | Page type | Levels | Values |
 |---|---|---|
 | `DATA_PAGE` (v1) | inside the compressed body; the whole body is decompressed, then each level stream is read in the encoding the header declares for it: `RLE` behind its 4-byte little-endian length, the deprecated `BIT_PACKED` with no prefix, its length the bytes its levels occupy | follow the levels in the decompressed body; in a chunk with codec `UNCOMPRESSED`, values read where they lie are not copied, and only the level sections are |
-| `DATA_PAGE_V2` | stored uncompressed ahead of the values, with lengths from the header | decompressed only when the header's `is_compressed` is set; stored values are read where they lie, and so are values read in place in a chunk with codec `UNCOMPRESSED`, whatever the flag |
+| `DATA_PAGE_V2` | stored uncompressed ahead of the values, with lengths from the header | decompressed only when the header's `is_compressed` is set; stored values are read where they lie, and so are values flagged compressed in a chunk with codec `UNCOMPRESSED` |
 
 A level whose maximum is 0 has no section in either page type, whatever encoding a `DATA_PAGE` header declares for it (parquet-java declares `BIT_PACKED`). A `DATA_PAGE` level section in another encoding the format defines, or one that ends past the page, fails with `ParquetReadException`; one in an encoding this release does not recognize fails with `UnsupportedOperationException` naming its Thrift value.
 
@@ -49,14 +49,12 @@ A level whose maximum is 0 has no section in either page type, whatever encoding
 
 A `PageDecodedEvent` (JFR) is committed per page read with the column and both sizes; it spans the steps above and the value reader's checks, not the fills that write the values.
 
-The entry points differ in the column they serve and in where the values live:
+`PageDecoder.decode` reads a data page, and `PageDecoder.nulls` stands in for a null placeholder ([STATISTICS_PRUNING.md](STATISTICS_PRUNING.md)) with all-zero definition and repetition levels and no value bytes, without reading the page; it refuses a required column. Both return a `PageDecoder.DecodedPage`: the page's levels, its `fixedListK`, and `NumericPageValues` for a fixed-width numeric or `BOOLEAN` column or `BinaryPageValues` for a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` one. The caller says whether the page outlives its task, which decides where its values live:
 
-| Entry point | Column | Returns | Values in |
-|---|---|---|---|
-| `decodeFlat` | without repetition, fixed-width numeric or `BOOLEAN` | `NumericPageValues` | the fetched page for [stored values](#page-decode); otherwise the task's transient buffer, or the fetched page for stored `DATA_PAGE_V2` values in a heap buffer, for the page's task |
-| `decodeFlatBinary` | without repetition, `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` | `BinaryPageValues` | the task's transient buffer or the fetched page, for the page's task |
-| `decodeNestedInPlace` | decoded through levels | `InPlaceNestedPage`: levels, `fixedListK` and one of the two readers | the fetched page for [stored values](#page-decode); otherwise the page's own scratch, until its cells are filled ([NESTED_DECODE.md](NESTED_DECODE.md#level-decode-and-scratch)) |
-| `nullsInPlace` | a null placeholder ([STATISTICS_PRUNING.md](STATISTICS_PRUNING.md)) | all-zero definition and repetition levels and no value bytes, without reading the page; refuses a required column | none |
+| Page | Filled | Values in |
+|---|---|---|
+| does not outlive its task (a flat column) | within its decode's task | the fetched page for [stored values](#page-decode); otherwise the task's transient buffer, or the fetched page for stored `DATA_PAGE_V2` values in a heap buffer |
+| outlives its task (a nested column) | by the jobs of the cells it is placed into | the fetched page for [stored values](#page-decode); otherwise the page's own scratch, until its cells are filled ([NESTED_DECODE.md](NESTED_DECODE.md#level-decode-and-scratch)) |
 
 **Decompression hand-off.** `DecompressorFactory.getDecompressor(codec)` returns a `Decompressor` per call; a codec whose library is absent, and `LZO`, raise `UnsupportedOperationException` naming the dependency, and that type is never re-typed as a read failure (see [docs/content/reference/error-handling.md](../docs/content/reference/error-handling.md)). `GZIP` goes through libdeflate over FFM when the context has a libdeflate pool (Java 22+) and through `java.util.zip.Inflater` otherwise, and for a page larger than a set of decode buffers keeps ([Decode buffers](#decode-buffers)); the user-facing switch is in [docs/content/reference/configuration.md](../docs/content/reference/configuration.md). Every decompressor, `UNCOMPRESSED` included, checks that it produced exactly the declared uncompressed size. A page header that misstates its stream fails with `ParquetReadException`, from a heap or a direct page, without the decompressor reading past the page or writing past the declared size: every native call is given the page's length and the declared size as its bounds, and Snappy, whose native call takes no output bound, has the stream's own length checked against the declared size before it writes. LZ4 and LZ4_RAW use lz4-java's safe decompressor, which takes both bounds; the fast decompressor takes only the output length, and the native implementation some lz4-java releases give it reads past the page where the header overstates it.
 
@@ -78,11 +76,11 @@ Each column counts the most dictionary entries one of its batches holds and the 
 
 Tests: `WorkingSetLimitTest`, `NoReadAheadBufferTest`.
 
-**Stored values.** A page whose value section is stored uncompressed (a `V1` or `V2` page of a chunk with codec `UNCOMPRESSED`, a `V2` page with `is_compressed` unset, or a `V2` page with an empty value section) has its `PLAIN` values of a fixed-width numeric or `BOOLEAN` column read where they lie in the fetched page, with no copy (`PageDecoder.readsStoredValues`). `PlainDecoder` and `PlainBooleanDecoder` read such values from a little-endian slice of the fetched page, whatever kind of buffer it is (a slice of a file's mapping, a buffer from an S3 `GET`, a heap buffer, read-only or not); they read in bulk, a run of numbers or 64 booleans at a time, so the buffer's class costs one call per read rather than per value. A page that is decompressed or copied is read through a buffer over that array. Whether the bytes are read in place or copied is decided by `PageDecoder` alone; the decoders take a buffer either way. A page in another encoding, or of a binary column, is read as the entry points above say. The fetched buffer stays reachable through the page's `PageInfo` until the page's last fill ([FETCH_PLANNING.md](FETCH_PLANNING.md#pages)), and its bytes do not change: an `InputFile` hands the reader buffers it owns, and Hardwood's own buffers (a slice of a file's mapping, a buffer from an S3 `GET`, a slice of the sparse temp file's mapping) are released by the garbage collector only. A reader's close waits for every job of its read, the decodes and fills among them, before its files are closed ([READ_PIPELINE.md](READ_PIPELINE.md#cancellation-and-close)).
+**Stored values.** A page whose value section is stored uncompressed (a `V1` or `V2` page of a chunk with codec `UNCOMPRESSED`, a `V2` page with `is_compressed` unset, or a `V2` page with an empty value section) has its `PLAIN` values of a fixed-width numeric or `BOOLEAN` column read where they lie in the fetched page, with no copy (`PageDecoder.readsStoredValues`). `PlainDecoder` and `PlainBooleanDecoder` read such values from a little-endian slice of the fetched page, whatever kind of buffer it is (a slice of a file's mapping, a buffer from an S3 `GET`, a heap buffer, read-only or not); they read in bulk, a run of numbers or 64 booleans at a time, so the buffer's class costs one call per read rather than per value. A page that is decompressed or copied is read through a buffer over that array. Whether the bytes are read where they lie or copied is decided by `PageDecoder` alone; the decoders take a buffer either way. A page in another encoding, or of a binary column, is read as the table above says. The fetched buffer stays reachable through the page's `PageInfo` until the page's last fill ([FETCH_PLANNING.md](FETCH_PLANNING.md#pages)), and its bytes do not change: an `InputFile` hands the reader buffers it owns, and Hardwood's own buffers (a slice of a file's mapping, a buffer from an S3 `GET`, a slice of the sparse temp file's mapping) are released by the garbage collector only. A reader's close waits for every job of its read, the decodes and fills among them, before its files are closed ([READ_PIPELINE.md](READ_PIPELINE.md#cancellation-and-close)).
 
-Tests: `StoredValuesInPlaceTest`, `InPlaceReaderOracleTest` (direct-buffer forms).
+Tests: `StoredValuesInPlaceTest`, `PageReaderOracleTest` (direct-buffer forms).
 
-**Page values.** The levels and values of a page read in place follow one model:
+**Page values.** The levels and values of a decoded page follow one model:
 
 | Property | Statement |
 |---|---|
@@ -95,7 +93,7 @@ The fixed-size-list fast path reads a page with `null` level arrays and gives it
 
 A reader failure is a `RuntimeException` on a decode job; the read (`ColumnContext.withContext`) classifies it into `ParquetReadException` and names the file, row group, column and page ([READ_PIPELINE.md](READ_PIPELINE.md#failures)).
 
-Tests: `CrcValidationTest`, `RleBitPackingHybridDecoderSingleRunTest`, `DecompressorCallerBufferTest`, `InPlaceReaderOracleTest`.
+Tests: `CrcValidationTest`, `RleBitPackingHybridDecoderSingleRunTest`, `DecompressorCallerBufferTest`, `PageReaderOracleTest`.
 
 ### Decode buffers
 
@@ -107,7 +105,7 @@ Tests: `HardwoodContextDecodeTest`, `MetadataParseThreadTest`.
 
 ## Encodings and readers
 
-`PageDecoder.requireReader` decides, from the page's encoding and the column's physical type, whether the page has an in-place reader, before the page is decompressed. The format defines each encoding over a fixed set of physical types, and every pair it defines has one. A page declaring an encoding its column cannot carry is a malformed file and raises `ParquetReadException` naming the legal types: reading it would take values of the wrong shape, wrong in its values and in the type the consumer casts to.
+`PageDecoder.requireReader` decides, from the page's encoding and the column's physical type, whether the page has a reader, before the page is decompressed. The format defines each encoding over a fixed set of physical types, and every pair it defines has one. A page declaring an encoding its column cannot carry is a malformed file and raises `ParquetReadException` naming the legal types: reading it would take values of the wrong shape, wrong in its values and in the type the consumer casts to.
 
 | Encoding | Physical types read | Reader | Refused |
 |---|---|---|---|
@@ -140,7 +138,7 @@ ALP decodes a value as `encoded * 10^factor * 10^-exponent`: two multiplications
 
 `ReferencePageDecoder` (core test sources) decodes a page whole into its levels and one value per entry, the reference the readers are checked against; the encoder tests round-trip through it.
 
-Tests: `PageDecoderEncodingTest`, `PageDecoderPlainSizeTest`, `PageValuesValidationTest`, `PageValuesNullSlotsTest`, `PageBodyBoundTest`, `ByteArrayDictionaryInternTest`, `ReadFailurePositionTest`, `InPlaceReaderOracleTest`, `EncodingRoundTripTest`, `DeltaBinaryPackedDecoderHeaderTest`, `DeltaBinaryPackedDecoderWidthSweepTest`, `DeltaBinaryPackedDecoderCursorTest`, `DeltaBinaryPackedTest`, `DeltaByteArrayTest`, `DeltaByteArrayFlbaTest`, `AlpDecoderTest`, `AlpReadTest` (parquet-testing-runner).
+Tests: `PageDecoderEncodingTest`, `PageDecoderPlainSizeTest`, `PageValuesValidationTest`, `PageValuesNullSlotsTest`, `PageBodyBoundTest`, `ByteArrayDictionaryInternTest`, `ReadFailurePositionTest`, `PageReaderOracleTest`, `EncodingRoundTripTest`, `DeltaBinaryPackedDecoderHeaderTest`, `DeltaBinaryPackedDecoderWidthSweepTest`, `DeltaBinaryPackedDecoderCursorTest`, `DeltaBinaryPackedTest`, `DeltaByteArrayTest`, `DeltaByteArrayFlbaTest`, `AlpDecoderTest`, `AlpReadTest` (parquet-testing-runner).
 
 ## Dictionary and string reuse
 

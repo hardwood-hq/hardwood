@@ -38,7 +38,7 @@ class StoredValuesInPlaceTest {
         ByteBuffer page = direct(DataPages.page(Encoding.PLAIN, VALUES.length, DataPages.concat(
                 DataPages.levelSection(1, 1, 1, 1, 1), PlainEncoder.encodeFloats(VALUES, 0, VALUES.length))));
         NumericPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
-                .decodeFlat(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
+                .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), false).numeric();
 
         overwriteLastValue(page, 9.5f);
 
@@ -54,8 +54,8 @@ class StoredValuesInPlaceTest {
                 DataPages.levelSection(column.maxRepetitionLevel(), 0, 1, 1, 1),
                 DataPages.levelSection(present, present, present, present, present),
                 PlainEncoder.encodeFloats(VALUES, 0, VALUES.length))));
-        PageDecoder.InPlaceNestedPage nested = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
-                .decodeNestedInPlace(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
+        PageDecoder.DecodedPage nested = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
+                .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true);
 
         overwriteLastValue(page, 9.5f);
 
@@ -68,8 +68,8 @@ class StoredValuesInPlaceTest {
         ByteBuffer page = direct(DataPages.page(Encoding.PLAIN, list.values.length, DataPages.concat(
                 DataPages.levelSection(1, list.repetition), DataPages.levelSection(2, list.definition),
                 PlainEncoder.encodeFloats(list.values, 0, list.values.length))));
-        PageDecoder.InPlaceNestedPage nested = DataPages.decoder(list.column, CompressionCodec.UNCOMPRESSED)
-                .decodeNestedInPlace(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
+        PageDecoder.DecodedPage nested = DataPages.decoder(list.column, CompressionCodec.UNCOMPRESSED)
+                .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true);
         assertThat(nested.fixedListK()).isEqualTo(2);
 
         overwriteLastValue(page, 99.5f);
@@ -87,8 +87,8 @@ class StoredValuesInPlaceTest {
                 DataPages.levels(column.maxRepetitionLevel(), 0, 1, 1, 1),
                 DataPages.levels(present, present, present, present, present),
                 PlainEncoder.encodeFloats(VALUES, 0, VALUES.length), CompressionCodec.SNAPPY, false));
-        PageDecoder.InPlaceNestedPage nested = DataPages.decoder(column, CompressionCodec.SNAPPY)
-                .decodeNestedInPlace(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
+        PageDecoder.DecodedPage nested = DataPages.decoder(column, CompressionCodec.SNAPPY)
+                .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true);
 
         overwriteLastValue(page, 9.5f);
 
@@ -102,7 +102,7 @@ class StoredValuesInPlaceTest {
                 DataPages.levels(1, 1, 1, 1, 1), PlainEncoder.encodeFloats(VALUES, 0, VALUES.length),
                 CompressionCodec.UNCOMPRESSED, true));
         NumericPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
-                .decodeFlat(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
+                .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), false).numeric();
 
         overwriteLastValue(page, 9.5f);
 
@@ -117,7 +117,7 @@ class StoredValuesInPlaceTest {
                 PlainEncoder.encodeFloats(VALUES, 0, VALUES.length), CompressionCodec.SNAPPY, true);
         PageDecoder decoder = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED);
 
-        assertThatThrownBy(() -> decoder.decodeFlat(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create()))
+        assertThatThrownBy(() -> decoder.decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), false).numeric())
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("Uncompressed page size mismatch: expected 16, got 18");
     }
@@ -128,8 +128,8 @@ class StoredValuesInPlaceTest {
         ByteBuffer page = direct(DataPages.pageV2(Encoding.PLAIN, list.values.length, FixedSizeList.LISTS,
                 DataPages.levels(1, list.repetition), DataPages.levels(2, list.definition),
                 PlainEncoder.encodeFloats(list.values, 0, list.values.length), CompressionCodec.SNAPPY, false));
-        PageDecoder.InPlaceNestedPage nested = DataPages.decoder(list.column, CompressionCodec.SNAPPY)
-                .decodeNestedInPlace(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
+        PageDecoder.DecodedPage nested = DataPages.decoder(list.column, CompressionCodec.SNAPPY)
+                .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true);
         assertThat(nested.fixedListK()).isEqualTo(2);
 
         overwriteLastValue(page, 99.5f);
@@ -166,7 +166,7 @@ class StoredValuesInPlaceTest {
         ByteBuffer heap = DataPages.page(Encoding.PLAIN, VALUES.length, DataPages.concat(
                 DataPages.levelSection(1, 1, 1, 1, 1), PlainEncoder.encodeFloats(VALUES, 0, VALUES.length)));
         NumericPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
-                .decodeFlat(DataPage.parse(heap.asReadOnlyBuffer(), 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
+                .decode(DataPage.parse(heap.asReadOnlyBuffer(), 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), false).numeric();
 
         overwriteLastValue(heap, 9.5f);
 

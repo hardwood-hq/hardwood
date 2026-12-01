@@ -34,7 +34,7 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.compression.Decompressor;
 import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.internal.reader.decode.ChunkPages;
-import dev.hardwood.internal.reader.decode.InPlacePageReads;
+import dev.hardwood.internal.reader.decode.PageReads;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.thrift.PageHeaderReader;
@@ -50,7 +50,7 @@ import dev.hardwood.schema.FileSchema;
 /// benchmark measures header discovery):
 ///
 /// - `a_decompressPages` — header parse + codec decompression only
-/// - `b_decodePages` — full page read: [PageDecoder]'s in-place entry point
+/// - `b_decodePages` — full page read: [PageDecoder#decode]
 ///   (decompression, levels) and the values written as a fill writes them
 ///
 /// The difference between the two is the pure decode cost.
@@ -75,7 +75,7 @@ public class PageHandlingBenchmark {
     private InputFile inputFile;
     private HardwoodContextImpl context;
     private List<PageInfo> allPages;
-    private final InPlacePageReads reads = new InPlacePageReads();
+    private final PageReads reads = new PageReads();
 
     @Setup
     public void setup() throws IOException {

@@ -114,7 +114,7 @@ class NestedFillMaskedPageTest {
         PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
         BinaryPageValues values = DataPages.binaryPlain(PhysicalType.BYTE_ARRAY, 0, def, MAX_DEF, def.length, NumericPageValues.countNonNull(def, MAX_DEF, def.length), plain, 0,
                 plain.length, scratch);
-        NestedPageTask page = page(new PageDecoder.InPlaceNestedPage(def.length, def, rep, 0, null, values, null),
+        NestedPageTask page = page(new PageDecoder.DecodedPage(def.length, def, rep, 0, null, values, null),
                 new int[]{ 1, 2, 3, 5 }, scratch);
 
         NestedBatch first = column.fill(cell(page, 0, 2));
@@ -144,7 +144,7 @@ class NestedFillMaskedPageTest {
             PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
             BinaryPageValues values = DataPages.binaryPlain(PhysicalType.BYTE_ARRAY, 0, def, MAX_DEF, def.length, NumericPageValues.countNonNull(def, MAX_DEF, def.length),
                     plain, 0, plain.length, scratch);
-            NestedPageTask bytePage = page(new PageDecoder.InPlaceNestedPage(def.length, def, rep, 0, null, values,
+            NestedPageTask bytePage = page(new PageDecoder.DecodedPage(def.length, def, rep, 0, null, values,
                     null), new int[]{ 1, 2, 3, 5 }, scratch);
 
             int[][] intValues = new int[3][];
@@ -179,7 +179,7 @@ class NestedFillMaskedPageTest {
     }
 
     /// A page of `INT32` values in place, the present ones as `PLAIN` bytes.
-    private static PageDecoder.InPlaceNestedPage intPage(int[] values, int[] def, int[] rep, int k) {
+    private static PageDecoder.DecodedPage intPage(int[] values, int[] def, int[] rep, int k) {
         ByteBuffer plain = ByteBuffer.allocate(values.length * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < values.length; i++) {
             if (def == null || def[i] == MAX_DEF) {
@@ -188,20 +188,20 @@ class NestedFillMaskedPageTest {
         }
         NumericPageValues flat = DataPages.numericPlain(PhysicalType.INT32, def, MAX_DEF, values.length, NumericPageValues.countNonNull(def, MAX_DEF, values.length), plain.array(), 0,
                 plain.position());
-        return new PageDecoder.InPlaceNestedPage(values.length, def, rep, k, flat, null, null);
+        return new PageDecoder.DecodedPage(values.length, def, rep, k, flat, null, null);
     }
 
-    private static NestedPageTask page(PageDecoder.InPlaceNestedPage inPlace, int[] mask) {
-        return page(inPlace, mask, new PageDecoder.LevelScratch());
+    private static NestedPageTask page(PageDecoder.DecodedPage decoded, int[] mask) {
+        return page(decoded, mask, new PageDecoder.LevelScratch());
     }
 
     /// A measured page, trimmed to the records of `mask` unless it is `null`.
-    private static NestedPageTask page(PageDecoder.InPlaceNestedPage inPlace, int[] mask,
+    private static NestedPageTask page(PageDecoder.DecodedPage decoded, int[] mask,
                                        PageDecoder.LevelScratch scratch) {
         PageInfo info = new PageInfo(null, null, null, null, PageRowMask.ALL, PageInfo.UNKNOWN_RECORDS);
         NestedPageTask page = new NestedPageTask(info, "test.parquet", 0, 0, null, null, 0, scratch);
-        page.inPlace = mask == null ? inPlace : PageTrimmer.trim(inPlace, PageRowMask.of(mask), scratch);
-        page.measure = PageMeasure.of(page.inPlace, PageInfo.UNKNOWN_RECORDS, scratch);
+        page.decoded = mask == null ? decoded : PageTrimmer.trim(decoded, PageRowMask.of(mask), scratch);
+        page.measure = PageMeasure.of(page.decoded, PageInfo.UNKNOWN_RECORDS, scratch);
         page.measured = true;
         return page;
     }

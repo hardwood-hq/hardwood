@@ -24,7 +24,7 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.MappedInputFile;
 import dev.hardwood.internal.reader.decode.ChunkPages;
-import dev.hardwood.internal.reader.decode.InPlacePageReads;
+import dev.hardwood.internal.reader.decode.PageReads;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.metadata.ColumnChunk;
@@ -34,7 +34,7 @@ import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 
-/// Allocation profiling test for the page read: [PageDecoder]'s in-place entry points and the
+/// Allocation profiling test for the page read: [PageDecoder#decode] and the
 /// values written as a fill writes them, into arrays reused across pages.
 ///
 /// Measures byte allocations per page read to quantify redundant copies.
@@ -166,7 +166,7 @@ public class PageDecodeAllocationProfileTest {
                     ColumnSchema columnSchema = schema.getColumn(colIdx);
                     List<PageInfo> pages = ChunkPages.of(inputFile, columnSchema, columnChunk, context);
 
-                    InPlacePageReads reads = new InPlacePageReads();
+                    PageReads reads = new PageReads();
                     for (PageInfo pageInfo : pages) {
                         // Warm up: read once to load classes and JIT, and to size the reused arrays
                         PageDecoder warmupReader = new PageDecoder(

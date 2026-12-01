@@ -35,7 +35,7 @@ import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.schema.ColumnSchema;
 
-/// Builds `DATA_PAGE`s by hand and reads them through [PageDecoder]'s in-place entry points, for
+/// Builds `DATA_PAGE`s by hand and reads them through [PageDecoder#decode], for
 /// tests of what the readers make of a page body.
 ///
 /// A read returns the page's values one per level entry, in the form
@@ -355,29 +355,28 @@ public final class DataPages {
                 dictionary);
     }
 
-    /// Reads `page` through the entry point that serves `column`: [PageDecoder#decodeNestedInPlace]
-    /// for a column with repetition, [PageDecoder#decodeFlat] or [PageDecoder#decodeFlatBinary]
-    /// otherwise.
+    /// Reads `page` as the read does for `column`: one with repetition through a page that outlives
+    /// its task, any other through one that does not ([PageDecoder#decode]).
     public static Object read(PageDecoder decoder, ColumnSchema column, ByteBuffer page, Dictionary dictionary) {
         PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
         if (column.maxRepetitionLevel() > 0) {
-            return TestDecodeBuffers.decode(buffers -> values(decoder.decodeNestedInPlace(DataPage.parse(page, 0), dictionary, scratch, buffers),
+            return TestDecodeBuffers.decode(buffers -> values(decoder.decode(DataPage.parse(page, 0), dictionary, scratch, buffers, true),
                     column));
         }
         return TestDecodeBuffers.decode(buffers -> isBinary(column.type())
-                ? values(decoder.decodeFlatBinary(DataPage.parse(page, 0), dictionary, scratch, buffers), column.maxDefinitionLevel())
-                : values(decoder.decodeFlat(DataPage.parse(page, 0), dictionary, scratch, buffers), column.type()));
+                ? values(decoder.decode(DataPage.parse(page, 0), dictionary, scratch, buffers, false).binary(), column.maxDefinitionLevel())
+                : values(decoder.decode(DataPage.parse(page, 0), dictionary, scratch, buffers, false).numeric(), column.type()));
     }
 
-    /// Reads `page` through [PageDecoder#decodeNestedInPlace], whatever the column.
+    /// Reads `page` as a page that outlives its task ([PageDecoder#decode]), whatever the column.
     static Object readNested(PageDecoder decoder, ColumnSchema column, ByteBuffer page, Dictionary dictionary) {
-        return TestDecodeBuffers.decode(buffers -> values(decoder.decodeNestedInPlace(DataPage.parse(page, 0), dictionary,
-                new PageDecoder.LevelScratch(), buffers), column));
+        return TestDecodeBuffers.decode(buffers -> values(decoder.decode(DataPage.parse(page, 0), dictionary,
+                new PageDecoder.LevelScratch(), buffers, true), column));
     }
 
-    static Object values(PageDecoder.InPlaceNestedPage page, ColumnSchema column) {
-        return page.flat() != null
-                ? values(page.flat(), column.type())
+    static Object values(PageDecoder.DecodedPage page, ColumnSchema column) {
+        return page.numeric() != null
+                ? values(page.numeric(), column.type())
                 : values(page.binary(), column.maxDefinitionLevel());
     }
 
