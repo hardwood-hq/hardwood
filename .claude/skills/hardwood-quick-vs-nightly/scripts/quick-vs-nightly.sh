@@ -7,9 +7,9 @@
 # Usage: quick-vs-nightly.sh REF [METRIC] [SCRIPTS]
 #   REF      a commit of ~/projects/hardwood (the skill pushes it there first)
 #   METRIC   wall (default), cpu, alloc or live
-#   SCRIPTS  comma-separated regression scripts (e.g. nested-columns,nested) to time with the
-#            nightly preset instead of the whole quick profile: all of their contenders, as
-#            the nightly job times them
+#   SCRIPTS  comma-separated regression scripts (e.g. nested-columns,nested) to time instead
+#            of the whole quick profile: all of their contenders, in the quick profile (one
+#            fork, no gates)
 #
 # Its log ends in a line starting DONE, REFUSED or FAILED. Everything it keeps lives under
 # ~/scratch/quick-vs-nightly; ~/nightly belongs to the nightly job and is only locked, never
@@ -25,7 +25,7 @@ unset SSH_CLIENT SSH_CONNECTION SSH_TTY
 REF="${1:?usage: quick-vs-nightly.sh REF [METRIC]}"
 METRIC="${2:-wall}"
 SCRIPTS="${3:-}"
-if [ -n "$SCRIPTS" ]; then PROFILE=(--profile nightly --only "$SCRIPTS"); else PROFILE=(--profile quick); fi
+if [ -n "$SCRIPTS" ]; then PROFILE=(--profile quick --only "$SCRIPTS"); else PROFILE=(--profile quick); fi
 HOME_DIR="$HOME/scratch/quick-vs-nightly"
 HW="$HOME/projects/hardwood"
 BENCH="$HOME_DIR/hardwood-benchmarks"
