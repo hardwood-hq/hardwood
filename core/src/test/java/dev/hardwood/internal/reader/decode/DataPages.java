@@ -17,6 +17,8 @@ import java.util.zip.CRC32;
 import dev.hardwood.internal.TestDecodeBuffers;
 import dev.hardwood.internal.compression.CompressorFactory;
 import dev.hardwood.internal.compression.DecompressorFactory;
+import dev.hardwood.internal.encoding.PlainBooleanDecoder;
+import dev.hardwood.internal.encoding.PlainDecoder;
 import dev.hardwood.internal.encoding.RleBitPackingHybridEncoder;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.Dictionary;
@@ -47,6 +49,31 @@ public final class DataPages {
     /// A required column `c` of `type`.
     ///
     /// @param typeLength the column's value width for `FIXED_LEN_BYTE_ARRAY`, `null` otherwise
+    /// `PLAIN` values of a numeric `type` in `[offset, limit)` of `data`.
+    public static NumericPageValues numericPlain(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
+                                                 int numValues, int nonNull, byte[] data, int offset, int limit) {
+        ByteBuffer values = ByteBuffer.wrap(data, offset, limit - offset);
+        return NumericPageValues.of(type, definitionLevels, maxDefinitionLevel, numValues, nonNull,
+                type == PhysicalType.BOOLEAN
+                        ? PlainBooleanDecoder.of(nonNull, values)
+                        : PlainDecoder.of(type, nonNull, values));
+    }
+
+    /// Dictionary ids of a numeric `type` in `[offset, limit)` of `data`.
+    public static NumericPageValues numericDictionary(PhysicalType type, int numValues, int[] definitionLevels,
+                                                      int maxDefinitionLevel, int nonNull, byte[] data, int offset,
+                                                      int limit, Dictionary dictionary) {
+        return NumericPageValues.of(type, definitionLevels, maxDefinitionLevel, numValues, nonNull,
+                DictionaryDecoder.of(type, nonNull, data, offset, limit, dictionary));
+    }
+
+    /// `RLE` booleans in `[offset, limit)` of `data`.
+    public static NumericPageValues rleBooleans(int numValues, int[] definitionLevels, int maxDefinitionLevel,
+                                                int nonNull, byte[] data, int offset, int limit) {
+        return NumericPageValues.of(PhysicalType.BOOLEAN, definitionLevels, maxDefinitionLevel, numValues, nonNull,
+                DictionaryDecoder.booleans(nonNull, data, offset, limit));
+    }
+
     public static ColumnSchema required(PhysicalType type, Integer typeLength) {
         return new ColumnSchema(FieldPath.of("c"), type, RepetitionType.REQUIRED, typeLength, 0, 0, 0, null, null);
     }

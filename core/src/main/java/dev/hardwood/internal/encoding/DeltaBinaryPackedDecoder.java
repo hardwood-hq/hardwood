@@ -30,7 +30,7 @@ import dev.hardwood.reader.ParquetReadException;
 /// Supports INT32 and INT64 physical types.
 ///
 /// @see <a href="https://github.com/apache/parquet-format/blob/master/Encodings.md">Parquet Encodings</a>
-public class DeltaBinaryPackedDecoder {
+public class DeltaBinaryPackedDecoder implements ValueDecoder {
 
     /// Reads eight packed bytes in one go, in the little-endian order the bit layout uses.
     /// [RleBitPackingHybridDecoder] loads the same layout the same way.
@@ -92,6 +92,8 @@ public class DeltaBinaryPackedDecoder {
     }
 
     private final byte[] data;
+    /// Where the stream starts in `data`, for [#copy()].
+    private final int start;
     private final int limit;
     private int pos;
 
@@ -121,6 +123,7 @@ public class DeltaBinaryPackedDecoder {
     ///        across pages runs on past it with bytes of an earlier page
     public DeltaBinaryPackedDecoder(byte[] data, int offset, int limit) {
         this.data = data;
+        this.start = offset;
         this.limit = limit;
         this.pos = offset;
         this.header = readHeader();
@@ -150,6 +153,7 @@ public class DeltaBinaryPackedDecoder {
     }
 
     /// Reads the next `count` values into `output[offset, offset + count)`.
+    @Override
     public void readLongs(long[] output, int offset, int count) {
         int out = offset;
         int end = offset + count;
@@ -174,6 +178,7 @@ public class DeltaBinaryPackedDecoder {
     ///
     /// The prefix sum is carried in a `long` and narrowed here, which is the wrap-around modulo
     /// 2^32 the format calls for.
+    @Override
     public void readInts(int[] output, int offset, int count) {
         int out = offset;
         int end = offset + count;
@@ -197,6 +202,7 @@ public class DeltaBinaryPackedDecoder {
     }
 
     /// Passes over the next `count` values.
+    @Override
     public void skip(int count) {
         while (count > 0) {
             if (bufferPos >= bufferFill) {
@@ -207,6 +213,12 @@ public class DeltaBinaryPackedDecoder {
             bufferPos += taken;
             count -= taken;
         }
+    }
+
+    /// A decoder of the same stream positioned at its first value; it reads the header again.
+    @Override
+    public DeltaBinaryPackedDecoder copy() {
+        return new DeltaBinaryPackedDecoder(data, start, limit);
     }
 
     /// Decode the next whole block, writing where the caller wants it.

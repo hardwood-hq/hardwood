@@ -11,12 +11,16 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.reader.ParquetReadException;
+
 /// Decoder for BYTE_STREAM_SPLIT, the layout [ByteStreamSplitEncoder] writes: byte `b` of value
 /// `i` sits at `at + b * stride + i`, where `stride` is the number of values the streams hold.
 ///
-/// The decoder reads values where they lie in the page and keeps no state, so a reader can start
-/// at any value. Every method reads only bytes of the values it is asked for, nothing past them.
-public final class ByteStreamSplitDecoder {
+/// The static methods read values where they lie in the page and keep no state, so a reader can
+/// start at any value; an instance reads a page's values in order through them, as a
+/// [ValueDecoder]. Every method reads only bytes of the values it is asked for, nothing past them.
+public final class ByteStreamSplitDecoder implements ValueDecoder {
 
     private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
@@ -26,7 +30,63 @@ public final class ByteStreamSplitDecoder {
     private static final long BYTES_2 = 0x0000FFFF0000FFFFL;
     private static final long BYTES_4 = 0x00000000FFFFFFFFL;
 
-    private ByteStreamSplitDecoder() {
+    private final byte[] data;
+    private final int at;
+    private final int stride;
+    /// The values read or passed over so far.
+    private int pos;
+
+    private ByteStreamSplitDecoder(byte[] data, int at, int stride) {
+        this.data = data;
+        this.at = at;
+        this.stride = stride;
+    }
+
+    /// A decoder of the `nonNull` values of a fixed-width numeric `type` in the value section
+    /// `[offset, limit)` of `data`: byte `b` of value `i` at `offset + b * nonNull + i`.
+    ///
+    /// @throws ParquetReadException if the section does not hold exactly those values
+    public static ByteStreamSplitDecoder of(PhysicalType type, int nonNull, byte[] data, int offset, int limit) {
+        long bytes = (long) nonNull * PlainDecoder.width(type);
+        if (bytes != limit - offset) {
+            throw new ParquetReadException("BYTE_STREAM_SPLIT value section holds " + (limit - offset)
+                    + " bytes, not the " + bytes + " of its " + nonNull + " " + type + " values");
+        }
+        return new ByteStreamSplitDecoder(data, offset, Math.max(1, nonNull));
+    }
+
+    @Override
+    public void readInts(int[] out, int destPos, int n) {
+        decodeInts(data, at + pos, stride, out, destPos, n);
+        pos += n;
+    }
+
+    @Override
+    public void readLongs(long[] out, int destPos, int n) {
+        decodeLongs(data, at + pos, stride, out, destPos, n);
+        pos += n;
+    }
+
+    @Override
+    public void readFloats(float[] out, int destPos, int n) {
+        decodeFloats(data, at + pos, stride, out, destPos, n);
+        pos += n;
+    }
+
+    @Override
+    public void readDoubles(double[] out, int destPos, int n) {
+        decodeDoubles(data, at + pos, stride, out, destPos, n);
+        pos += n;
+    }
+
+    @Override
+    public void skip(int n) {
+        pos += n;
+    }
+
+    @Override
+    public ByteStreamSplitDecoder copy() {
+        return new ByteStreamSplitDecoder(data, at, stride);
     }
 
     /// The value at index `i` of four byte streams `stride` apart from `at`, little-endian.

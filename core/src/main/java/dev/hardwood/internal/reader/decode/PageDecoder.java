@@ -15,8 +15,14 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.compression.CodecExpansion;
 import dev.hardwood.internal.compression.Decompressor;
 import dev.hardwood.internal.compression.DecompressorFactory;
+import dev.hardwood.internal.encoding.AlpDecoder;
 import dev.hardwood.internal.encoding.BitPackedLevelDecoder;
+import dev.hardwood.internal.encoding.ByteStreamSplitDecoder;
+import dev.hardwood.internal.encoding.DeltaBinaryPackedDecoder;
+import dev.hardwood.internal.encoding.PlainBooleanDecoder;
+import dev.hardwood.internal.encoding.PlainDecoder;
 import dev.hardwood.internal.encoding.RleBitPackingHybridDecoder;
+import dev.hardwood.internal.encoding.ValueDecoder;
 import dev.hardwood.internal.metadata.DataPageHeader;
 import dev.hardwood.internal.metadata.DataPageHeaderV2;
 import dev.hardwood.internal.metadata.PageHeader;
@@ -334,7 +340,8 @@ public class PageDecoder {
             Arrays.fill(repetitionLevels, 0, numValues, 0);
         }
         NumericPageValues flat = binaryWidth < 0
-                ? NumericPageValues.plain(column.type(), definitionLevels, maxDefLevel, numValues, 0, NO_BYTES, 0, 0)
+                ? NumericPageValues.of(column.type(), definitionLevels, maxDefLevel, numValues, 0,
+                        plainDecoder(0, ByteBuffer.wrap(NO_BYTES)))
                 : null;
         BinaryPageValues binary = binaryWidth < 0
                 ? null
@@ -354,30 +361,37 @@ public class PageDecoder {
     }
 
     private NumericPageValues numericValues(InPlacePage page, Dictionary dictionary, LevelScratch scratch) {
-        int maxDefLevel = column.maxDefinitionLevel();
+        return NumericPageValues.of(column.type(), page.definitionLevels, column.maxDefinitionLevel(),
+                page.numValues, page.nonNull, numericDecoder(page, dictionary));
+    }
+
+    /// The decoder of a numeric page's encoding over its value section, which checks the section.
+    private ValueDecoder numericDecoder(InPlacePage page, Dictionary dictionary) {
+        PhysicalType type = column.type();
         return switch (page.encoding) {
-            case PLAIN -> page.storedValues != null
-                    ? NumericPageValues.plain(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
-                            page.nonNull, page.storedValues)
-                    : NumericPageValues.plain(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
-                            page.nonNull,
-                            page.data, page.valuesOffset, page.limit);
+            case PLAIN -> plainDecoder(page.nonNull, page.storedValues != null
+                    ? page.storedValues
+                    : ByteBuffer.wrap(page.data, page.valuesOffset, page.limit - page.valuesOffset));
             case RLE -> {
                 int rleLength = readSectionLength(page.data, page.valuesOffset, page.limit, "RLE boolean values");
                 int rleOffset = page.valuesOffset + Integer.BYTES;
-                yield NumericPageValues.rleBooleans(page.numValues, page.definitionLevels, maxDefLevel, page.nonNull,
-                        page.data, rleOffset, rleOffset + rleLength);
+                yield DictionaryDecoder.booleans(page.nonNull, page.data, rleOffset, rleOffset + rleLength);
             }
-            case DELTA_BINARY_PACKED -> NumericPageValues.delta(column.type(), page.definitionLevels, maxDefLevel,
-                    page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit);
-            case ALP -> NumericPageValues.alp(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
-                    page.nonNull, page.data, page.valuesOffset, page.limit);
-            case BYTE_STREAM_SPLIT -> NumericPageValues.byteStreamSplit(column.type(), page.definitionLevels,
-                    maxDefLevel, page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit);
-            default -> NumericPageValues.dictionary(column.type(), page.numValues, page.definitionLevels, maxDefLevel,
-                    page.nonNull,
-                    page.data, page.valuesOffset, page.limit, dictionary);
+            // The stream header is read and checked here, so a malformed one fails with the page
+            case DELTA_BINARY_PACKED -> new DeltaBinaryPackedDecoder(page.data, page.valuesOffset, page.limit);
+            case ALP -> AlpDecoder.validated(page.data, page.valuesOffset, page.limit, page.nonNull, type);
+            case BYTE_STREAM_SPLIT -> ByteStreamSplitDecoder.of(type, page.nonNull, page.data, page.valuesOffset,
+                    page.limit);
+            default -> DictionaryDecoder.of(type, page.nonNull, page.data, page.valuesOffset, page.limit, dictionary);
         };
+    }
+
+    /// The decoder of a numeric page's `PLAIN` values in `values`: packed one per bit for a
+    /// `BOOLEAN` column, little-endian numbers for any other.
+    private ValueDecoder plainDecoder(int nonNull, ByteBuffer values) {
+        return column.type() == PhysicalType.BOOLEAN
+                ? PlainBooleanDecoder.of(nonNull, values)
+                : PlainDecoder.of(column.type(), nonNull, values);
     }
 
     private BinaryPageValues binaryValues(InPlacePage page, Dictionary dictionary, LevelScratch scratch,
@@ -480,7 +494,7 @@ public class PageDecoder {
         CodecExpansion.requireWithinExpansion("Data page's uncompressed_page_size", columnMetaData.codec(),
                 pageData.remaining(), limit);
         boolean stored = columnMetaData.codec() == CompressionCodec.UNCOMPRESSED
-                && readsStoredValues(header.encoding(), pageData);
+                && readsStoredValues(header.encoding());
         if (!stored) {
             // Charged before it is decompressed; a page read in place, once its levels are known
             workingSet.page(header.numValues(), limit, limit, header.encoding(), ownBytes);
@@ -553,7 +567,7 @@ public class PageDecoder {
         int storedValuesLength = pageData.remaining() - valuesOffset;
         int numValues = header.numValues();
         boolean compressed = isValueRegionCompressed(header, storedValuesLength);
-        boolean valuesInPlace = readsStoredValues(header.encoding(), pageData)
+        boolean valuesInPlace = readsStoredValues(header.encoding())
                 && (!compressed || columnMetaData.codec() == CompressionCodec.UNCOMPRESSED);
         boolean storedInPlace = !valuesInPlace && !compressed && !ownBytes && pageData.hasArray();
         int valuesLength = uncompressedPageSize - repLength - defLength;
@@ -612,13 +626,12 @@ public class PageDecoder {
                 false, levelData, repLength, defLength, false, k, compressedSize, uncompressedPageSize, decodedBytes, event, scratch);
     }
 
-    /// Whether a page in `encoding` whose value section is stored uncompressed in `pageData` is
-    /// read where it lies in the fetched page, rather than from a copy: `PLAIN` values of a
-    /// fixed-width numeric or boolean column, which [NumericPageValues] reads from a direct buffer or
-    /// through the array of a heap one. A read-only heap buffer, which has neither, is copied. The
-    /// fetched page outlives every fill of the page, through its [PageInfo].
-    private boolean readsStoredValues(Encoding encoding, ByteBuffer pageData) {
-        return encoding == Encoding.PLAIN && binaryWidth < 0 && (pageData.isDirect() || pageData.hasArray());
+    /// Whether a page in `encoding` whose value section is stored uncompressed is read where it
+    /// lies in the fetched page, rather than from a copy: `PLAIN` values of a fixed-width numeric or
+    /// boolean column, which [PlainDecoder] reads from a buffer of any kind. The fetched page
+    /// outlives every fill of the page, through its [PageInfo].
+    private boolean readsStoredValues(Encoding encoding) {
+        return encoding == Encoding.PLAIN && binaryWidth < 0;
     }
 
     /// Refuses a page whose encoding has no reader for the column's type. The format defines each

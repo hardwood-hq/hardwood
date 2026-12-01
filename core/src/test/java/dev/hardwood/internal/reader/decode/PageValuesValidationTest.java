@@ -142,7 +142,7 @@ class PageValuesValidationTest {
     void rejectsAnIdBeyondANumericDictionaryOnAPageWithNulls() {
         Dictionary dictionary = new Dictionary.LongDictionary(new long[]{ 10, 20 });
         byte[] section = DataPages.dictionaryIds(3, 0, 1, 5);
-        NumericPageValues values = NumericPageValues.dictionary(PhysicalType.INT64, 4, new int[]{ 1, 0, 1, 1 }, 1, NumericPageValues.countNonNull(new int[]{ 1, 0, 1, 1 }, 1, 4),
+        NumericPageValues values = DataPages.numericDictionary(PhysicalType.INT64, 4, new int[]{ 1, 0, 1, 1 }, 1, NumericPageValues.countNonNull(new int[]{ 1, 0, 1, 1 }, 1, 4),
                 section, 0, section.length, dictionary);
 
         assertThatThrownBy(() -> DataPages.values(values, PhysicalType.INT64))
@@ -156,7 +156,7 @@ class PageValuesValidationTest {
     void readsPastAnIdBeyondTheDictionaryThatACursorPassesOver() {
         Dictionary dictionary = new Dictionary.IntDictionary(new int[]{ 10, 20 });
         byte[] section = DataPages.dictionaryIds(3, 7, 1, 0, 1);
-        NumericPageValues values = NumericPageValues.dictionary(PhysicalType.INT32, 4, null, 0, NumericPageValues.countNonNull(null, 0, 4), section, 0,
+        NumericPageValues values = DataPages.numericDictionary(PhysicalType.INT32, 4, null, 0, NumericPageValues.countNonNull(null, 0, 4), section, 0,
                 section.length, dictionary);
 
         assertThat((int[]) DataPages.values(values, PhysicalType.INT32, 2)).containsExactly(10, 20);
@@ -170,7 +170,7 @@ class PageValuesValidationTest {
         ids[DictionaryIndices.CHUNK + 5] = 3;
         Dictionary dictionary = new Dictionary.DoubleDictionary(new double[]{ 1.5, 2.5, 3.5 });
         byte[] section = DataPages.dictionaryIds(2, ids);
-        NumericPageValues values = NumericPageValues.dictionary(PhysicalType.DOUBLE, count, null, 0, NumericPageValues.countNonNull(null, 0, count), section, 0,
+        NumericPageValues values = DataPages.numericDictionary(PhysicalType.DOUBLE, count, null, 0, NumericPageValues.countNonNull(null, 0, count), section, 0,
                 section.length, dictionary);
 
         assertThatThrownBy(() -> DataPages.values(values, PhysicalType.DOUBLE))
@@ -194,7 +194,7 @@ class PageValuesValidationTest {
         }
         Dictionary dictionary = new Dictionary.IntDictionary(new int[]{ 100, 101, 102, 103, 104 });
         byte[] section = DataPages.dictionaryIds(3, Arrays.copyOf(ids, idCount));
-        NumericPageValues values = NumericPageValues.dictionary(PhysicalType.INT32, numValues, definitionLevels, 1, NumericPageValues.countNonNull(definitionLevels, 1, numValues),
+        NumericPageValues values = DataPages.numericDictionary(PhysicalType.INT32, numValues, definitionLevels, 1, NumericPageValues.countNonNull(definitionLevels, 1, numValues),
                 section, 0, section.length, dictionary);
         int from = DictionaryIndices.CHUNK + 7;
 
@@ -220,7 +220,7 @@ class PageValuesValidationTest {
         int[] page = Arrays.copyOf(ids, pos);
         Dictionary dictionary = new Dictionary.LongDictionary(new long[]{ 10, 11, 12, 13, 14 });
         byte[] section = DataPages.dictionaryIds(3, page);
-        NumericPageValues values = NumericPageValues.dictionary(PhysicalType.INT64, page.length, null, 0, NumericPageValues.countNonNull(null, 0, page.length), section, 0,
+        NumericPageValues values = DataPages.numericDictionary(PhysicalType.INT64, page.length, null, 0, NumericPageValues.countNonNull(null, 0, page.length), section, 0,
                 section.length, dictionary);
         long[] expected = new long[page.length];
         for (int i = 0; i < page.length; i++) {
@@ -258,7 +258,7 @@ class PageValuesValidationTest {
     @Test
     void readsASingleEntryNumericDictionaryOfBitWidthZero() {
         Dictionary dictionary = new Dictionary.LongDictionary(new long[]{ 42 });
-        NumericPageValues values = NumericPageValues.dictionary(PhysicalType.INT64, 3, new int[]{ 1, 0, 1 }, 1, NumericPageValues.countNonNull(new int[]{ 1, 0, 1 }, 1, 3),
+        NumericPageValues values = DataPages.numericDictionary(PhysicalType.INT64, 3, new int[]{ 1, 0, 1 }, 1, NumericPageValues.countNonNull(new int[]{ 1, 0, 1 }, 1, 3),
                 new byte[]{ 0 }, 0, 1, dictionary);
 
         assertThat((long[]) DataPages.values(values, PhysicalType.INT64)).containsExactly(42, 0, 42);

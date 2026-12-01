@@ -22,6 +22,7 @@ import dev.hardwood.internal.reader.batch.NestedBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
+import dev.hardwood.internal.reader.decode.DataPages;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageInfo;
@@ -185,7 +186,7 @@ class NestedFillMaskedPageTest {
                 plain.putInt(values[i]);
             }
         }
-        NumericPageValues flat = NumericPageValues.plain(PhysicalType.INT32, def, MAX_DEF, values.length, NumericPageValues.countNonNull(def, MAX_DEF, values.length), plain.array(), 0,
+        NumericPageValues flat = DataPages.numericPlain(PhysicalType.INT32, def, MAX_DEF, values.length, NumericPageValues.countNonNull(def, MAX_DEF, values.length), plain.array(), 0,
                 plain.position());
         return new PageDecoder.InPlaceNestedPage(values.length, def, rep, k, flat, null, null);
     }
