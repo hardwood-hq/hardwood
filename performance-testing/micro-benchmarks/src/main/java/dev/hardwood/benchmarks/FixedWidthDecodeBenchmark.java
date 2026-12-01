@@ -92,6 +92,7 @@ public class FixedWidthDecodeBenchmark {
     /// `<type>/<encoding>`: the type a physical type, or `FLBA<n>` for a `FIXED_LEN_BYTE_ARRAY` of
     /// `n` bytes; the encoding the data pages'.
     @Param({
+            "BOOLEAN/PLAIN",
             "FLOAT/BYTE_STREAM_SPLIT", "DOUBLE/BYTE_STREAM_SPLIT", "INT32/BYTE_STREAM_SPLIT", "INT64/BYTE_STREAM_SPLIT",
             "FLBA2/BYTE_STREAM_SPLIT", "FLBA16/BYTE_STREAM_SPLIT",
             "FLOAT/PLAIN", "DOUBLE/PLAIN", "INT32/PLAIN", "INT64/PLAIN", "FLBA2/PLAIN", "FLBA16/PLAIN",
@@ -205,6 +206,19 @@ public class FixedWidthDecodeBenchmark {
             ColumnWriter columns = writer.columnWriter();
             columns.writeBatch(batch -> {
                 switch (physicalType) {
+                    case BOOLEAN -> {
+                        // The walk's lowest mantissa bit, close to random
+                        boolean[] v = new boolean[ROWS];
+                        for (int i = 0; i < ROWS; i++) {
+                            v[i] = (Double.doubleToRawLongBits(walk[i]) & 1) != 0;
+                        }
+                        if (optional) {
+                            batch.booleans(COLUMN, v, nullMask);
+                        }
+                        else {
+                            batch.booleans(COLUMN, v);
+                        }
+                    }
                     case FLOAT -> {
                         float[] v = new float[ROWS];
                         for (int i = 0; i < ROWS; i++) {
