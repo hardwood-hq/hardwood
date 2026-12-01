@@ -128,15 +128,17 @@ public final class ParquetMetadataReader {
     /// annotations [BareRepeatedGroups] and [UnreadableAnnotations] drop. Every footer the reader
     /// uses passes through here, whether read by the reader or supplied by a [MetadataSource].
     ///
-    /// @param unreadable receives the groups of the schema no read may touch, found in the same walk
+    /// @param unreadable receives the groups of the schema no read may touch
     ///
     /// @throws ParquetReadException if the schema model refuses the elements, which for a schema
     ///         a caller builds is an [IllegalArgumentException] and for one a footer holds a
     ///         malformed footer
     public static FileSchema schemaOf(FileMetaData metaData, UnreadableGroups.Collector unreadable) {
         try {
-            return FileSchema.fromSchemaElements(
+            FileSchema schema = FileSchema.fromSchemaElements(
                     UnreadableAnnotations.drop(BareRepeatedGroups.dropAnnotations(metaData.schema(), unreadable)));
+            unreadable.malformedVariants(schema);
+            return schema;
         }
         catch (IllegalArgumentException e) {
             throw new ParquetReadException("FileMetaData.schema \u2014 " + e.getMessage(), e);

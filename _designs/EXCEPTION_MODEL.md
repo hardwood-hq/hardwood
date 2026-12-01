@@ -183,7 +183,13 @@ missing width below, a read that projects the group's columns is refused when th
 here with `UnsupportedOperationException`, rather than answered as something else, and the
 file's other columns stay readable. A `VARIANT` annotation naming a specification version the
 reader does not implement is kept and refused the same way: the version is recognized, so it is
-not an unknown annotation to drop, and the group's bytes cannot be read under it.
+not an unknown annotation to drop, and the group's bytes cannot be read under it. A version-`1`
+`VARIANT` group whose children are not `metadata`, `value` and optionally `typed_value` is kept
+too, since dropping the annotation would surface its encoded bytes as binaries. A read touching
+it is refused when the reader is built as well, but with `ParquetReadException`: the file is
+malformed, not merely beyond what the reader supports. A
+`FINITE_VECTOR` or `FILE` group of a structure the format does not define is dropped instead,
+and reads as the list or struct it is in structure.
 
 A missing width is not in that class. A `FIXED_LEN_BYTE_ARRAY` without one cannot be decoded
 at all — the width sizes the buffer and spaces the offsets — so `FixedWidthValidator` refuses

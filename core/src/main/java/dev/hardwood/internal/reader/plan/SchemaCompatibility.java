@@ -27,6 +27,7 @@ import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.RowGroup;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.reader.SchemaIncompatibleException;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
@@ -94,6 +95,7 @@ public final class SchemaCompatibility {
     /// @throws UnsupportedOperationException if a touched column lies below one of
     ///         `unreadableGroups`, a list of variants in the bare repeated form or a `VARIANT`
     ///         group of an unsupported specification version ([UnreadableGroups])
+    /// @throws ParquetReadException if a touched column lies below a malformed `VARIANT` group
     void validateReferenceColumns(String fileName, UnreadableGroups unreadableGroups) {
         for (int originalIndex = touchedColumns.nextSetBit(0); originalIndex >= 0;
                 originalIndex = touchedColumns.nextSetBit(originalIndex + 1)) {
@@ -140,6 +142,7 @@ public final class SchemaCompatibility {
     ///         differs in a way that changes how its pages decode
     /// @throws UnsupportedOperationException if a touched column lies below a group the reader
     ///         cannot serve ([UnreadableGroups])
+    /// @throws ParquetReadException if a touched column lies below a malformed `VARIANT` group
     public int[] validateSchemaCompatibility(FileMetadataCache.PreparedFile file) {
         InputFile inputFile = file.inputFile();
         FileSchema fileSchema = file.schema();

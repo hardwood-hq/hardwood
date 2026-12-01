@@ -168,47 +168,99 @@ class FileReferenceValidationTest {
     }
 
     @Test
-    void aChildTheFormatDoesNotDefineFailsTheOpen() throws IOException {
-        assertMalformed(group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, LogicalType.string()),
+    void aChildTheFormatDoesNotDefineDropsTheAnnotation() throws IOException {
+        assertDropped(group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, LogicalType.string()),
                         leaf("name", PhysicalType.BYTE_ARRAY, LogicalType.string())),
-                "FILE group 'photo' has a child 'name' the format does not define; a FILE group's children are "
-                        + "uri, offset, size, content_type, checksum, inline");
+                "FILE annotates a group with a child 'name' the format does not define (a FILE group's children"
+                        + " are uri, offset, size, content_type, checksum, inline)");
     }
 
     @Test
-    void aChildOfAnotherTypeFailsTheOpen() throws IOException {
-        assertMalformed(group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, LogicalType.string()),
+    void aChildOfAnotherTypeDropsTheAnnotation() throws IOException {
+        assertDropped(group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, LogicalType.string()),
                         leaf("offset", PhysicalType.INT32, null)),
-                "FILE group 'photo' child 'offset' must be an OPTIONAL INT64 with no annotation or annotated "
-                        + "INT_64, found OPTIONAL INT32 with no annotation");
-        assertMalformed(group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, LogicalType.string()),
+                "FILE annotates a group whose child 'offset' must be an OPTIONAL INT64 with no annotation or"
+                        + " annotated INT_64, found OPTIONAL INT32 with no annotation");
+        assertDropped(group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, LogicalType.string()),
                         leaf("size", PhysicalType.INT64, LogicalType.intType(64, false))),
-                "FILE group 'photo' child 'size' must be an OPTIONAL INT64 with no annotation or annotated "
-                        + "INT_64, found OPTIONAL INT64 annotated UINT_64");
-        assertMalformed(group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, null)),
-                "FILE group 'photo' child 'uri' must be an OPTIONAL BYTE_ARRAY annotated STRING, "
-                        + "found OPTIONAL BYTE_ARRAY with no annotation");
-        assertMalformed(group("photo", leaf("inline", PhysicalType.BYTE_ARRAY, LogicalType.string())),
-                "FILE group 'photo' child 'inline' must be an OPTIONAL BYTE_ARRAY with no annotation, "
-                        + "found OPTIONAL BYTE_ARRAY annotated STRING");
+                "FILE annotates a group whose child 'size' must be an OPTIONAL INT64 with no annotation or"
+                        + " annotated INT_64, found OPTIONAL INT64 annotated UINT_64");
+        assertDropped(group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, null)),
+                "FILE annotates a group whose child 'uri' must be an OPTIONAL BYTE_ARRAY annotated STRING,"
+                        + " found OPTIONAL BYTE_ARRAY with no annotation");
+        assertDropped(group("photo", leaf("inline", PhysicalType.BYTE_ARRAY, LogicalType.string())),
+                "FILE annotates a group whose child 'inline' must be an OPTIONAL BYTE_ARRAY with no annotation,"
+                        + " found OPTIONAL BYTE_ARRAY annotated STRING");
     }
 
     @Test
-    void aRequiredChildFailsTheOpen() throws IOException {
-        assertMalformed(List.of(
+    void aRequiredChildDropsTheAnnotation() throws IOException {
+        assertDropped(List.of(
                         SchemaElements.root("schema", 1),
                         SchemaElements.group("photo", RepetitionType.OPTIONAL, 1, LogicalType.file()),
                         SchemaElements.primitive("uri", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED,
                                 LogicalType.string())),
-                "FILE group 'photo' child 'uri' must be an OPTIONAL BYTE_ARRAY annotated STRING, "
-                        + "found REQUIRED BYTE_ARRAY annotated STRING");
+                "FILE annotates a group whose child 'uri' must be an OPTIONAL BYTE_ARRAY annotated STRING,"
+                        + " found REQUIRED BYTE_ARRAY annotated STRING");
     }
 
     @Test
-    void aRepeatedChildNameFailsTheOpen() throws IOException {
-        assertMalformed(group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, LogicalType.string()),
+    void aGroupChildDropsTheAnnotation() throws IOException {
+        assertDropped(List.of(
+                        SchemaElements.root("schema", 1),
+                        SchemaElements.group("photo", RepetitionType.OPTIONAL, 1, LogicalType.file()),
+                        SchemaElements.group("uri", RepetitionType.OPTIONAL, 1),
+                        SchemaElements.primitive("a", PhysicalType.INT32, RepetitionType.OPTIONAL)),
+                "FILE annotates a group whose child 'uri' must be an OPTIONAL BYTE_ARRAY annotated STRING,"
+                        + " found a OPTIONAL group");
+    }
+
+    @Test
+    void aRepeatedChildNameDropsTheAnnotation() throws IOException {
+        assertDropped(group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, LogicalType.string()),
                         leaf("uri", PhysicalType.BYTE_ARRAY, LogicalType.string())),
-                "FILE group 'photo' has two children named 'uri'");
+                "FILE annotates a group with two children named 'uri'");
+    }
+
+    /// A child annotation the child cannot carry is dropped with the child's other faults, and the
+    /// group, whose children are then the format's, keeps its `FILE` annotation.
+    @Test
+    void aChildAnnotationTheChildCannotCarryKeepsTheGroupAFile() throws IOException {
+        List<SchemaElement> elements = group("photo", leaf("uri", PhysicalType.BYTE_ARRAY, LogicalType.string()),
+                leaf("offset", PhysicalType.INT64, LogicalType.string()));
+        byte[] annotated = FooterRewriter.rewrite(file, metaData -> new FileMetaData(metaData.version(),
+                elements, metaData.numRows(), List.of(), metaData.keyValueMetadata(), metaData.createdBy(),
+                List.of()));
+
+        try (ParquetFileReader reader = open(annotated)) {
+            assertThat(((SchemaNode.GroupNode) reader.getFileSchema().getField("photo")).isFile()).isTrue();
+            assertThat(reader.getFileSchema().getColumn("photo.offset").logicalType()).isNull();
+        }
+    }
+
+    /// A group of a child the format does not define reads as the plain struct it is in
+    /// structure, and the file's other columns read.
+    @Test
+    void aMalformedGroupReadsAsAStruct() throws IOException {
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
+                .struct("photo", RepetitionType.OPTIONAL, photo -> photo
+                        .primitive("uri", LogicalType.string(), RepetitionType.OPTIONAL)
+                        .primitive("name", LogicalType.string(), RepetitionType.OPTIONAL))
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
+            writer.rowWriter().writeRow(row -> row.setInt("id", 1)
+                    .setStruct("photo", photo -> photo.setString("uri", "s3://b/k").setString("name", "cat")));
+        }
+        byte[] malformed = FooterRewriter.rewrite(InMemoryFiles.toByteArray(out), annotating("photo"));
+
+        try (ParquetFileReader reader = open(malformed); RowReader rows = reader.rowReader()) {
+            assertThat(((SchemaNode.GroupNode) reader.getFileSchema().getField("photo")).logicalType()).isNull();
+            rows.next();
+            assertThat(rows.getInt("id")).isEqualTo(1);
+            assertThat(rows.getStruct("photo")).hasToString("PqStruct{uri=s3://b/k, name=cat}");
+        }
     }
 
     @Test
@@ -256,19 +308,25 @@ class FileReferenceValidationTest {
                 photo -> assertThat(photo.isFile()).isTrue());
     }
 
-    /// A file whose schema is `elements`, which `fromSchemaElements` refuses and which opening the
-    /// same footer reports as a read failure.
-    private static void assertMalformed(List<SchemaElement> elements, String message) throws IOException {
+    /// A schema of `elements`, whose `FILE` group `photo` is not one the format defines for
+    /// `fault`: `fromSchemaElements` refuses it, and a footer holding it opens with the
+    /// annotation dropped.
+    private static void assertDropped(List<SchemaElement> elements, String fault) throws IOException {
         assertThatThrownBy(() -> FileSchema.fromSchemaElements(elements))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage(message);
+                .hasMessage("Schema element 'photo': " + fault
+                        + "; a schema carries no annotation its field cannot carry");
 
         byte[] malformed = FooterRewriter.rewrite(file, metaData -> new FileMetaData(metaData.version(),
                 elements, metaData.numRows(), List.of(), metaData.keyValueMetadata(), metaData.createdBy(),
                 List.of()));
-        assertThatThrownBy(() -> open(malformed))
-                .isInstanceOf(ParquetReadException.class)
-                .hasMessage("[<memory>] FileMetaData.schema \u2014 " + message);
+        try (ParquetFileReader reader = open(malformed)) {
+            assertThat(reader.getFileSchema().getField("photo")).isInstanceOfSatisfying(SchemaNode.GroupNode.class,
+                    photo -> {
+                        assertThat(photo.logicalType()).isNull();
+                        assertThat(photo.convertedType()).isNull();
+                    });
+        }
     }
 
     private static List<SchemaElement> group(String name, SchemaElement... children) {

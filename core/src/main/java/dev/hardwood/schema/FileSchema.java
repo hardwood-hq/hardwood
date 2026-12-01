@@ -22,7 +22,6 @@ import dev.hardwood.internal.schema.LeafAnnotation;
 import dev.hardwood.internal.schema.LogicalTypeAnnotations;
 import dev.hardwood.internal.schema.LogicalTypeValidator;
 import dev.hardwood.internal.schema.UnreadableAnnotations;
-import dev.hardwood.internal.schema.VariantSpecVersions;
 import dev.hardwood.internal.util.StringToIntMap;
 import dev.hardwood.metadata.ConvertedType;
 import dev.hardwood.metadata.FieldPath;
@@ -279,8 +278,8 @@ public class FileSchema {
     /// @throws IllegalArgumentException if the list is empty, its root is not a group, its child
     ///         counts do not describe exactly the elements it holds, a primitive declares
     ///         children, or an element carries an annotation its field cannot carry, such as
-    ///         `STRING` on an `INT32` or `UUID` on a `FIXED_LEN_BYTE_ARRAY` of other than 16
-    ///         bytes
+    ///         `STRING` on an `INT32`, `UUID` on a `FIXED_LEN_BYTE_ARRAY` of other than 16
+    ///         bytes, or `FILE` on a group with a child the format does not define
     public static FileSchema fromSchemaElements(List<SchemaElement> elements) {
         if (elements.isEmpty()) {
             throw new IllegalArgumentException("Schema elements list is empty");
@@ -406,16 +405,6 @@ public class FileSchema {
                         defLevel,
                         repLevel,
                         element.fieldId());
-                if (groupNode.logicalType() instanceof LogicalType.VariantType variant) {
-                    // Only the shape of the version the reader implements is known; a read of a
-                    // group of another version is refused by UnreadableGroups.
-                    if (variant.specVersion() == VariantSpecVersions.SUPPORTED) {
-                        validateVariantGroup(groupNode);
-                    }
-                }
-                else if (groupNode.isFile()) {
-                    FileReferences.validateGroup(groupNode, String.join(".", currentPath));
-                }
                 children.add(groupNode);
             }
         }
@@ -469,35 +458,6 @@ public class FileSchema {
                 && children.get(0) instanceof SchemaNode.GroupNode child
                 && child.repetitionType() == RepetitionType.REPEATED
                 && child.convertedType() == ConvertedType.MAP_KEY_VALUE;
-    }
-
-    /// Validate a Variant-annotated group's shape: a `metadata` child and a `value`
-    /// child, both `BYTE_ARRAY`, followed by at most one `typed_value` child (the
-    /// shredded representation, reassembled at read time). Only names, order and
-    /// physical types are checked; the children's repetition is not.
-    private static void validateVariantGroup(SchemaNode.GroupNode group) {
-        List<SchemaNode> kids = group.children();
-        if (kids.size() < 2 || kids.size() > 3) {
-            throw new IllegalArgumentException(
-                    "Variant group '" + group.name() + "' must have 2 or 3 children (metadata, value[, typed_value]), found: " + kids.size());
-        }
-        requireVariantBinaryChild(group, kids.get(0), "metadata");
-        requireVariantBinaryChild(group, kids.get(1), "value");
-        if (kids.size() == 3 && !"typed_value".equals(kids.get(2).name())) {
-            throw new IllegalArgumentException(
-                    "Variant group '" + group.name() + "' third child must be named 'typed_value', found: " + kids.get(2).name());
-        }
-    }
-
-    private static void requireVariantBinaryChild(SchemaNode.GroupNode group, SchemaNode child, String expectedName) {
-        if (!expectedName.equals(child.name())) {
-            throw new IllegalArgumentException(
-                    "Variant group '" + group.name() + "' expected child '" + expectedName + "', found: " + child.name());
-        }
-        if (!(child instanceof SchemaNode.PrimitiveNode prim) || prim.type() != PhysicalType.BYTE_ARRAY) {
-            throw new IllegalArgumentException(
-                    "Variant group '" + group.name() + "' child '" + expectedName + "' must be a BYTE_ARRAY primitive");
-        }
     }
 
     @Override

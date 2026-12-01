@@ -9,13 +9,15 @@ package dev.hardwood.internal.schema;
 
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
-import dev.hardwood.schema.SchemaNode;
+import dev.hardwood.metadata.SchemaElement;
+import dev.hardwood.schema.FileSchema;
 
 /// What parquet-format states about a `FILE`-annotated group (`LogicalTypes.md`, "FILE"): the
 /// children it may define, and the rules a value must satisfy to resolve to some bytes. The
@@ -94,31 +96,47 @@ public final class FileReferences {
     private FileReferences() {
     }
 
-    /// Checks that a `FILE` group defines only children the format names, each once and of its
-    /// type. A group may define none: "a writer may omit any field from the group definition".
+    /// Why the `FILE` group at `index` of `elements` is not one the format defines; `null` where
+    /// it is. [UnreadableAnnotations] names it as an annotation the group cannot carry: a footer
+    /// read drops it, and [FileSchema#fromSchemaElements] refuses it.
     ///
-    /// @param path the group's dotted path, for the message
-    /// @throws IllegalArgumentException naming the group and the offending child
-    public static void validateGroup(SchemaNode.GroupNode group, String path) {
+    /// The group defines only children the format names, each once and of its type. It may define
+    /// none: "a writer may omit any field from the group definition". A child annotation the child
+    /// cannot carry is judged as dropped, so the group is refused or dropped with it.
+    ///
+    /// @param elements schema elements, root first
+    /// @param index the index of a group annotated [LogicalType.FileType]
+    public static String fault(List<SchemaElement> elements, int index) {
+        int numChildren = elements.get(index).numChildren() != null ? elements.get(index).numChildren() : 0;
         Set<Child> seen = EnumSet.noneOf(Child.class);
-        for (SchemaNode node : group.children()) {
-            Child child = Child.named(node.name());
+        // Every child before a group child is a primitive, so the children so far are contiguous.
+        for (int i = 0, childIndex = index + 1; i < numChildren && childIndex < elements.size(); i++, childIndex++) {
+            SchemaElement element = elements.get(childIndex);
+            Child child = Child.named(element.name());
             if (child == null) {
-                throw new IllegalArgumentException("FILE group '" + path + "' has a child '" + node.name()
-                        + "' the format does not define; a FILE group's children are " + CHILD_NAMES);
+                return "FILE annotates a group with a child '" + element.name()
+                        + "' the format does not define (a FILE group's children are " + CHILD_NAMES + ")";
             }
             if (!seen.add(child)) {
-                throw new IllegalArgumentException("FILE group '" + path + "' has two children named '"
-                        + node.name() + "'");
+                return "FILE annotates a group with two children named '" + element.name() + "'";
             }
-            if (!(node instanceof SchemaNode.PrimitiveNode leaf)
-                    || leaf.repetitionType() != RepetitionType.OPTIONAL
-                    || leaf.type() != child.type
-                    || !child.admits(leaf.logicalType())) {
-                throw new IllegalArgumentException("FILE group '" + path + "' child '" + node.name()
-                        + "' must be " + child.describe() + ", found " + describe(node));
+            if (!element.isPrimitive()) {
+                return "FILE annotates a group whose child '" + element.name() + "' must be " + child.describe()
+                        + ", found a " + repetition(element) + " group";
+            }
+            LogicalType annotation = LeafAnnotation.dropFault(element) != null ? null : LeafAnnotation.effective(element);
+            if (repetition(element) != RepetitionType.OPTIONAL || element.type() != child.type
+                    || !child.admits(annotation)) {
+                return "FILE annotates a group whose child '" + element.name() + "' must be " + child.describe()
+                        + ", found " + repetition(element) + " " + element.type()
+                        + (annotation != null ? " annotated " + annotation : " with no annotation");
             }
         }
+        return null;
+    }
+
+    private static RepetitionType repetition(SchemaElement element) {
+        return element.repetitionType() != null ? element.repetitionType() : RepetitionType.OPTIONAL;
     }
 
     /// The rule a `FILE` value breaks, or `null` if it resolves. A field is set when its child
@@ -193,13 +211,5 @@ public final class FileReferences {
             }
         }
         return true;
-    }
-
-    private static String describe(SchemaNode node) {
-        return switch (node) {
-            case SchemaNode.PrimitiveNode leaf -> leaf.repetitionType() + " " + leaf.type()
-                    + (leaf.logicalType() != null ? " annotated " + leaf.logicalType() : " with no annotation");
-            case SchemaNode.GroupNode group -> "a " + group.repetitionType() + " group";
-        };
     }
 }
