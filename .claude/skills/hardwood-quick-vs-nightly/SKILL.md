@@ -7,13 +7,15 @@ description: Time a Hardwood branch on the N300, with the quick regression profi
 
 Times the committed `HEAD` of the current Hardwood checkout on the N300, then shows each
 contender against the latest nightly value of the same contender, definition and machine from
-`hardwood-benchmark-results`. A snapshot build of a new commit takes about 3 minutes; then:
+`hardwood-benchmark-results`. A snapshot build of a new commit takes up to 3 minutes (about
+30 seconds when the box's checkout is close to it); then, in the quick profile, which measures
+each contender as its nightly preset does but in one fork and without gates:
 
 - **the `quick` profile** (default): the contenders covering the core read and write paths,
-  about 9 minutes;
+  about 5 minutes;
 - **named benchmarks**, for work on one area: every contender of the named regression scripts,
-  with the preset the nightly job uses, so they compare exactly with their nightly series. A
-  script takes from about 1 to 6 minutes on main; pick it from the change:
+  compared with their nightly series. A script takes from about 20 seconds to 2 minutes
+  (`binary` 40 s, `filter` 2 min); pick it from the change:
 
   | Area of the change | Script |
   |---|---|
@@ -40,11 +42,12 @@ rules are the `n300-profiling` skill's; follow them.
 - **Committed work only.** The box builds what is pushed to it. If `git status --porcelain`
   lists modified tracked files, say that the uncommitted changes would not be measured and
   ask whether to commit first or measure `HEAD` as it is.
-- **The delta is a hint.** The latest nightly value is a single row, so a delta is called
-  worse or better only beyond a fixed band (5 %), not from both sides' spread. A worse call
-  is a reason to look closer: rerun, or compare the two commits side by side with
-  `./run-regression.sh --profile nightly --only <script> --rounds 2 <before> <after>` on the
-  box. Never present it as a confirmed regression.
+- **The delta is a hint.** The latest nightly value is a single row and the run is one fork,
+  so a delta is called worse or better only beyond a fixed band (5 %), not from both sides'
+  spread, and a JIT decision that differs between forks goes unseen. A worse call, or the same
+  direction in repeated runs, is a reason to look closer: compare the two commits side by side
+  with `./run-regression.sh --only <script> --rounds 3 <before> <after>` on the box (the quick
+  profile, versions interleaved). Never present it as a confirmed regression.
 - **Same machine only.** The table compares within one machine epoch (CPU, JDK, heap flags,
   clock). If the box's JDK changed since the last night, the script says there is no history
   on this machine.
