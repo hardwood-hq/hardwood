@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import dev.hardwood.InputFile;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.ParquetFileReader;
-import dev.hardwood.reader.SchemaIncompatibleException;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnProjection;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,10 +47,10 @@ class PlanningFailureTest {
     void aLaterReadOfTheFailedFileFailsTheSameWay() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(CHUNK_PATH_SWAPPED))) {
             assertThatThrownBy(() -> reader.columnReaders(ColumnProjection.all()))
-                    .isInstanceOf(SchemaIncompatibleException.class)
+                    .isExactlyInstanceOf(ParquetReadException.class)
                     .hasMessage(SWAPPED_MESSAGE);
             assertThatThrownBy(() -> reader.columnReaders(ColumnProjection.all()))
-                    .isInstanceOf(SchemaIncompatibleException.class)
+                    .isExactlyInstanceOf(ParquetReadException.class)
                     .hasMessage(SWAPPED_MESSAGE);
         }
     }
@@ -60,12 +60,12 @@ class PlanningFailureTest {
         try (ParquetFileReader reader = ParquetFileReader.openAll(
                 List.of(InputFile.of(ORDER_AB), InputFile.of(CHUNK_PATH_SWAPPED), InputFile.of(ORDER_AB)));
              ColumnReaders columns = reader.columnReaders(ColumnProjection.all())) {
-            long rows = rowsUntilFailure(columns, SchemaIncompatibleException.class, SWAPPED_MESSAGE);
+            long rows = rowsUntilFailure(columns, ParquetReadException.class, SWAPPED_MESSAGE);
 
             assertThat(rows).isEqualTo(rows(ORDER_AB));
             // Not the third file's batch, which would silently drop the second file
             assertThatThrownBy(columns::nextBatch)
-                    .isInstanceOf(SchemaIncompatibleException.class)
+                    .isExactlyInstanceOf(ParquetReadException.class)
                     .hasMessage(SWAPPED_MESSAGE);
         }
     }

@@ -22,7 +22,6 @@ import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.reader.ParquetReadException;
-import dev.hardwood.reader.SchemaIncompatibleException;
 import dev.hardwood.schema.ColumnSchema;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -479,7 +478,7 @@ class PageValuesValidationTest {
     void refusesAFixedLengthColumnWithoutAWidth() {
         assertThatThrownBy(() -> DataPages.decoder(DataPages.optional(PhysicalType.FIXED_LEN_BYTE_ARRAY, null),
                 CompressionCodec.UNCOMPRESSED))
-                .isInstanceOf(SchemaIncompatibleException.class)
+                .isExactlyInstanceOf(ParquetReadException.class)
                 .hasMessage("Column 'c' is a FIXED_LEN_BYTE_ARRAY that declares no type length");
     }
 
@@ -487,7 +486,7 @@ class PageValuesValidationTest {
     void refusesAFixedLengthColumnOfANonPositiveWidth() {
         assertThatThrownBy(() -> DataPages.decoder(DataPages.optional(PhysicalType.FIXED_LEN_BYTE_ARRAY, 0),
                 CompressionCodec.UNCOMPRESSED))
-                .isInstanceOf(SchemaIncompatibleException.class)
+                .isExactlyInstanceOf(ParquetReadException.class)
                 .hasMessage("Column 'c' declares a FIXED_LEN_BYTE_ARRAY type length of 0, which must be positive");
     }
 

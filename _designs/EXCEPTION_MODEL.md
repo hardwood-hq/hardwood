@@ -26,7 +26,7 @@ whether to fix their code or stop trusting the file.
 | `IOException` | the bytes did not arrive | yes |
 | `StaleMetadataException` | an `IOException`: the footer a `MetadataSource` supplied does not describe the file; the file is intact | yes, once the source reads the footer afresh |
 | `ParquetReadException` | they arrived and are not valid Parquet | no |
-| `SchemaIncompatibleException` | a `ParquetReadException`: a schema that does not fit the read, across files or within one footer | no |
+| `SchemaIncompatibleException` | a `ParquetReadException`: in a multi-file read, a file whose schema does not fit the schema the read was planned against | no |
 | `ParquetWriteException` | the writer could not produce the file, and neither the caller nor the destination is at fault | no |
 | `UnsupportedOperationException` | the file is correct and Hardwood cannot read it, or the writer was handed input the format allows and Hardwood does not write | no |
 | `IllegalArgumentException`, `NullPointerException`, `IndexOutOfBoundsException`, `NoSuchElementException`, `IllegalStateException` | the reader was asked for something it never held, or the writer was handed input it does not accept, such as a schema or value the format does not allow | no |
@@ -193,5 +193,6 @@ and reads as the list or struct it is in structure.
 
 A missing width is not in that class. A `FIXED_LEN_BYTE_ARRAY` without one cannot be decoded
 at all — the width sizes the buffer and spaces the offsets — so `FixedWidthValidator` refuses
-it when the reader is built, over the columns the read touches. `DictionaryParser` refuses it
-too, for the metadata tools that parse a column's dictionary without building a reader.
+it with `ParquetReadException` when the reader is built, over the columns the read touches.
+`DictionaryParser` refuses it too, for the metadata tools that parse a column's dictionary
+without building a reader.

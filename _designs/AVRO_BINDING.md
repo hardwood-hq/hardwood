@@ -91,8 +91,7 @@ A `VARIANT` group of a specification version other than `1` converts like any ot
 
 | Rejection | Exception |
 |---|---|
-| `FIXED_LEN_BYTE_ARRAY` with no or a non-positive `type_length` (through core's `FixedWidthValidator`), `LIST` group with no element, `MAP` group with no key | `SchemaIncompatibleException` |
-| Projected malformed `VARIANT` group (through core's row reader) | `ParquetReadException` |
+| `FIXED_LEN_BYTE_ARRAY` with no or a non-positive `type_length` (through core's `FixedWidthValidator`), `LIST` group with no element, `MAP` group with no key, projected malformed `VARIANT` group (through core's row reader) | `ParquetReadException` |
 | Map key that is not a string, projected bare repeated `VARIANT` group, projected `VARIANT` group of a specification version other than `1` (through core's row reader), root named after a canonical `fixed` type in use, two siblings with one raw name | `UnsupportedOperationException` |
 | A node the name resolver did not name | `IllegalStateException` (a converter defect) |
 

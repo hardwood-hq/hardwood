@@ -30,6 +30,7 @@ Highlights of this release:
 - `FileSchema` builders declare an annotated primitive by its annotation, which implies the physical type, as in `primitive("user", LogicalType.string(), OPTIONAL)`; `PrimitiveBuilder.logicalType(...)` is removed, and `AnnotatedPrimitiveBuilder.physicalType(...)` picks another physical type the annotation is legal on ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
 - The `map(...)` verbs declare the key in a `KeyBuilder` lambda instead of taking its `PhysicalType`, as in `map("attributes", OPTIONAL, key -> key.primitive(LogicalType.string()), value -> ...)` ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
 - `MapBuilder` writes an entry as a typed key and value, as in `addStringKey("region").setStringValue("eu-central-1")`; `addEntry(Consumer<StructBuilder>)` is removed, and a `MAP` whose `key_value` group has more than two fields is refused ([#2012](https://github.com/hardwood-hq/hardwood/issues/2012))
+- A read touching a `FIXED_LEN_BYTE_ARRAY` column without a positive width, or a row group whose column chunks disagree with the schema, raises `ParquetReadException` instead of its subclass `SchemaIncompatibleException`, which a multi-file read now raises only for a file whose schema differs from the first file's ([#2008](https://github.com/hardwood-hq/hardwood/issues/2008))
 - The fixed-size `LIST` fast path is always on, and the `hardwood.fixed-list-fast-path` reader option is removed ([#2030](https://github.com/hardwood-hq/hardwood/issues/2030))
 
 ## 1.1.0.CR1 (2026-11-24)

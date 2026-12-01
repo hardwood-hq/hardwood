@@ -257,7 +257,10 @@ public final class ExceptionContext {
     /// Only a plain [ParquetReadException] gains it, a failure of the file's bytes to say what the
     /// footer locates in them. A [dev.hardwood.reader.SchemaIncompatibleException] compares
     /// footers, which a changed file does not explain; any other type is not the file's bytes at
-    /// all. The result is a [ParquetReadException] with `e` as its cause.
+    /// all. A plain [ParquetReadException] for a defect within the footer itself, such as a
+    /// column without a usable width, is raised when the reader is built, outside the pipeline
+    /// that calls this, so it never gains the hint. The result is a [ParquetReadException] with
+    /// `e` as its cause.
     ///
     /// @param e the read failure, already classified and placed
     /// @return the failure with the hint, or `e` unchanged when it is not a plain
