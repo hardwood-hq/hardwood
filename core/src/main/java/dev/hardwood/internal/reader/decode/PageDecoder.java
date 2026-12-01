@@ -34,7 +34,7 @@ import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 
 /// Reads the data pages of one column chunk in place: a page's header and levels, and the value
-/// reader its fill writes the values with ([FlatPageValues], [BinaryPageValues]), through
+/// reader its fill writes the values with ([NumericPageValues], [BinaryPageValues]), through
 /// [#decodeFlat], [#decodeFlatBinary] and [#decodeNestedInPlace]. A page no reader takes is
 /// refused before it is decompressed.
 ///
@@ -204,7 +204,7 @@ public class PageDecoder {
     /// @param runs where a masked page's kept values lie in the page, its levels and size those of
     ///        the kept values only; `null` for an unmasked page
     public record InPlaceNestedPage(int size, int[] definitionLevels, int[] repetitionLevels, int fixedListK,
-                             FlatPageValues flat, BinaryPageValues binary, KeptRuns runs) {
+                             NumericPageValues flat, BinaryPageValues binary, KeptRuns runs) {
     }
 
     private final ColumnMetaData columnMetaData;
@@ -271,11 +271,11 @@ public class PageDecoder {
     ///
     /// @throws ParquetReadException if the page is malformed, or its encoding is not defined over
     ///         the column's type
-    public FlatPageValues decodeFlat(DataPage dataPage, Dictionary dictionary, LevelScratch scratch,
+    public NumericPageValues decodeFlat(DataPage dataPage, Dictionary dictionary, LevelScratch scratch,
                               DecodeBuffers buffers) {
         requireColumn(binaryWidth < 0 && column.maxRepetitionLevel() == 0, "decodeFlat");
         InPlacePage page = readInPlace(dataPage, dictionary, scratch, false, buffers);
-        FlatPageValues values = numericValues(page, dictionary, scratch);
+        NumericPageValues values = numericValues(page, dictionary, scratch);
         page.commit(column);
         return values;
     }
@@ -306,7 +306,7 @@ public class PageDecoder {
     public InPlaceNestedPage decodeNestedInPlace(DataPage dataPage, Dictionary dictionary, LevelScratch scratch,
                                           DecodeBuffers buffers) {
         InPlacePage page = readInPlace(dataPage, dictionary, scratch, true, buffers);
-        FlatPageValues flat = binaryWidth < 0 ? numericValues(page, dictionary, scratch) : null;
+        NumericPageValues flat = binaryWidth < 0 ? numericValues(page, dictionary, scratch) : null;
         BinaryPageValues binary = binaryWidth < 0 ? null : binaryValues(page, dictionary, scratch, true);
         page.commit(column);
         return new InPlaceNestedPage(page.numValues, page.definitionLevels, page.repetitionLevels,
@@ -333,8 +333,8 @@ public class PageDecoder {
             repetitionLevels = scratch.repetitionLevels(numValues);
             Arrays.fill(repetitionLevels, 0, numValues, 0);
         }
-        FlatPageValues flat = binaryWidth < 0
-                ? FlatPageValues.plain(column.type(), definitionLevels, maxDefLevel, numValues, 0, NO_BYTES, 0, 0)
+        NumericPageValues flat = binaryWidth < 0
+                ? NumericPageValues.plain(column.type(), definitionLevels, maxDefLevel, numValues, 0, NO_BYTES, 0, 0)
                 : null;
         BinaryPageValues binary = binaryWidth < 0
                 ? null
@@ -353,28 +353,28 @@ public class PageDecoder {
         }
     }
 
-    private FlatPageValues numericValues(InPlacePage page, Dictionary dictionary, LevelScratch scratch) {
+    private NumericPageValues numericValues(InPlacePage page, Dictionary dictionary, LevelScratch scratch) {
         int maxDefLevel = column.maxDefinitionLevel();
         return switch (page.encoding) {
             case PLAIN -> page.storedValues != null
-                    ? FlatPageValues.plain(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
+                    ? NumericPageValues.plain(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
                             page.nonNull, page.storedValues)
-                    : FlatPageValues.plain(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
+                    : NumericPageValues.plain(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
                             page.nonNull,
                             page.data, page.valuesOffset, page.limit);
             case RLE -> {
                 int rleLength = readSectionLength(page.data, page.valuesOffset, page.limit, "RLE boolean values");
                 int rleOffset = page.valuesOffset + Integer.BYTES;
-                yield FlatPageValues.rleBooleans(page.numValues, page.definitionLevels, maxDefLevel, page.nonNull,
+                yield NumericPageValues.rleBooleans(page.numValues, page.definitionLevels, maxDefLevel, page.nonNull,
                         page.data, rleOffset, rleOffset + rleLength);
             }
-            case DELTA_BINARY_PACKED -> FlatPageValues.delta(column.type(), page.definitionLevels, maxDefLevel,
+            case DELTA_BINARY_PACKED -> NumericPageValues.delta(column.type(), page.definitionLevels, maxDefLevel,
                     page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit);
-            case ALP -> FlatPageValues.alp(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
+            case ALP -> NumericPageValues.alp(column.type(), page.definitionLevels, maxDefLevel, page.numValues,
                     page.nonNull, page.data, page.valuesOffset, page.limit);
-            case BYTE_STREAM_SPLIT -> FlatPageValues.byteStreamSplit(column.type(), page.definitionLevels,
+            case BYTE_STREAM_SPLIT -> NumericPageValues.byteStreamSplit(column.type(), page.definitionLevels,
                     maxDefLevel, page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit);
-            default -> FlatPageValues.dictionary(column.type(), page.numValues, page.definitionLevels, maxDefLevel,
+            default -> NumericPageValues.dictionary(column.type(), page.numValues, page.definitionLevels, maxDefLevel,
                     page.nonNull,
                     page.data, page.valuesOffset, page.limit, dictionary);
         };
@@ -614,7 +614,7 @@ public class PageDecoder {
 
     /// Whether a page in `encoding` whose value section is stored uncompressed in `pageData` is
     /// read where it lies in the fetched page, rather than from a copy: `PLAIN` values of a
-    /// fixed-width numeric or boolean column, which [FlatPageValues] reads from a direct buffer or
+    /// fixed-width numeric or boolean column, which [NumericPageValues] reads from a direct buffer or
     /// through the array of a heap one. A read-only heap buffer, which has neither, is copied. The
     /// fetched page outlives every fill of the page, through its [PageInfo].
     private boolean readsStoredValues(Encoding encoding, ByteBuffer pageData) {
@@ -802,7 +802,7 @@ public class PageDecoder {
             int[] levels = scratch.definitionLevels(numValues);
             BitPackedLevelDecoder.decode(levelData, offset, bitWidth, levels, numValues);
             requireWithinMaximum(levels, numValues, maxDef, "definition");
-            return new DefinitionLevels(levels, FlatPageValues.countNonNull(levels, maxDef, numValues));
+            return new DefinitionLevels(levels, NumericPageValues.countNonNull(levels, maxDef, numValues));
         }
         RleBitPackingHybridDecoder decoder = new RleBitPackingHybridDecoder(levelData, offset, length, bitWidth);
         // The probe loads the first run; if it is not the all-present fast path,

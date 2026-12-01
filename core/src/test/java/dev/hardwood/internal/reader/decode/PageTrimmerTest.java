@@ -59,7 +59,7 @@ class PageTrimmerTest {
         int[] rep = { 0, 0, 0, 1 };
         int[] def = { 3, 3, 1, 3 };
         byte[] plain = { 1, 0, 0, 0, 'a', 1, 0, 0, 0, 'b', 1, 0, 0, 0, 'c' };
-        BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, 3, 4, FlatPageValues.countNonNull(def, 3, 4), plain, 0,
+        BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, 3, 4, NumericPageValues.countNonNull(def, 3, 4), plain, 0,
                 plain.length, new PageDecoder.LevelScratch());
         PageDecoder.InPlaceNestedPage page = new PageDecoder.InPlaceNestedPage(4, def, rep, 0, null, values, null);
 
@@ -153,7 +153,7 @@ class PageTrimmerTest {
         int[] rep = { 0, 0, 1, 0, 0, 0, 1 };
         int[] def = { 3, 2, 3, 3, 1, 3, 3 };
         byte[] plain = plain("a", "bb", "ccc", "dddd", "e");
-        BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, 3, 7, FlatPageValues.countNonNull(def, 3, 7), plain, 0,
+        BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, 3, 7, NumericPageValues.countNonNull(def, 3, 7), plain, 0,
                 plain.length, new PageDecoder.LevelScratch());
         PageDecoder.InPlaceNestedPage page = new PageDecoder.InPlaceNestedPage(7, def, rep, 0, null, values, null);
 
@@ -248,7 +248,7 @@ class PageTrimmerTest {
                 plain.putInt(values[i]);
             }
         }
-        FlatPageValues flat = FlatPageValues.plain(PhysicalType.INT32, def, maxDef, values.length, FlatPageValues.countNonNull(def, maxDef, values.length), plain.array(), 0,
+        NumericPageValues flat = NumericPageValues.plain(PhysicalType.INT32, def, maxDef, values.length, NumericPageValues.countNonNull(def, maxDef, values.length), plain.array(), 0,
                 plain.position());
         return new PageDecoder.InPlaceNestedPage(values.length, def, rep, k, flat, null, null);
     }
@@ -256,7 +256,7 @@ class PageTrimmerTest {
     /// The kept values of a trimmed numeric page, read through its runs as a fill reads them.
     private static int[] keptInts(PageDecoder.InPlaceNestedPage trimmed) {
         int[] out = new int[trimmed.size()];
-        FlatPageValues values = trimmed.flat().cursor();
+        NumericPageValues values = trimmed.flat().cursor();
         KeptRuns runs = trimmed.runs();
         int kept = 0;
         while (kept < trimmed.size()) {
@@ -308,6 +308,6 @@ class PageTrimmerTest {
     private static BinaryPageValues idsPage(int[] def, int numValues, Dictionary.ByteArrayDictionary dictionary,
                                             int... ids) {
         byte[] section = DataPages.dictionaryIds(2, ids);
-        return BinaryPageValues.ids(def, 3, numValues, FlatPageValues.countNonNull(def, 3, numValues), section, 0, section.length, dictionary);
+        return BinaryPageValues.ids(def, 3, numValues, NumericPageValues.countNonNull(def, 3, numValues), section, 0, section.length, dictionary);
     }
 }

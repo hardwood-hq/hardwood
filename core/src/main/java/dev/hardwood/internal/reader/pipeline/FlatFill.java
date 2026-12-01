@@ -13,12 +13,12 @@ import java.util.Arrays;
 
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.reader.batch.BitmapWords;
-import dev.hardwood.internal.reader.decode.FlatPageValues;
+import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.select.PageRowMask;
 
 /// Fills a [Segment] of a flat fixed-width column's cell from its page's values in place
-/// ([FlatPageValues]).
+/// ([NumericPageValues]).
 ///
 /// A flat page keeps its mask: the segment's kept records `[recordStart, recordEnd)` are walked
 /// through the mask's intervals to the page rows they sit at, in runs, in page order. Each run's
@@ -57,7 +57,7 @@ public final class FlatFill {
     /// Fills `segment` from its page's `values`, read in place, into the cell's array `out`.
     ///
     /// @param maxDefinitionLevel the column's, below which a value is null
-    public static void fill(Segment segment, FlatPageValues values, Object out, int maxDefinitionLevel) {
+    public static void fill(Segment segment, NumericPageValues values, Object out, int maxDefinitionLevel) {
         ValidityWriter validity = new ValidityWriter(segment, maxDefinitionLevel);
         forEachRun(segment, (pageRow, destPos, length) -> {
             values.copy(pageRow, out, destPos, length);

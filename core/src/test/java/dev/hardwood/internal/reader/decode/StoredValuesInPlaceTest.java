@@ -37,7 +37,7 @@ class StoredValuesInPlaceTest {
         ColumnSchema column = DataPages.optional(PhysicalType.FLOAT, null);
         ByteBuffer page = direct(DataPages.page(Encoding.PLAIN, VALUES.length, DataPages.concat(
                 DataPages.levelSection(1, 1, 1, 1, 1), PlainEncoder.encodeFloats(VALUES, 0, VALUES.length))));
-        FlatPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
+        NumericPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
                 .decodeFlat(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
 
         overwriteLastValue(page, 9.5f);
@@ -101,7 +101,7 @@ class StoredValuesInPlaceTest {
         ByteBuffer page = direct(DataPages.pageV2(Encoding.PLAIN, VALUES.length, VALUES.length, new byte[0],
                 DataPages.levels(1, 1, 1, 1, 1), PlainEncoder.encodeFloats(VALUES, 0, VALUES.length),
                 CompressionCodec.UNCOMPRESSED, true));
-        FlatPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
+        NumericPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
                 .decodeFlat(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
 
         overwriteLastValue(page, 9.5f);
@@ -166,7 +166,7 @@ class StoredValuesInPlaceTest {
         ByteBuffer heap = DataPages.page(Encoding.PLAIN, VALUES.length, DataPages.concat(
                 DataPages.levelSection(1, 1, 1, 1, 1), PlainEncoder.encodeFloats(VALUES, 0, VALUES.length)));
         // A read-only heap buffer exposes no array, and is neither read through one nor in place
-        FlatPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
+        NumericPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
                 .decodeFlat(DataPage.parse(heap.asReadOnlyBuffer(), 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create());
 
         overwriteLastValue(heap, 9.5f);

@@ -29,7 +29,7 @@ import dev.hardwood.metadata.PhysicalType;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// A fill of a page with nulls writes each null's slot, whatever the array held there, and touches
-/// no element outside the slots it writes: [FlatPageValues#copy(int, Object, int, int, int)]
+/// no element outside the slots it writes: [NumericPageValues#copy(int, Object, int, int, int)]
 /// writes zero, [BinaryPageValues#copyPlain(int, int, int[], int[], int[], int, PlainBytes, int)]
 /// an empty view into buffer `0`. The arrays are filled with a value no fill writes first, as a
 /// recycled batch array holds an earlier batch's values, and the rows are written to a range with
@@ -109,7 +109,7 @@ class PageValuesNullSlotsTest {
             present += level == levels.maxDefinitionLevel() ? 1 : 0;
             slots += level >= levels.slotLevel() ? 1 : 0;
         }
-        FlatPageValues values = encoding == Values.PLAIN
+        NumericPageValues values = encoding == Values.PLAIN
                 ? plainValues(type, definition, levels.maxDefinitionLevel(), present)
                 : idValues(type, definition, levels.maxDefinitionLevel(), present);
 
@@ -162,7 +162,7 @@ class PageValuesNullSlotsTest {
         }
         BinaryPageValues values = encoding == Encoding.PLAIN
                 ? BinaryPageValues.plain(PhysicalType.FIXED_LEN_BYTE_ARRAY, WIDTH, definition,
-                        levels.maxDefinitionLevel(), definition.length, FlatPageValues.countNonNull(definition, levels.maxDefinitionLevel(), definition.length), plain, 0, plain.length,
+                        levels.maxDefinitionLevel(), definition.length, NumericPageValues.countNonNull(definition, levels.maxDefinitionLevel(), definition.length), plain, 0, plain.length,
                         new PageDecoder.LevelScratch())
                 : byteStreamSplit(plain, present, definition, levels.maxDefinitionLevel());
 
@@ -199,15 +199,15 @@ class PageValuesNullSlotsTest {
         }
     }
 
-    private static FlatPageValues plainValues(PhysicalType type, int[] definition, int maxDefinitionLevel,
+    private static NumericPageValues plainValues(PhysicalType type, int[] definition, int maxDefinitionLevel,
                                               int present) {
         byte[] data = plain(type, present);
-        return FlatPageValues.plain(type, definition, maxDefinitionLevel, definition.length, FlatPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), data, 0, data.length);
+        return NumericPageValues.plain(type, definition, maxDefinitionLevel, definition.length, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), data, 0, data.length);
     }
 
     /// A page whose `present` values are ids [#id] into a dictionary of [#ENTRIES] entries, each
     /// [#entryOf], or for booleans `RLE` bits.
-    private static FlatPageValues idValues(PhysicalType type, int[] definition, int maxDefinitionLevel,
+    private static NumericPageValues idValues(PhysicalType type, int[] definition, int maxDefinitionLevel,
                                            int present) {
         int[] ids = new int[present];
         for (int i = 0; i < present; i++) {
@@ -215,11 +215,11 @@ class PageValuesNullSlotsTest {
         }
         if (type == PhysicalType.BOOLEAN) {
             byte[] section = DataPages.dictionaryIds(1, ids);
-            return FlatPageValues.rleBooleans(definition.length, definition, maxDefinitionLevel, FlatPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), section, 1,
+            return NumericPageValues.rleBooleans(definition.length, definition, maxDefinitionLevel, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), section, 1,
                     section.length);
         }
         byte[] section = DataPages.dictionaryIds(3, ids);
-        return FlatPageValues.dictionary(type, definition.length, definition, maxDefinitionLevel, FlatPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), section, 0,
+        return NumericPageValues.dictionary(type, definition.length, definition, maxDefinitionLevel, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), section, 0,
                 section.length, dictionary(type));
     }
 
@@ -251,7 +251,7 @@ class PageValuesNullSlotsTest {
     private static BinaryPageValues byteStreamSplit(byte[] plain, int present, int[] definition,
                                                     int maxDefinitionLevel) {
         byte[] split = ByteStreamSplitEncoder.encode(plain, 0, present, WIDTH);
-        return BinaryPageValues.byteStreamSplit(WIDTH, definition, maxDefinitionLevel, definition.length, FlatPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), split, 0,
+        return BinaryPageValues.byteStreamSplit(WIDTH, definition, maxDefinitionLevel, definition.length, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), split, 0,
                 split.length, new PageDecoder.LevelScratch());
     }
 

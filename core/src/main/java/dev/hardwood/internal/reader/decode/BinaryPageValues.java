@@ -32,7 +32,7 @@ import dev.hardwood.reader.ParquetReadException;
 /// | ids | a dictionary-encoded page | one id per non-null value, decoded by the fill straight into the batch's entry ids ([DictionaryIndices]) |
 ///
 /// The fill writes the page's rows in page order, so the values are read with one forward cursor,
-/// as [FlatPageValues] is; a fill that starts elsewhere reads through a [#cursor()] of its own. The
+/// as [NumericPageValues] is; a fill that starts elsewhere reads through a [#cursor()] of its own. The
 /// definition levels and byte prefix live in the scratch the page is decoded with, and the bytes
 /// in that scratch or the decompressor's buffer, for as long as the page's fills run.
 public final class BinaryPageValues {
@@ -438,8 +438,8 @@ public final class BinaryPageValues {
         if (definitionLevels != null) {
             present = pageRow + length == numValues
                     ? pageNonNull - nonNull
-                    : FlatPageValues.countNonNull(definitionLevels, maxDefinitionLevel, pageRow, pageRow + length);
-            slots = slotLevel == 0 ? length : FlatPageValues.countSlots(definitionLevels, pageRow, pageRow + length, slotLevel);
+                    : NumericPageValues.countNonNull(definitionLevels, maxDefinitionLevel, pageRow, pageRow + length);
+            slots = slotLevel == 0 ? length : NumericPageValues.countSlots(definitionLevels, pageRow, pageRow + length, slotLevel);
         }
         if (stride > 0) {
             copySplit(present, starts, ends, bufferIds, destPos, dest);
@@ -456,7 +456,7 @@ public final class BinaryPageValues {
 
     /// Moves the `present` views at the start of the rows' slots, `[destPos, destPos + slots)`, to
     /// their rows' slots, last first, and writes an empty view into buffer `0` to each null's slot,
-    /// as `FlatPageValues` spreads its values: a slot is never before its view, and a row without a
+    /// as `NumericPageValues` spreads its values: a slot is never before its view, and a row without a
     /// slot stores a slot of the range back onto itself, so the loop has no branch and no store
     /// leaves the range.
     private void spreadViews(int[] starts, int[] ends, int[] bufferIds, int pageRow, int length, int destPos,
@@ -472,12 +472,12 @@ public final class BinaryPageValues {
         int dest = destPos + slots;
         for (int r = pageRow + length - 1; r >= pageRow; r--) {
             int level = levels[r];
-            int isPresent = FlatPageValues.equal(level, maxLevel);
-            int hasSlot = FlatPageValues.atLeast(level, slotLevel);
+            int isPresent = NumericPageValues.equal(level, maxLevel);
+            int hasSlot = NumericPageValues.atLeast(level, slotLevel);
             src -= isPresent;
             dest -= hasSlot;
             int to = Math.min(dest, last);
-            int from = FlatPageValues.select(isPresent, src, to);
+            int from = NumericPageValues.select(isPresent, src, to);
             int keep = (hasSlot & ~isPresent) - 1;
             bufferIds[to] = bufferIds[from] & keep;
             starts[to] = starts[from] & keep;
@@ -485,7 +485,7 @@ public final class BinaryPageValues {
         }
     }
 
-    /// [#spreadViews] where every row takes a slot, as `FlatPageValues` spreads such rows: row `r`'s
+    /// [#spreadViews] where every row takes a slot, as `NumericPageValues` spreads such rows: row `r`'s
     /// slot is `destPos + r - pageRow`, and each row stores the view at the cursor, masked to an
     /// empty one for a null.
     private void spreadFlatViews(int[] starts, int[] ends, int[] bufferIds, int pageRow, int length, int destPos,
@@ -495,7 +495,7 @@ public final class BinaryPageValues {
         int src = destPos + present;
         int shift = destPos - pageRow;
         for (int r = pageRow + length - 1; r >= pageRow; r--) {
-            int mask = FlatPageValues.equalMask(levels[r], maxLevel);
+            int mask = NumericPageValues.equalMask(levels[r], maxLevel);
             src += mask;
             int to = r + shift;
             bufferIds[to] = bufferIds[src] & mask;
@@ -607,7 +607,7 @@ public final class BinaryPageValues {
         if (pageRow < row) {
             throw new IllegalStateException("Page rows read out of order: row " + pageRow + " after " + row);
         }
-        int skipped = FlatPageValues.countNonNull(definitionLevels, maxDefinitionLevel, row, pageRow);
+        int skipped = NumericPageValues.countNonNull(definitionLevels, maxDefinitionLevel, row, pageRow);
         if (kind == Kind.PLAIN) {
             dataPos += width == 0
                     ? (prefixed ? 4 * skipped : 0) + bytePrefix[pageRow] - bytePrefix[row]

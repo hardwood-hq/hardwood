@@ -16,7 +16,7 @@ import dev.hardwood.reader.ParquetReadException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// What the `PLAIN` readers ([FlatPageValues#plain], [BinaryPageValues#plain]) do with a data page
+/// What the `PLAIN` readers ([NumericPageValues#plain], [BinaryPageValues#plain]) do with a data page
 /// whose value section is not the size its values take, read through [PageDecoder]'s entry points.
 /// A section that runs out is an EOF; one with bytes left over would otherwise decode into values
 /// read at the wrong boundaries, so it is refused as well.

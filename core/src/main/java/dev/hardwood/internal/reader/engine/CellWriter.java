@@ -26,7 +26,7 @@ import dev.hardwood.internal.reader.batch.NestedBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPage;
-import dev.hardwood.internal.reader.decode.FlatPageValues;
+import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.memory.WorkingSet;
@@ -379,7 +379,7 @@ final class CellWriter {
             PageDecoder.InPlaceNestedPage nulls = info.isNullPlaceholder()
                     ? task.decoder().nullsInPlace(info.placeholderNumValues(), levels, false) : null;
             DataPage dataPage = nulls == null ? page.get() : null;
-            FlatPageValues fixed = binary ? null : nulls != null ? nulls.flat()
+            NumericPageValues fixed = binary ? null : nulls != null ? nulls.flat()
                     : task.decoder().decodeFlat(dataPage, dictionary, levels, buffers);
             BinaryPageValues bytes = !binary ? null : nulls != null ? nulls.binary()
                     : task.decoder().decodeFlatBinary(dataPage, dictionary, levels, buffers);

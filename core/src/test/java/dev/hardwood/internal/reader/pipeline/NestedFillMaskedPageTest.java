@@ -22,7 +22,7 @@ import dev.hardwood.internal.reader.batch.NestedBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
-import dev.hardwood.internal.reader.decode.FlatPageValues;
+import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.decode.PageTrimmer;
@@ -111,7 +111,7 @@ class NestedFillMaskedPageTest {
         int[] rep = { 0, 1, 0, 0, 0, 1, 0 };
         byte[] plain = plain("a", "bb", "ccc", "dd", "e");
         PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
-        BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, MAX_DEF, def.length, FlatPageValues.countNonNull(def, MAX_DEF, def.length), plain, 0,
+        BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, MAX_DEF, def.length, NumericPageValues.countNonNull(def, MAX_DEF, def.length), plain, 0,
                 plain.length, scratch);
         NestedPageTask page = page(new PageDecoder.InPlaceNestedPage(def.length, def, rep, 0, null, values, null),
                 new int[]{ 1, 2, 3, 5 }, scratch);
@@ -141,7 +141,7 @@ class NestedFillMaskedPageTest {
             int[] rep = { 0, 1, 0, 0, 0, 1, 0 };
             byte[] plain = plain("a", "bb", "ccc", "dd", "e");
             PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
-            BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, MAX_DEF, def.length, FlatPageValues.countNonNull(def, MAX_DEF, def.length),
+            BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, MAX_DEF, def.length, NumericPageValues.countNonNull(def, MAX_DEF, def.length),
                     plain, 0, plain.length, scratch);
             NestedPageTask bytePage = page(new PageDecoder.InPlaceNestedPage(def.length, def, rep, 0, null, values,
                     null), new int[]{ 1, 2, 3, 5 }, scratch);
@@ -185,7 +185,7 @@ class NestedFillMaskedPageTest {
                 plain.putInt(values[i]);
             }
         }
-        FlatPageValues flat = FlatPageValues.plain(PhysicalType.INT32, def, MAX_DEF, values.length, FlatPageValues.countNonNull(def, MAX_DEF, values.length), plain.array(), 0,
+        NumericPageValues flat = NumericPageValues.plain(PhysicalType.INT32, def, MAX_DEF, values.length, NumericPageValues.countNonNull(def, MAX_DEF, values.length), plain.array(), 0,
                 plain.position());
         return new PageDecoder.InPlaceNestedPage(values.length, def, rep, k, flat, null, null);
     }
