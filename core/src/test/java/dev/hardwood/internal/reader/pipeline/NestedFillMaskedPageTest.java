@@ -112,7 +112,7 @@ class NestedFillMaskedPageTest {
         int[] rep = { 0, 1, 0, 0, 0, 1, 0 };
         byte[] plain = plain("a", "bb", "ccc", "dd", "e");
         PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
-        BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, MAX_DEF, def.length, NumericPageValues.countNonNull(def, MAX_DEF, def.length), plain, 0,
+        BinaryPageValues values = DataPages.binaryPlain(PhysicalType.BYTE_ARRAY, 0, def, MAX_DEF, def.length, NumericPageValues.countNonNull(def, MAX_DEF, def.length), plain, 0,
                 plain.length, scratch);
         NestedPageTask page = page(new PageDecoder.InPlaceNestedPage(def.length, def, rep, 0, null, values, null),
                 new int[]{ 1, 2, 3, 5 }, scratch);
@@ -142,7 +142,7 @@ class NestedFillMaskedPageTest {
             int[] rep = { 0, 1, 0, 0, 0, 1, 0 };
             byte[] plain = plain("a", "bb", "ccc", "dd", "e");
             PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
-            BinaryPageValues values = BinaryPageValues.plain(PhysicalType.BYTE_ARRAY, 0, def, MAX_DEF, def.length, NumericPageValues.countNonNull(def, MAX_DEF, def.length),
+            BinaryPageValues values = DataPages.binaryPlain(PhysicalType.BYTE_ARRAY, 0, def, MAX_DEF, def.length, NumericPageValues.countNonNull(def, MAX_DEF, def.length),
                     plain, 0, plain.length, scratch);
             NestedPageTask bytePage = page(new PageDecoder.InPlaceNestedPage(def.length, def, rep, 0, null, values,
                     null), new int[]{ 1, 2, 3, 5 }, scratch);

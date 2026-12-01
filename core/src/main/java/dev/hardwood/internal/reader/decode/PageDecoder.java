@@ -345,8 +345,8 @@ public class PageDecoder {
                 : null;
         BinaryPageValues binary = binaryWidth < 0
                 ? null
-                : BinaryPageValues.plain(column.type(), binaryWidth, definitionLevels, maxDefLevel, numValues, 0,
-                        NO_BYTES, 0, 0, scratch);
+                : BinaryPageValues.of(definitionLevels, maxDefLevel, numValues, 0,
+                        plainBinaryDecoder(definitionLevels, numValues, 0, NO_BYTES, 0, 0, scratch));
         return new InPlaceNestedPage(numValues, definitionLevels, repetitionLevels, 0, flat, binary, null);
     }
 
@@ -396,15 +396,23 @@ public class PageDecoder {
 
     private BinaryPageValues binaryValues(InPlacePage page, Dictionary dictionary, LevelScratch scratch,
                                           boolean kept) {
+        return BinaryPageValues.of(page.definitionLevels, column.maxDefinitionLevel(), page.numValues, page.nonNull,
+                binaryDecoder(page, dictionary, scratch, kept));
+    }
+
+    /// The decoder of a binary page's encoding over its value section, which checks the section and
+    /// measures the page's rows.
+    private BinaryDecoder binaryDecoder(InPlacePage page, Dictionary dictionary, LevelScratch scratch,
+                                        boolean kept) {
         int maxDefLevel = column.maxDefinitionLevel();
         return switch (page.encoding) {
-            case PLAIN -> BinaryPageValues.plain(column.type(), binaryWidth, page.definitionLevels, maxDefLevel,
+            case PLAIN -> plainBinaryDecoder(page.definitionLevels, page.numValues, page.nonNull, page.data,
+                    page.valuesOffset, page.limit, scratch);
+            case BYTE_STREAM_SPLIT -> FixedWidthBinaryDecoder.byteStreamSplit(binaryWidth, page.definitionLevels, maxDefLevel,
                     page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch);
-            case BYTE_STREAM_SPLIT -> BinaryPageValues.byteStreamSplit(binaryWidth, page.definitionLevels,
-                    maxDefLevel, page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch);
-            case DELTA_LENGTH_BYTE_ARRAY -> BinaryPageValues.deltaLength(page.definitionLevels, maxDefLevel,
+            case DELTA_LENGTH_BYTE_ARRAY -> VariableWidthDecoder.deltaLength(page.definitionLevels, maxDefLevel,
                     page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch);
-            case DELTA_BYTE_ARRAY -> BinaryPageValues.deltaByteArray(binaryWidth, page.definitionLevels,
+            case DELTA_BYTE_ARRAY -> VariableWidthDecoder.deltaByteArray(binaryWidth, page.definitionLevels,
                     maxDefLevel, page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch,
                     valueBytes -> workingSet.page(page.numValues, page.uncompressedSize, page.decodedBytes,
                             page.encoding, kept, valueBytes));
@@ -412,10 +420,21 @@ public class PageDecoder {
                 if (!(dictionary instanceof Dictionary.ByteArrayDictionary binaryDictionary)) {
                     throw new ParquetReadException("A " + column.type() + " page refers to a dictionary of another type");
                 }
-                yield BinaryPageValues.ids(page.definitionLevels, maxDefLevel, page.numValues, page.nonNull, page.data,
-                        page.valuesOffset, page.limit, binaryDictionary);
+                yield BinaryIdsDecoder.of(page.nonNull, page.data, page.valuesOffset, page.limit, binaryDictionary);
             }
         };
+    }
+
+    /// The decoder of a binary page's `PLAIN` values: length-prefixed for a `BYTE_ARRAY` column,
+    /// [#binaryWidth] bytes each for any other.
+    private BinaryDecoder plainBinaryDecoder(int[] definitionLevels, int numValues, int nonNull, byte[] data,
+                                             int offset, int limit, LevelScratch scratch) {
+        int maxDefLevel = column.maxDefinitionLevel();
+        return binaryWidth == 0
+                ? VariableWidthDecoder.plain(column.type(), definitionLevels, maxDefLevel, numValues, nonNull, data,
+                        offset, limit, scratch)
+                : FixedWidthBinaryDecoder.plain(column.type(), binaryWidth, definitionLevels, maxDefLevel, numValues,
+                        nonNull, data, offset, limit, scratch);
     }
 
     /// A data page read for a fill that reads its values in place: its values `[valuesOffset,

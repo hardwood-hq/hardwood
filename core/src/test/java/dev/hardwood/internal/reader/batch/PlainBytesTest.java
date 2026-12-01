@@ -16,6 +16,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
+import dev.hardwood.internal.reader.decode.DataPages;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.metadata.PhysicalType;
@@ -35,7 +36,7 @@ class PlainBytesTest {
     @Test
     void fixedWidthValuesFillChunksAcrossTheBoundary() {
         byte[] data = fixedWidthValues(VALUES);
-        BinaryPageValues page = BinaryPageValues.plain(PhysicalType.FIXED_LEN_BYTE_ARRAY, WIDTH, null, 0, VALUES, NumericPageValues.countNonNull(null, 0, VALUES),
+        BinaryPageValues page = DataPages.binaryPlain(PhysicalType.FIXED_LEN_BYTE_ARRAY, WIDTH, null, 0, VALUES, NumericPageValues.countNonNull(null, 0, VALUES),
                 data, 0, data.length, new PageDecoder.LevelScratch());
 
         BinaryBatchValues out = copy(page, VALUES);
@@ -53,7 +54,7 @@ class PlainBytesTest {
                 split[b * VALUES + v] = values[v * WIDTH + b];
             }
         }
-        BinaryPageValues page = BinaryPageValues.byteStreamSplit(WIDTH, null, 0, VALUES, NumericPageValues.countNonNull(null, 0, VALUES), split, 0, split.length,
+        BinaryPageValues page = DataPages.binarySplit(WIDTH, null, 0, VALUES, NumericPageValues.countNonNull(null, 0, VALUES), split, 0, split.length,
                 new PageDecoder.LevelScratch());
 
         BinaryBatchValues out = copy(page, VALUES);
@@ -67,7 +68,7 @@ class PlainBytesTest {
     @Test
     void consecutiveFillsShareChunksAcrossTheBoundary() {
         byte[] data = fixedWidthValues(VALUES);
-        BinaryPageValues page = BinaryPageValues.plain(PhysicalType.FIXED_LEN_BYTE_ARRAY, WIDTH, null, 0, VALUES, NumericPageValues.countNonNull(null, 0, VALUES),
+        BinaryPageValues page = DataPages.binaryPlain(PhysicalType.FIXED_LEN_BYTE_ARRAY, WIDTH, null, 0, VALUES, NumericPageValues.countNonNull(null, 0, VALUES),
                 data, 0, data.length, new PageDecoder.LevelScratch());
         BinaryBatchValues out = new BinaryBatchValues(VALUES);
         out.prepareForFill();
