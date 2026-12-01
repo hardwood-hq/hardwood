@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
-import dev.hardwood.internal.reader.decode.FlatPageValues;
+import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.decode.PageTrimmer;
@@ -45,7 +45,7 @@ public final class NestedPageTask extends PageTask {
     /// Guarded by the page: the cursor of the last fill done, which no fill reads from until one
     /// takes it, `null` where none is parked or another fill took it.
     private BinaryPageValues parkedBinary;
-    private FlatPageValues parkedFlat;
+    private NumericPageValues parkedFlat;
 
     public NestedPageTask(PageInfo info, String fileName, int rowGroup, int pageIndex, BatchPlan.RowGroupBatches batches,
                           PageDecoder decoder, long firstRow, PageDecoder.LevelScratch scratch) {
@@ -85,8 +85,8 @@ public final class NestedPageTask extends PageTask {
 
     /// A cursor over the page's values read in place, for a fill that reads from page row `row`
     /// on, as [#binaryCursor] gives one.
-    synchronized FlatPageValues flatCursor(int row) {
-        FlatPageValues parked = parkedFlat;
+    synchronized NumericPageValues flatCursor(int row) {
+        NumericPageValues parked = parkedFlat;
         if (parked != null && parked.row() <= row) {
             parkedFlat = null;
             return parked;
@@ -102,7 +102,7 @@ public final class NestedPageTask extends PageTask {
         }
     }
 
-    synchronized void parkCursor(FlatPageValues cursor) {
+    synchronized void parkCursor(NumericPageValues cursor) {
         if (parkedFlat == null || parkedFlat.row() < cursor.row()) {
             parkedFlat = cursor;
         }

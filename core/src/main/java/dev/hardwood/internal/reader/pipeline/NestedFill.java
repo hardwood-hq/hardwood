@@ -19,8 +19,8 @@ import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.batch.PlainBytes;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
-import dev.hardwood.internal.reader.decode.FlatPageValues;
 import dev.hardwood.internal.reader.decode.KeptRuns;
+import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.schema.ColumnSchema;
@@ -288,7 +288,7 @@ final class NestedFill {
     /// @return the value slots written
     private static int copyInPlace(NestedSegment segment, Object out, int valueStart, int slotLevel) {
         KeptRuns runs = segment.page.inPlace.runs();
-        FlatPageValues values = segment.page.flatCursor(firstPageRow(segment, runs));
+        NumericPageValues values = segment.page.flatCursor(firstPageRow(segment, runs));
         int written;
         if (runs == null) {
             written = values.copy(segment.valueStart, out, valueStart, segment.values(), slotLevel);

@@ -43,7 +43,7 @@ public final class InPlacePageReads {
         };
     }
 
-    private Object write(FlatPageValues values, ColumnSchema column) {
+    private Object write(NumericPageValues values, ColumnSchema column) {
         int size = values.size();
         Object out = switch (column.type()) {
             case BOOLEAN -> numbers instanceof boolean[] a && a.length >= size ? a : new boolean[size];

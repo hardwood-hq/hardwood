@@ -32,7 +32,7 @@ class ByteStreamSplitBinaryFillTest {
             plain[i] = (byte) (i * 29 + 7);
         }
         byte[] split = ByteStreamSplitEncoder.encode(plain, 0, count, width);
-        BinaryPageValues values = BinaryPageValues.byteStreamSplit(width, null, 0, count, FlatPageValues.countNonNull(null, 0, count), split, 0, split.length,
+        BinaryPageValues values = BinaryPageValues.byteStreamSplit(width, null, 0, count, NumericPageValues.countNonNull(null, 0, count), split, 0, split.length,
                 new PageDecoder.LevelScratch());
 
         BinaryBatchValues out = new BinaryBatchValues(count);

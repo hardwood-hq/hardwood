@@ -2,7 +2,7 @@
 
 Tracking issue: #2017.
 
-`FlatPageValues` holds the state of every encoding it reads, and tells the encoding from which
+`NumericPageValues` holds the state of every encoding it reads, and tells the encoding from which
 of those fields is set: `ids != null`, `alpLimit > 0`, `deltaLimit > 0`, `stride > 0`,
 `plainValues != null`, all taken through one 13-argument constructor and branched on in
 `copyDense`, `skipTo` and `cursor()`. Part of each encoding's decoding lives in the page reader
@@ -46,7 +46,7 @@ and calls the matching `read*`. Since #2003 a page with nulls is read by runs, s
 interface call per run; the N300 probe on #2017 measured even one megamorphic call per value as
 free.
 
-## Stage 1: fixed-width values (`FlatPageValues`)
+## Stage 1: fixed-width values (`NumericPageValues`)
 
 | Encoding | Decoder | Change |
 |---|---|---|
@@ -54,10 +54,10 @@ free.
 | `PLAIN`, from a direct buffer | new `PlainBufferDecoder` | as above over the buffer, read without copying |
 | `BYTE_STREAM_SPLIT` | `ByteStreamSplitDecoder` | becomes an instance holding the section, the stride and its position; the static kernels stay for the binary reader |
 | `DELTA_BINARY_PACKED` | `DeltaBinaryPackedDecoder` | implements the interface over its existing `readInts`, `readLongs`, `skip` |
-| `ALP` | `AlpDecoder` | takes over the vector buffer and the position from `FlatPageValues` |
+| `ALP` | `AlpDecoder` | takes over the vector buffer and the position from `NumericPageValues` |
 | dictionary ids, `RLE` booleans | new `DictionaryDecoder` (`internal.reader.decode`) | `DictionaryIndices.SpanCursor` and the dictionary's values; takes over `copyIds`, `fill` and `gather` |
 
-`FlatPageValues` keeps the type, the levels, the counts, the row cursor, the spreads and one
+`NumericPageValues` keeps the type, the levels, the counts, the row cursor, the spreads and one
 `ValueDecoder`. Its factories keep their signatures and every check they make today (section
 sizes, the delta header, `AlpDecoder.validate`, the dictionary's type), and differ only in the
 decoder they build. `cursor()` copies the decoder.
@@ -102,5 +102,5 @@ documents with this plan deleted.
 
 - The level representation, the counts and the spreads (#2036).
 - Running RLE runs of ids or levels as runs (#726).
-- Nested pages read through the same `FlatPageValues` and `BinaryPageValues`, so they take the
+- Nested pages read through the same `NumericPageValues` and `BinaryPageValues`, so they take the
   decoders with no change of their own.

@@ -324,14 +324,14 @@ public final class DataPages {
                 : values(page.binary(), column.maxDefinitionLevel());
     }
 
-    /// The values of a numeric page, one per entry, written by [FlatPageValues#copy].
-    static Object values(FlatPageValues values, PhysicalType type) {
+    /// The values of a numeric page, one per entry, written by [NumericPageValues#copy].
+    static Object values(NumericPageValues values, PhysicalType type) {
         return values(values, type, 0);
     }
 
     /// The values of a numeric page's entries from `from` on, read through a cursor whose first
     /// read starts there.
-    static Object values(FlatPageValues values, PhysicalType type, int from) {
+    static Object values(NumericPageValues values, PhysicalType type, int from) {
         int length = values.size() - from;
         Object out = numericArray(type, length);
         values.cursor().copy(from, out, 0, length);
@@ -341,10 +341,10 @@ public final class DataPages {
     /// The values of a numeric page's entries, read through one cursor in runs of `keep` entries
     /// with `drop` entries passed over after each, as the fill of a masked page reads them; an
     /// entry passed over keeps its type's default.
-    static Object valuesInRuns(FlatPageValues values, PhysicalType type, int keep, int drop) {
+    static Object valuesInRuns(NumericPageValues values, PhysicalType type, int keep, int drop) {
         int size = values.size();
         Object out = numericArray(type, size);
-        FlatPageValues cursor = values.cursor();
+        NumericPageValues cursor = values.cursor();
         for (int r = 0; r < size; r += keep + drop) {
             cursor.copy(r, out, r, Math.min(keep, size - r));
         }
@@ -363,7 +363,7 @@ public final class DataPages {
     }
 
     /// The values of a binary page's entries, read through one cursor in runs of `keep` entries with
-    /// `drop` entries passed over after each, as [#valuesInRuns(FlatPageValues, PhysicalType, int, int)]
+    /// `drop` entries passed over after each, as [#valuesInRuns(NumericPageValues, PhysicalType, int, int)]
     /// reads a numeric page; an entry passed over is `null`.
     static byte[][] valuesInRuns(BinaryPageValues values, int maxDefinitionLevel, int keep, int drop) {
         BinaryPageValues cursor = values.cursor();

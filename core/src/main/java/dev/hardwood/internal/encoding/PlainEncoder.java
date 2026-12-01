@@ -12,7 +12,7 @@ import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /// Encoder for the PLAIN encoding, the layout the reader's `PLAIN` value readers
-/// (`FlatPageValues.plain`, `BinaryPageValues.plain`) read in place.
+/// (`NumericPageValues.plain`, `BinaryPageValues.plain`) read in place.
 public final class PlainEncoder {
 
     private PlainEncoder() {
