@@ -135,10 +135,7 @@ final class UnitPageIndex implements PageFilterEvaluator.IndexLookup {
             while (pageFirstRow < intervalEnd) {
                 PageLocation next = page + 1 < pageCount ? allPages.get(page + 1) : null;
                 long pageEndRow = next != null ? next.firstRowIndex() : rowGroupRowCount;
-                // a page inside the interval is kept whole; only one at its edge needs a mask
-                PageRowMask mask = intervalStart <= pageFirstRow && pageEndRow <= intervalEnd && pageFirstRow < pageEndRow
-                        ? PageRowMask.ALL
-                        : matchingRows.maskForPage(pageFirstRow, pageEndRow, interval);
+                PageRowMask mask = matchingRows.maskForPage(pageFirstRow, pageEndRow, interval);
                 if (mask != null) {
                     needed.add(new NeededPage(location, mask, page, Math.toIntExact(pageEndRow - pageFirstRow)));
                 }
