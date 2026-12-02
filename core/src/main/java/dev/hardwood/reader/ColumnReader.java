@@ -475,33 +475,12 @@ public class ColumnReader implements Closeable {
         else {
             // A batch derived by consumer-side record selection carries no precomputed
             // view; build it from the sliced levels.
-            currentRealView = currentNestedBatch.fixedListK > 0
-                    ? fixedListRealView(currentNestedBatch)
-                    : NestedLevelComputer.computeRealView(
-                            currentNestedBatch.definitionLevels,
-                            currentNestedBatch.repetitionLevels,
-                            currentNestedBatch.valueCount,
-                            currentNestedBatch.recordCount,
-                            column.maxDefinitionLevel(),
-                            layers);
+            NestedBatch b = currentNestedBatch;
+            currentRealView = NestedLevelComputer.realView(b.definitionLevels, b.repetitionLevels, b.valueCount,
+                    b.recordCount, b.fixedListK, false, column.maxDefinitionLevel(), layers, true);
         }
         realViewComputed = true;
         return currentRealView;
-    }
-
-    /// Real-items view for a fixed-width fixed-size-list batch: all leaves present, so
-    /// the single `REPEATED` layer carries arithmetic offsets and every validity
-    /// is `null`; `realToRawLeaf` is `null` because the dense value stream is
-    /// already the real-items stream (identity), so leaf values pass through
-    /// without compaction.
-    private NestedLevelComputer.RealView fixedListRealView(NestedBatch batch) {
-        int k = batch.fixedListK;
-        int recordCount = batch.recordCount;
-        int layerCount = layers.count();
-        return new NestedLevelComputer.RealView(
-                NestedLevelComputer.fixedListLayerOffsets(k, recordCount, layers),
-                new long[layerCount][], null,
-                Math.multiplyExact(recordCount, k), null);
     }
 
     /// Returns the leaf-values backing array sized to [#getValueCount()].
