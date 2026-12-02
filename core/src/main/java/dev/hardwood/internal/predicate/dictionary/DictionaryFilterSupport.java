@@ -284,30 +284,13 @@ public final class DictionaryFilterSupport {
     }
 
     private static boolean absentNaNFloat16(Dictionary.ByteArrayDictionary dict) {
-        for (int c = 0; c < dict.chunkCount(); c++) {
-            byte[] bytes = dict.chunkBytes(c);
-            int[] offsets = dict.chunkOffsets(c);
-            for (int k = 0; k < offsets.length - 1; k++) {
-                // A half is NaN when its exponent bits are all set and its mantissa is not zero.
-                if (offsets[k + 1] - offsets[k] == FixedWidths.FLOAT16 && (halfBitsAt(bytes, offsets[k]) & 0x7FFF) > 0x7C00) {
-                    return false;
-                }
-            }
-        }
-        return true;
+        // A half is NaN when its exponent bits are all set and its mantissa is not zero.
+        return !dict.anyEntry((bytes, from, to) -> to - from == FixedWidths.FLOAT16
+                && (halfBitsAt(bytes, from) & 0x7FFF) > 0x7C00);
     }
 
     private static boolean absent(Dictionary.ByteArrayDictionary dict, byte[] value) {
-        for (int c = 0; c < dict.chunkCount(); c++) {
-            byte[] bytes = dict.chunkBytes(c);
-            int[] offsets = dict.chunkOffsets(c);
-            for (int k = 0; k < offsets.length - 1; k++) {
-                if (BinaryComparator.sliceEquals(bytes, offsets[k], offsets[k + 1], value)) {
-                    return false;
-                }
-            }
-        }
-        return true;
+        return !dict.anyEntry((bytes, from, to) -> BinaryComparator.sliceEquals(bytes, from, to, value));
     }
 
     // One pass, one probe per entry into an index over the literals.
@@ -367,28 +350,11 @@ public final class DictionaryFilterSupport {
     }
 
     private static boolean absentHalfBits(Dictionary.ByteArrayDictionary dict, RangeBitmask bitmask) {
-        for (int c = 0; c < dict.chunkCount(); c++) {
-            byte[] bytes = dict.chunkBytes(c);
-            int[] offsets = dict.chunkOffsets(c);
-            for (int k = 0; k < offsets.length - 1; k++) {
-                if (offsets[k + 1] - offsets[k] == FixedWidths.FLOAT16 && bitmask.contains(halfBitsAt(bytes, offsets[k]))) {
-                    return false;
-                }
-            }
-        }
-        return true;
+        return !dict.anyEntry((bytes, from, to) -> to - from == FixedWidths.FLOAT16
+                && bitmask.contains(halfBitsAt(bytes, from)));
     }
 
     private static boolean absent(Dictionary.ByteArrayDictionary dict, BinarySet set) {
-        for (int c = 0; c < dict.chunkCount(); c++) {
-            byte[] bytes = dict.chunkBytes(c);
-            int[] offsets = dict.chunkOffsets(c);
-            for (int k = 0; k < offsets.length - 1; k++) {
-                if (set.contains(bytes, offsets[k], offsets[k + 1])) {
-                    return false;
-                }
-            }
-        }
-        return true;
+        return !dict.anyEntry(set::contains);
     }
 }
