@@ -43,6 +43,11 @@ public final class KeptRuns {
         return count;
     }
 
+    /// The values the runs keep, all together.
+    int total() {
+        return count == 0 ? 0 : keptStarts[count - 1] + lengths[count - 1];
+    }
+
     /// Whether the last run ends at the page's last value: the mask keeps the page's last record.
     public boolean keepsLastValue() {
         return keepsLastValue;
