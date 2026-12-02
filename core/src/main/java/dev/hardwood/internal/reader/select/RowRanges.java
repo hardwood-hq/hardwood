@@ -234,10 +234,7 @@ public class RowRanges {
         if (pageLastRow <= pageFirstRow) {
             return null;
         }
-        int first = fromInterval;
-        while (first < intervalCount() && intervalEnd(first) <= pageFirstRow) {
-            first++;
-        }
+        int first = firstEndingAfter(pageFirstRow, fromInterval);
         int end = first;
         while (end < intervalCount() && intervalStart(end) < pageLastRow) {
             end++;
@@ -254,6 +251,17 @@ public class RowRanges {
             result[pos++] = Math.toIntExact(Math.min(intervalEnd(i), pageLastRow) - pageFirstRow);
         }
         return PageRowMask.of(result);
+    }
+
+    /// The first interval from `from` on that ends after row `row`: the first that can still reach
+    /// `row` or a later one, [#intervalCount()] where none does. A caller walking rows in order
+    /// passes the interval the previous call returned.
+    public int firstEndingAfter(long row, int from) {
+        int i = from;
+        while (i < intervalCount() && intervalEnd(i) <= row) {
+            i++;
+        }
+        return i;
     }
 
     /// Returns the first row of interval `i`.

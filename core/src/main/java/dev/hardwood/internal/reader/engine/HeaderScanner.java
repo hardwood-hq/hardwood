@@ -23,6 +23,7 @@ import dev.hardwood.internal.reader.fetch.FileRange;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
 import dev.hardwood.internal.reader.plan.NeededPage;
 import dev.hardwood.internal.reader.select.PageRowMask;
+import dev.hardwood.internal.reader.select.RowRanges;
 import dev.hardwood.internal.reader.step.Parsed;
 import dev.hardwood.jfr.RowGroupScannedEvent;
 import dev.hardwood.metadata.ColumnChunk;
@@ -53,6 +54,8 @@ final class HeaderScanner {
         private long position;
         private long valuesRead;
         private int pages;
+        /// the first interval of the unit's matching rows that can still reach a page the scan finds
+        private int interval;
         private ChunkDictionary dictionary;
         /// the AND-necessary leaves whose inline statistics drop a page, and their readability
         private List<ResolvedPredicate> leaves = List.of();
@@ -402,8 +405,7 @@ final class HeaderScanner {
         // a flat page's rows are its values: a page filter masks them, and drops a page it keeps
         // no row of
         long row = row(s);
-        PageRowMask mask = columns.nested(s.column()) ? PageRowMask.ALL
-                : s.unit().plan().matching().maskForPage(row, row + values);
+        PageRowMask mask = columns.nested(s.column()) ? PageRowMask.ALL : mask(s, row, row + values);
         if (mask == null) {
             return;
         }
@@ -431,6 +433,16 @@ final class HeaderScanner {
         // row, which may be lower
         fetcher.pageIn(tracked.ranges(), tracked.key());
         tracker.add(s.placement(), tracked);
+    }
+
+    /// The mask of the scan's page of rows `[first, end)` under its unit's matching rows, looked
+    /// for from the first interval that can still reach the page: a scan finds its pages in row
+    /// order, so it passes each interval once rather than once per page.
+    private static PageRowMask mask(Scan s, long first, long end) {
+        RowRanges matching = s.unit().plan().matching();
+        PageRowMask mask = matching.maskForPage(first, end, s.interval);
+        s.interval = matching.firstEndingAfter(end, s.interval);
+        return mask;
     }
 
     /// Whether the scan's column needs no further row of the chunk: a flat column's pages cover
