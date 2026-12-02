@@ -10,6 +10,7 @@ package dev.hardwood.internal.reader.row;
 import java.util.List;
 
 import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.row.PqStruct;
 import dev.hardwood.schema.ColumnSchema;
@@ -161,17 +162,7 @@ final class FlatStructs {
             bits = new long[words];
             presenceWords[field] = bits;
         }
-        for (int word = 0; word < words; word++) {
-            int base = word << 6;
-            int end = Math.min(64, records - base);
-            long bitsOfWord = 0L;
-            for (int bit = 0; bit < end; bit++) {
-                if (levels[base + bit] >= structLevel) {
-                    bitsOfWord |= 1L << bit;
-                }
-            }
-            bits[word] = bitsOfWord;
-        }
+        NestedLevelComputer.markReaching(levels, records, structLevel, bits);
         return bits;
     }
 
