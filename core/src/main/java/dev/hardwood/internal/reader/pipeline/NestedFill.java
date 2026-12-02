@@ -73,9 +73,9 @@ final class NestedFill {
         int k = -1;
         boolean allPresent = true;
         for (int i = 0; i < segments.size(); i++) {
-            PageMeasure measure = segments.get(i).page.measure;
-            k = k < 0 || k == measure.fixedListK() ? measure.fixedListK() : 0;
-            allPresent &= measure.allPresent();
+            PageDecoder.DecodedPage page = segments.get(i).page.decoded;
+            k = k < 0 || k == page.fixedListK() ? page.fixedListK() : 0;
+            allPresent &= page.definitionLevels() == null;
         }
         boolean fixedWidth = k > 0;
         boolean keepLevels = mode != NestedIndexMode.REAL_VIEW;
