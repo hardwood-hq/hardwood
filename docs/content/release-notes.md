@@ -18,6 +18,7 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 Highlights of this release:
 
 - A map key can be a group: a `struct`, `LIST`, `MAP` or `FILE` ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
+- Faster `FLOAT16` reads through the row readers: a dictionary-encoded `FLOAT16` vector column reads about three times as fast ([#2053](https://github.com/hardwood-hq/hardwood/issues/2053))
 
 **Breaking Changes:**
 

@@ -66,7 +66,7 @@ class PageFailureRetentionTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2)) {
             PreparedRead prepared = ReadEngines.prepared(List.of(file), context, ColumnProjection.all(), null, 0);
             try (ReadEngine engine = prepared.start(ProjectedSchema.create(prepared.schema(), ColumnProjection.all()),
-                    layers, NestedIndexMode.ALL_ITEMS, false, PAGE_VALUES, PAGE_VALUES, List.of(exchange), null)) {
+                    layers, NestedIndexMode.ALL_ITEMS, false, false, PAGE_VALUES, PAGE_VALUES, List.of(exchange), null)) {
                 assertThatThrownBy(() -> {
                     while (exchange.poll() != null) {
                         // drains to the failure

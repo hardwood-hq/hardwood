@@ -18,7 +18,6 @@ import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.FlatBatch;
-import dev.hardwood.schema.ColumnSchema;
 
 /// A flat column's batch under construction: the work of one column for one batch of the
 /// batch plan, the [FlatBatch] it fills and the [FlatSegment]s placed into it in page order.
@@ -126,14 +125,14 @@ public final class FlatCell implements BatchCell<FlatBatch> {
     /// did: a returned holder's array when it is large enough, a new one otherwise. Runs on the first task that reaches the cell; another that reaches it
     /// meanwhile parks on the cell's lock until the array exists, rather than spinning while it is
     /// zeroed, and the lock orders the array's creation before its writes into it.
-    public FlatBatch allocate(BatchExchange<FlatBatch> exchange, ColumnSchema column) {
+    public FlatBatch allocate(BatchExchange<FlatBatch> exchange, BatchValueForm form) {
         if (!allocated) {
             allocation.lock();
             try {
                 if (!allocated) {
                     FlatBatch taken = exchange.newBatch();
                     if (taken.values == null || taken.capacity < capacity) {
-                        taken.values = BatchValueForm.of(column).allocate(capacity);
+                        taken.values = form.allocate(capacity);
                         taken.capacity = capacity;
                     }
                     if (taken.definitionLevels != null && taken.definitionLevels.length < capacity) {

@@ -13,9 +13,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
 
+import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.schema.FixedWidthValidator;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.reader.ParquetReadException;
+import dev.hardwood.schema.ColumnSchema;
 
 /// Typed dictionary for dictionary-encoded Parquet columns.
 /// Each variant holds a primitive array of dictionary values.
@@ -43,6 +45,54 @@ public sealed interface Dictionary {
             case BOOLEAN -> throw new UnsupportedOperationException(
                     "Dictionary encoding not supported for BOOLEAN type");
         };
+    }
+
+    /// Parses the dictionary of `column`, whose entries take `form`: a `FLOAT16` column's in a
+    /// primitive form widened to floats ([#parseFloat16]), any other's as its physical type gives.
+    static Dictionary parse(byte[] data, int length, int numValues, ColumnSchema column, BatchValueForm form) {
+        if (form == BatchValueForm.FLOAT && BatchValueForm.isFloat16(column)) {
+            return parseFloat16(data, length, numValues);
+        }
+        return parse(data, length, numValues, column.type(), column.typeLength());
+    }
+
+    /// Parses the dictionary of a `FLOAT16` column into the floats its entries stand for, each
+    /// widened once ([LogicalTypeConverter#float16At]).
+    ///
+    /// @param data decompressed dictionary page data
+    /// @param length the number of bytes of `data` the page holds
+    /// @param numValues number of dictionary entries
+    static FloatDictionary parseFloat16(byte[] data, int length, int numValues) {
+        long size = (long) numValues * Short.BYTES;
+        if (size > length) {
+            throw new ParquetReadException("Unexpected EOF while reading fixed-length byte array");
+        }
+        requireConsumed(Math.toIntExact(length - size), numValues, PhysicalType.FIXED_LEN_BYTE_ARRAY);
+        float[] values = new float[numValues];
+        for (int i = 0; i < numValues; i++) {
+            values[i] = LogicalTypeConverter.float16At(data, i * Short.BYTES);
+        }
+        return new FloatDictionary(values);
+    }
+
+    /// `dictionary`, parsed with its entries as stored, as dictionary pruning parses one, in the
+    /// form `column`'s entries take in a read: a `FLOAT16` column's widened to floats where the
+    /// read holds it in [BatchValueForm#FLOAT] form, unchanged otherwise.
+    static Dictionary inForm(Dictionary dictionary, ColumnSchema column, BatchValueForm form) {
+        if (form == BatchValueForm.FLOAT && BatchValueForm.isFloat16(column)
+                && dictionary instanceof ByteArrayDictionary stored) {
+            return widenFloat16(stored);
+        }
+        return dictionary;
+    }
+
+    /// The dictionary of a `FLOAT16` column as floats.
+    private static FloatDictionary widenFloat16(ByteArrayDictionary stored) {
+        float[] values = new float[stored.size()];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = LogicalTypeConverter.float16At(stored.entryBuffer(i), stored.entryStart(i));
+        }
+        return new FloatDictionary(values);
     }
 
     private static Dictionary parseNumbers(byte[] data, int length, int numValues, PhysicalType type) {

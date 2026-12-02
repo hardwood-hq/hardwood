@@ -23,6 +23,7 @@ import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.RowGroupBloomFilterSource;
 import dev.hardwood.internal.predicate.RowGroupFilterEvaluator;
 import dev.hardwood.internal.predicate.dictionary.RowGroupDictionaryFilterSource;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.fetch.FileRange;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
@@ -33,6 +34,7 @@ import dev.hardwood.jfr.RowGroupFilterEvent;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.RowGroup;
+import dev.hardwood.schema.ColumnSchema;
 import jdk.jfr.Event;
 
 /// The pruning of a read's row groups by metadata, in four stages: statistics pruning when a file
@@ -136,7 +138,9 @@ public final class RowGroupPruning {
         long bytes = 0;
         for (int c = inputs.columns.nextSetBit(0); c >= 0; c = inputs.columns.nextSetBit(c + 1)) {
             DataPage page = inputs.dictionaries.readAhead(c);
-            long task = page == null ? 0 : DataPage.taskBytes(page.header(), unit.fileSchema().getColumn(c));
+            // a dictionary page, parsed with its entries as stored
+            ColumnSchema column = unit.fileSchema().getColumn(c);
+            long task = page == null ? 0 : DataPage.taskBytes(page.header(), column, BatchValueForm.of(column));
             bytes += task > DecodeBuffers.RETAINED_BYTES ? task : 0;
         }
         return bytes;

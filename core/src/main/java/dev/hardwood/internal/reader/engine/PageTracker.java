@@ -17,6 +17,7 @@ import java.util.function.Supplier;
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.HardwoodContextImpl;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.DictionaryParser;
@@ -455,10 +456,11 @@ final class PageTracker {
                                                        Consumer<T> onValue, Consumer<Throwable> onFailure) {
         ReadAheadBuffer readAhead = context.readAheadBuffer();
         ColumnSchema schema = columns.schema(tracked.column());
+        BatchValueForm form = columns.form(tracked.column());
         Charge charge = new Charge();
         return new JobScheduler.Job<>(tracked.key(), charged, JobScheduler.Kind.DECODE, charge, buffers -> {
                     PageSource page = new PageSource(tracked);
-                    long own = charged > 0 ? 0 : taskBytes(tracked, schema, page);
+                    long own = charged > 0 ? 0 : taskBytes(tracked, schema, form, page);
                     if (own > DecodeBuffers.RETAINED_BYTES) {
                         if (!readAhead.tryCharge(own)) {
                             return new Attempt<>(null, own, page.header());
@@ -515,12 +517,12 @@ final class PageTracker {
 
     /// The buffers the task decoding `tracked` holds, from its header ([DataPage#taskBytes]), or a
     /// null placeholder's levels; `0` for a page whose header does not parse: its decode fails on it.
-    private static long taskBytes(TrackedPage tracked, ColumnSchema schema, PageSource page) {
+    private static long taskBytes(TrackedPage tracked, ColumnSchema schema, BatchValueForm form, PageSource page) {
         if (tracked.placeholder() > 0) {
-            return WorkingSet.Column.pageBuffers(schema, tracked.placeholder(), 0, Encoding.PLAIN);
+            return WorkingSet.Column.pageBuffers(schema, form, tracked.placeholder(), 0, Encoding.PLAIN);
         }
         try {
-            return DataPage.taskBytes(page.get().header(), schema);
+            return DataPage.taskBytes(page.get().header(), schema, form);
         }
         catch (RuntimeException e) {
             return 0;

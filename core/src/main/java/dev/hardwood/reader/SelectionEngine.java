@@ -88,7 +88,7 @@ final class SelectionEngine {
     /// top-level leaves are accepted: a column read decodes a leaf below a struct through its
     /// levels, into a batch that carries no `matches` array.
     static CompiledBatchFilter compile(FileSchema schema, ProjectedSchema decoded, ResolvedPredicate resolved) {
-        return BatchFilterCompiler.tryCompile(resolved, schema, decoded::toProjectedIndex, false);
+        return BatchFilterCompiler.tryCompile(resolved, schema, decoded::toProjectedIndex, false, false);
     }
 
     /// Builds an engine for `resolved` over the decoded projection, reading

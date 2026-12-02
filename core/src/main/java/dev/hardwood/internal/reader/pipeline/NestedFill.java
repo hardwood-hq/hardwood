@@ -64,6 +64,7 @@ final class NestedFill {
     /// @throws IllegalStateException if the cell's values draw on two dictionaries, or its bytes
     ///         would exceed 2 GB
     static NestedBatch fill(NestedCell cell, BatchExchange<NestedBatch> exchange, ColumnSchema column,
+                            BatchValueForm form,
                             NestedLevelComputer.Layers layers, NestedIndexMode mode,
                             BinaryBatchValues.ViewDemand viewDemand, DecodeBuffers buffers) {
         List<NestedSegment> segments = cell.segments();
@@ -114,7 +115,7 @@ final class NestedFill {
         int slots = realView != null ? realView.valueCount() : values;
         int slotLevel = slots != values ? layers.itemDefThresholds()[layers.count()] : 0;
 
-        Object out = BatchValueForm.of(column).allocate(slots);
+        Object out = form.allocate(slots);
         if (out instanceof BinaryBatchValues binary) {
             fillBinary(segments, slots, binary, viewDemand, slotLevel);
         }

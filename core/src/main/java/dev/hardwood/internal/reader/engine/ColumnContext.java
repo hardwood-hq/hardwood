@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.HardwoodContextImpl;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.reader.pipeline.PageTask;
@@ -26,6 +27,8 @@ import dev.hardwood.schema.ColumnSchema;
 final class ColumnContext {
 
     private final ColumnSchema[] schemas;
+    /// per column, the form its values take in the read's batches
+    private final BatchValueForm[] forms;
     /// per column, its layers where it is decoded through levels, `null` for a flat one
     private final List<NestedLevelComputer.Layers> layers;
     /// the read's working set, which every decode and dictionary charges before it allocates
@@ -34,9 +37,10 @@ final class ColumnContext {
     /// per column, what its dictionaries' charges are made under, one at a time
     private final Object[] dictionaryCharges;
 
-    ColumnContext(ColumnSchema[] schemas, List<NestedLevelComputer.Layers> layers, WorkingSet workingSet,
-                  boolean footersSupplied) {
+    ColumnContext(ColumnSchema[] schemas, BatchValueForm[] forms, List<NestedLevelComputer.Layers> layers,
+                  WorkingSet workingSet, boolean footersSupplied) {
         this.schemas = schemas;
+        this.forms = forms;
         this.layers = layers;
         this.workingSet = workingSet;
         this.footersSupplied = footersSupplied;
@@ -55,6 +59,16 @@ final class ColumnContext {
         return schemas[column];
     }
 
+    /// The form each column's values take in the read's batches, by column.
+    BatchValueForm[] forms() {
+        return forms;
+    }
+
+    /// The form `column`'s values take in the read's batches.
+    BatchValueForm form(int column) {
+        return forms[column];
+    }
+
     /// Whether `column` is decoded through levels.
     boolean nested(int column) {
         return layers.get(column) != null;
@@ -67,7 +81,7 @@ final class ColumnContext {
 
     /// The working set's handle for `column`.
     WorkingSet.Column workingSet(int column) {
-        return workingSet.column(column, schemas[column]);
+        return workingSet.column(column, schemas[column], forms[column]);
     }
 
     /// Runs `charge`, which charges a dictionary of `column`'s chunk of `u`, against the batches

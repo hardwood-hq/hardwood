@@ -103,9 +103,10 @@ public final class FlatRowReader implements FileAwareRowReader {
     private final int[] fieldOfColumn;
     private final InternedNameMap nameToIndex;
     private final String[] fieldNames;
-    /// The leaf of each top-level primitive field, `null` for a struct field.
-    private final PhysicalType[] physicalTypes;
     private final ColumnSchema[] columnSchemas;
+    /// The form each primitive field's values take in the read's batches, `null` for a struct
+    /// field: which typed slot holds them.
+    private final BatchValueForm[] forms;
     /// Per-field decode strategy for [#getValue(int)], precomputed once from each
     /// column's fixed `(physicalType, logicalType)` so the hot path is a single
     /// table lookup instead of re-deriving the branch on every value. [LeafKind#GROUP]
@@ -131,6 +132,9 @@ public final class FlatRowReader implements FileAwareRowReader {
     private final double[][] doubleValues;
     private final boolean[][] booleanValues;
     private final BinaryBatchValues[] binaryValues;
+    /// Each primitive field's current values, whichever array they are held in, `null` for a
+    /// struct field: what the generic and raw reads start from.
+    private final Object[] heldValues;
     private final FlatBatch[] previousBatches;
 
     /// The struct state, or `null` when every top-level field is a primitive.
@@ -237,12 +241,13 @@ public final class FlatRowReader implements FileAwareRowReader {
         this.doubleValues = new double[fieldCount][];
         this.booleanValues = new boolean[fieldCount][];
         this.binaryValues = new BinaryBatchValues[fieldCount];
+        this.heldValues = new Object[fieldCount];
         this.flatValidity = new long[fieldCount][];
         this.fieldOfColumn = new int[payload.getProjectedColumnCount()];
         Arrays.fill(fieldOfColumn, -1);
         this.fieldNames = new String[fieldCount];
-        this.physicalTypes = new PhysicalType[fieldCount];
         this.columnSchemas = new ColumnSchema[fieldCount];
+        this.forms = new BatchValueForm[fieldCount];
         this.kinds = new LeafKind[fieldCount];
         this.textColumns = new boolean[fieldCount];
         for (int field = 0; field < fieldCount; field++) {
@@ -251,8 +256,8 @@ public final class FlatRowReader implements FileAwareRowReader {
             if (node instanceof SchemaNode.PrimitiveNode primitive) {
                 ColumnSchema col = fileSchema.getColumn(primitive.columnIndex());
                 fieldOfColumn[payload.toProjectedIndex(primitive.columnIndex())] = field;
-                physicalTypes[field] = col.type();
                 columnSchemas[field] = col;
+                forms[field] = BatchValueForm.of(col, true);
                 kinds[field] = LeafKind.of(col.type(), col.logicalType());
                 textColumns[field] = TextColumns.holdsText(col.type(), col.logicalType());
             }
@@ -319,7 +324,7 @@ public final class FlatRowReader implements FileAwareRowReader {
         // predicate; null falls through to the record-matcher path below.
         CompiledBatchFilter compiledFilter = null;
         if (filter != null) {
-            compiledFilter = BatchFilterCompiler.tryCompile(filter, schema, decoded::toProjectedIndex, true);
+            compiledFilter = BatchFilterCompiler.tryCompile(filter, schema, decoded::toProjectedIndex, true, true);
         }
         ColumnBatchMatcher[] columnBatchMatchers = compiledFilter != null ? compiledFilter.columnMatchers() : null;
         final boolean batchMatchers = compiledFilter != null;
@@ -362,7 +367,7 @@ public final class FlatRowReader implements FileAwareRowReader {
             BatchExchange<FlatBatch> buffer = BatchExchange.recyclingEveryHolder(
                     columnSchema.name(), () -> {
                         FlatBatch b = new FlatBatch();
-                        b.values = BatchValueForm.of(columnSchema).allocate(batchSize);
+                        b.values = BatchValueForm.of(columnSchema, true).allocate(batchSize);
                         if (b.values instanceof BinaryBatchValues binary) {
                             binary.keepChunks();
                         }
@@ -379,7 +384,7 @@ public final class FlatRowReader implements FileAwareRowReader {
             buffers[i] = buffer;
         }
         List<NestedLevelComputer.Layers> flat = Collections.nCopies(buffers.length, null);
-        ReadEngine engine = read.start(decoded, flat, NestedIndexMode.ALL_ITEMS, false, batchSize, budgetRows,
+        ReadEngine engine = read.start(decoded, flat, NestedIndexMode.ALL_ITEMS, false, true, batchSize, budgetRows,
                 new ArrayList<>(Arrays.asList(buffers)), columnFilters);
         // a build that fails once the read has started, its first batch's included, closes the read
         try {
@@ -653,19 +658,13 @@ public final class FlatRowReader implements FileAwareRowReader {
             }
             return values[rowIndex];
         }
-        // FLOAT16 surfaces as FIXED_LEN_BYTE_ARRAY(2) annotated Float16Type; any other
-        // column is one the caller has asked for a float it does not hold.
+        // A FLOAT16 is held widened to floats as a FLOAT is, so a column without floats is one the
+        // caller has asked for a float it does not hold, or one read before the first row.
         ColumnSchema col = leaf(fieldIndex, "a float");
-        LogicalAccessorKind.requireFloat16(currentFileName, col.name(), col.type(), col.logicalType());
-        if (isNull(fieldIndex)) {
-            throwNull(fieldIndex);
+        if (col.type() != PhysicalType.FLOAT) {
+            LogicalAccessorKind.requireFloat16(currentFileName, col.name(), col.type(), col.logicalType());
         }
-        try {
-            return binaryValues[fieldIndex].float16At(rowIndex);
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
+        throw typeMismatch(fieldIndex, "a float");
     }
 
     @Override
@@ -744,10 +743,13 @@ public final class FlatRowReader implements FileAwareRowReader {
             return null;
         }
         BinaryBatchValues values = binaryValues[fieldIndex];
-        if (values == null) {
-            throw typeMismatch(fieldIndex, "bytes");
+        if (values != null) {
+            return values.byteArrayAt(rowIndex);
         }
-        return values.byteArrayAt(rowIndex);
+        if (floatValues[fieldIndex] != null && BatchValueForm.isFloat16(columnSchemas[fieldIndex])) {
+            return LeafDecoder.float16Bytes(floatValues[fieldIndex][rowIndex]);
+        }
+        throw typeMismatch(fieldIndex, "bytes");
     }
 
     @Override
@@ -917,11 +919,7 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// fails naming the file and the column it was read from.
     private Object convertedValue(int fieldIndex) {
         try {
-            return binaryValues[fieldIndex] != null
-                    ? LeafDecoder.convertAt(binaryValues[fieldIndex], rowIndex, physicalTypes[fieldIndex],
-                            columnSchemas[fieldIndex].logicalType())
-                    : LeafDecoder.decode(rawValueUnchecked(fieldIndex), LeafKind.CONVERT,
-                            physicalTypes[fieldIndex], columnSchemas[fieldIndex].logicalType());
+            return LeafDecoder.convertAt(heldValues[fieldIndex], rowIndex, columnSchemas[fieldIndex]);
         }
         catch (RuntimeException e) {
             throw ExceptionContext.addReadContext(currentFileName, ExceptionContext.UNKNOWN_ROW_GROUP,
@@ -946,13 +944,13 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// already established the value is present (`!isNull(fieldIndex)`); the
     /// returned value is never `null`.
     private Object rawValueUnchecked(int fieldIndex) {
-        return switch (physicalTypes[fieldIndex]) {
-            case INT32 -> intValues[fieldIndex][rowIndex];
-            case INT64 -> longValues[fieldIndex][rowIndex];
-            case FLOAT -> floatValues[fieldIndex][rowIndex];
+        return switch (forms[fieldIndex]) {
+            case INT -> intValues[fieldIndex][rowIndex];
+            case LONG -> longValues[fieldIndex][rowIndex];
+            case FLOAT -> LeafDecoder.storedFloat(floatValues[fieldIndex][rowIndex], columnSchemas[fieldIndex]);
             case DOUBLE -> doubleValues[fieldIndex][rowIndex];
             case BOOLEAN -> booleanValues[fieldIndex][rowIndex];
-            case BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY, INT96 -> binaryValues[fieldIndex].byteArrayAt(rowIndex);
+            case BINARY -> binaryValues[fieldIndex].byteArrayAt(rowIndex);
         };
     }
 
@@ -1258,6 +1256,7 @@ public final class FlatRowReader implements FileAwareRowReader {
 
     /// Points the typed slot of the field's type at `values`, leaving the others `null`.
     private void installValues(int fieldIndex, Object values) {
+        heldValues[fieldIndex] = values;
         intValues[fieldIndex] = values instanceof int[] ints ? ints : null;
         longValues[fieldIndex] = values instanceof long[] longs ? longs : null;
         floatValues[fieldIndex] = values instanceof float[] floats ? floats : null;
@@ -1266,17 +1265,10 @@ public final class FlatRowReader implements FileAwareRowReader {
         binaryValues[fieldIndex] = values instanceof BinaryBatchValues binary ? binary : null;
     }
 
-    /// The primitive field's batch values, from the typed slot of its physical type, for the
-    /// decodes in [LeafDecoder] that take the array of whichever type the column holds.
+    /// The primitive field's batch values, whichever array the batch holds them in, for the decodes
+    /// in [LeafDecoder] that take the array of whichever type the column holds.
     private Object valuesOf(int fieldIndex) {
-        return switch (physicalTypes[fieldIndex]) {
-            case INT32 -> intValues[fieldIndex];
-            case INT64 -> longValues[fieldIndex];
-            case FLOAT -> floatValues[fieldIndex];
-            case DOUBLE -> doubleValues[fieldIndex];
-            case BOOLEAN -> booleanValues[fieldIndex];
-            case BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY, INT96 -> binaryValues[fieldIndex];
-        };
+        return heldValues[fieldIndex];
     }
 
     /// The failure of a primitive accessor for a type the field at `fieldIndex` does not hold,

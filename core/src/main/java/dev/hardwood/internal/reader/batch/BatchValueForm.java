@@ -7,6 +7,7 @@
  */
 package dev.hardwood.internal.reader.batch;
 
+import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.schema.ColumnSchema;
 
@@ -16,8 +17,14 @@ import dev.hardwood.schema.ColumnSchema;
 /// The form decides everything after a page's bytes are read: which array a batch allocates
 /// ([#allocate]), what a batch and a dictionary are charged per value ([#bytesPerValue]), which
 /// fill a decoded page takes, and whether a read ends its batches at row-group boundaries, which a
-/// [#BINARY] batch needs because it draws on one column chunk's dictionary. How the bytes are read
-/// (page and dictionary parsing, encoding checks, statistics) follows the column's physical type.
+/// [#BINARY] batch needs because it draws on one column chunk's dictionary. Which encodings a page
+/// may carry, how its header, levels and statistics are read, and the bytes its values take follow
+/// the column's physical type; the decoder its values and its dictionary's entries are read through
+/// follows the form.
+///
+/// A read chooses the form of a `FLOAT16` column: the row readers, which hand its values out as
+/// `float`, decode it into a `float[]` ([#of(ColumnSchema, boolean)]); every other read, the column
+/// reader's among them, keeps its stored bytes in a [#BINARY] batch.
 ///
 /// Orthogonal to `LeafKind` (`internal.reader.row`), which tells how a row reader's generic
 /// accessor turns a decoded value into the object it returns.
@@ -42,9 +49,23 @@ public enum BatchValueForm {
         this.bytesPerValue = bytesPerValue;
     }
 
-    /// The form `column`'s values take in a batch.
+    /// The form `column`'s values take in a batch of a read that keeps every value as stored: the
+    /// form of its physical type.
     public static BatchValueForm of(ColumnSchema column) {
         return of(column.type());
+    }
+
+    /// The form `column`'s values take in a batch of a read that decodes a `FLOAT16` into a
+    /// `float[]` where `widensFloat16` holds, and keeps it as stored otherwise.
+    public static BatchValueForm of(ColumnSchema column, boolean widensFloat16) {
+        return widensFloat16 && isFloat16(column) ? FLOAT : of(column.type());
+    }
+
+    /// Whether `column` holds `FLOAT16` values: a `FIXED_LEN_BYTE_ARRAY(2)` annotated `FLOAT16`.
+    public static boolean isFloat16(ColumnSchema column) {
+        return column.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY
+                && column.logicalType() instanceof LogicalType.Float16Type
+                && column.typeLength() != null && column.typeLength() == 2;
     }
 
     /// The form the values of a column of physical type `type` take in a batch.

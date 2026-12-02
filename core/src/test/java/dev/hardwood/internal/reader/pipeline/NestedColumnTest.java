@@ -227,7 +227,7 @@ class NestedColumnTest {
             BatchExchange<NestedBatch> exchange = BatchExchange.detachingNested(column.name(), batchSize);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context,
                     ignored -> ReadProjection.of(decoded), null, maxRows);
-            try (ReadEngine engine = prepared.start(decoded, List.of(layers), mode, true, batchSize, batchSize,
+            try (ReadEngine engine = prepared.start(decoded, List.of(layers), mode, true, false, batchSize, batchSize,
                     List.of(exchange), null)) {
                 List<NestedBatch> batches = new ArrayList<>();
                 NestedBatch batch;

@@ -17,6 +17,7 @@ import dev.hardwood.internal.compression.CodecExpansion;
 import dev.hardwood.internal.compression.Decompressor;
 import dev.hardwood.internal.metadata.DictionaryPageHeader;
 import dev.hardwood.internal.metadata.PageHeader;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.reader.step.ByteSource;
@@ -306,11 +307,11 @@ public final class DictionaryParser {
                 compressedSize, header.uncompressedPageSize());
         workingSet.dictionary(numValues, header.uncompressedPageSize());
         return decompress(compressedData, numValues, header.uncompressedPageSize(),
-                columnSchema, metaData.codec(), context, buffers);
+                columnSchema, workingSet.form(), metaData.codec(), context, buffers);
     }
 
     private static Dictionary decompress(ByteBuffer compressedData, int numValues,
-                                          int uncompressedSize, ColumnSchema column,
+                                          int uncompressedSize, ColumnSchema column, BatchValueForm form,
                                           CompressionCodec codec,
                                           HardwoodContextImpl context, DecodeBuffers buffers) {
         // An absent codec library leaves as it arrived. It names the dependency to
@@ -333,7 +334,7 @@ public final class DictionaryParser {
             throw parseFailure(column, numValues, uncompressedSize, compressedSize, codec, e);
         }
         try {
-            return Dictionary.parse(data, uncompressedSize, numValues, column.type(), column.typeLength());
+            return Dictionary.parse(data, uncompressedSize, numValues, column, form);
         }
         catch (ParquetReadException e) {
             // the parse's own refusal; any other exception of it is a check it lacks, and is not

@@ -9,22 +9,19 @@ package dev.hardwood.internal.reader.row;
 
 import dev.hardwood.row.PqFloatList;
 
-/// Flyweight [PqFloatList] that reads float values directly from a column array: a `FLOAT`
-/// element from its `float[]`, a `FLOAT16` element two bytes at a time from its binary values.
+/// Flyweight [PqFloatList] that reads float values directly from a column's `float[]`: a `FLOAT`
+/// element's, or a `FLOAT16` element's, which a row read holds widened to floats.
 final class PqFloatListImpl implements PqFloatList {
 
     private final NestedBatchIndex batch;
     private final int projectedCol;
     private final int start;
     private final int end;
-    private final boolean float16;
-
-    PqFloatListImpl(NestedBatchIndex batch, int projectedCol, int start, int end, boolean float16) {
+    PqFloatListImpl(NestedBatchIndex batch, int projectedCol, int start, int end) {
         this.batch = batch;
         this.projectedCol = projectedCol;
         this.start = start;
         this.end = end;
-        this.float16 = float16;
     }
 
     @Override
@@ -58,6 +55,11 @@ final class PqFloatListImpl implements PqFloatList {
         int size = size();
         float[] result = new float[size];
         Object values = batch.valueArrays[projectedCol];
+        if (batch.elementValidity[projectedCol] == null) {
+            // every element of the column is present
+            System.arraycopy((float[]) values, start, result, 0, size);
+            return result;
+        }
         for (int i = 0; i < size; i++) {
             if (batch.isElementNull(projectedCol, start + i)) {
                 throw new NullPointerException("Element at index " + i + " is null");
@@ -68,7 +70,7 @@ final class PqFloatListImpl implements PqFloatList {
     }
 
     private float valueAt(Object values, int valueIdx) {
-        return float16 ? LeafDecoder.float16At(values, valueIdx) : ((float[]) values)[valueIdx];
+        return ((float[]) values)[valueIdx];
     }
 
     private void checkBounds(int index) {

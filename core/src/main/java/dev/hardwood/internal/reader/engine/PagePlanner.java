@@ -18,6 +18,7 @@ import dev.hardwood.internal.io.HeldBytes;
 import dev.hardwood.internal.io.ReadRanges;
 import dev.hardwood.internal.predicate.LogContext;
 import dev.hardwood.internal.predicate.PageFilterEvaluator;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.DictionaryParser;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
@@ -41,6 +42,8 @@ import jdk.jfr.Event;
 final class PagePlanner {
 
     private final ColumnSchema[] schemas;
+    /// per column, the form its values and dictionary entries take in the read
+    private final BatchValueForm[] forms;
     /// per decoded column, whether only the filter reads it
     private final boolean[] filterOnly;
     private final RowGroupPruning pruning;
@@ -48,7 +51,9 @@ final class PagePlanner {
     private final long maskedRows;
     private final int maxSpan = CoalescingPolicy.maxSpanBytes();
 
-    PagePlanner(ColumnSchema[] schemas, boolean[] filterOnly, RowGroupPruning pruning, long maskedRows) {
+    PagePlanner(ColumnSchema[] schemas, BatchValueForm[] forms, boolean[] filterOnly, RowGroupPruning pruning,
+                long maskedRows) {
+        this.forms = forms;
         this.schemas = schemas;
         this.filterOnly = filterOnly;
         this.pruning = pruning;
@@ -132,7 +137,7 @@ final class PagePlanner {
             names[c] = schemas[c].name();
             int ordinal = u.columnOrdinals().fileOrdinal(schemas[c].columnIndex());
             if (p.dictionaries() != null && p.dictionaries().loaded(ordinal) != null) {
-                preloaded[c] = p.dictionaries().loaded(ordinal);
+                preloaded[c] = Dictionary.inForm(p.dictionaries().loaded(ordinal), schemas[c], forms[c]);
                 dictionaryEnd[c] = p.dictionaries().loadedPageEnd(ordinal);
             }
             extents[c] = new CoalescingPolicy.Extent(c, path,

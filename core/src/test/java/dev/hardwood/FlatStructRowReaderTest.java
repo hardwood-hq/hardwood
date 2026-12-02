@@ -175,7 +175,7 @@ class FlatStructRowReaderTest {
             FileSchema schema = reader.getFileSchema();
             ProjectedSchema projected = ProjectedSchema.create(schema, ColumnProjection.all());
             assertThat(BatchFilterCompiler.tryCompile(FilterPredicateResolver.resolve(filter, schema), schema,
-                    projected::toProjectedIndex, true))
+                    projected::toProjectedIndex, true, true))
                     .as("filter %s must take the batch matchers", filter)
                     .isNotNull();
         }
@@ -201,7 +201,7 @@ class FlatStructRowReaderTest {
             FileSchema schema = reader.getFileSchema();
             ProjectedSchema projected = ProjectedSchema.create(schema, ColumnProjection.all());
             assertThat(BatchFilterCompiler.tryCompile(FilterPredicateResolver.resolve(filter, schema), schema,
-                    projected::toProjectedIndex, true))
+                    projected::toProjectedIndex, true, true))
                     .as("filter %s must take the per-row matcher", filter)
                     .isNull();
         }

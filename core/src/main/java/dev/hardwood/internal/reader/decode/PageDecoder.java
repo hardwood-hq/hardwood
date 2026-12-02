@@ -224,14 +224,24 @@ public class PageDecoder {
     private final boolean fixedListFastPathEnabled;
 
     /// The width of the column's plain binary values: `0` for length-prefixed values, `-1` for a
-    /// column that is not binary.
+    /// column whose values are decoded into a primitive array.
     private final int binaryWidth;
+
+    /// The form the column's values take in the read's batches.
+    private final BatchValueForm form;
+
+    /// Whether the column is a `FLOAT16` decoded into floats ([Float16Decoder]).
+    private final boolean widensFloat16;
+
+    /// The physical type whose primitive array the column's values are decoded into: the column's
+    /// own, or `FLOAT` for a `FLOAT16` decoded into floats.
+    private final PhysicalType numericType;
 
     /// Where the decoder charges each page before decoding it.
     private final WorkingSet.Column workingSet;
 
     /// A decoder of one column chunk's data pages, which charges each page to `workingSet` before
-    /// decoding it.
+    /// decoding it and decodes its values into the form `workingSet` holds them in.
     ///
     /// @param fixedListFastPathEnabled whether the fixed-size-list fast path may engage
     /// @param workingSet the read's handle for this column
@@ -244,12 +254,16 @@ public class PageDecoder {
         this.column = column;
         this.decompressorFactory = decompressorFactory;
         this.fixedListFastPathEnabled = fixedListFastPathEnabled;
-        this.binaryWidth = switch (column.type()) {
+        this.form = workingSet.form();
+        int width = switch (column.type()) {
             case BYTE_ARRAY -> 0;
             case INT96 -> 12;
             case FIXED_LEN_BYTE_ARRAY -> FixedWidthValidator.requireWidth(null, column);
             default -> -1;
         };
+        this.widensFloat16 = width > 0 && !form.isBinary();
+        this.binaryWidth = form.isBinary() ? width : -1;
+        this.numericType = widensFloat16 ? PhysicalType.FLOAT : column.type();
     }
 
     /// Reads a data page (`V1` or `V2`), in any encoding the format defines for its type: its
@@ -268,7 +282,7 @@ public class PageDecoder {
     public DecodedPage decode(DataPage dataPage, Dictionary dictionary, LevelScratch scratch, DecodeBuffers buffers,
                               boolean outlivesTask) {
         ParsedPage page = read(dataPage, dictionary, scratch, outlivesTask, buffers);
-        NumericPageValues numeric = binaryWidth < 0 ? numericValues(page, dictionary) : null;
+        NumericPageValues numeric = binaryWidth < 0 ? numericValues(page, dictionary, scratch, outlivesTask) : null;
         BinaryPageValues binary = binaryWidth < 0 ? null : binaryValues(page, dictionary, scratch, outlivesTask);
         page.commit(column);
         return new DecodedPage(page.numValues, page.definitionLevels, page.repetitionLevels,
@@ -296,8 +310,9 @@ public class PageDecoder {
             Arrays.fill(repetitionLevels, 0, numValues, 0);
         }
         NumericPageValues numeric = binaryWidth < 0
-                ? NumericPageValues.of(column.type(), definitionLevels, maxDefLevel, numValues, 0,
-                        plainDecoder(0, ByteBuffer.wrap(NO_BYTES)))
+                ? NumericPageValues.of(numericType, definitionLevels, maxDefLevel, numValues, 0,
+                        widensFloat16 ? Float16Decoder.plain(0, ByteBuffer.wrap(NO_BYTES))
+                                : plainDecoder(0, ByteBuffer.wrap(NO_BYTES)))
                 : null;
         BinaryPageValues binary = binaryWidth < 0
                 ? null
@@ -308,9 +323,31 @@ public class PageDecoder {
 
     private static final byte[] NO_BYTES = new byte[0];
 
-    private NumericPageValues numericValues(ParsedPage page, Dictionary dictionary) {
-        return NumericPageValues.of(column.type(), page.definitionLevels, column.maxDefinitionLevel(),
-                page.numValues, page.nonNull, numericDecoder(page, dictionary));
+    private NumericPageValues numericValues(ParsedPage page, Dictionary dictionary, LevelScratch scratch,
+                                            boolean outlivesTask) {
+        return NumericPageValues.of(numericType, page.definitionLevels, column.maxDefinitionLevel(),
+                page.numValues, page.nonNull, widensFloat16
+                        ? float16Decoder(page, dictionary, scratch, outlivesTask)
+                        : numericDecoder(page, dictionary));
+    }
+
+    /// The decoder of a `FLOAT16` page's encoding over its value section, which checks the section
+    /// and widens each value to a float: a dictionary page's through the chunk's dictionary, which
+    /// holds its entries widened once.
+    private ValueDecoder float16Decoder(ParsedPage page, Dictionary dictionary, LevelScratch scratch,
+                                        boolean outlivesTask) {
+        return switch (page.encoding) {
+            case PLAIN -> Float16Decoder.plain(page.nonNull, page.storedValues != null
+                    ? page.storedValues
+                    : ByteBuffer.wrap(page.data, page.valuesOffset, page.limit - page.valuesOffset));
+            case BYTE_STREAM_SPLIT -> Float16Decoder.byteStreamSplit(page.nonNull, page.data, page.valuesOffset,
+                    page.limit);
+            case DELTA_BYTE_ARRAY -> Float16Decoder.deltaByteArray(page.nonNull, page.data, page.valuesOffset,
+                    page.limit, scratch, valueBytes -> workingSet.page(page.numValues, page.uncompressedSize,
+                            page.decodedBytes, page.encoding, outlivesTask, valueBytes));
+            default -> DictionaryDecoder.of(PhysicalType.FLOAT, page.nonNull, page.data, page.valuesOffset,
+                    page.limit, dictionary);
+        };
     }
 
     /// The decoder of a numeric page's encoding over its value section, which checks the section.
@@ -811,7 +848,7 @@ public class PageDecoder {
     /// array, which the fixed-width assembly can bulk-copy. Elements held in
     /// `BinaryBatchValues` take the regular path.
     private boolean isFixedListElementSupported() {
-        return !BatchValueForm.of(column).isBinary();
+        return !form.isBinary();
     }
 
     /// Whether the column's level geometry is a single-level `LIST` the fast path

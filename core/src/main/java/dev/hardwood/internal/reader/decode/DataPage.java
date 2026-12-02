@@ -12,6 +12,7 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 
 import dev.hardwood.internal.metadata.PageHeader;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.metadata.Encoding;
 import dev.hardwood.reader.ParquetReadException;
@@ -54,16 +55,16 @@ public record DataPage(PageHeader header, int headerSize, ByteBuffer bytes) {
         }
     }
 
-    /// The buffers the task decoding the page `header` heads holds while it runs, from the header
-    /// alone, as the working set counts a task's: a dictionary page's decompressed bytes; a data
-    /// page's decompressed bytes, levels and scratch ([WorkingSet.Column#pageBuffers]); `0` for a
-    /// page of another type.
-    public static long taskBytes(PageHeader header, ColumnSchema schema) {
+    /// The buffers the task decoding the page `header` heads, of a column whose values take `form`,
+    /// holds while it runs, from the header alone, as the working set counts a task's: a dictionary
+    /// page's decompressed bytes; a data page's decompressed bytes, levels and scratch
+    /// ([WorkingSet.Column#pageBuffers]); `0` for a page of another type.
+    public static long taskBytes(PageHeader header, ColumnSchema schema, BatchValueForm form) {
         return switch (header.type()) {
             case DICTIONARY_PAGE -> header.uncompressedPageSize();
-            case DATA_PAGE -> WorkingSet.Column.pageBuffers(schema, header.dataPageHeader().numValues(),
+            case DATA_PAGE -> WorkingSet.Column.pageBuffers(schema, form, header.dataPageHeader().numValues(),
                     header.uncompressedPageSize(), header.dataPageHeader().encoding());
-            case DATA_PAGE_V2 -> WorkingSet.Column.pageBuffers(schema, header.dataPageHeaderV2().numValues(),
+            case DATA_PAGE_V2 -> WorkingSet.Column.pageBuffers(schema, form, header.dataPageHeaderV2().numValues(),
                     header.uncompressedPageSize(), header.dataPageHeaderV2().encoding());
             default -> 0;
         };

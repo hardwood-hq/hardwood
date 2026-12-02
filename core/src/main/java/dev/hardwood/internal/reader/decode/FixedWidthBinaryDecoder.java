@@ -44,16 +44,7 @@ public final class FixedWidthBinaryDecoder implements BinaryDecoder {
     public static FixedWidthBinaryDecoder plain(PhysicalType type, int width, int[] definitionLevels,
                                                 int maxDefinitionLevel, int numValues, int nonNull, byte[] data,
                                                 int offset, int limit, PageDecoder.LevelScratch scratch) {
-        long bytes = (long) nonNull * width;
-        if (bytes > limit - offset) {
-            throw new ParquetReadException(type == PhysicalType.INT96
-                    ? "Unexpected EOF while reading INT96"
-                    : "Unexpected EOF while reading fixed-length byte array");
-        }
-        if (bytes != limit - offset) {
-            throw new ParquetReadException("PLAIN value section does not end with its " + nonNull + " " + type
-                    + " values; leftover bytes: " + (limit - offset - bytes));
-        }
+        checkPlain(type, width, nonNull, limit - offset);
         return new FixedWidthBinaryDecoder(data, offset, width, 0,
                 bytePrefix(definitionLevels, maxDefinitionLevel, numValues, nonNull, width, scratch));
     }
@@ -67,13 +58,38 @@ public final class FixedWidthBinaryDecoder implements BinaryDecoder {
     public static FixedWidthBinaryDecoder byteStreamSplit(int width, int[] definitionLevels, int maxDefinitionLevel,
                                                           int numValues, int nonNull, byte[] data, int offset,
                                                           int limit, PageDecoder.LevelScratch scratch) {
-        long bytes = (long) nonNull * width;
-        if (bytes != limit - offset) {
-            throw new ParquetReadException("BYTE_STREAM_SPLIT value section holds " + (limit - offset)
-                    + " bytes, not the " + bytes + " of its " + nonNull + " FIXED_LEN_BYTE_ARRAY values");
-        }
+        checkByteStreamSplit(width, nonNull, limit - offset);
         return new FixedWidthBinaryDecoder(data, offset, width, Math.max(1, nonNull),
                 bytePrefix(definitionLevels, maxDefinitionLevel, numValues, nonNull, width, scratch));
+    }
+
+    /// Checks that a `PLAIN` value section of `length` bytes holds exactly `nonNull` values of
+    /// `type`, `width` bytes each.
+    ///
+    /// @throws ParquetReadException if it is shorter or longer
+    static void checkPlain(PhysicalType type, int width, int nonNull, int length) {
+        long bytes = (long) nonNull * width;
+        if (bytes > length) {
+            throw new ParquetReadException(type == PhysicalType.INT96
+                    ? "Unexpected EOF while reading INT96"
+                    : "Unexpected EOF while reading fixed-length byte array");
+        }
+        if (bytes != length) {
+            throw new ParquetReadException("PLAIN value section does not end with its " + nonNull + " " + type
+                    + " values; leftover bytes: " + (length - bytes));
+        }
+    }
+
+    /// Checks that a `BYTE_STREAM_SPLIT` value section of `length` bytes holds exactly `nonNull`
+    /// `FIXED_LEN_BYTE_ARRAY` values, `width` bytes each.
+    ///
+    /// @throws ParquetReadException if it does not
+    static void checkByteStreamSplit(int width, int nonNull, int length) {
+        long bytes = (long) nonNull * width;
+        if (bytes != length) {
+            throw new ParquetReadException("BYTE_STREAM_SPLIT value section holds " + length
+                    + " bytes, not the " + bytes + " of its " + nonNull + " FIXED_LEN_BYTE_ARRAY values");
+        }
     }
 
     /// The byte prefix of a page's rows whose values are `width` bytes each, into `scratch`;

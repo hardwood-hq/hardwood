@@ -15,10 +15,13 @@ import java.time.LocalTime;
 import java.util.UUID;
 
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
+import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.row.PqInterval;
+import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.SchemaNode;
 
 /// The leaf decode every row-reader accessor shares: `FlatRowReader`, `NestedBatchDataView`
@@ -30,16 +33,17 @@ import dev.hardwood.schema.SchemaNode;
 /// a leaf goes to. What is added here is the read from a batch's value array to a
 /// decoded value, and for the nested path the `SchemaNode` unwrap.
 ///
-/// Every `*At` method takes the column's value array as the batch holds it (`int[]`,
-/// `long[]` or [BinaryBatchValues]) and the value's index in it, so a reader addresses the
+/// Every `*At` method takes the column's value array as the batch holds it (a primitive array
+/// or [BinaryBatchValues]) and the value's index in it, so a reader addresses the
 /// array however its layout requires and hands over only the result. The `*At` methods
 /// carry no guard: the caller has established that the accessor fits the column, through
 /// [LogicalAccessorKind] or [TimestampAccessorKind]. The overloads taking a unit or a scale
 /// serve a caller decoding a whole column of elements, which reads it off the annotation
 /// once for the whole view; the overloads taking the annotation read it per value.
 ///
-/// [#decode] serves a generic accessor, which returns whatever the column holds and so
-/// starts from a boxed `Object`. The `read*` methods serve a typed accessor on the nested
+/// [#storedAt] and [#convertAt(Object, int, ColumnSchema)] serve a generic or raw accessor, which
+/// returns whatever the column holds and so starts from the array the batch holds, whichever it
+/// is. The `read*` methods serve a typed accessor on the nested
 /// path, unwrapping the leaf's `SchemaNode` and reading the stored primitive out of the
 /// batch without boxing it. `readDate`, `readString`, `readUuid` and `readInterval` apply
 /// their [LogicalAccessorKind] guard first; the caller checks the timestamp kind through
@@ -54,35 +58,8 @@ final class LeafDecoder {
     private LeafDecoder() {
     }
 
-    /// Decode a leaf value for a caller that takes whatever the column holds.
-    ///
-    /// A group node is returned untouched: struct, list and map values are built by
-    /// the flyweights themselves and never carry a leaf decode.
-    static Object decode(Object rawValue, SchemaNode schema) {
-        if (rawValue == null) {
-            return null;
-        }
-        LeafKind kind = LeafKind.of(schema);
-        if (kind == LeafKind.GROUP) {
-            return rawValue;
-        }
-        SchemaNode.PrimitiveNode primitive = (SchemaNode.PrimitiveNode) schema;
-        return decode(rawValue, kind, primitive.type(), primitive.logicalType());
-    }
-
-    /// Decode a present leaf value of the given kind, for a caller that classified the
-    /// column once, as `FlatRowReader` does at construction. A `STRING` leaf decodes from
-    /// the raw bytes here; a caller holding the batch reads the cached `String` instead.
-    static Object decode(Object rawValue, LeafKind kind, PhysicalType type, LogicalType logicalType) {
-        return switch (kind) {
-            case GROUP, RAW -> rawValue;
-            case INT96_TIMESTAMP -> LogicalTypeConverter.int96ToInstant((byte[]) rawValue);
-            case STRING, CONVERT -> LogicalTypeConverter.convert(rawValue, type, logicalType);
-        };
-    }
-
     /// Decode present value `idx` of a binary `CONVERT` leaf for a caller that takes whatever the
-    /// column holds, as [#decode] does. The annotations a typed accessor reads in place decode
+    /// column holds. The annotations a typed accessor reads in place decode
     /// from the bytes where they lie; any other takes a copy of the value, which it decodes or
     /// returns.
     static Object convertAt(BinaryBatchValues values, int idx, PhysicalType type, LogicalType logicalType) {
@@ -214,11 +191,76 @@ final class LeafDecoder {
         return ((BinaryBatchValues) values).intervalAt(idx);
     }
 
-    /// The float a `FLOAT16` leaf stores. The caller has ruled out a plain `FLOAT` column and
-    /// established that this one is annotated `FLOAT16`, through
+    /// The float a `FLOAT` or `FLOAT16` leaf holds: from the `float[]` a `FLOAT` and, in a row read,
+    /// a `FLOAT16` are held in, or from a `FLOAT16`'s stored bytes where a column read's record
+    /// filter reads it. The caller has established that the leaf is one of the two, through
     /// [LogicalAccessorKind#requireFloat16] or, for a list, through the element check of
     /// `PqListImpl.floats()`.
-    static float float16At(Object values, int idx) {
-        return ((BinaryBatchValues) values).float16At(idx);
+    static float floatAt(Object values, int idx) {
+        return values instanceof float[] floats ? floats[idx] : ((BinaryBatchValues) values).float16At(idx);
+    }
+
+    /// The stored value of present value `idx` of the leaf `column`, from the array its batch holds,
+    /// boxed as the raw accessors return it: a primitive as itself, a binary value as a copy of its
+    /// bytes, and a `FLOAT16` a row read holds as floats as the two bytes it stores
+    /// ([#float16Bytes]).
+    static Object storedAt(Object values, int idx, ColumnSchema column) {
+        return switch (values) {
+            case int[] a -> a[idx];
+            case long[] a -> a[idx];
+            case float[] a -> storedFloat(a[idx], column);
+            case double[] a -> a[idx];
+            case boolean[] a -> a[idx];
+            case BinaryBatchValues binary -> binary.byteArrayAt(idx);
+            default -> throw new IllegalStateException("Unexpected array type: " + values.getClass());
+        };
+    }
+
+    /// The stored value of `value`, a value of the leaf `column` held as a float: the two bytes a
+    /// `FLOAT16` stores ([#float16Bytes]), a `FLOAT` boxed.
+    static Object storedFloat(float value, ColumnSchema column) {
+        return column != null && BatchValueForm.isFloat16(column) ? float16Bytes(value) : (Object) value;
+    }
+
+    /// The decoded value of present value `idx` of the annotated leaf `column` ([LeafKind#CONVERT]),
+    /// from the array its batch holds: a binary value decoded where it lies ([#convertAt(BinaryBatchValues, int,
+    /// PhysicalType, LogicalType)]), a `FLOAT16` held as floats as its float, any other through
+    /// `LogicalTypeConverter` from its stored value.
+    static Object convertAt(Object values, int idx, ColumnSchema column) {
+        if (values instanceof BinaryBatchValues binary) {
+            return convertAt(binary, idx, column.type(), column.logicalType());
+        }
+        if (values instanceof float[] floats && BatchValueForm.isFloat16(column)) {
+            return floats[idx];
+        }
+        return LogicalTypeConverter.convert(storedAt(values, idx, column), column.type(), column.logicalType());
+    }
+
+    /// A copy of the stored bytes of value `idx` of the byte-array leaf `column`: out of its binary
+    /// values, or, for a `FLOAT16` a row read holds as floats, the two bytes of the half the float
+    /// was widened from ([#float16Bytes]). Any other leaf fails as a binary read of it does, as
+    /// does a float leaf whose schema is not known (`column` `null`).
+    static byte[] bytesAt(Object values, int idx, ColumnSchema column) {
+        if (values instanceof float[] floats && column != null && BatchValueForm.isFloat16(column)) {
+            return float16Bytes(floats[idx]);
+        }
+        return ((BinaryBatchValues) values).byteArrayAt(idx);
+    }
+
+    /// Tests the stored bytes of value `idx` of the byte-array leaf `column` with `test`, as
+    /// [#bytesAt] reads them.
+    static boolean testBytesAt(Object values, int idx, ColumnSchema column, BinaryValueTest test) {
+        if (values instanceof float[] floats && column != null && BatchValueForm.isFloat16(column)) {
+            byte[] bytes = float16Bytes(floats[idx]);
+            return test.testValue(bytes, 0, bytes.length);
+        }
+        return ((BinaryBatchValues) values).testAt(idx, test);
+    }
+
+    /// The two stored bytes, little-endian, of the `FLOAT16` value that widened to `value`
+    /// ([LogicalTypeConverter#float16Bits]).
+    static byte[] float16Bytes(float value) {
+        short bits = LogicalTypeConverter.float16Bits(value);
+        return new byte[] { (byte) bits, (byte) (bits >> 8) };
     }
 }

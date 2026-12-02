@@ -127,7 +127,7 @@ final class RowGroupPlanner {
         this.keptEstimate = new KeptRowsEstimate(batchPlan.capacity());
         this.filteredRead = filteredRead;
         this.skip = skip;
-        this.pages = new PagePlanner(schemas, filterOnly, pruning, maskedRows);
+        this.pages = new PagePlanner(schemas, columns.forms(), filterOnly, pruning, maskedRows);
         this.pruning = pruning;
         this.scheduler = scheduler;
         this.publisher = publisher;

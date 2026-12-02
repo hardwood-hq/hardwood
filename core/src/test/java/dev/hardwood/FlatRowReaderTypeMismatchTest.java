@@ -11,8 +11,12 @@ import java.nio.file.Paths;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
+import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ParquetFileWriter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -211,6 +215,26 @@ class FlatRowReaderTypeMismatchTest {
             assertThatThrownBy(() -> rows.getLong("id"))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("No current row; call next() before reading column 'id'");
+        }
+    }
+
+    /// `getFloat` on a `FLOAT` column of a reader that never received a batch fails as no current
+    /// row, as the other accessors do, rather than as a column that holds no floats.
+    @Test
+    void getFloatOnAReaderWithNoRowsFailsAsNoCurrentRow() throws Exception {
+        FileSchema schema = FileSchema.builder("t")
+                .primitive("f", PhysicalType.FLOAT, RepetitionType.REQUIRED)
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
+            // no rows
+        }
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()));
+             RowReader rows = reader.rowReader()) {
+            assertThat(rows.hasNext()).isFalse();
+            assertThatThrownBy(() -> rows.getFloat("f"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("No current row; call next() before reading column 'f'");
         }
     }
 }

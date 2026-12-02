@@ -7,11 +7,8 @@
  */
 package dev.hardwood.internal.reader.plan;
 
-import java.util.List;
-
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.reader.ParquetReadException;
-import dev.hardwood.schema.ColumnSchema;
 
 /// The batch boundaries of one read, decided once for every decoded column.
 ///
@@ -84,16 +81,16 @@ public final class BatchPlan {
         this.capLeft = maxRows;
     }
 
-    /// Whether a read decoding `columns` ends its batches at row-group boundaries: exactly when
-    /// one of the columns holds binary values (`BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY`, `INT96`),
-    /// flat or nested. A batch of binary values then draws on one column chunk's dictionary. The
-    /// cut costs every column of the read a batch hand-off per row group, which only a read with
-    /// a binary column has a use for.
+    /// Whether a read whose columns' values take `forms` ends its batches at row-group boundaries:
+    /// exactly when one of the columns holds its values in [BatchValueForm#BINARY] form, flat or
+    /// nested. A batch of binary values then draws on one column chunk's dictionary. The cut costs
+    /// every column of the read a batch hand-off per row group, which only a read with a binary
+    /// column has a use for.
     ///
-    /// @param columns every column the read decodes, predicate columns included
-    public static boolean endsBatchesAtRowGroupBoundaries(List<ColumnSchema> columns) {
-        for (ColumnSchema column : columns) {
-            if (BatchValueForm.of(column).isBinary()) {
+    /// @param forms the form of every column the read decodes, predicate columns included
+    public static boolean endsBatchesAtRowGroupBoundaries(BatchValueForm[] forms) {
+        for (BatchValueForm form : forms) {
+            if (form.isBinary()) {
                 return true;
             }
         }

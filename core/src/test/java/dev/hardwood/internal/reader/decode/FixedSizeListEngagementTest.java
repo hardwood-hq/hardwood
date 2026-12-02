@@ -13,16 +13,24 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import dev.hardwood.InputFile;
+import dev.hardwood.OutputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.TestDecodeBuffers;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.metadata.ColumnChunk;
+import dev.hardwood.metadata.LogicalType;
+import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ColumnEncoding;
+import dev.hardwood.writer.ParquetFileWriter;
+import dev.hardwood.writer.WriterConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -124,10 +132,42 @@ class FixedSizeListEngagementTest {
         assertThat(decodedPages).isGreaterThan(1);
     }
 
+    /// A `FLOAT16` element engages the fast path where the read holds it as floats, as a row read
+    /// does, and declines where it keeps the stored bytes, as a column read does.
+    @Test
+    void float16ElementEngagesWhereTheReadHoldsFloats(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("float16_vectors.parquet");
+        FileSchema schema = FileSchema.builder("t")
+                .list("v", RepetitionType.REQUIRED,
+                        element -> element.primitive(LogicalType.float16(), RepetitionType.REQUIRED))
+                .build();
+        int rows = 50;
+        int[] offsets = new int[rows + 1];
+        byte[][] elements = new byte[rows * 4][];
+        for (int i = 0; i < elements.length; i++) {
+            elements[i] = new byte[] { (byte) i, 0x3C };
+        }
+        for (int r = 0; r <= rows; r++) {
+            offsets[r] = r * 4;
+        }
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema,
+                WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build())) {
+            writer.columnWriter().writeBatch(batch -> batch.list("v", offsets).fixed("v.list.element", elements));
+        }
+        assertThat(firstPageFixedListK(file, true, BatchValueForm.FLOAT)).as("held as floats").isEqualTo(4);
+        assertThat(firstPageFixedListK(file, true, BatchValueForm.BINARY)).as("held as stored bytes").isZero();
+    }
+
+    private static int firstPageFixedListK(Path path, boolean fastPath) throws Exception {
+        return firstPageFixedListK(path, fastPath, null);
+    }
+
     /// Decodes the column's first data page with the fast path forced on or off
     /// and returns the resulting page's `fixedListK` (`> 0` iff the fast path
     /// engaged).
-    private static int firstPageFixedListK(Path path, boolean fastPath) throws Exception {
+    ///
+    /// @param form the form the read holds the leaf's values in, the stored one where `null`
+    private static int firstPageFixedListK(Path path, boolean fastPath, BatchValueForm form) throws Exception {
         InputFile inputFile = InputFile.of(path);
         inputFile.open();
         HardwoodContextImpl context = HardwoodContextImpl.create();
@@ -148,7 +188,9 @@ class FixedSizeListEngagementTest {
             ChunkPages.Page pageInfo = ChunkPages.of(inputFile, columnSchema, chunk, context).getFirst();
             PageDecoder decoder = new PageDecoder(
                     pageInfo.columnMetaData(), pageInfo.columnSchema(),
-                    context.decompressorFactory(), fastPath, WorkingSet.standalone(columnSchema));
+                    context.decompressorFactory(), fastPath, form == null
+                            ? WorkingSet.standalone(columnSchema)
+                            : new WorkingSet(1, 1024 * 1024).column(0, columnSchema, form));
             return decoder.decode(pageInfo.dataPage(), pageInfo.dictionary(),
                     new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true).fixedListK();
         }

@@ -18,7 +18,6 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.compression.DecompressorFactory;
 import dev.hardwood.internal.predicate.ColumnBatchMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
-import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.Dictionary;
@@ -379,7 +378,7 @@ final class CellWriter {
                           DecodeBuffers buffers) throws Exception {
         PageDecoder.LevelScratch levels = FlatFill.scratch(buffers);
         try {
-            boolean binary = BatchValueForm.of(columns.schema(column)).isBinary();
+            boolean binary = columns.form(column).isBinary();
             PageInfo info = task.info();
             // a page its inline statistics drop decodes as nulls, without bytes
             PageDecoder.DecodedPage decoded = info.isNullPlaceholder()
@@ -392,7 +391,7 @@ final class CellWriter {
             List<FlatCell> completed = new ArrayList<>(1);
             for (FlatSegment segment : task.segments()) {
                 FlatCell cell = segment.cell();
-                FlatBatch batch = cell.allocate(exchange(column), columns.schema(column));
+                FlatBatch batch = cell.allocate(exchange(column), columns.form(column));
                 if (binary) {
                     BinaryFill.fill(segment, bytes, (BinaryBatchValues) batch.values, maxDefinitionLevel);
                 }
@@ -447,7 +446,7 @@ final class CellWriter {
 
     /// Completes the column's batch of a flat cell once its last fill and its seal are both done.
     private void complete(int column, FlatCell cell) {
-        FlatBatch batch = cell.allocate(exchange(column), columns.schema(column));
+        FlatBatch batch = cell.allocate(exchange(column), columns.form(column));
         int records = cell.records();
         batch.recordCount = records;
         FlatFill.backfillValidity(cell);
@@ -470,7 +469,8 @@ final class CellWriter {
     private void fill(int column, NestedCell cell) {
         long key = publisher.of(column, cell).key();
         scheduler.add(new JobScheduler.Job<Void>(key, 0, JobScheduler.Kind.CPU, null, buffers -> {
-            cell.fill((BatchExchange<NestedBatch>) exchanges.get(column), columns.schema(column), columns.layers(column),
+            cell.fill((BatchExchange<NestedBatch>) exchanges.get(column), columns.schema(column), columns.form(column),
+                    columns.layers(column),
                     indexMode, views[column], buffers, scratch.get(column));
             return null;
         }, filled -> publisher.completed(column, cell), t -> {

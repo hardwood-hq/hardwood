@@ -9,6 +9,7 @@ package dev.hardwood.internal.reader.memory;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.metadata.FieldPath;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
@@ -47,6 +48,6 @@ class WorkingSetOutcomeTablesTest {
     private static WorkingSet.Column column(long limit, int outcomeTables, PhysicalType type) {
         ColumnSchema schema = new ColumnSchema(FieldPath.of("c"), type, RepetitionType.REQUIRED, null, 0, 0, 0,
                 null, null);
-        return new WorkingSet(1, limit, new int[]{ outcomeTables }).column(0, schema);
+        return new WorkingSet(1, limit, new int[]{ outcomeTables }).column(0, schema, BatchValueForm.of(schema));
     }
 }

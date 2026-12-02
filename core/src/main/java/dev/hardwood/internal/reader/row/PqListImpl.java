@@ -180,15 +180,13 @@ final class PqListImpl implements PqList {
 
     @Override
     public PqFloatList floats() {
-        // FLOAT16 (FLBA(2) + Float16Type) is read two bytes at a time out of the binary
-        // slot; plain FLOAT comes straight off a float[]. The element's annotation decides
-        // which, once per view.
+        // A row read holds a FLOAT16 (FLBA(2) + Float16Type) widened to floats, as it holds a
+        // FLOAT; any other element is not a float.
         SchemaNode.PrimitiveNode leaf = primitiveViewElement("a float");
-        boolean float16 = leaf.type() != PhysicalType.FLOAT;
-        if (float16 && !(leaf.logicalType() instanceof LogicalType.Float16Type)) {
+        if (leaf.type() != PhysicalType.FLOAT && !(leaf.logicalType() instanceof LogicalType.Float16Type)) {
             throw notReadableAs(leaf, "a float");
         }
-        return new PqFloatListImpl(batch, listDesc.firstLeafProjCol(), start, end, float16);
+        return new PqFloatListImpl(batch, listDesc.firstLeafProjCol(), start, end);
     }
 
     @Override

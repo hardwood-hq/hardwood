@@ -20,7 +20,6 @@ import java.util.UUID;
 import java.util.function.IntPredicate;
 
 import dev.hardwood.internal.predicate.ResolvedPredicate;
-import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.NestedBatch;
@@ -61,6 +60,8 @@ public final class PredicateView implements InPlaceBinaryAccessor {
 
     /// Decoded column index of each flat predicate column, by slot.
     private final int[] flatProjected;
+    /// per flat slot, its column's schema
+    private final ColumnSchema[] flatSchemas;
     private final StringToIntMap flatSlotByName;
     private final Object[] flatValues;
     /// Per-slot validity (set bit = present), or `null` when every value of the batch is present.
@@ -86,11 +87,12 @@ public final class PredicateView implements InPlaceBinaryAccessor {
 
     private int record;
 
-    private PredicateView(int[] flatProjected, StringToIntMap flatSlotByName,
+    private PredicateView(int[] flatProjected, ColumnSchema[] flatSchemas, StringToIntMap flatSlotByName,
                           NestedBatchDataView nestedView, int[] nestedProjected, ColumnSchema[] nestedSchemas,
                           boolean deriveElementValidity, int[] indexByColumn,
                           int variantLeafBase, int[] variantLeafCols) {
         this.flatProjected = flatProjected;
+        this.flatSchemas = flatSchemas;
         this.flatSlotByName = flatSlotByName;
         this.flatValues = new Object[flatProjected.length];
         this.flatValidity = new long[flatProjected.length][];
@@ -134,10 +136,12 @@ public final class PredicateView implements InPlaceBinaryAccessor {
 
         int flatCount = flatColumns.size();
         int[] flatProjected = new int[flatCount];
+        ColumnSchema[] flatSchemas = new ColumnSchema[flatCount];
         StringToIntMap flatSlotByName = new StringToIntMap(Math.max(flatCount, 1));
         for (int slot = 0; slot < flatCount; slot++) {
             int columnIndex = flatColumns.get(slot);
             flatProjected[slot] = decoded.toProjectedIndex(columnIndex);
+            flatSchemas[slot] = schema.getColumn(columnIndex);
             // A flat column below a struct is reached by index only; under its leaf name it would
             // shadow a top-level column of the same name.
             if (schema.getColumn(columnIndex).fieldPath().elements().size() == 1) {
@@ -147,7 +151,7 @@ public final class PredicateView implements InPlaceBinaryAccessor {
         }
 
         if (nestedColumns.isEmpty()) {
-            return new PredicateView(flatProjected, flatSlotByName,
+            return new PredicateView(flatProjected, flatSchemas, flatSlotByName,
                     null, new int[0], new ColumnSchema[0], deriveElementValidity, indexByColumn,
                     flatCount, new int[0]);
         }
@@ -174,7 +178,7 @@ public final class PredicateView implements InPlaceBinaryAccessor {
                 variantLeafCols[variantLeafCount++] = nestedProjection.toProjectedIndex(columnIndex);
             }
         }
-        return new PredicateView(flatProjected, flatSlotByName,
+        return new PredicateView(flatProjected, flatSchemas, flatSlotByName,
                 new NestedBatchDataView(schema, nestedProjection), nestedProjected, nestedSchemas,
                 deriveElementValidity, indexByColumn,
                 variantLeafBase, Arrays.copyOf(variantLeafCols, variantLeafCount));
@@ -332,18 +336,16 @@ public final class PredicateView implements InPlaceBinaryAccessor {
     }
 
     private float flatFloat(int slot) {
-        Object values = flatValues[slot];
-        // A FLOAT16 column is held as two-byte binary values, read as the half they encode.
-        return values instanceof float[] floats
-                ? floats[record]
-                : ((BinaryBatchValues) values).float16At(record);
+        // a FLOAT or a FLOAT16 column, the latter held as floats by a row read and as its stored
+        // bytes by a column read
+        return LeafDecoder.floatAt(flatValues[slot], record);
     }
 
     private boolean flatTestBinary(int slot, BinaryValueTest test) {
         if (flatNull(slot)) {
             throw new IllegalStateException("Flat predicate column " + flatProjected[slot] + " is null at record " + record);
         }
-        return ((BinaryBatchValues) flatValues[slot]).testAt(record, test);
+        return LeafDecoder.testBytesAt(flatValues[slot], record, flatSchemas[slot], test);
     }
 
     private int nestedIndex(int index) {
@@ -384,7 +386,7 @@ public final class PredicateView implements InPlaceBinaryAccessor {
 
     @Override public byte[] getBinary(String name) {
         int slot = flatSlot(name);
-        return slot >= 0 ? ((BinaryBatchValues) flatValues[slot]).byteArrayAt(record) : nested(name).getBinary(name);
+        return slot >= 0 ? LeafDecoder.bytesAt(flatValues[slot], record, flatSchemas[slot]) : nested(name).getBinary(name);
     }
 
     @Override public boolean testBinary(String name, BinaryValueTest test) {
@@ -449,7 +451,7 @@ public final class PredicateView implements InPlaceBinaryAccessor {
 
     @Override public byte[] getBinary(int index) {
         return index < flatProjected.length
-                ? ((BinaryBatchValues) flatValues[index]).byteArrayAt(record)
+                ? LeafDecoder.bytesAt(flatValues[index], record, flatSchemas[index])
                 : nestedView.getBinary(nestedIndex(index));
     }
 

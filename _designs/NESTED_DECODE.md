@@ -153,7 +153,7 @@ A `LIST` column in which every row is a present list of exactly `k` present elem
 | Condition | Rule |
 |---|---|
 | Enabled | Always, unless the internal system property `hardwood.internal.fixedListFastPath` is `"false"`, which tests and benchmarks set to compare against the regular path. `ParquetFileReader` resolves it at `open` and threads it to every nested column and its `PageDecoder`s. |
-| Element type | Physical type `BOOLEAN`, `INT32`, `INT64`, `FLOAT` or `DOUBLE`. |
+| Element type | One a batch holds in a primitive array ([VALUE_DECODE.md](VALUE_DECODE.md#batch-value-forms)): physical type `BOOLEAN`, `INT32`, `INT64`, `FLOAT` or `DOUBLE`, or a `FLOAT16` a row read holds as floats. |
 | Level geometry | `maxRepetitionLevel == 1`, and `maxDefinitionLevel == 2`, or `maxDefinitionLevel == 1` with a leaf whose own repetition is not `REPEATED`. |
 | Page format | `DataPageV2`: both level regions non-empty. `DataPageV1`: both level encodings `RLE` and both level regions non-empty. Legacy `BIT_PACKED` levels do not qualify. |
 | Definition levels | One RLE run of `maxDefinitionLevel` covering all values (`isSingleRleRunOf`). |
