@@ -136,17 +136,35 @@ public final class NestedLevelComputer {
     /// [#computeLayerOffsets] on the fast path, where record boundaries are
     /// implicit multiples of `k` rather than recovered from a repetition scan.
     public static int[][] fixedListLayerOffsets(int k, int recordCount, Layers layers) {
+        return byLayer(fixedListRepeatedOffsets(k, recordCount, layers), layers);
+    }
+
+    /// The sentinel-suffixed offsets of each `REPEATED` layer of a batch, indexed by repetition
+    /// level: [#computeMultiLevelOffsetsWithSentinel] over the column's repeated layers, the shape
+    /// the row readers navigate. `null` for a column without layers.
+    public static int[][] repeatedOffsets(int[] repLevels, int valueCount, int recordCount, Layers layers) {
         if (layers == null || layers.count() == 0) {
             return null;
         }
-        int layerCount = layers.count();
-        int[][] result = new int[layerCount][];
-        for (int i = 0; i < layerCount; i++) {
-            if (layers.kinds()[i] == LayerKind.REPEATED) {
-                result[i] = fixedListOffsets(k, recordCount);
-            }
+        return computeMultiLevelOffsetsWithSentinel(repLevels, valueCount, recordCount, repeatedLayers(layers));
+    }
+
+    /// [#repeatedOffsets] of a fixed-width fixed-size-list batch: each `REPEATED` layer's offsets
+    /// are the multiples of `k` ([#fixedListOffsets]). `null` for a column without layers.
+    public static int[][] fixedListRepeatedOffsets(int k, int recordCount, Layers layers) {
+        if (layers == null || layers.count() == 0) {
+            return null;
+        }
+        int[][] result = new int[repeatedLayers(layers)][];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = fixedListOffsets(k, recordCount);
         }
         return result;
+    }
+
+    /// The `REPEATED` layers among `layers`: the repetition level of the leaf.
+    private static int repeatedLayers(Layers layers) {
+        return layers.itemRepThresholds()[layers.count()];
     }
 
     // ==================== Layer Model ====================
@@ -232,29 +250,24 @@ public final class NestedLevelComputer {
     /// compaction consumed at the [ColumnReader] surface.
     public static int[][] computeLayerOffsets(int[] repLevels, int valueCount,
                                               int recordCount, Layers layers) {
-        int layerCount = layers.count();
-        int[][] result = new int[layerCount][];
-        if (layerCount == 0) {
-            return result;
+        if (layers.count() == 0) {
+            return new int[0][];
         }
+        return byLayer(computeMultiLevelOffsetsWithSentinel(repLevels, valueCount, recordCount,
+                repeatedLayers(layers)), layers);
+    }
 
-        int repCount = 0;
-        for (int k = 0; k < layerCount; k++) {
+    /// The offsets `byRepetition` holds per `REPEATED` layer, in order, at those layers' positions
+    /// among `layers`, a `STRUCT` layer's slot `null`; `null` for `null`.
+    private static int[][] byLayer(int[][] byRepetition, Layers layers) {
+        if (byRepetition == null) {
+            return null;
+        }
+        int[][] result = new int[layers.count()][];
+        int repetition = 0;
+        for (int k = 0; k < result.length; k++) {
             if (layers.kinds()[k] == LayerKind.REPEATED) {
-                repCount++;
-            }
-        }
-        if (repCount == 0) {
-            return result;
-        }
-
-        int[][] perRep = computeMultiLevelOffsetsWithSentinel(
-                repLevels, valueCount, recordCount, repCount);
-
-        int repIdx = 0;
-        for (int k = 0; k < layerCount; k++) {
-            if (layers.kinds()[k] == LayerKind.REPEATED) {
-                result[k] = perRep[repIdx++];
+                result[k] = byRepetition[repetition++];
             }
         }
         return result;

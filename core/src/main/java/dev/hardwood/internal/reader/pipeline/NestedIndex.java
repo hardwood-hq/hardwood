@@ -15,9 +15,8 @@ import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 /// serial consumer: what each [NestedIndexMode] says the reader reads.
 ///
 /// Set bits of a validity indicate **present** values; a `null` validity means every item at that
-/// scope is present in the batch. `multiLevelOffsets` is indexed by **layer** (one slot per
-/// `STRUCT` / `REPEATED` layer): `null` for `STRUCT` layers and sentinel-suffixed for `REPEATED`
-/// layers.
+/// scope is present in the batch. `multiLevelOffsets` holds the sentinel-suffixed offsets of each
+/// `REPEATED` layer, indexed by repetition level.
 final class NestedIndex {
 
     private NestedIndex() {
@@ -52,7 +51,7 @@ final class NestedIndex {
             // All elements present, boundaries at multiples of k: no validity and arithmetic
             // layer offsets, skipping the level scans.
             batch.elementValidity = null;
-            batch.multiLevelOffsets = NestedLevelComputer.fixedListLayerOffsets(
+            batch.multiLevelOffsets = NestedLevelComputer.fixedListRepeatedOffsets(
                     batch.fixedListK, batch.recordCount, layers);
             return;
         }
@@ -60,8 +59,8 @@ final class NestedIndex {
         int valueCount = batch.valueCount;
         batch.elementValidity = NestedLevelComputer.computeElementValidity(
                 definitionLevels, valueCount, maxDefinitionLevel);
-        batch.multiLevelOffsets = layers != null && layers.count() > 0 && valueCount > 0
-                ? NestedLevelComputer.computeLayerOffsets(repetitionLevels, valueCount, batch.recordCount, layers)
+        batch.multiLevelOffsets = valueCount > 0
+                ? NestedLevelComputer.repeatedOffsets(repetitionLevels, valueCount, batch.recordCount, layers)
                 : null;
     }
 }
