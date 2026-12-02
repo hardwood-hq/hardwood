@@ -29,7 +29,6 @@ final class NestedBatchIndex {
     final int[][] defLevels;       // [projectedCol] -> definition levels
     final ColumnSchema[] columnSchemas; // [projectedCol] -> column schema
     final int[] valueCounts;       // [projectedCol] -> number of values
-    final int[] recordCounts;      // [projectedCol] -> number of records
     final int[][] offsets;         // [projectedCol] -> record-level offsets
     /// `[projectedCol] -> int[repCount][]`, **rep-level-indexed** offsets
     /// compacted from the layer-indexed [NestedBatch#multiLevelOffsets]
@@ -46,8 +45,7 @@ final class NestedBatchIndex {
     final String fileName;
 
     private NestedBatchIndex(Object[] valueArrays, int[][] defLevels,
-                             ColumnSchema[] columnSchemas, int[] valueCounts,
-                             int[] recordCounts, int[][] offsets,
+                             ColumnSchema[] columnSchemas, int[] valueCounts, int[][] offsets,
                              int[][][] multiOffsets,
                              long[][] elementValidity, ProjectedSchema projectedSchema,
                              String fileName) {
@@ -55,7 +53,6 @@ final class NestedBatchIndex {
         this.defLevels = defLevels;
         this.columnSchemas = columnSchemas;
         this.valueCounts = valueCounts;
-        this.recordCounts = recordCounts;
         this.offsets = offsets;
         this.multiOffsets = multiOffsets;
         this.elementValidity = elementValidity;
@@ -72,7 +69,6 @@ final class NestedBatchIndex {
         Object[] valueArrays = new Object[colCount];
         int[][] defLevels = new int[colCount][];
         int[] valueCounts = new int[colCount];
-        int[] recordCounts = new int[colCount];
         int[][] offsets = new int[colCount][];
         int[][][] multiOffsets = new int[colCount][][];
         long[][] elementValidity = new long[colCount][];
@@ -82,14 +78,13 @@ final class NestedBatchIndex {
             valueArrays[col] = batch.values;
             defLevels[col] = batch.definitionLevels;
             valueCounts[col] = batch.valueCount;
-            recordCounts[col] = batch.recordCount;
             offsets[col] = batch.recordOffsets;
             multiOffsets[col] = batch.multiLevelOffsets;
             elementValidity[col] = batch.elementValidity;
         }
 
         return new NestedBatchIndex(valueArrays, defLevels, columnSchemas,
-                valueCounts, recordCounts, offsets, multiOffsets,
+                valueCounts, offsets, multiOffsets,
                 elementValidity, projectedSchema,
                 colCount > 0 ? batches[0].fileName : null);
     }
@@ -109,7 +104,7 @@ final class NestedBatchIndex {
         int colCount = valueArrays.length;
         int[] counts = new int[colCount];
         Arrays.fill(counts, recordCount);
-        return new NestedBatchIndex(valueArrays, defLevels, columnSchemas, counts, counts,
+        return new NestedBatchIndex(valueArrays, defLevels, columnSchemas, counts,
                 new int[colCount][], new int[colCount][][], elementValidity, projectedSchema, fileName);
     }
 
@@ -198,19 +193,14 @@ final class NestedBatchIndex {
         return ml[0][recordIndex];
     }
 
-    /// Get the end index (exclusive) for a repeated column's list at the
-    /// given record. With sentinel-suffixed `multiOffsets[k]` (length
-    /// `count + 1`) the last record's end is just `ml[0][recordIndex + 1]`.
+    /// Get the end index (exclusive) for a repeated column's list at the given record. Both
+    /// `multiOffsets[k]` and the record offsets are sentinel-suffixed (length `count + 1`), so the
+    /// last record's end is the next slot.
     int getListEnd(int projectedCol, int recordIndex) {
         int[][] ml = multiOffsets[projectedCol];
         if (ml == null) {
             int[] recordOffsets = offsets[projectedCol];
-            if (recordOffsets == null) {
-                return recordIndex + 1;
-            }
-            return (recordIndex + 1 < recordCounts[projectedCol])
-                    ? recordOffsets[recordIndex + 1]
-                    : valueCounts[projectedCol];
+            return recordOffsets != null ? recordOffsets[recordIndex + 1] : recordIndex + 1;
         }
         return ml[0][recordIndex + 1];
     }

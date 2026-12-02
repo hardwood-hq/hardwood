@@ -141,12 +141,24 @@ public final class NestedLevelComputer {
 
     /// The sentinel-suffixed offsets of each `REPEATED` layer of a batch, indexed by repetition
     /// level: [#computeMultiLevelOffsetsWithSentinel] over the column's repeated layers, the shape
-    /// the row readers navigate. `null` for a column without layers.
-    public static int[][] repeatedOffsets(int[] repLevels, int valueCount, int recordCount, Layers layers) {
+    /// the row readers navigate. A column with one repeated layer takes `recordOffsets`, the batch's
+    /// sentinel-suffixed record starts, which are that layer's offsets. `null` for a column
+    /// without layers.
+    ///
+    /// @throws IllegalArgumentException if a column with one repeated layer has no record offsets
+    public static int[][] repeatedOffsets(int[] repLevels, int valueCount, int recordCount, Layers layers,
+                                          int[] recordOffsets) {
         if (layers == null || layers.count() == 0) {
             return null;
         }
-        return computeMultiLevelOffsetsWithSentinel(repLevels, valueCount, recordCount, repeatedLayers(layers));
+        int repeated = repeatedLayers(layers);
+        if (repeated == 1) {
+            if (recordOffsets == null) {
+                throw new IllegalArgumentException("A batch of a column with one repeated layer has no record offsets");
+            }
+            return new int[][]{ recordOffsets };
+        }
+        return computeMultiLevelOffsetsWithSentinel(repLevels, valueCount, recordCount, repeated);
     }
 
     /// [#repeatedOffsets] of a fixed-width fixed-size-list batch: each `REPEATED` layer's offsets

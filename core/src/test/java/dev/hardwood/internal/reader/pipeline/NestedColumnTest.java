@@ -349,7 +349,7 @@ class NestedColumnTest {
             }
             for (int r = 0; r < batch.recordCount; r++) {
                 int from = batch.recordOffsets[r];
-                int to = r + 1 < batch.recordCount ? batch.recordOffsets[r + 1] : batch.valueCount;
+                int to = batch.recordOffsets[r + 1];
                 StringBuilder record = new StringBuilder();
                 for (int v = from; v < to; v++) {
                     int def = batch.definitionLevels != null ? batch.definitionLevels[v] : maxDefinitionLevel;
@@ -448,6 +448,6 @@ class NestedColumnTest {
             }
             return;
         }
-        assertThat(actual.recordOffsets).as(what + " record offset array").hasSize(actual.recordCount);
+        assertThat(actual.recordOffsets).as(what + " record offset array").hasSize(actual.recordCount + 1);
     }
 }

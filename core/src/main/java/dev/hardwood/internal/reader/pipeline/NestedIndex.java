@@ -60,7 +60,8 @@ final class NestedIndex {
         batch.elementValidity = NestedLevelComputer.computeElementValidity(
                 definitionLevels, valueCount, maxDefinitionLevel);
         batch.multiLevelOffsets = valueCount > 0
-                ? NestedLevelComputer.repeatedOffsets(repetitionLevels, valueCount, batch.recordCount, layers)
+                ? NestedLevelComputer.repeatedOffsets(repetitionLevels, valueCount, batch.recordCount, layers,
+                        batch.recordOffsets)
                 : null;
     }
 }
