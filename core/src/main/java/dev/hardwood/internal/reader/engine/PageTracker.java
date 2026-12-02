@@ -128,7 +128,7 @@ final class PageTracker {
                 lowerKeys(ranges, keys, keyColumns, c, firstKey, u.plan().dictionaryStart()[c], length);
                 TrackedPage dictionaryPage = new TrackedPage(u, c, firstKey,
                         NeededPage.dictionary(u.plan().dictionaryStart()[c], length),
-                        overlapping(ranges, u.plan().dictionaryStart()[c], length), dictionary, false);
+                        overlapping(ranges, u.plan().dictionaryStart()[c], length), dictionary);
                 addDictionaryPage(dictionaryPage);
             }
             reportPagesLocated(u.listing().file().name(), u.listing().rowGroup(), columns.schema(c), needed.size(),
@@ -211,7 +211,7 @@ final class PageTracker {
                 NeededPage page = needed.get(i);
                 slice.add(new TrackedPage(u, c, u.key(page.location().firstRowIndex()), page,
                         overlapping(slices.ranges(), page.location().offset(), page.location().compressedPageSize()),
-                        slices.dictionaries()[c], true));
+                        slices.dictionaries()[c]));
             }
             for (TrackedPage tracked : slice) {
                 add(slices.placements()[c], tracked);
@@ -270,7 +270,7 @@ final class PageTracker {
     /// dictionary page fails its chunk's dictionary, which the chunk's data pages wait on.
     boolean refused(TrackedPage tracked) {
         Exception tooLarge = tooLarge(tracked.unit(), tracked.column(), tracked.page().location().compressedPageSize(),
-                tracked.data() ? tracked.page().pageIndex() : ExceptionContext.DICTIONARY_PAGE,
+                tracked.page().pageIndex(),
                 tracked.data() ? "Data page" : "Dictionary page");
         if (tooLarge == null) {
             return false;

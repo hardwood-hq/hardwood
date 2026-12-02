@@ -373,7 +373,7 @@ final class HeaderScanner {
                 ChunkDictionary dictionary = new ChunkDictionary();
                 s.found(dictionary);
                 TrackedPage dictionaryPage = new TrackedPage(s.unit(), s.column(), key(s),
-                        NeededPage.dictionary(f.offset(), f.length()), within(s, f), dictionary, false);
+                        NeededPage.dictionary(f.offset(), f.length()), within(s, f), dictionary);
                 dictionaryPage.headerRead(f.parsed());
                 if (!tracker.refused(dictionaryPage)) {
                     fetcher.pageIn(dictionaryPage.ranges(), dictionaryPage.key());
@@ -417,8 +417,8 @@ final class HeaderScanner {
         NeededPage page = new NeededPage(new PageLocation(f.offset(), f.length(), row),
                 nulls ? PageRowMask.ALL : mask, s.pages(), values);
         TrackedPage tracked = nulls
-                ? new TrackedPage(s.unit(), s.column(), key(s), page, List.of(), null, true)
-                : new TrackedPage(s.unit(), s.column(), key(s), page, within(s, f), s.dictionary(), true);
+                ? new TrackedPage(s.unit(), s.column(), key(s), page, List.of(), null)
+                : new TrackedPage(s.unit(), s.column(), key(s), page, within(s, f), s.dictionary());
         if (nulls) {
             tracked.standsForNulls(mask.isAll() ? values : mask.totalRecords());
         }
