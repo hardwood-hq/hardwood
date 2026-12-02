@@ -33,15 +33,9 @@ public class RowRanges {
         this.all = all;
     }
 
-    /// Creates a RowRanges that matches all rows in a row group.
-    /// Used as a conservative fallback when Column Index is absent.
-    public static RowRanges all(long rowGroupRowCount) {
-        return new RowRanges(new long[]{ 0, rowGroupRowCount }, true);
-    }
-
     /// Creates a RowRanges containing the single half-open interval `[start, end)`.
     ///
-    /// Unlike [#all(long)], the result is *not* the all-rows sentinel — `isAll()`
+    /// Unlike [#ALL], the result is *not* the all-rows sentinel — `isAll()`
     /// returns `false` and per-page mask computation will discard rows outside
     /// the interval. Used by the tail-read fast path to express the "skip the
     /// leading `start` rows of this row group" range.
@@ -69,11 +63,7 @@ public class RowRanges {
     /// row cursor has crossed `endRow()`, no later page can produce a non-null
     /// per-page mask and scanning further is wasted work.
     ///
-    /// Returns `Long.MAX_VALUE` only for the row-count-less [#ALL] sentinel.
-    /// [#all(long)] returns its supplied row-group row count — both forms
-    /// match every row, but the bounded form has a known end and exposing it
-    /// lets callers short-circuit correctly without having to special-case the
-    /// sentinel separately.
+    /// Returns `Long.MAX_VALUE` for the [#ALL] sentinel, which has no end.
     ///
     /// Returns `0` for an empty set, where no row survived page filtering: a
     /// scanner then stops before its first page.
@@ -118,19 +108,6 @@ public class RowRanges {
         }
 
         return new RowRanges(pos == result.length ? result : Arrays.copyOf(result, pos), false);
-    }
-
-    /// Returns `true` if a page with the given row range overlaps any matching interval.
-    public boolean overlapsPage(long pageFirstRow, long pageLastRow) {
-        for (int i = 0; i < ranges.length; i += 2) {
-            if (pageLastRow <= ranges[i]) {
-                return false;
-            }
-            if (pageFirstRow < ranges[i + 1]) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /// Returns this RowRanges intersected with `other` (to support AND predicates).

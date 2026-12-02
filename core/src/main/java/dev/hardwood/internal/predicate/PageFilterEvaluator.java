@@ -37,7 +37,7 @@ import dev.hardwood.reader.ParquetReadException;
 /// [RowGroupFilterEvaluator] asks of a column chunk, and a page is kept unless it is
 /// [FilterDecision#CANNOT_MATCH].
 ///
-/// When the `ColumnIndex` is absent, this evaluator returns `RowRanges.all()`: a page can then be
+/// When the `ColumnIndex` is absent, this evaluator returns `RowRanges.ALL`: a page can then be
 /// decided only by its inline header statistics ([PageDropPredicates]).
 public class PageFilterEvaluator {
 
@@ -48,7 +48,7 @@ public class PageFilterEvaluator {
     /// Computes the row ranges within a row group that might match the given predicate,
     /// based on per-page statistics from the Column Index.
     ///
-    /// Returns `RowRanges.all()` when the Column Index is absent or the predicate
+    /// Returns `RowRanges.ALL` when the Column Index is absent or the predicate
     /// cannot be evaluated at the page level (conservative fallback).
     ///
     /// @param predicate    the resolved predicate to evaluate
@@ -95,7 +95,7 @@ public class PageFilterEvaluator {
             IndexLookup lookup, long rowCount, LogContext logContext, BoundsReadability readability) {
         return switch (predicate) {
             case ResolvedPredicate.And a -> {
-                RowRanges result = RowRanges.all(rowCount);
+                RowRanges result = RowRanges.ALL;
                 for (ResolvedPredicate child : a.children()) {
                     result = result.intersect(evaluate(child, rowGroup, lookup, rowCount, logContext, readability));
                 }
@@ -107,11 +107,11 @@ public class PageFilterEvaluator {
                     RowRanges childRanges = evaluate(child, rowGroup, lookup, rowCount, logContext, readability);
                     result = (result == null) ? childRanges : result.union(childRanges);
                 }
-                yield (result != null) ? result : RowRanges.all(rowCount);
+                yield (result != null) ? result : RowRanges.ALL;
             }
             // Parquet has no per-page geospatial statistics (GeospatialStatistics lives only on
             // ColumnMetaData, applied during row-group filtering), so no page-level pruning is possible.
-            case ResolvedPredicate.GeospatialPredicate ignored -> RowRanges.all(rowCount);
+            case ResolvedPredicate.GeospatialPredicate ignored -> RowRanges.ALL;
             default -> evaluateLeafPages(predicate, rowGroup, lookup, rowCount, logContext, readability);
         };
     }
@@ -123,7 +123,7 @@ public class PageFilterEvaluator {
 
         int columnIndex = ResolvedPredicate.leafColumnIndex(leaf);
         if (columnIndex < 0 || columnIndex >= rowGroup.columns().size()) {
-            return RowRanges.all(rowCount);
+            return RowRanges.ALL;
         }
 
         FieldPath path = rowGroup.columns().get(columnIndex).metaData().pathInSchema();
@@ -139,7 +139,7 @@ public class PageFilterEvaluator {
         }
 
         if (indexPair == null) {
-            return RowRanges.all(rowCount);
+            return RowRanges.ALL;
         }
 
         LogContext columnContext = logContext.withColumn(path);
