@@ -151,9 +151,7 @@ final class UnitPageIndex implements PageFilterEvaluator.IndexLookup {
             }
             // the intervals ending by the next page's first row lie in the pages visited
             long nextPageRow = page < pageCount ? pageFirstRow : rowGroupRowCount;
-            while (interval < intervals && matchingRows.intervalEnd(interval) <= nextPageRow) {
-                interval++;
-            }
+            interval = matchingRows.firstEndingAfter(nextPageRow, interval);
         }
         return needed;
     }
