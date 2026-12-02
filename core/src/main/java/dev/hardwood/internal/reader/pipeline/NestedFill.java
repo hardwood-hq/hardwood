@@ -14,7 +14,6 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.batch.NestedBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
@@ -221,14 +220,11 @@ final class NestedFill {
         }
         requireAllSlots(valueStarts[segments.size()], valueCount);
         if (out.dictionary != null) {
-            boolean complete = true;
             for (int i = 0; i < segments.size(); i++) {
                 if (!wroteIds[i]) {
-                    Arrays.fill(out.dictIndices, valueStarts[i], valueStarts[i + 1], -1);
-                    complete = false;
+                    out.noIds(valueStarts[i], valueStarts[i + 1]);
                 }
             }
-            out.idsComplete = complete;
         }
         out.finishFill(valueCount, viewDemand);
     }
@@ -244,20 +240,9 @@ final class NestedFill {
         // from it at once, and takes up the cursor of an earlier segment's fill where it can
         KeptRuns runs = segment.page.decoded.runs();
         BinaryPageValues values = segment.page.binaryCursor(firstPageRow(segment, runs));
-        Dictionary.ByteArrayDictionary dictionary = values.dictionary();
-        int[] ids = null;
-        // A segment of ids writes its nulls' empty views only into view arrays a segment of plain
-        // values installed
-        boolean views;
-        if (dictionary != null) {
-            ids = out.installDictionary(dictionary);
-            views = !values.allPresent() && out.views();
-            wroteIds[index] = true;
-        }
-        else {
-            out.installViews();
-            views = true;
-        }
+        int[] ids = out.openSegment(values.dictionary());
+        boolean views = out.writesViews(ids, values.allPresent());
+        wroteIds[index] = ids != null;
         int[] starts = views ? out.fillStarts() : null;
         int[] ends = views ? out.fillEnds() : null;
         int[] bufferIds = views ? out.fillBufferIds() : null;

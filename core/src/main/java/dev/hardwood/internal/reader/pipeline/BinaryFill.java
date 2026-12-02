@@ -7,10 +7,7 @@
  */
 package dev.hardwood.internal.reader.pipeline;
 
-import java.util.Arrays;
-
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.batch.PlainBytes;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
 
@@ -52,20 +49,12 @@ public final class BinaryFill implements FlatFill.Run {
     public static void fill(FlatSegment segment, BinaryPageValues values, BinaryBatchValues out,
                             int maxDefinitionLevel) {
         FlatFill.ValidityWriter validity = new FlatFill.ValidityWriter(segment, maxDefinitionLevel);
-        Dictionary.ByteArrayDictionary dictionary = values.dictionary();
-        if (dictionary != null) {
-            int[] ids = out.installDictionary(dictionary);
-            // Only a null writes a view, and only into view arrays a segment of plain values or an
-            // earlier fill of a recycled batch installed: arrays installed later are zeroed
-            boolean views = !values.allPresent() && out.views();
-            FlatFill.forEachRun(segment, new BinaryFill(values, validity, views ? out.fillStarts() : null,
-                    views ? out.fillEnds() : null, views ? out.fillBufferIds() : null, ids, null));
-            segment.wroteIds = true;
-            return;
-        }
-        out.installViews();
-        FlatFill.forEachRun(segment, new BinaryFill(values, validity, out.fillStarts(), out.fillEnds(),
-                out.fillBufferIds(), null, new PlainBytes(out, measure(segment, values))));
+        int[] ids = out.openSegment(values.dictionary());
+        boolean views = out.writesViews(ids, values.allPresent());
+        FlatFill.forEachRun(segment, new BinaryFill(values, validity, views ? out.fillStarts() : null,
+                views ? out.fillEnds() : null, views ? out.fillBufferIds() : null, ids,
+                ids == null ? new PlainBytes(out, measure(segment, values)) : null));
+        segment.wroteIds = ids != null;
     }
 
     /// The bytes of the segment's plain values.
@@ -87,18 +76,15 @@ public final class BinaryFill implements FlatFill.Run {
     }
 
     /// Finishes a completed cell's batch: in a batch with entry ids, the values of the segments
-    /// that wrote none have none, the ids are complete when every segment wrote them, and `demand`
-    /// decides whether the batch gets its window now ([BinaryBatchValues#finishFill]).
+    /// that wrote none have none ([BinaryBatchValues#noIds]), and `demand` decides whether the
+    /// batch gets its window now ([BinaryBatchValues#finishFill]).
     public static void finish(FlatCell cell, BinaryBatchValues out, BinaryBatchValues.ViewDemand demand) {
         if (out.dictionary != null) {
-            boolean complete = true;
             for (FlatSegment segment : cell.segments()) {
                 if (!segment.wroteIds) {
-                    Arrays.fill(out.dictIndices, segment.cellOffset, segment.cellOffset + segment.records(), -1);
-                    complete = false;
+                    out.noIds(segment.cellOffset, segment.cellOffset + segment.records());
                 }
             }
-            out.idsComplete = complete;
         }
         out.finishFill(cell.records(), demand);
     }
