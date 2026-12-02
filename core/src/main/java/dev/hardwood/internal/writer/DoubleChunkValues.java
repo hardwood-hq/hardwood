@@ -19,11 +19,11 @@ import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.Statistics;
 import dev.hardwood.writer.ColumnEncoding;
 
-/// [ValueEncoder] for `DOUBLE` columns. Values intern by their raw IEEE-754 bit pattern through
+/// [ChunkValues] for `DOUBLE` columns. Values intern by their raw IEEE-754 bit pattern through
 /// an `INT64` [LongDictionaryEncoder] — the 8-byte little-endian `PLAIN` layout of a `DOUBLE`
 /// and of its `INT64` bits is identical, so the dictionary body is encoded straight from the
 /// bits.
-final class DoubleValueEncoder extends ValueEncoder {
+final class DoubleChunkValues extends ChunkValues {
 
     private double[] plain;      // this chunk's stored values, grown as the row group fills
     private int plainCount;
@@ -40,7 +40,7 @@ final class DoubleValueEncoder extends ValueEncoder {
     private int windowBase;
     private int windowLength;
 
-    DoubleValueEncoder(boolean buildDictionary, int startingCapacity) {
+    DoubleChunkValues(boolean buildDictionary, int startingCapacity) {
         this.plain = new double[startingCapacity];
         this.window = new double[windowCapacity(startingCapacity)];
         this.dictionary = buildDictionary ? new LongDictionaryEncoder() : null;

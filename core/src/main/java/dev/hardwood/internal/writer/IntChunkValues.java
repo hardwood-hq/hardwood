@@ -13,44 +13,44 @@ import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilterBuilder;
 import dev.hardwood.internal.bloomfilter.XxHash64;
 import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
 import dev.hardwood.internal.encoding.DeltaBinaryPackedEncoder;
-import dev.hardwood.internal.encoding.LongDictionaryEncoder;
+import dev.hardwood.internal.encoding.DictionaryEncoder;
 import dev.hardwood.internal.encoding.PlainEncoder;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.Statistics;
 import dev.hardwood.writer.ColumnEncoding;
 
-/// [ValueEncoder] for `INT64` columns.
-final class LongValueEncoder extends ValueEncoder {
+/// [ChunkValues] for `INT32` columns.
+final class IntChunkValues extends ChunkValues {
 
-    private long[] plain;      // this chunk's stored values, grown as the row group fills
+    private int[] plain;      // this chunk's stored values, grown as the row group fills
     private int plainCount;
-    private final long[] window;
-    private final LongDictionaryEncoder dictionary; // null when dictionary encoding is disabled
+    private final int[] window;
+    private final DictionaryEncoder dictionary; // null when dictionary encoding is disabled
     private final boolean unsignedOrder;
-    private LongStatisticsCollector statistics;
+    private IntStatisticsCollector statistics;
 
-    private LongColumnSource source;
+    private IntColumnSource source;
     private int size;
     private int windowBase;
     private int windowLength;
 
-    LongValueEncoder(boolean buildDictionary, boolean unsignedOrder, int startingCapacity) {
+    IntChunkValues(boolean buildDictionary, boolean unsignedOrder, int startingCapacity) {
         this.unsignedOrder = unsignedOrder;
-        this.statistics = new LongStatisticsCollector(unsignedOrder);
-        this.plain = new long[startingCapacity];
-        this.window = new long[windowCapacity(startingCapacity)];
-        this.dictionary = buildDictionary ? new LongDictionaryEncoder() : null;
+        this.statistics = new IntStatisticsCollector(unsignedOrder);
+        this.plain = new int[startingCapacity];
+        this.window = new int[windowCapacity(startingCapacity)];
+        this.dictionary = buildDictionary ? new DictionaryEncoder() : null;
     }
 
     @Override
     void reset(ColumnSource source) {
-        this.source = (LongColumnSource) source;
+        this.source = (IntColumnSource) source;
         this.size = source.size();
         this.windowBase = 0;
         this.windowLength = 0;
     }
 
-    private long valueAt(int index) {
+    private int valueAt(int index) {
         if (index >= windowBase + windowLength) {
             windowBase = index;
             windowLength = Math.min(window.length, size - index);
@@ -66,7 +66,7 @@ final class LongValueEncoder extends ValueEncoder {
 
     @Override
     int intern(int valueIndex) {
-        long value = valueAt(valueIndex);
+        int value = valueAt(valueIndex);
         int index = dictionary.indexOf(value);
         return index >= 0 ? index : dictionary.add(value);
     }
@@ -74,7 +74,7 @@ final class LongValueEncoder extends ValueEncoder {
     @Override
     void internRun(int from, int count, int[] indices, int at) {
         for (int i = 0; i < count; i++) {
-            long value = valueAt(from + i);
+            int value = valueAt(from + i);
             int index = dictionary.indexOf(value);
             indices[at + i] = index >= 0 ? index : dictionary.add(value);
         }
@@ -102,12 +102,12 @@ final class LongValueEncoder extends ValueEncoder {
 
     @Override
     byte[] encodeDictionaryBody() {
-        return PlainEncoder.encodeLongs(dictionary.values(), 0, dictionary.size());
+        return PlainEncoder.encodeInts(dictionary.values(), 0, dictionary.size());
     }
 
     @Override
     void insertInto(SplitBlockBloomFilterBuilder filter, boolean fromDictionary) {
-        long[] values = fromDictionary ? dictionary.values() : plain;
+        int[] values = fromDictionary ? dictionary.values() : plain;
         int count = fromDictionary ? dictionary.size() : plainCount;
         for (int i = 0; i < count; i++) {
             filter.insert(XxHash64.hash(values[i]));
@@ -116,7 +116,7 @@ final class LongValueEncoder extends ValueEncoder {
 
     @Override
     void startChunk() {
-        statistics = new LongStatisticsCollector(unsignedOrder);
+        statistics = new IntStatisticsCollector(unsignedOrder);
         if (dictionary != null) {
             dictionary.clear();
         }
@@ -143,7 +143,7 @@ final class LongValueEncoder extends ValueEncoder {
     @Override
     void reinternStored(int[] indices) {
         for (int i = 0; i < plainCount; i++) {
-            long value = plain[i];
+            int value = plain[i];
             int index = dictionary.indexOf(value);
             indices[i] = index >= 0 ? index : dictionary.add(value);
         }
@@ -152,7 +152,7 @@ final class LongValueEncoder extends ValueEncoder {
 
     @Override
     long dictionaryPlainBytes() {
-        return (long) dictionary.size() * Long.BYTES;
+        return (long) dictionary.size() * Integer.BYTES;
     }
 
     @Override
@@ -160,7 +160,7 @@ final class LongValueEncoder extends ValueEncoder {
         dictionary.clear();
     }
 
-    private void append(long value) {
+    private void append(int value) {
         if (plainCount == plain.length) {
             plain = Arrays.copyOf(plain, grownCapacity(plain.length));
         }
@@ -171,24 +171,24 @@ final class LongValueEncoder extends ValueEncoder {
     void encodeInto(ByteArrayBuilder out, ColumnEncoding encoding, int from, int count) {
         switch (encoding) {
             case PLAIN -> {
-                int at = out.reserve(PlainEncoder.fixedWidthLength(count, Long.BYTES));
-                PlainEncoder.encodeLongs(plain, from, count, out.array(), at);
+                int at = out.reserve(PlainEncoder.fixedWidthLength(count, Integer.BYTES));
+                PlainEncoder.encodeInts(plain, from, count, out.array(), at);
             }
             case BYTE_STREAM_SPLIT -> {
-                int at = out.reserve(PlainEncoder.fixedWidthLength(count, Long.BYTES));
-                ByteStreamSplitEncoder.splitLongs(plain, from, count, out.array(), at);
+                int at = out.reserve(PlainEncoder.fixedWidthLength(count, Integer.BYTES));
+                ByteStreamSplitEncoder.splitInts(plain, from, count, out.array(), at);
             }
-            case DELTA_BINARY_PACKED -> out.writeBytes(DeltaBinaryPackedEncoder.encodeLongs(plain, from, count));
-            default -> throw unsupported(encoding, PhysicalType.INT64);
+            case DELTA_BINARY_PACKED -> out.writeBytes(DeltaBinaryPackedEncoder.encodeInts(plain, from, count));
+            default -> throw unsupported(encoding, PhysicalType.INT32);
         }
     }
 
     @Override
     PageBounds pageStatistics(int[] indices, int valueFrom, int valueCount, long nullCount) {
-        LongStatisticsCollector page = new LongStatisticsCollector(unsignedOrder);
+        IntStatisticsCollector page = new IntStatisticsCollector(unsignedOrder);
         int end = valueFrom + valueCount;
         if (indices != null) {
-            long[] entries = dictionary.values();
+            int[] entries = dictionary.values();
             for (int i = valueFrom; i < end; i++) {
                 page.accept(entries[indices[i]]);
             }
@@ -204,8 +204,8 @@ final class LongValueEncoder extends ValueEncoder {
     @Override
     PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
                                         long nullCount) {
-        LongStatisticsCollector page = new LongStatisticsCollector(unsignedOrder);
-        long[] values = dictionary.values();
+        IntStatisticsCollector page = new IntStatisticsCollector(unsignedOrder);
+        int[] values = dictionary.values();
         for (int k = 0; k < distinct; k++) {
             page.accept(values[entries[k]]);
         }
@@ -224,21 +224,21 @@ final class LongValueEncoder extends ValueEncoder {
 
     @Override
     long uniformValueBits() {
-        return Long.SIZE;
+        return Integer.SIZE;
     }
 
     @Override
     long plainValueBits(long presentValues) {
-        return presentValues * Long.SIZE;
+        return presentValues * Integer.SIZE;
     }
 
     @Override
     long retainedBytes() {
-        return (long) plainCount * Long.BYTES + (dictionary == null ? 0 : dictionary.retainedBytes());
+        return (long) plainCount * Integer.BYTES + (dictionary == null ? 0 : dictionary.retainedBytes());
     }
 
     @Override
     long maxRetainedBytesPerValue() {
-        return Math.max(Long.BYTES, INDEX_BYTES + LONG_DICTIONARY_BYTES_PER_ENTRY);
+        return Math.max(Integer.BYTES, INDEX_BYTES + INT_DICTIONARY_BYTES_PER_ENTRY);
     }
 }

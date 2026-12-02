@@ -14,9 +14,9 @@ Related documents:
 
 ## Chunk and page layout
 
-`ColumnChunkBuffer` owns one leaf column's chunk for the open row group. While records arrive it retains the levels a byte per entry and each present value, interned into a dictionary or copied into the `ValueEncoder`'s store; no page exists yet. At flush it encodes the whole chunk: the dictionary page where the chunk has one, then the data pages one by one, each cut, framed, compressed and handed to a `ChunkSink`: the `OutputFile` itself, or a buffer held until the chunks ahead of it are written ([WRITER.md](WRITER.md#threading)). The chunk's encoding is settled before its first page is produced, so nothing is revisited once written.
+`ColumnChunkBuffer` owns one leaf column's chunk for the open row group. While records arrive it retains the levels a byte per entry and each present value, interned into a dictionary or copied into the `ChunkValues` store; no page exists yet. At flush it encodes the whole chunk: the dictionary page where the chunk has one, then the data pages one by one, each cut, framed, compressed and handed to a `ChunkSink`: the `OutputFile` itself, or a buffer held until the chunks ahead of it are written ([WRITER.md](WRITER.md#threading)). The chunk's encoding is settled before its first page is produced, so nothing is revisited once written.
 
-The work splits along one seam. `ColumnChunkBuffer` holds the type-agnostic half: level streams, page cutting, compression, CRC, and the dictionary index stream. A per-physical-type `ValueEncoder` (`IntValueEncoder`, `LongValueEncoder`, `FloatValueEncoder`, `DoubleValueEncoder`, `BooleanValueEncoder`, `BinaryValueEncoder`) holds the typed half: the value store, the dictionary, the value section of a page under each encoding, and the statistics collector. The shredder hands the buffer source positions only, so the buffer never sees a typed value.
+The work splits along one seam. `ColumnChunkBuffer` holds the type-agnostic half: level streams, page cutting, compression, CRC, and the dictionary index stream. A per-physical-type `ChunkValues` (`IntChunkValues`, `LongChunkValues`, `FloatChunkValues`, `DoubleChunkValues`, `BooleanChunkValues`, `BinaryChunkValues`) holds the typed half: the value store, the dictionary, the value section of a page under each encoding, and the statistics collector. The shredder hands the buffer source positions only, so the buffer never sees a typed value.
 
 ### Column chunk
 
@@ -56,7 +56,7 @@ A data page holds `[rep levels?][def levels?][value section]`, each level stream
 
 A V2 page's `compressed_page_size` and `uncompressed_page_size` both include its level streams. The value section is the same bytes under either version, and so is the page cut: it charges no framing, and a page holds whole records under both.
 
-The value section of an `RLE_DICTIONARY` page is `[1-byte index bit width][RLE/bit-packed indices]`, running to the end of the page and not length-prefixed. Each page declares its own bit width, sized from its own largest index, so a page whose values sit low in the dictionary pays only for the bits they need. A single-entry dictionary gives a zero bit width. Every other page's value section is its present values under the chunk's value encoding, produced by `ValueEncoder.encodeInto`.
+The value section of an `RLE_DICTIONARY` page is `[1-byte index bit width][RLE/bit-packed indices]`, running to the end of the page and not length-prefixed. Each page declares its own bit width, sized from its own largest index, so a page whose values sit low in the dictionary pays only for the bits they need. A single-entry dictionary gives a zero bit width. Every other page's value section is its present values under the chunk's value encoding, produced by `ChunkValues.encodeInto`.
 
 The dictionary page is a `DICTIONARY_PAGE` header with `num_values` equal to the dictionary size and encoding `PLAIN`, over the distinct values `PLAIN`-encoded in index order. Indices are assigned in first-seen order. `is_sorted` is not written.
 
@@ -132,8 +132,8 @@ Under `AUTO` a chunk's encoding is chosen once, from the values the whole chunk 
 
 For a chunk holding `N` present values with exact cardinality `K`, compare uncompressed sizes:
 
-- `plainBytes`: the values as `PLAIN`, `N × width` for a fixed-width type and `Σ (4 + length)` for `BYTE_ARRAY` (`ValueEncoder.plainValueBits`).
-- `dictionaryBytes`: the dictionary body as `PLAIN` over `K` entries (`ValueEncoder.dictionaryPlainBytes`), plus the index stream at `bitWidth(K − 1)` bits per value. Run headers are left out, being a fraction of a percent of the stream.
+- `plainBytes`: the values as `PLAIN`, `N × width` for a fixed-width type and `Σ (4 + length)` for `BYTE_ARRAY` (`ChunkValues.plainValueBits`).
+- `dictionaryBytes`: the dictionary body as `PLAIN` over `K` entries (`ChunkValues.dictionaryPlainBytes`), plus the index stream at `bitWidth(K − 1)` bits per value. Run headers are left out, being a fraction of a percent of the stream.
 
 The chunk is `RLE_DICTIONARY` when `dictionaryBytes < plainBytes`, and `PLAIN` otherwise (`ColumnChunkBuffer.dictionaryWins`). A chunk with no present value has an empty dictionary and is `PLAIN`, with no dictionary page. A chunk of a single distinct value is the dictionary's best case and stays dictionary-encoded, with a one-entry dictionary and zero-bit-width indices.
 
@@ -159,13 +159,13 @@ A chunk given up and not recovered states no `distinct_count`. Verdict state is 
 
 The estimate charges each distinct value the chunk's average stored width. For a fixed-width type that is exact, so a dictionary given up wrongly is recovered unless the count errs past the margin, and the misses that remain are chunks within about the margin of the break-even. For `BYTE_ARRAY`, distinct values much shorter than the values that repeat make the dictionary look larger than it is, and such a chunk can be missed further from the break-even. A kept dictionary never loses: it is always decided exactly at flush.
 
-Tests: `WriterDictionaryProbeTest`, `FlatAppendTest`, `ValueEncoderReinternTest`, `HyperLogLogTest`, `WriterDictionaryDecisionAuditTest`.
+Tests: `WriterDictionaryProbeTest`, `FlatAppendTest`, `ChunkValuesReinternTest`, `HyperLogLogTest`, `WriterDictionaryDecisionAuditTest`.
 
 ### Interning
 
 A value is interned by a primitive key wherever its type allows: `INT32` and `FLOAT` (its raw bits) through `DictionaryEncoder`, `INT64` and `DOUBLE` through `LongDictionaryEncoder`, a `FIXED_LEN_BYTE_ARRAY` of at most eight bytes, such as a `FLOAT16` or a small decimal, through `FixedWidthDictionaryEncoder`, keyed by its bytes read as a `long`, and any other binary value by content through `BinaryDictionaryEncoder`. The two binary dictionaries (`BinaryDictionary`) assign every value the same index and retain the same bytes for the same values, so which of them a column uses changes neither the file nor where its row groups are cut. A key of at most two bytes indexes a table of one entry per possible key, which a lookup reads without hashing or probing, once the hash table would grow to half the key space: a column of few distinct values keeps the hash table rather than holding an entry for every key, and from that point on the direct table is no larger than `BinaryDictionaryEncoder`'s would be.
 
-Tests: `FixedWidthDictionaryEncoderTest`, `ValueEncoderReinternTest`.
+Tests: `FixedWidthDictionaryEncoderTest`, `ChunkValuesReinternTest`.
 
 ### Dictionary size
 
@@ -185,7 +185,7 @@ No policy demands a dictionary. A dictionary is the one encoding the writer cann
 
 ### Encoders
 
-Each encoder in `dev.hardwood.internal.encoding` is the inverse of the decoder beside it and produces one page's value section from a range of the chunk's stored values. The byte-array encoders read `BinaryValueEncoder`'s store, which keeps a chunk's values packed end to end with their offsets, the layout a length stream and a prefix comparison both want.
+Each encoder in `dev.hardwood.internal.encoding` is the inverse of the decoder beside it and produces one page's value section from a range of the chunk's stored values. The byte-array encoders read the `BinaryChunkValues` store, which keeps a chunk's values packed end to end with their offsets, the layout a length stream and a prefix comparison both want.
 
 - **`DELTA_BINARY_PACKED`** (`DeltaBinaryPackedEncoder`) writes 128-value blocks of four 32-value miniblocks. A trailing block writes zero as the bit width of each miniblock it does not need and no bytes for them; a miniblock holding any value is written whole, padded with the block minimum. Deltas are computed with wrap-around at the column's width, so an `INT32` column spanning the full range encodes without overflow; `DeltaBinaryPackedDecoder` accumulates in a `long` and narrows, and the narrowing recovers the value. **The block minimum is signed and the residues unsigned.** A signed minimum keeps a descending column cheap: its deltas are negative, and measured against a negative minimum they leave residues near zero. Comparing them unsigned would drive the bit width to the full type, which round-trips and costs an order of magnitude more.
 - **`DELTA_LENGTH_BYTE_ARRAY`** is the lengths as `DELTA_BINARY_PACKED` followed by the concatenated bytes.
@@ -197,7 +197,7 @@ Each encoder in `dev.hardwood.internal.encoding` is the inverse of the decoder b
 
 `BitPacker` packs fixed-width values LSB-first for the RLE/bit-packing hybrid's eight-value groups, the delta miniblocks and the `ALP` vectors. It takes widths up to 64 bits and a `long` domain, for an `INT64` column whose deltas span the type and an `ALP` vector spanning the range of a long. A group whose bits end inside a byte, such as an `ALP` vector whose value count is not a multiple of eight, writes that byte with its remaining bits zero.
 
-A concrete `ValueEncoder` implements the encodings its physical type may carry and throws `IllegalStateException` for the rest, a combination validation has already excluded.
+A concrete `ChunkValues` implements the encodings its physical type may carry and throws `IllegalStateException` for the rest, a combination validation has already excluded.
 
 Tests: `WriterEncodingPolicyTest`, `DeltaBinaryPackedEncoderTest`, `ByteArrayEncodingsTest`, `ByteStreamSplitEncoderTest`, `AlpEncoderTest`, `BitPackerTest`, `RleBitPackingHybridEncoderTest`.
 
@@ -243,7 +243,7 @@ Bounds are always exact unless truncated, so a reader may treat `min_value == ma
 
 ### Sort order
 
-A column's order is its logical type's where it has one, and its physical type's otherwise. `ValueEncoder.forColumn` and `BinaryStatistics.forColumn` select the collector from the `ColumnSchema` once per chunk, so the order costs nothing per value. Both read the order from `AnnotationKind.ordersUnsigned` for an integer column and from `AnnotationPairings.byteColumnOrder` for a byte-stored one, the same answers `FilterPredicateResolver` compares a literal by, so a chunk's bounds and a predicate over them are in one order.
+A column's order is its logical type's where it has one, and its physical type's otherwise. `ChunkValues.forColumn` and `BinaryStatistics.forColumn` select the collector from the `ColumnSchema` once per chunk, so the order costs nothing per value. Both read the order from `AnnotationKind.ordersUnsigned` for an integer column and from `AnnotationPairings.byteColumnOrder` for a byte-stored one, the same answers `FilterPredicateResolver` compares a literal by, so a chunk's bounds and a predicate over them are in one order.
 
 | Order | Columns | Collector |
 |---|---|---|
@@ -341,7 +341,7 @@ A column chunk carries a split-block Bloom filter where its column is named in `
 
 The filter holds every present value of the chunk, hashed with XXH64 (seed 0) over its stored bytes: `INT32` / `INT64` little-endian, `FLOAT` / `DOUBLE` over their raw bits, `BYTE_ARRAY` without its length prefix, `FIXED_LEN_BYTE_ARRAY` as stored. These are the value bytes a data page carries, so a reader hashing a literal the same way probes the value the file holds. Floating-point values are not normalized: `-0.0` and `+0.0` are distinct members, as are `NaN`s of different bits, which is why a reader never prunes a `NaN` literal on a filter. An all-null chunk writes an empty filter, which rules out every literal.
 
-The filter is built at flush, after the chunk's pages are written, from what the chunk holds (`ValueEncoder.insertInto`): a chunk written with its dictionary hashes the dictionary's entries, each distinct value once; any other chunk hashes its stored values. A dictionary chunk keeps its filter although the dictionary answers the same question exactly, since a reader probes the filter first and the filter is the smaller read ([FETCH_PLANNING.md](FETCH_PLANNING.md)).
+The filter is built at flush, after the chunk's pages are written, from what the chunk holds (`ChunkValues.insertInto`): a chunk written with its dictionary hashes the dictionary's entries, each distinct value once; any other chunk hashes its stored values. A dictionary chunk keeps its filter although the dictionary answers the same question exactly, since a reader probes the filter first and the filter is the smaller read ([FETCH_PLANNING.md](FETCH_PLANNING.md)).
 
 ### Sizing
 

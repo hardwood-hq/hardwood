@@ -48,7 +48,7 @@ import dev.hardwood.writer.DataPageVersion;
 /// splits it; for any other column the [RecordShredder] streams the entries in one by one through
 /// [#accept] (as a [RecordShredder.LevelSink]). Either way the stores end up the same and nothing
 /// is encoded: the levels are retained a byte per entry, and each present value is interned into
-/// the dictionary or copied into the [ValueEncoder]'s store. No page is cut yet.
+/// the dictionary or copied into the [ChunkValues] store. No page is cut yet.
 ///
 /// **At flush**, the chunk is encoded: the dictionary page where the chunk has one, then the data
 /// pages one by one, each *cut* (its extent planned) and its levels and values framed, compressed
@@ -66,7 +66,7 @@ import dev.hardwood.writer.DataPageVersion;
 /// This buffer owns the **type-agnostic** half of a column chunk — the repetition and
 /// definition level streams, page cutting, compression, CRC, and (in dictionary mode) the
 /// integer index stream. The **type-specific** half — reading the typed value, the `PLAIN`
-/// value section, the dictionary, and statistics — lives in a per-type [ValueEncoder], driven
+/// value section, the dictionary, and statistics — lives in a per-type [ChunkValues], driven
 /// run by run for a flat column, value by value as the shredder's entries arrive for a nested
 /// one, and page by page at flush. Both paths pass only source positions, so this buffer never
 /// sees a typed value.
@@ -85,7 +85,7 @@ import dev.hardwood.writer.DataPageVersion;
 /// **A chunk is encoded one way throughout**, under the column's [ColumnEncoding].
 ///
 /// Under [ColumnEncoding#AUTO] the writer decides: present values are interned in first-seen
-/// order through the [ValueEncoder], which makes the chunk's cardinality exact, and at flush the
+/// order through the [ChunkValues], which makes the chunk's cardinality exact, and at flush the
 /// dictionary page plus an index stream is weighed against the values as `PLAIN`; the smaller
 /// wins, and a chunk that decides against a dictionary resolves its indices back into values and
 /// writes no dictionary page. Each page still declares its own index bit width, sized from that
@@ -126,8 +126,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     private final ByteArrayBuilder defLevels;
 
     /// This chunk's dictionary indices, for the entries encoded against the dictionary. Values
-    /// the chunk did not intern live in the [ValueEncoder]'s store instead. Grows from
-    /// [ValueEncoder#startingCapacity] as the chunk fills, and stays [#NO_INDICES] for a column
+    /// the chunk did not intern live in the [ChunkValues] store instead. Grows from
+    /// [ChunkValues#startingCapacity] as the chunk fills, and stays [#NO_INDICES] for a column
     /// that never interns.
     private int[] indices;
 
@@ -176,7 +176,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     private int pageRepetitionLevelsLength;
     private int pageDefinitionLevelsLength;
 
-    private final ValueEncoder values;
+    private final ChunkValues values;
     private final boolean boundedStatistics; // whether min/max are well defined for this column's order
     private boolean dictionaryAlive; // false once the chunk has given up its dictionary
     /// False once the chunk has thrown away what it was counting distinct values with, after
@@ -294,11 +294,11 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         this.pageTargetRows = pageTargetRows;
         this.maxPageEntries = maxPageEntries;
         this.encoding = encoding;
-        int startingCapacity = ValueEncoder.startingCapacity(budgetBytesPerColumn,
-                ValueEncoder.eagerBytesPerValue(column,
+        int startingCapacity = ChunkValues.startingCapacity(budgetBytesPerColumn,
+                ChunkValues.eagerBytesPerValue(column,
                         encoding == ColumnEncoding.AUTO && EncodingSupport.dictionaryCapable(column.type()),
                         this.levelBytesPerEntry));
-        this.values = ValueEncoder.forColumn(column, encoding, statisticsTruncationLength, startingCapacity);
+        this.values = ChunkValues.forColumn(column, encoding, statisticsTruncationLength, startingCapacity);
         this.boundedStatistics = StatisticsOrder.supportsBounds(column);
         this.dictionaryAlive = values.dictionaryCapable();
         // A column that cannot intern never writes an index, so it starts with no index store at
@@ -392,7 +392,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
                 int toFull = Math.max(1, LAST_DICTIONARY_INDEX - values.dictionarySize());
                 taken = Math.min(taken, Math.min(toProbe, toFull));
                 if (indexCount + taken > indices.length) {
-                    indices = Arrays.copyOf(indices, ValueEncoder.grownCapacity(indices.length, indexCount + taken));
+                    indices = Arrays.copyOf(indices, ChunkValues.grownCapacity(indices.length, indexCount + taken));
                 }
                 values.internRun(at, taken, indices, indexCount);
                 indexCount += taken;
@@ -442,7 +442,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         if (present) {
             if (dictionaryAlive) {
                 if (indexCount == indices.length) {
-                    indices = Arrays.copyOf(indices, ValueEncoder.grownCapacity(indices.length));
+                    indices = Arrays.copyOf(indices, ChunkValues.grownCapacity(indices.length));
                 }
                 int index = values.intern(valueIndex);
                 indices[indexCount++] = index;
@@ -614,7 +614,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
             return;
         }
         if (indices.length < plainCount) {
-            indices = new int[ValueEncoder.grownCapacity(indices.length, plainCount)];
+            indices = new int[ChunkValues.grownCapacity(indices.length, plainCount)];
         }
         values.reinternStored(indices);
         indexCount = plainCount;
@@ -719,10 +719,10 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         }
         long bytes = entries * levelBytesPerEntry;
         long perValue = values.maxRetainedBytesPerValue();
-        if (perValue != ValueEncoder.VARIABLE_RETAINED_BYTES) {
+        if (perValue != ChunkValues.VARIABLE_RETAINED_BYTES) {
             return bytes + leafCount * perValue;
         }
-        return bytes + leafCount * BinaryValueEncoder.variableValueOverheadBytes() + content;
+        return bytes + leafCount * BinaryChunkValues.variableValueOverheadBytes() + content;
     }
 
     /// Stands for a record range that one of the chunk's stores cannot take.
@@ -793,7 +793,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         // Read the cardinality before the dictionary can be given up below: a chunk that still
         // has the structure it counted with can state the count exactly, whichever encoding the
         // comparison then chooses.
-        long distinctCount = cardinalityKnown ? values.exactDistinctCount() : ValueEncoder.UNKNOWN_DISTINCT_COUNT;
+        long distinctCount = cardinalityKnown ? values.exactDistinctCount() : ChunkValues.UNKNOWN_DISTINCT_COUNT;
         boolean hasDictionary = dictionaryWins();
         if (!hasDictionary && indexCount > 0) {
             // The values are interned but the chunk is not paying for a dictionary, so resolve
@@ -918,12 +918,12 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// chunk hashes its entries rather than its values, each distinct value once.
     ///
     /// @param hasDictionary whether the chunk is written with its dictionary
-    /// @param distinctCount the chunk's exact cardinality, or [ValueEncoder#UNKNOWN_DISTINCT_COUNT]
+    /// @param distinctCount the chunk's exact cardinality, or [ChunkValues#UNKNOWN_DISTINCT_COUNT]
     private byte[] bloomFilter(boolean hasDictionary, long distinctCount) {
         if (bloomFilterFpp == NO_BLOOM_FILTER) {
             return null;
         }
-        long expected = distinctCount != ValueEncoder.UNKNOWN_DISTINCT_COUNT ? distinctCount : presentCount;
+        long expected = distinctCount != ChunkValues.UNKNOWN_DISTINCT_COUNT ? distinctCount : presentCount;
         SplitBlockBloomFilterBuilder filter = SplitBlockBloomFilterBuilder.forDistinctValues(expected,
                 bloomFilterFpp);
         values.insertInto(filter, hasDictionary);
@@ -977,7 +977,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// See [StatisticsOrder].
     private Statistics statistics(long distinctCount) {
         Statistics statistics = values.statistics();
-        if (distinctCount != ValueEncoder.UNKNOWN_DISTINCT_COUNT) {
+        if (distinctCount != ChunkValues.UNKNOWN_DISTINCT_COUNT) {
             statistics = new Statistics(statistics.minValue(), statistics.maxValue(), statistics.nullCount(),
                     distinctCount, statistics.isMinMaxDeprecated(), statistics.isMinValueExact(),
                     statistics.isMaxValueExact(), statistics.nanCount());

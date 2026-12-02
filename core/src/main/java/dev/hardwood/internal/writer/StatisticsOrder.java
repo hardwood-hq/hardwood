@@ -14,7 +14,7 @@ import dev.hardwood.schema.ColumnSchema;
 /// Decides whether a column chunk's `min` / `max` bounds are well defined.
 ///
 /// A column's sort order comes from its logical type where it has one, and from its physical
-/// type otherwise. Most annotations name an order some collector computes — [ValueEncoder]
+/// type otherwise. Most annotations name an order some collector computes — [ChunkValues]
 /// selects it — but parquet-format leaves the ordering of `INTERVAL`, `UNKNOWN`, `VARIANT`,
 /// `GEOMETRY`, `GEOGRAPHY`, `LIST`, and `MAP` undefined, and states for `INTERVAL` that no
 /// `min` / `max` should be written at all. Those columns write their null count alone: a reader

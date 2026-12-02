@@ -26,7 +26,7 @@ public final class DeltaLengthByteArrayEncoder {
 
     /// Encodes `count` byte arrays held end to end in `data`.
     ///
-    /// The values are addressed the way [dev.hardwood.internal.writer.BinaryValueEncoder] stores
+    /// The values are addressed the way [dev.hardwood.internal.writer.BinaryChunkValues] stores
     /// them — one packed buffer, value `i` occupying `data[offsets[i], offsets[i + 1])` — so a
     /// page's range encodes without copying its values out first. Their bytes being already
     /// contiguous, the value section is one copy.
