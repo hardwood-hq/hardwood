@@ -651,28 +651,25 @@ public class ParquetFileReader implements Closeable {
         // split. Stats-based row-group dropping (via FilterPredicate) stays inside the
         // ReadEngine.
         List<RowGroup> filteredRowGroups = filterRowGroups(rowGroupFilter);
+        ResolvedPredicate resolved = resolveFilter(filter);
+        ReadBounds bounds = RowBounds.of(maxRows, skip, false, 0, 0).resolve(resolved != null);
 
-        if (skip == 0L) {
-            return buildRowReader(projection, filter, maxRows, filteredRowGroups);
-        }
+        // The predicate's columns are decoded whether or not the caller projected them, so a
+        // filter reaches a column the read does not expose. See
+        // `_designs/RECORD_FILTERING.md`.
+        ReadProjection readProjection = resolved == null
+                ? ReadProjection.of(ProjectedSchema.create(schema, ColumnRequests.of(projection),
+                        containerGroups.get()))
+                : ReadProjection.withPredicateColumns(schema, ColumnRequests.of(projection),
+                        SelectionEngine.predicateColumns(resolved), containerGroups.get());
 
-        if (filter != null) {
-            // Logical OFFSET over the matched relation (SQL OFFSET), symmetric with
-            // head() being LIMIT (#538). Row-group statistics bound values, not match
-            // counts, so we cannot seek by physical row position: build over the full
-            // (row-group-filtered) relation, cap the underlying reader at `skip + head`
-            // matched rows, then discard the first `skip` matches. A `skip` past the end
-            // of the matched relation simply yields an exhausted (empty) reader.
-            long matchedCap = BatchPlan.raiseCap(maxRows, skip);
-            RowReader reader = buildRowReader(projection, filter, matchedCap, filteredRowGroups);
-            return discardLeadingRows(reader, skip);
-        }
-
-        // No filter: `skip` is a physical row offset over the concatenated relation.
-        // buildRowReader seeks to the row group the offset lands in (dropping earlier
-        // groups across files without fetching their data) and discards the within-group
-        // residue.
-        return buildRowReader(projection, filter, maxRows, filteredRowGroups, skip);
+        PreparedRead read = prepare(filteredRowGroups, readProjection, resolved, metadataFilteringEnabled,
+                bounds.limit(), bounds.skip());
+        // The reader counts matching rows against the limit itself, so it drops the leading matches
+        // the offset covers and returns at most the limit's remainder. The rows before a physical
+        // skip that the read cannot mask out are returned too, counted against its limit.
+        RowReader reader = createRowReader(read, schema, readProjection, resolved, bounds.limit(), filteredRowGroups);
+        return discardLeadingRows(reader, read.leadingRows() + bounds.offset());
     }
 
     /// Advances `reader` past its first `count` rows via `next()` and returns it,
@@ -748,34 +745,6 @@ public class ParquetFileReader implements Closeable {
         catch (ParquetReadException e) {
             throw ExceptionContext.addFileContext(inputFiles.get(0).name(), e);
         }
-    }
-
-    private RowReader buildRowReader(ColumnProjection projection, FilterPredicate filter,
-                                     long maxRows, List<RowGroup> firstFileRowGroups) throws IOException {
-        return buildRowReader(projection, filter, maxRows, firstFileRowGroups, 0L);
-    }
-
-    private RowReader buildRowReader(ColumnProjection projection, FilterPredicate filter,
-                                     long maxRows, List<RowGroup> firstFileRowGroups,
-                                     long physicalSkip) throws IOException {
-        ResolvedPredicate resolved = resolveFilter(filter);
-
-        // The predicate's columns are decoded whether or not the caller projected them, so a
-        // filter reaches a column the read does not expose. See
-        // `_designs/RECORD_FILTERING.md`.
-        ReadProjection readProjection = resolved == null
-                ? ReadProjection.of(ProjectedSchema.create(schema, ColumnRequests.of(projection),
-                        containerGroups.get()))
-                : ReadProjection.withPredicateColumns(schema, ColumnRequests.of(projection),
-                        SelectionEngine.predicateColumns(resolved), containerGroups.get());
-
-        PreparedRead read = prepare(firstFileRowGroups, readProjection, resolved, metadataFilteringEnabled, maxRows,
-                physicalSkip);
-        // The rows before the skip's end in the row group it lands in, where the read cannot mask
-        // them out: the read returns them, counted against its limit, and the reader drops them.
-        // None for a read without a skip or with a filter, whose skip counts matching rows.
-        RowReader reader = createRowReader(read, schema, readProjection, resolved, maxRows, firstFileRowGroups);
-        return discardLeadingRows(reader, read.leadingRows());
     }
 
     /// Creates a [RowReader] over `read`.
@@ -906,8 +875,8 @@ public class ParquetFileReader implements Closeable {
         return new ColumnReaders(read.scan(), schema, read.payload(), read.layers());
     }
 
-    /// The rows a column read returns of those its filters keep: `head` and `skip` as
-    /// [RowReaderBuilder] takes them, `0` for none, or, where `ranged`, the physical rows
+    /// The rows a read returns of those its filters keep: `head` and `skip` as [RowReaderBuilder]
+    /// takes them, `0` for none, or, where `ranged` (the column readers only), the physical rows
     /// `[rangeStart, rangeEnd)`, which exclude both.
     record RowBounds(long head, long skip, boolean ranged, long rangeStart, long rangeEnd) {
 
@@ -927,6 +896,35 @@ public class ParquetFileReader implements Closeable {
             }
             return new RowBounds(head, skip, ranged, rangeStart, rangeEnd);
         }
+
+        /// How a read takes these bounds. A row range is the read's physical window, with or
+        /// without a filter. Without a filter, `head` and `skip` are a row limit and a physical
+        /// skip. With one they count matching rows (SQL `LIMIT` and `OFFSET`): row-group
+        /// statistics bound values, not match counts, so there is no seek; the read is capped at
+        /// `skip + head` matching rows, and its consumer drops the first `skip` of them.
+        ///
+        /// @param filtered whether the read has a [FilterPredicate]
+        ReadBounds resolve(boolean filtered) {
+            if (ranged) {
+                return new ReadBounds(0, rangeStart, rangeEnd, 0, Long.MAX_VALUE);
+            }
+            if (!filtered) {
+                return new ReadBounds(head, skip, Long.MAX_VALUE, 0, Long.MAX_VALUE);
+            }
+            return new ReadBounds(BatchPlan.raiseCap(head, skip), 0, Long.MAX_VALUE, skip,
+                    head == 0 ? Long.MAX_VALUE : head);
+        }
+    }
+
+    /// The bounds a read takes ([RowBounds#resolve(boolean)]).
+    ///
+    /// @param limit the read's row limit, `0` for none; under a filter it counts matching rows
+    /// @param skip the start of the read's physical window, `0` for none
+    /// @param windowEnd the exclusive end of the read's physical window, `Long.MAX_VALUE` for none
+    /// @param offset the matching rows the consumer drops before the first it returns
+    /// @param consumerLimit the rows after the offset the consumer returns at most,
+    ///        `Long.MAX_VALUE` for no limit
+    record ReadBounds(long limit, long skip, long windowEnd, long offset, long consumerLimit) {
     }
 
     /// The row-selection controls of a column builder as its setters take them, each checked on
@@ -1004,39 +1002,19 @@ public class ParquetFileReader implements Closeable {
     /// budget. Where pruning drops every row group, the columns publish their end and the scan's
     /// first batch finds it.
     ///
-    /// The bounds reach the read as a row read's do: a row range is the read's physical window,
-    /// with or without a filter; `head` and `skip` are a row limit and a physical skip without a
-    /// filter, and with one a cap of `skip + head` matching rows, the scan dropping the first
-    /// `skip` of them. Rows before a physical skip that the read cannot mask out are published,
-    /// and the scan drops them.
+    /// The bounds reach the read and the scan as [RowBounds#resolve(boolean)] gives them. Rows
+    /// before a physical skip that the read cannot mask out are published, and the scan drops them.
     private ColumnRead openRead(ReadProjection projection, ResolvedPredicate resolved,
                                       List<RowGroup> rowGroups, int batchSize, RowBounds bounds)
             throws IOException {
-        long limit = 0;
-        long skip = 0;
-        long windowEnd = Long.MAX_VALUE;
-        long offset = 0;
-        long scanLimit = Long.MAX_VALUE;
-        if (bounds.ranged()) {
-            skip = bounds.rangeStart();
-            windowEnd = bounds.rangeEnd();
-        }
-        else if (resolved == null) {
-            limit = bounds.head();
-            skip = bounds.skip();
-        }
-        else {
-            limit = BatchPlan.raiseCap(bounds.head(), bounds.skip());
-            offset = bounds.skip();
-            scanLimit = bounds.head() == 0 ? Long.MAX_VALUE : bounds.head();
-        }
+        ReadBounds rows = bounds.resolve(resolved != null);
         PreparedRead read = prepare(rowGroups, projection, resolved, resolved == null || metadataFilteringEnabled,
-                limit, skip, windowEnd);
+                rows.limit(), rows.skip(), rows.windowEnd());
         ProjectedSchema decoded = projection.decoded();
         NestedLevelComputer.Layers[] layers = this.layers.get();
         ColumnScan scan = trackedChild(read, ColumnScan.open(read, fixedListFastPathEnabled, schema, layers,
                 projection, resolved, resolveBatchSize(batchSize, decoded, rowGroups),
-                readAheadBudgetRows(decoded, rowGroups), offset, scanLimit));
+                readAheadBudgetRows(decoded, rowGroups), rows.offset(), rows.consumerLimit()));
         return new ColumnRead(scan, projection.payload(), layers);
     }
 
