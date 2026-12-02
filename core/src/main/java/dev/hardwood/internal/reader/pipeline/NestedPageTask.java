@@ -90,7 +90,7 @@ public final class NestedPageTask extends PageTask {
             parkedBinary = null;
             return parked;
         }
-        return measure.binary().cursor();
+        return decoded.binary().cursor();
     }
 
     /// A cursor over the page's numeric values, for a fill that reads from page row `row`

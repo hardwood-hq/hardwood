@@ -7,7 +7,6 @@
  */
 package dev.hardwood.internal.reader.pipeline;
 
-import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.KeptRuns;
 import dev.hardwood.internal.reader.decode.PageDecoder;
@@ -35,48 +34,35 @@ import dev.hardwood.reader.ParquetReadException;
 /// the page keeps until its segments are filled.
 public final class PageMeasure {
 
-    private final int values;
+    /// The measured page, whose size, values and kept runs the measure reads.
+    private final PageDecoder.DecodedPage page;
     private final int records;
     private final int leadingValues;
     private final int firstRepetitionLevel;
     /// Where each record starts, for a page whose repetition levels give its records; `null` when
     /// the starts are arithmetic.
     private final int[] recordStarts;
-    private final int fixedListK;
-    private final boolean allPresent;
-    /// The page's binary values, `null` for a column of another type.
-    private final BinaryPageValues binary;
-    /// Where a masked page keeps its values, `null` for any other page.
-    private KeptRuns runs;
 
-    private PageMeasure(int values, int records, int leadingValues, int firstRepetitionLevel, int[] recordStarts,
-                        int fixedListK, boolean allPresent, BinaryPageValues binary) {
-        this.values = values;
+    private PageMeasure(PageDecoder.DecodedPage page, int records, int leadingValues, int firstRepetitionLevel,
+                        int[] recordStarts) {
+        this.page = page;
         this.records = records;
         this.leadingValues = leadingValues;
         this.firstRepetitionLevel = firstRepetitionLevel;
         this.recordStarts = recordStarts;
-        this.fixedListK = fixedListK;
-        this.allPresent = allPresent;
-        this.binary = binary;
     }
 
     /// Measures a page that outlives its task from its levels, before its values are decoded.
     ///
     /// @throws ParquetReadException if the page's records disagree with its metadata
     static PageMeasure of(PageDecoder.DecodedPage page, int metadataRecords, PageDecoder.LevelScratch scratch) {
-        PageMeasure measure = of(page.size(), page.fixedListK(), page.repetitionLevels(),
-                page.definitionLevels() == null, page.binary(), metadataRecords, scratch);
-        measure.runs = page.runs();
-        return measure;
-    }
-
-    private static PageMeasure of(int size, int k, int[] repetitionLevels, boolean allPresent,
-                                  BinaryPageValues binary, int metadataRecords, PageDecoder.LevelScratch scratch) {
+        int size = page.size();
+        int k = page.fixedListK();
+        int[] repetitionLevels = page.repetitionLevels();
         if (k > 0 || repetitionLevels == null) {
             int records = k > 0 ? size / k : size;
             checkMetadataRecords(records, metadataRecords);
-            return new PageMeasure(size, records, 0, 0, null, k, allPresent, binary);
+            return new PageMeasure(page, records, 0, 0, null);
         }
         int[] starts = scratch.recordStarts(size);
         int records = 0;
@@ -88,8 +74,7 @@ public final class PageMeasure {
         }
         int leading = records > 0 ? starts[0] : size;
         checkMetadataRecords(records, metadataRecords);
-        return new PageMeasure(size, records, leading, size > 0 ? repetitionLevels[0] : 0, starts, 0,
-                allPresent, binary);
+        return new PageMeasure(page, records, leading, size > 0 ? repetitionLevels[0] : 0, starts);
     }
 
     /// Fails unless the records a page decodes to are the records its metadata gives, where the
@@ -102,7 +87,7 @@ public final class PageMeasure {
     }
 
     int values() {
-        return values;
+        return page.size();
     }
 
     int records() {
@@ -121,45 +106,28 @@ public final class PageMeasure {
     /// Where record `i` starts, in values; [#values()] for `i == records()`.
     int recordStart(int i) {
         if (i == records) {
-            return values;
+            return page.size();
         }
         if (recordStarts != null) {
             return recordStarts[i];
         }
-        return fixedListK > 0 ? i * fixedListK : i;
+        int k = page.fixedListK();
+        return k > 0 ? i * k : i;
     }
 
     /// The bytes of the plain binary values `[from, to)`; `0` for a page of any other values.
     int bytes(int from, int to) {
+        BinaryPageValues binary = page.binary();
         if (binary == null) {
             return 0;
         }
+        KeptRuns runs = page.runs();
         return runs == null ? binary.bytes(from, to) : runs.bytes(binary, from, to);
     }
 
     /// Whether the page keeps its last record: it is not masked, or its mask keeps that record.
     /// Values continuing a record the mask drops belong to no record the column holds.
     boolean keepsLastRecord() {
-        return runs == null || runs.keepsLastValue();
-    }
-
-    /// Elements per record of a fixed-size-list page, `0` for any other page.
-    int fixedListK() {
-        return fixedListK;
-    }
-
-    /// Whether every leaf of the page is present: it has no definition levels.
-    boolean allPresent() {
-        return allPresent;
-    }
-
-    /// The page's binary values, `null` for a column of another type.
-    BinaryPageValues binary() {
-        return binary;
-    }
-
-    /// The dictionary of a page of dictionary-encoded binary values, `null` for any other page.
-    Dictionary.ByteArrayDictionary dictionary() {
-        return binary == null ? null : binary.dictionary();
+        return page.runs() == null || page.runs().keepsLastValue();
     }
 }
