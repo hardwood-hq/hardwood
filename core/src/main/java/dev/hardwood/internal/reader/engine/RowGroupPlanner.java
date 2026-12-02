@@ -123,8 +123,6 @@ final class RowGroupPlanner {
     private final long windowEnd;
     /// the rows of the files listed so far, pruned row groups included
     private long listedFileRows;
-    /// whether the files listed reach the window's end, so no further file is listed
-    private boolean windowListed;
     /// the leading rows of the row group the skip lands in that the read publishes and its consumer
     /// drops: those its plan placed, where it could not mask them out. Set as that row group is
     /// batched, before any of its batches is published, and read by the consumer once it has taken
@@ -214,8 +212,6 @@ final class RowGroupPlanner {
         }
         this.budget = budget;
         listedFileRows = fileStart + filtered.rowCount();
-        // the window ends in this file, whether or not statistics kept the row group it ends in
-        windowListed |= listedFileRows >= windowEnd;
         endKey = key;
         startWindows(file, from, listings, members, windows, dictionaries);
     }
@@ -430,9 +426,10 @@ final class RowGroupPlanner {
         readFailure.failAt(u.base(), t);
     }
 
-    /// Whether the read's row limit and its physical window leave rows to list.
+    /// Whether the read's row limit and its physical window leave rows to list: the files listed
+    /// do not reach the window's end, whether or not statistics kept the row group it ends in.
     boolean budgetLeft() {
-        return budget > 0 && !windowListed;
+        return budget > 0 && listedFileRows < windowEnd;
     }
 
     /// The leading rows of the row group the read's skip lands in that the read publishes and its

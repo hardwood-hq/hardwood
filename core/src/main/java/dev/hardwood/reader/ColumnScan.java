@@ -61,6 +61,8 @@ final class ColumnScan implements Closeable {
     private final SelectionEngine engine;
     /// The read the cursors' columns run on, whose close stops them.
     private final ReadEngine read;
+    /// Whether the scan may compact its batches, which its nested columns keep the raw levels for.
+    private final boolean compacts;
     /// The leading decoded records still to drop, `-1` until the first batch, when the read
     /// knows how many rows before its skip it published.
     private long leadingLeft = -1;
@@ -81,8 +83,9 @@ final class ColumnScan implements Closeable {
     private final CloseClaim closeClaim = new CloseClaim();
 
     private ColumnScan(ColumnCursor[] cursors, int payloadCount, SelectionEngine engine,
-                       ReadEngine read, long offset, long limit) {
+                       ReadEngine read, boolean compacts, long offset, long limit) {
         this.cursors = cursors;
+        this.compacts = compacts;
         this.payloadCount = payloadCount;
         this.engine = engine;
         this.read = read;
@@ -149,7 +152,7 @@ final class ColumnScan implements Closeable {
         SelectionEngine selection = filter == null
                 ? null
                 : createSelectionEngine(schema, decoded, filter, compiled, cursors, batchSize, read, engine);
-        return new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, offset, limit);
+        return new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, compacts, offset, limit);
     }
 
     /// The detaching exchange of each decoded column, in decoded order, for a read whose filter
@@ -296,6 +299,12 @@ final class ColumnScan implements Closeable {
     private int trim(int decodedCount, int selected) {
         if (leadingLeft < 0) {
             leadingLeft = read.leadingRows();
+            if (leadingLeft > 0 && !compacts) {
+                // the prepared read counted no leading rows, so the scan's nested batches carry no
+                // levels to compact them on
+                throw new IllegalStateException("The read published " + leadingLeft
+                        + " rows before its skip, which a scan set up without compaction cannot drop");
+            }
         }
         int[] kept = selected < 0 ? null : engine.selection();
         int count = selected < 0 ? decodedCount : selected;
