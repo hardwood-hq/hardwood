@@ -180,12 +180,10 @@ final class FlatStructs {
         }
     }
 
-    /// The column whose definition levels say whether `struct` is present, as [PqStructImpl]
-    /// chooses it, or `-1` when the struct and every group above it are required.
+    /// The column whose definition levels say whether `struct` is present
+    /// ([TopLevelFieldMap.FieldDesc.Struct#firstLeafProjCol()]), or `-1` when the struct and every group
+    /// above it are required.
     private static int nullableWitness(TopLevelFieldMap.FieldDesc.Struct struct) {
-        if (struct.schema().maxDefinitionLevel() == 0) {
-            return -1;
-        }
-        return struct.firstPrimitiveCol() >= 0 ? struct.firstPrimitiveCol() : struct.firstLeafProjCol();
+        return struct.schema().maxDefinitionLevel() == 0 ? -1 : struct.firstLeafProjCol();
     }
 }

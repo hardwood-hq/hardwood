@@ -627,34 +627,16 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     }
 
     private boolean isStructNull(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        int primCol = structDesc.firstPrimitiveCol();
-        if (primCol >= 0) {
-            int idx = resolveValueIndex(primCol);
-            int defLevel = batch.getDefLevel(primCol, idx);
-            return defLevel < structDesc.schema().maxDefinitionLevel();
-        }
-        // Struct has no direct primitive child; fall back to the first leaf at any
-        // depth. In record-index mode the recorded value index already points to
-        // the leaf position. In position mode, `valueIndex` is a rep-level ordinal
-        // at the struct's level, so chase through the leaf column's multi-level
-        // offsets to reach the leaf position for this struct instance.
-        int leafCol = structDesc.firstLeafProjCol();
-        if (leafCol < 0) {
+        int col = structDesc.firstLeafProjCol();
+        if (col < 0) {
             return false;
         }
-        int pos;
-        if (valueIndex >= 0) {
-            pos = valueIndex;
-            int structRep = structDesc.schema().maxRepetitionLevel();
-            int leafMaxRep = batch.getMaxRepLevel(leafCol);
-            for (int k = structRep; k < leafMaxRep; k++) {
-                pos = batch.getLevelStart(leafCol, k, pos);
-            }
-        } else {
-            pos = batch.getValueIndex(leafCol, rowIndex);
-        }
-        int defLevel = batch.getDefLevel(leafCol, pos);
-        return defLevel < structDesc.schema().maxDefinitionLevel();
+        // In position mode `valueIndex` indexes the items at the struct's repetition level; in
+        // record mode the column's record offsets give the row's first leaf.
+        int pos = valueIndex >= 0
+                ? batch.firstLeaf(col, structDesc.schema().maxRepetitionLevel(), valueIndex)
+                : batch.getValueIndex(col, rowIndex);
+        return batch.getDefLevel(col, pos) < structDesc.schema().maxDefinitionLevel();
     }
 
     private Object readValueImpl(TopLevelFieldMap.FieldDesc child, boolean decode) {

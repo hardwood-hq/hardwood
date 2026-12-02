@@ -109,14 +109,7 @@ final class PqMapImpl implements PqMap {
     /// entry's first is found by following the column's offsets down from the entry level.
     private static int leafIndex(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.MapOf mapDesc,
                                  int projCol, int entryIdx) {
-        int[][] levels = batch.multiOffsets[projCol];
-        int leafIdx = entryIdx;
-        if (levels != null) {
-            for (int level = mapDesc.schema().maxRepetitionLevel() + 1; level < levels.length; level++) {
-                leafIdx = levels[level][leafIdx];
-            }
-        }
-        return leafIdx;
+        return batch.firstLeaf(projCol, mapDesc.schema().maxRepetitionLevel() + 1, entryIdx);
     }
 
     // ==================== PqMap Interface ====================
