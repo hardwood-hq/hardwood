@@ -22,10 +22,8 @@ package dev.hardwood.internal.reader.batch;
 /// `null` reference is the sparse representation of "every item at that
 /// scope is present in this batch."
 ///
-/// `multiLevelOffsets[k]` is **layer-indexed** — one slot per `STRUCT` /
-/// `REPEATED` layer, with `STRUCT` slots holding `null` (no offsets) and
-/// `REPEATED` slots holding sentinel-suffixed offsets: length
-/// `count(k) + 1`, with the final entry equal to the count at the next
+/// `multiLevelOffsets[k]` holds the offsets of the `REPEATED` layer at repetition level `k + 1`,
+/// sentinel-suffixed: length `count(k) + 1`, with the final entry equal to the count at the next
 /// inner level (or [#valueCount] for the innermost).
 public final class NestedBatch {
     // Raw arrays (written by the cell's fill, NestedFill). On the REAL_VIEW path `values` holds the

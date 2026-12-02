@@ -389,7 +389,7 @@ class VariantShredReassemblerTest {
     }
 
     /// A one-value INT64 column holding `value` at definition level `defLevel`, with the
-    /// layer-indexed `multiLevelOffsets` of the lists it is nested in (`null` for none).
+    /// `multiLevelOffsets` of the lists it is nested in, by repetition level (`null` for none).
     private static NestedBatch longColumn(long value, int defLevel, int[][] multiLevelOffsets) {
         NestedBatch col = new NestedBatch();
         col.values = new long[] { value };

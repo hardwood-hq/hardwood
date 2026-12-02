@@ -84,7 +84,7 @@ final class NestedBatchIndex {
             valueCounts[col] = batch.valueCount;
             recordCounts[col] = batch.recordCount;
             offsets[col] = batch.recordOffsets;
-            multiOffsets[col] = compactToRepLevelOffsets(batch.multiLevelOffsets);
+            multiOffsets[col] = batch.multiLevelOffsets;
             elementValidity[col] = batch.elementValidity;
         }
 
@@ -111,33 +111,6 @@ final class NestedBatchIndex {
         Arrays.fill(counts, recordCount);
         return new NestedBatchIndex(valueArrays, defLevels, columnSchemas, counts, counts,
                 new int[colCount][], new int[colCount][][], elementValidity, projectedSchema, fileName);
-    }
-
-    /// Compact a layer-indexed offsets array (length `layerCount`, with
-    /// `null` at `STRUCT`-layer positions) into a rep-level-indexed array
-    /// (length `repCount`) by dropping the `null` slots while preserving
-    /// order. `null` input passes through unchanged.
-    private static int[][] compactToRepLevelOffsets(int[][] layerIndexed) {
-        if (layerIndexed == null) {
-            return null;
-        }
-        int repCount = 0;
-        for (int[] o : layerIndexed) {
-            if (o != null) {
-                repCount++;
-            }
-        }
-        if (repCount == layerIndexed.length) {
-            return layerIndexed;
-        }
-        int[][] compact = new int[repCount][];
-        int j = 0;
-        for (int[] o : layerIndexed) {
-            if (o != null) {
-                compact[j++] = o;
-            }
-        }
-        return compact;
     }
 
     // ==================== Value Access ====================
