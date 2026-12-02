@@ -97,8 +97,8 @@ public final class BinaryBatchValues {
     /// ([#installDictionary]).
     public int[] dictIndices;
 
-    /// Whether every present value has an entry id in [#dictIndices]: set by the fill when every
-    /// segment of the batch wrote ids. `false` means a present value may have none, and a reader
+    /// Whether every present value has an entry id in [#dictIndices]: set as the first segment of
+    /// ids installs the dictionary, cleared for a segment that wrote none ([#noIds]). `false` means a present value may have none, and a reader
     /// that needs to know looks at the ids.
     public boolean idsComplete;
 
@@ -307,6 +307,33 @@ public final class BinaryBatchValues {
         viewDemand = null;
     }
 
+    /// Opens a segment of a positional fill: a segment of entry ids of `dictionary`, whose id
+    /// array it returns ([#installDictionary]), or, for `null`, a segment of plain values, which
+    /// installs the view arrays ([#installViews]) and gets `null`.
+    public int[] openSegment(Dictionary.ByteArrayDictionary dictionary) {
+        if (dictionary != null) {
+            return installDictionary(dictionary);
+        }
+        installViews();
+        return null;
+    }
+
+    /// Whether a segment [#openSegment] gave `ids` writes views. A segment of plain values writes
+    /// every value's. A segment of ids writes only its nulls' empty views, so not where
+    /// `allPresent`, and only into view arrays a segment of plain values or an earlier fill of a
+    /// recycled batch installed: arrays installed after it are zeroed, which is every null's empty
+    /// view ([#views()]).
+    public boolean writesViews(int[] ids, boolean allPresent) {
+        return ids == null || !allPresent && views();
+    }
+
+    /// Marks values `[from, to)`, those of a segment that wrote no entry ids into a batch with
+    /// dictionary values, as having none; the batch's ids are then not complete ([#idsComplete]).
+    public void noIds(int from, int to) {
+        Arrays.fill(dictIndices, from, to, -1);
+        idsComplete = false;
+    }
+
     /// Installs the view arrays for a segment of plain values, unless a segment already has.
     /// A segment reads them with [#fillStarts], [#fillEnds] and [#fillBufferIds] after this.
     public synchronized void installViews() {
@@ -398,6 +425,7 @@ public final class BinaryBatchValues {
     public synchronized int[] installDictionary(Dictionary.ByteArrayDictionary dict) {
         if (dictionary == null) {
             dictionary = dict;
+            idsComplete = true;
             if (dictIndices == null || dictIndices.length < capacity) {
                 dictIndices = new int[capacity];
             }
