@@ -217,14 +217,8 @@ final class ValueDecoderFactory {
                     maxDefLevel, page.numValues(), page.nonNull(), page.data(), page.valuesOffset(), page.limit(),
                     scratch, valueBytes -> workingSet.page(page.numValues(), page.uncompressedSize(),
                             page.decodedBytes(), page.encoding(), outlivesTask, valueBytes));
-            default -> {
-                if (!(dictionary instanceof Dictionary.ByteArrayDictionary binaryDictionary)) {
-                    throw new ParquetReadException("A " + column.type()
-                            + " page refers to a dictionary of another type");
-                }
-                yield BinaryIdsDecoder.of(page.nonNull(), page.data(), page.valuesOffset(), page.limit(),
-                        binaryDictionary);
-            }
+            default -> BinaryIdsDecoder.of(column.type(), page.nonNull(), page.data(), page.valuesOffset(),
+                    page.limit(), dictionary);
         };
     }
 
