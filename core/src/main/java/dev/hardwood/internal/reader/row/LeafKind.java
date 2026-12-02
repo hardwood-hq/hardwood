@@ -21,6 +21,9 @@ import dev.hardwood.schema.SchemaNode;
 /// drifting apart, and it is what lets the string gate on the recording side
 /// ([dev.hardwood.internal.reader.batch.BatchExchange]) and the one on the consumer side ask the
 /// same question.
+///
+/// Orthogonal to [dev.hardwood.internal.reader.batch.BatchValueForm], which tells how a column's
+/// decoded values are held in a batch.
 enum LeafKind {
 
     /// A `BYTE_ARRAY` annotated `UTF8`, `ENUM` or `JSON`. Served from the per-chunk

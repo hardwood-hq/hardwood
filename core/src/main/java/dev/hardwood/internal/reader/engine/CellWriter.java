@@ -18,6 +18,7 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.compression.DecompressorFactory;
 import dev.hardwood.internal.predicate.ColumnBatchMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.Dictionary;
@@ -378,7 +379,7 @@ final class CellWriter {
                           DecodeBuffers buffers) throws Exception {
         PageDecoder.LevelScratch levels = FlatFill.scratch(buffers);
         try {
-            boolean binary = BinaryBatchValues.holds(columns.schema(column).type());
+            boolean binary = BatchValueForm.of(columns.schema(column)).isBinary();
             PageInfo info = task.info();
             // a page its inline statistics drop decodes as nulls, without bytes
             PageDecoder.DecodedPage decoded = info.isNullPlaceholder()

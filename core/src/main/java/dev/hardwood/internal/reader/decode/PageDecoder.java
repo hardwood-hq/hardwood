@@ -26,6 +26,7 @@ import dev.hardwood.internal.encoding.ValueDecoder;
 import dev.hardwood.internal.metadata.DataPageHeader;
 import dev.hardwood.internal.metadata.DataPageHeaderV2;
 import dev.hardwood.internal.metadata.PageHeader;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.schema.FixedWidthValidator;
@@ -806,15 +807,11 @@ public class PageDecoder {
         return Integer.SIZE - Integer.numberOfLeadingZeros(maxValue);
     }
 
-    /// The fixed-size-list fast path is restricted to primitive numeric element
-    /// types, which decode into contiguous primitive arrays the fixed-width
-    /// assembly can bulk-copy. Byte-array-backed types (`BYTE_ARRAY`,
-    /// `FIXED_LEN_BYTE_ARRAY`, `INT96`) take the regular path.
+    /// The fixed-size-list fast path is restricted to elements a batch holds in a primitive
+    /// array, which the fixed-width assembly can bulk-copy. Elements held in
+    /// `BinaryBatchValues` take the regular path.
     private boolean isFixedListElementSupported() {
-        return switch (column.type()) {
-            case BOOLEAN, INT32, INT64, FLOAT, DOUBLE -> true;
-            default -> false;
-        };
+        return !BatchValueForm.of(column).isBinary();
     }
 
     /// Whether the column's level geometry is a single-level `LIST` the fast path

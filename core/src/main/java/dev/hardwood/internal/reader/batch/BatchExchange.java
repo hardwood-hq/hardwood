@@ -21,8 +21,6 @@ import dev.hardwood.internal.Failures;
 import dev.hardwood.internal.reader.step.ReadQueue;
 import dev.hardwood.internal.reader.step.ReadTasks;
 import dev.hardwood.jfr.BatchWaitEvent;
-import dev.hardwood.metadata.PhysicalType;
-import dev.hardwood.schema.ColumnSchema;
 
 /// Exchange buffer between a decoded column's jobs and the consumer. The column publishes without
 /// waiting ([#tryPublish]); a batch that finds no room waits in the column until the consumer's
@@ -604,25 +602,5 @@ public class BatchExchange<B> {
             throw e;
         }
         return new IllegalStateException("The read of column '" + columnName + "' failed", t);
-    }
-
-    // ==================== Utilities ====================
-
-    /// Allocates the per-batch values buffer for a column.
-    ///
-    /// For fixed-width physical types this returns the typed primitive
-    /// array (`int[]`, `long[]`, …). For byte-array-shaped types it returns
-    /// an empty [BinaryBatchValues] with views for `capacity` values, whose
-    /// fill allocates the chunks its plain values' bytes take.
-    public static Object allocateArray(ColumnSchema column, int capacity) {
-        PhysicalType type = column.type();
-        return switch (type) {
-            case INT32 -> new int[capacity];
-            case INT64 -> new long[capacity];
-            case FLOAT -> new float[capacity];
-            case DOUBLE -> new double[capacity];
-            case BOOLEAN -> new boolean[capacity];
-            case BYTE_ARRAY, INT96, FIXED_LEN_BYTE_ARRAY -> new BinaryBatchValues(capacity);
-        };
     }
 }

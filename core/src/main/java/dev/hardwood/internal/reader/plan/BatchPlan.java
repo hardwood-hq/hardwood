@@ -9,7 +9,7 @@ package dev.hardwood.internal.reader.plan;
 
 import java.util.List;
 
-import dev.hardwood.internal.reader.batch.BinaryBatchValues;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 
@@ -93,7 +93,7 @@ public final class BatchPlan {
     /// @param columns every column the read decodes, predicate columns included
     public static boolean endsBatchesAtRowGroupBoundaries(List<ColumnSchema> columns) {
         for (ColumnSchema column : columns) {
-            if (BinaryBatchValues.holds(column.type())) {
+            if (BatchValueForm.of(column).isBinary()) {
                 return true;
             }
         }
