@@ -16,7 +16,6 @@ import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.decode.PageTrimmer;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.select.PageRowMask;
@@ -50,9 +49,10 @@ public final class NestedPageTask extends PageTask {
     private BinaryPageValues parkedBinary;
     private NumericPageValues parkedNumeric;
 
-    public NestedPageTask(PageInfo info, String fileName, int rowGroup, int pageIndex, BatchPlan.RowGroupBatches batches,
-                          PageDecoder decoder, long firstRow, PageDecoder.LevelScratch scratch, long keptBytes) {
-        super(info, fileName, rowGroup, pageIndex, batches, decoder, firstRow);
+    public NestedPageTask(PageRowMask mask, int records, int placeholderNumValues, int rowGroup, int pageIndex,
+                          BatchPlan.RowGroupBatches batches, PageDecoder decoder, PageDecoder.LevelScratch scratch,
+                          long keptBytes) {
+        super(mask, records, placeholderNumValues, rowGroup, pageIndex, batches, decoder);
         this.scratch = scratch;
         this.keptBytes = keptBytes;
     }
@@ -71,15 +71,14 @@ public final class NestedPageTask extends PageTask {
     /// without a dictionary respectively), its levels into its scratch and its values left in its
     /// decompressed bytes, trims it to its mask and measures it; the page is then ready to be placed.
     public void decodeAndMeasure(DataPage page, Dictionary dictionary, DecodeBuffers buffers) {
-        PageRowMask mask = info.mask();
-        PageDecoder.DecodedPage decodedPage = info.isNullPlaceholder()
-                ? decoder.nulls(info.placeholderNumValues(), scratch, true)
+        PageDecoder.DecodedPage decodedPage = isNullPlaceholder()
+                ? decoder.nulls(placeholderNumValues, scratch, true)
                 : decoder.decode(page, dictionary, scratch, buffers, true);
         if (!mask.isAll()) {
             decodedPage = PageTrimmer.trim(decodedPage, mask, scratch);
         }
         decoded = decodedPage;
-        measure = PageMeasure.of(decodedPage, info.records(), scratch);
+        measure = PageMeasure.of(decodedPage, records, scratch);
     }
 
     /// A cursor over the page's binary values for a fill that reads from page row `row` on: the

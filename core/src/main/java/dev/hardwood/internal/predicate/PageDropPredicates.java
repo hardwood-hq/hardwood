@@ -96,7 +96,7 @@ public final class PageDropPredicates {
 
     /// Whether the inline statistics of the data page `header` describes prove that no row of it
     /// can match `leaves`, the AND-necessary leaves testing `column`: a page the caller then
-    /// replaces with a page of nulls ([dev.hardwood.internal.reader.decode.PageInfo#nullPlaceholder]).
+    /// replaces with a page of nulls ([dev.hardwood.internal.reader.pipeline.PageTask#placeholderNumValues()]).
     /// A required column cannot represent nulls, so its pages are never dropped.
     ///
     /// A null count is held against the page's rows. A v2 header counts them. A v1 header counts

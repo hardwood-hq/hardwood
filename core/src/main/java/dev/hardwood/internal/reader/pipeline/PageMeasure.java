@@ -11,7 +11,6 @@ import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.KeptRuns;
 import dev.hardwood.internal.reader.decode.PageDecoder;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.reader.ParquetReadException;
 
 /// What a decoded page of a column decoded through levels reports for its placement and for the
@@ -96,7 +95,7 @@ public final class PageMeasure {
     /// Fails unless the records a page decodes to are the records its metadata gives, where the
     /// metadata gives them.
     private static void checkMetadataRecords(int records, int metadataRecords) {
-        if (metadataRecords != PageInfo.UNKNOWN_RECORDS && records != metadataRecords) {
+        if (metadataRecords != PageTask.UNKNOWN_RECORDS && records != metadataRecords) {
             throw new ParquetReadException("Invalid column chunk: page holds " + records
                     + " records but its header or offset index gives " + metadataRecords);
         }

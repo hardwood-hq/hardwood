@@ -13,7 +13,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.reader.decode.PageDecoder;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.decode.PageTrimmer;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.select.PageRowMask;
@@ -232,8 +231,8 @@ class ColumnPlacerTest {
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 2, "c");
         PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(9, null, null, 3, null, null, null);
 
-        placer.place(task(rowGroup, PageInfo.UNKNOWN_RECORDS),
-                PageMeasure.of(page, PageInfo.UNKNOWN_RECORDS, new PageDecoder.LevelScratch()), true);
+        placer.place(task(rowGroup, PageTask.UNKNOWN_RECORDS),
+                PageMeasure.of(page, PageTask.UNKNOWN_RECORDS, new PageDecoder.LevelScratch()), true);
         placer.end();
 
         assertThat(sink.segments).containsExactly(
@@ -410,15 +409,15 @@ class ColumnPlacerTest {
 
     /// A page of a column with repetition, placed through its measure, at `pageIndex` of its chunk.
     private PageTask nestedPage(BatchPlan.RowGroupBatches batches, int pageIndex) {
-        PageInfo info = new PageInfo(PageRowMask.ALL, PageInfo.UNKNOWN_RECORDS);
-        return new PageTask(info, batches.fileName(), batches.workItemIndex(), pageIndex, batches, null, 0);
+        return new PageTask(PageRowMask.ALL, PageTask.UNKNOWN_RECORDS, 0, batches.workItemIndex(), pageIndex,
+                batches, null);
     }
 
     /// The measure of a page of a column with repetition whose levels are `repetitionLevels`.
     private static PageMeasure measure(int... repetitionLevels) {
         PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(repetitionLevels.length, null,
                 repetitionLevels, 0, null, null, null);
-        return PageMeasure.of(page, PageInfo.UNKNOWN_RECORDS, new PageDecoder.LevelScratch());
+        return PageMeasure.of(page, PageTask.UNKNOWN_RECORDS, new PageDecoder.LevelScratch());
     }
 
     /// The measure of a page of a column with repetition whose levels are `repetitionLevels`,
@@ -427,12 +426,11 @@ class ColumnPlacerTest {
         PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
         PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(repetitionLevels.length, null,
                 repetitionLevels, 0, null, null, null);
-        return PageMeasure.of(PageTrimmer.trim(page, mask, scratch), PageInfo.UNKNOWN_RECORDS, scratch);
+        return PageMeasure.of(PageTrimmer.trim(page, mask, scratch), PageTask.UNKNOWN_RECORDS, scratch);
     }
 
     private static PageTask task(BatchPlan.RowGroupBatches batches, int records) {
-        PageInfo info = new PageInfo(PageRowMask.ALL, records);
-        return new PageTask(info, batches.fileName(), batches.workItemIndex(), 0, batches, null, 0);
+        return new PageTask(PageRowMask.ALL, records, 0, batches.workItemIndex(), 0, batches, null);
     }
 
     /// A cell as the placer builds it, named by the order it was opened in.

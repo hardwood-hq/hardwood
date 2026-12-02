@@ -95,7 +95,7 @@ public final class FlatFill {
     /// Walks the segment's kept records `[recordStart, recordEnd)` through its page's mask, in
     /// page order, as runs of consecutive page rows.
     static void forEachRun(FlatSegment segment, Run run) {
-        PageRowMask mask = segment.page.info.mask();
+        PageRowMask mask = segment.page.mask;
         int from = segment.recordStart;
         int to = segment.recordEnd;
         int dest = segment.cellOffset;
