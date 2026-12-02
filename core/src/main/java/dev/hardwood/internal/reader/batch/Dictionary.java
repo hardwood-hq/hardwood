@@ -205,10 +205,8 @@ public sealed interface Dictionary {
         /// `firstEntries[c]` is the first entry of chunk `c`; the last element is the entry count.
         private final int[] firstEntries;
         private final long byteCount;
-        /// The bytes and offsets of the one chunk of a dictionary that has one, `null` for a
-        /// dictionary of several: resolving an entry of a single chunk needs no search.
-        private final byte[] onlyBytes;
-        private final int[] onlyOffsets;
+        /// Whether the entries are held in one chunk, where resolving an entry needs no search.
+        private final boolean oneChunk;
 
         /// Interned `String` per entry and chunk, decoded once per column chunk and reused. Lazily
         /// allocated; populated only for columns read as text, via [#internedString(int)].
@@ -223,8 +221,7 @@ public sealed interface Dictionary {
             this.chunkOffsets = chunkOffsets;
             this.firstEntries = firstEntries;
             this.byteCount = byteCount;
-            this.onlyBytes = chunkBytes.length == 1 ? chunkBytes[0] : null;
-            this.onlyOffsets = chunkBytes.length == 1 ? chunkOffsets[0] : null;
+            this.oneChunk = chunkBytes.length == 1;
         }
 
         /// Parses a PLAIN `BYTE_ARRAY` dictionary page, `[4-byte little-endian length][bytes]` per
@@ -385,92 +382,67 @@ public sealed interface Dictionary {
             return byteCount;
         }
 
+        /// Where entry `entry` lies: its chunk in the high 32 bits, its index in the chunk in the
+        /// low ones. One search at most, none for a dictionary of one chunk.
+        private long locate(int entry) {
+            int chunk = oneChunk ? 0 : chunkOf(entry);
+            // the index masked, so that an entry outside the dictionary keeps its chunk and fails
+            // the bounds check of its offsets
+            return (long) chunk << 32 | ((entry - firstEntries[chunk]) & 0xFFFFFFFFL);
+        }
+
         /// Tests entry `entry` with `test`, handing it the bytes where they sit.
         public boolean testEntry(int entry, BinaryValueTest test) {
-            int[] only = onlyOffsets;
-            if (only != null) {
-                return test.testValue(onlyBytes, only[entry], only[entry + 1]);
-            }
-            int chunk = chunkOf(entry);
+            long at = locate(entry);
+            int chunk = (int) (at >>> 32);
             int[] offsets = chunkOffsets[chunk];
-            int k = entry - firstEntries[chunk];
+            int k = (int) at;
             return test.testValue(chunkBytes[chunk], offsets[k], offsets[k + 1]);
         }
 
         /// The array holding entry `entry`.
         public byte[] entryBuffer(int entry) {
-            byte[] only = onlyBytes;
-            return only != null ? only : chunkBytes[chunkOf(entry)];
+            return chunkBytes[(int) (locate(entry) >>> 32)];
         }
 
         /// Where entry `entry` starts in [#entryBuffer(int)].
         public int entryStart(int entry) {
-            int[] only = onlyOffsets;
-            if (only != null) {
-                return only[entry];
-            }
-            int chunk = chunkOf(entry);
-            return chunkOffsets[chunk][entry - firstEntries[chunk]];
+            long at = locate(entry);
+            return chunkOffsets[(int) (at >>> 32)][(int) at];
         }
 
         /// Where entry `entry` ends in [#entryBuffer(int)].
         public int entryEnd(int entry) {
-            int[] only = onlyOffsets;
-            if (only != null) {
-                return only[entry + 1];
-            }
-            int chunk = chunkOf(entry);
-            return chunkOffsets[chunk][entry - firstEntries[chunk] + 1];
+            long at = locate(entry);
+            return chunkOffsets[(int) (at >>> 32)][(int) at + 1];
         }
 
-        /// Writes entry `entry`'s view as value `value`: the buffer id of its chunk, given the id
-        /// `firstBuffer` of the first chunk, and its range in that chunk.
-        public void writeView(int entry, int firstBuffer, int[] starts, int[] ends, int[] bufferIds, int value) {
-            int[] only = onlyOffsets;
-            if (only != null) {
-                bufferIds[value] = firstBuffer;
-                starts[value] = only[entry];
-                ends[value] = only[entry + 1];
-                return;
-            }
-            int chunk = chunkOf(entry);
-            int[] offsets = chunkOffsets[chunk];
-            int k = entry - firstEntries[chunk];
-            bufferIds[value] = firstBuffer + chunk;
-            starts[value] = offsets[k];
-            ends[value] = offsets[k + 1];
-        }
-
-        /// Writes the views of the entries `ids[from, to)` as values `[from, to)`, as [#writeView]
-        /// does for each, leaving the views of the values with no entry (`-1`) as they are.
+        /// Writes the views of the entries `ids[from, to)` as values `[from, to)`: the buffer id of
+        /// each entry's chunk, given the id `firstBuffer` of the first chunk, and its range in that
+        /// chunk, leaving the views of the values with no entry (`-1`) as they are.
         public void writeViews(int[] ids, int from, int to, int firstBuffer, int[] starts, int[] ends,
                                int[] bufferIds) {
-            int[] only = onlyOffsets;
             for (int v = from; v < to; v++) {
                 int entry = ids[v];
                 if (entry < 0) {
                     continue;
                 }
-                if (only != null) {
-                    bufferIds[v] = firstBuffer;
-                    starts[v] = only[entry];
-                    ends[v] = only[entry + 1];
-                }
-                else {
-                    writeView(entry, firstBuffer, starts, ends, bufferIds, v);
-                }
+                long at = locate(entry);
+                int chunk = (int) (at >>> 32);
+                int[] offsets = chunkOffsets[chunk];
+                int k = (int) at;
+                bufferIds[v] = firstBuffer + chunk;
+                starts[v] = offsets[k];
+                ends[v] = offsets[k + 1];
             }
         }
 
         /// Whether entry `entry` holds exactly the bytes of `other`.
         public boolean entryEquals(int entry, byte[] other) {
-            int[] only = onlyOffsets;
-            if (only != null) {
-                return Arrays.equals(onlyBytes, only[entry], only[entry + 1], other, 0, other.length);
-            }
-            int chunk = chunkOf(entry);
+            long at = locate(entry);
+            int chunk = (int) (at >>> 32);
             int[] offsets = chunkOffsets[chunk];
-            int k = entry - firstEntries[chunk];
+            int k = (int) at;
             return Arrays.equals(chunkBytes[chunk], offsets[k], offsets[k + 1], other, 0, other.length);
         }
 
@@ -491,13 +463,10 @@ public sealed interface Dictionary {
         /// A copy of entry `index`. Allocates; reads over many entries should use
         /// [#chunkBytes(int)] and [#chunkOffsets(int)].
         public byte[] entry(int index) {
-            int[] only = onlyOffsets;
-            if (only != null) {
-                return Arrays.copyOfRange(onlyBytes, only[index], only[index + 1]);
-            }
-            int chunk = chunkOf(index);
+            long at = locate(index);
+            int chunk = (int) (at >>> 32);
             int[] offsets = chunkOffsets[chunk];
-            int k = index - firstEntries[chunk];
+            int k = (int) at;
             return Arrays.copyOfRange(chunkBytes[chunk], offsets[k], offsets[k + 1]);
         }
 
@@ -518,14 +487,15 @@ public sealed interface Dictionary {
                 cache = new String[chunkBytes.length][];
                 interned = cache;
             }
-            int chunk = chunkOf(index);
+            long at = locate(index);
+            int chunk = (int) (at >>> 32);
             int[] offsets = chunkOffsets[chunk];
             String[] strings = cache[chunk];
             if (strings == null) {
                 strings = new String[offsets.length - 1];
                 cache[chunk] = strings;
             }
-            int k = index - firstEntries[chunk];
+            int k = (int) at;
             String s = strings[k];
             if (s == null) {
                 int from = offsets[k];
