@@ -105,8 +105,8 @@ final class NestedFill {
                     repetitionLevels, values, maxDefinitionLevel, column.maxRepetitionLevel());
         }
         NestedLevelComputer.RealView realView = keepLevels ? null
-                : NestedIndex.realView(definitionLevels, repetitionLevels, values, records, fixedWidth ? k : 0,
-                        allPresent, maxDefinitionLevel, layers);
+                : NestedLevelComputer.realView(definitionLevels, repetitionLevels, values, records,
+                        fixedWidth ? k : 0, allPresent, maxDefinitionLevel, layers, false);
         // A row below the leaf's item threshold is a phantom position, which takes no value slot.
         // The leaf's item repetition threshold is the number of REPEATED layers, which is the
         // column's maximum repetition level, so the definition level alone tells a phantom; each

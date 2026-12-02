@@ -422,14 +422,8 @@ public final class NestedLevelComputer {
     /// stores unconditionally at the next free slot and advances it by the item predicate, so a
     /// position that is no item writes a slot the next item overwrites. No pass branches on the
     /// levels.
-    public static RealView computeRealView(int[] defLevels, int[] repLevels,
-                                           int rawValueCount, int recordCount,
-                                           int maxDefLevel, Layers layers) {
-        return computeRealView(defLevels, repLevels, rawValueCount, recordCount, maxDefLevel, layers, true);
-    }
-
-    /// Builds the real-items-only view as [#computeRealView(int\[\], int\[\], int, int, int, Layers)]
-    /// does, with the real-to-raw map only where `withMap` asks for it: a batch whose values are
+    ///
+    /// The real-to-raw map is built only where `withMap` asks for it: a batch whose values are
     /// written at their real positions has no use for it.
     public static RealView computeRealView(int[] defLevels, int[] repLevels,
                                            int rawValueCount, int recordCount,
@@ -437,6 +431,43 @@ public final class NestedLevelComputer {
         return repLevels == null
                 ? repetitionFreeView(defLevels, rawValueCount, maxDefLevel, layers)
                 : repeatedView(defLevels, repLevels, rawValueCount, maxDefLevel, layers, withMap);
+    }
+
+    /// The real-items view of a batch whose levels are `defLevels` and `repLevels` over
+    /// `valueCount` positions. An all-present batch has no phantom positions, so its offsets equal
+    /// the all-items offsets and only those are built; so are a fixed-size list's, at multiples of
+    /// its `fixedListK` elements. Any other batch builds the full view ([#computeRealView]), with
+    /// the real-to-raw map where `withMap` asks for it.
+    ///
+    /// @param defLevels `null` for a fixed-width or an all-present batch
+    /// @param repLevels `null` for a fixed-width batch or a column without repetition
+    /// @param fixedListK the elements of every record of a fixed-size list batch, `0` otherwise
+    /// @param allPresent whether every leaf is known to be present without a look at `defLevels`
+    public static RealView realView(int[] defLevels, int[] repLevels, int valueCount, int recordCount,
+                                    int fixedListK, boolean allPresent, int maxDefLevel, Layers layers,
+                                    boolean withMap) {
+        if (fixedListK > 0) {
+            return new RealView(fixedListLayerOffsets(fixedListK, recordCount, layers), new long[layers.count()][],
+                    null, Math.multiplyExact(recordCount, fixedListK), null);
+        }
+        if (allPresent || allDefsMax(defLevels, valueCount, maxDefLevel)) {
+            return new RealView(computeLayerOffsets(repLevels, valueCount, recordCount, layers),
+                    new long[layers.count()][], null, valueCount, null);
+        }
+        return computeRealView(defLevels, repLevels, valueCount, recordCount, maxDefLevel, layers, withMap);
+    }
+
+    /// Whether every one of the `n` definition levels is `maxDefLevel`; `null` levels are.
+    private static boolean allDefsMax(int[] defLevels, int n, int maxDefLevel) {
+        if (defLevels == null) {
+            return true;
+        }
+        for (int i = 0; i < n; i++) {
+            if (defLevels[i] != maxDefLevel) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// The view of a column with repetition levels, built layer by layer as

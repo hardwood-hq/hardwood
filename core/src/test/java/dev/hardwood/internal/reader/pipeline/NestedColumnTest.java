@@ -324,7 +324,7 @@ class NestedColumnTest {
             int[] def = definitionLevels.stream().mapToInt(Integer::intValue).toArray();
             int[] rep = repetitionLevels.stream().mapToInt(Integer::intValue).toArray();
             NestedLevelComputer.RealView view = NestedLevelComputer.computeRealView(def, repeated ? rep : null, count,
-                    starts.length - 1, maxDefinitionLevel, layers);
+                    starts.length - 1, maxDefinitionLevel, layers, true);
             int[] map = view.realToRawLeaf();
             return NestedColumnTest.realRecords(view, layers, starts.length - 1,
                     leaf -> values.get(map != null ? map[leaf] : leaf));

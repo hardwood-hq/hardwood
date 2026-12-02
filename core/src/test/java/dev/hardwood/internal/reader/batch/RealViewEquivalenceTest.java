@@ -96,7 +96,7 @@ class RealViewEquivalenceTest {
     private static void assertSameView(String shape, int[] defs, int[] reps, int n, int maxDef,
                                        NestedLevelComputer.Layers layers) {
         NestedLevelComputer.RealView expected = ReferenceRealView.computeRealView(defs, reps, n, n, maxDef, layers);
-        NestedLevelComputer.RealView actual = NestedLevelComputer.computeRealView(defs, reps, n, n, maxDef, layers);
+        NestedLevelComputer.RealView actual = NestedLevelComputer.computeRealView(defs, reps, n, n, maxDef, layers, true);
         assertThat(actual.valueCount()).as("value count, %s", shape).isEqualTo(expected.valueCount());
         assertThat(actual.layerOffsets()).as("layer offsets, %s", shape).isEqualTo(expected.layerOffsets());
         assertThat(actual.layerValidity()).as("layer validity, %s", shape).isEqualTo(expected.layerValidity());

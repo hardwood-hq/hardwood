@@ -111,7 +111,7 @@ Tests: `NestedColumnTest`, which compares each read, at several batch capacities
 
 ## Index modes
 
-Before a cell's batch is published, the fill derives per-batch structures on the thread that filled it, off the serial consumer: `NestedIndex.realView` before the values are written, `NestedIndex.compute` after. What it derives is fixed per column by a `NestedIndexMode` the constructing reader chooses:
+Before a cell's batch is published, the fill derives per-batch structures on the thread that filled it, off the serial consumer: `NestedLevelComputer.realView` before the values are written, `NestedIndex.compute` after. What it derives is fixed per column by a `NestedIndexMode` the constructing reader chooses:
 
 | Mode | Reader | Batch carries | Derived before publish |
 |---|---|---|---|
@@ -138,7 +138,7 @@ A raw position is a real leaf when its definition level reaches the leaf's item 
 
 An all-present batch has no phantom positions, so its real-items offsets equal the all-items offsets and every validity is trivially all-present; the lean view is the full view without the per-layer presence and leaf-validity work. It is built unconditionally, so a structural read (`getLayerOffsets`, `getLayerValidity`) finds its offsets ready and a flat leaf read (the embedding-vector pattern) ignores them.
 
-**Consumer.** `ColumnReader.ensureRealView()` returns the batch's `realView` when set. Otherwise the batch came from record selection (`ColumnScan.compactNestedBatch`, which slices the raw levels and values per kept record and carries no view), and the reader builds the view lazily from the sliced levels, or arithmetically for a fixed-width batch (`fixedListRealView`). Leaf values resolve in the same order: the batch's `realValues`, else the batch values when `realToRawLeaf` is `null`, else a copy compacted through it by `LeafCompaction`.
+**Consumer.** `ColumnReader.ensureRealView()` returns the batch's `realView` when set. Otherwise the batch came from record selection (`ColumnScan.compactNestedBatch`, which slices the raw levels and values per kept record and carries no view), and the reader builds the view lazily from the sliced levels through the same `NestedLevelComputer.realView`, arithmetically for a fixed-width batch. Leaf values resolve in the same order: the batch's `realValues`, else the batch values when `realToRawLeaf` is `null`, else a copy compacted through it by `LeafCompaction`.
 
 Tests: `ColumnReaderLayerModelTest`, `ColumnReaderExactFilterTest`, `FixedSizeListFastPathReadTest`, `DifferentialReadTest`, `RealViewEquivalenceTest`.
 
