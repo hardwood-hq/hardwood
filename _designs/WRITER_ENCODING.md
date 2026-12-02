@@ -161,6 +161,12 @@ The estimate charges each distinct value the chunk's average stored width. For a
 
 Tests: `WriterDictionaryProbeTest`, `FlatAppendTest`, `ValueEncoderReinternTest`, `HyperLogLogTest`, `WriterDictionaryDecisionAuditTest`.
 
+### Interning
+
+A value is interned by a primitive key wherever its type allows: `INT32` and `FLOAT` (its raw bits) through `DictionaryEncoder`, `INT64` and `DOUBLE` through `LongDictionaryEncoder`, a `FIXED_LEN_BYTE_ARRAY` of at most eight bytes, such as a `FLOAT16` or a small decimal, through `FixedWidthDictionaryEncoder`, keyed by its bytes read as a `long`, and any other binary value by content through `BinaryDictionaryEncoder`. The two binary dictionaries (`BinaryDictionary`) assign every value the same index and retain the same bytes for the same values, so which of them a column uses changes neither the file nor where its row groups are cut. A key of at most two bytes indexes a table of one entry per possible key, which a lookup reads without hashing or probing, once the hash table would grow to half the key space: a column of few distinct values keeps the hash table rather than holding an entry for every key, and from that point on the direct table is no larger than `BinaryDictionaryEncoder`'s would be.
+
+Tests: `FixedWidthDictionaryEncoderTest`, `ValueEncoderReinternTest`.
+
 ### Dictionary size
 
 A dictionary has no size limit of its own beyond the structural ones: a chunk gives its dictionary up when the hash table is full (`DictionaryEncoder.MAX_SIZE`, the last size whose next resize fits an `int`; untested, the limit being out of a test's reach), and the flush comparison never chooses a dictionary whose page body would exceed a store's capacity. Otherwise it is part of what the chunk retains, and what a row group retains is what `rowGroupBufferTargetBytes` is compared against ([WRITER.md](WRITER.md)), so a large dictionary spends the row group's budget and the row group is cut sooner. The byte target bounds memory without deciding an encoding: a column whose dictionary is large but pays keeps it. The probes bound work: they stop a losing dictionary from growing. A limit that forced `PLAIN` would conflate the two, writing a column just past it `PLAIN` however well a dictionary would have paid.

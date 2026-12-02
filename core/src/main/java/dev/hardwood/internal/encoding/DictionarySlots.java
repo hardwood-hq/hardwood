@@ -7,8 +7,8 @@
  */
 package dev.hardwood.internal.encoding;
 
-/// Where a fixed-width key starts probing in the open-addressed tables of [DictionaryEncoder] and
-/// [LongDictionaryEncoder].
+/// Where a fixed-width key starts probing in the open-addressed tables of [DictionaryEncoder],
+/// [LongDictionaryEncoder] and [FixedWidthDictionaryEncoder].
 ///
 /// Fibonacci hashing: the key times `2^64 / φ`, of which the top `log2(capacity)` bits are the
 /// slot. Every bit of the key reaches the top of the product, while its low bits depend only on
