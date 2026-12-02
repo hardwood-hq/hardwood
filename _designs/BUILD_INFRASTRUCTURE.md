@@ -143,7 +143,7 @@ Every input the build downloads is pinned. The JDKs are pinned by major version,
 | Maven | The wrapper's `distributionUrl` and `distributionSha256Sum`; the wrapper refuses to unpack a downloaded distribution with another SHA-256; a distribution restored from the Actions cache is not checked again, and the cache is trusted as `~/.m2/repository` is | Hand, the sum taken from a distribution checked against Apache's published SHA-512 and release signature |
 | JReleaser | Version and SHA-256 of `jreleaser-tool-provider` in `release.yml`; the `stage` job refuses a download with another SHA-256 | Hand, the sum taken from a JAR whose release signature was checked |
 | Maven artifacts | Their versions in the POMs; `--strict-checksums` fails the build on an artifact whose checksum is missing or wrong | Dependabot, weekly, minor and patch updates grouped |
-| Container base images | A Fedora release tag (`fedora-minimal:44`) rather than a digest, so each build of the CLI image picks up that release's package updates | Dependabot, weekly, for the CLI image and the dev container |
+| Container base images | A Fedora release tag (`fedora-minimal:<release>`) rather than a digest, so each build of the CLI image picks up that release's package updates | Dependabot, weekly, for the CLI image and the dev container |
 | Build JDKs | Temurin by major version through `actions/setup-java` (`java-version: '25'`, and `'21'` for the Java 21 integration tests), resolved to the latest update on each run | Floats with the releases |
 | Native toolchain | GraalVM CE, the latest JDK 25 Innovation release (`version: '25i-latest'`), whose SHA-256 setup-graalvm checks against the download service's metadata | Floats with the releases |
 
