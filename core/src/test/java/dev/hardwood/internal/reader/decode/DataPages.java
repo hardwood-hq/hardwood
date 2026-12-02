@@ -20,6 +20,7 @@ import dev.hardwood.internal.compression.DecompressorFactory;
 import dev.hardwood.internal.encoding.PlainBooleanDecoder;
 import dev.hardwood.internal.encoding.PlainDecoder;
 import dev.hardwood.internal.encoding.RleBitPackingHybridEncoder;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.batch.PlainBytes;
@@ -50,7 +51,7 @@ public final class DataPages {
     public static NumericPageValues numericPlain(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
                                                  int numValues, int nonNull, byte[] data, int offset, int limit) {
         ByteBuffer values = ByteBuffer.wrap(data, offset, limit - offset);
-        return NumericPageValues.of(type, definitionLevels, maxDefinitionLevel, numValues, nonNull,
+        return NumericPageValues.of(BatchValueForm.of(type), definitionLevels, maxDefinitionLevel, numValues, nonNull,
                 type == PhysicalType.BOOLEAN
                         ? PlainBooleanDecoder.of(nonNull, values)
                         : PlainDecoder.of(type, nonNull, values));
@@ -60,14 +61,14 @@ public final class DataPages {
     public static NumericPageValues numericDictionary(PhysicalType type, int numValues, int[] definitionLevels,
                                                       int maxDefinitionLevel, int nonNull, byte[] data, int offset,
                                                       int limit, Dictionary dictionary) {
-        return NumericPageValues.of(type, definitionLevels, maxDefinitionLevel, numValues, nonNull,
+        return NumericPageValues.of(BatchValueForm.of(type), definitionLevels, maxDefinitionLevel, numValues, nonNull,
                 DictionaryDecoder.of(type, nonNull, data, offset, limit, dictionary));
     }
 
     /// `RLE` booleans in `[offset, limit)` of `data`.
     public static NumericPageValues rleBooleans(int numValues, int[] definitionLevels, int maxDefinitionLevel,
                                                 int nonNull, byte[] data, int offset, int limit) {
-        return NumericPageValues.of(PhysicalType.BOOLEAN, definitionLevels, maxDefinitionLevel, numValues, nonNull,
+        return NumericPageValues.of(BatchValueForm.BOOLEAN, definitionLevels, maxDefinitionLevel, numValues, nonNull,
                 DictionaryDecoder.booleans(nonNull, data, offset, limit));
     }
 

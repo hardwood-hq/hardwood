@@ -15,27 +15,19 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.compression.CodecExpansion;
 import dev.hardwood.internal.compression.Decompressor;
 import dev.hardwood.internal.compression.DecompressorFactory;
-import dev.hardwood.internal.encoding.AlpDecoder;
 import dev.hardwood.internal.encoding.BitPackedLevelDecoder;
-import dev.hardwood.internal.encoding.ByteStreamSplitDecoder;
-import dev.hardwood.internal.encoding.DeltaBinaryPackedDecoder;
-import dev.hardwood.internal.encoding.PlainBooleanDecoder;
-import dev.hardwood.internal.encoding.PlainDecoder;
 import dev.hardwood.internal.encoding.RleBitPackingHybridDecoder;
-import dev.hardwood.internal.encoding.ValueDecoder;
 import dev.hardwood.internal.metadata.DataPageHeader;
 import dev.hardwood.internal.metadata.DataPageHeaderV2;
 import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.memory.WorkingSet;
-import dev.hardwood.internal.schema.FixedWidthValidator;
 import dev.hardwood.jfr.PageDecodedEvent;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
 import dev.hardwood.metadata.PageType;
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
@@ -45,7 +37,8 @@ import dev.hardwood.schema.ColumnSchema;
 /// a null placeholder page through [#nulls]. A page no reader takes is refused before it is
 /// decompressed.
 ///
-/// Page location is the read's ([dev.hardwood.internal.reader.engine.ReadEngine]), dictionary
+/// The decoder of a page's values, and which encodings the column admits, are
+/// [ValueDecoderFactory]'s. Page location is the read's ([dev.hardwood.internal.reader.engine.ReadEngine]), dictionary
 /// parsing [DictionaryParser]'s.
 public class PageDecoder {
 
@@ -223,19 +216,11 @@ public class PageDecoder {
     /// (default disabled).
     private final boolean fixedListFastPathEnabled;
 
-    /// The width of the column's plain binary values: `0` for length-prefixed values, `-1` for a
-    /// column whose values are decoded into a primitive array.
-    private final int binaryWidth;
-
     /// The form the column's values take in the read's batches.
     private final BatchValueForm form;
 
-    /// Whether the column is a `FLOAT16` decoded into floats ([Float16Decoder]).
-    private final boolean widensFloat16;
-
-    /// The physical type whose primitive array the column's values are decoded into: the column's
-    /// own, or `FLOAT` for a `FLOAT16` decoded into floats.
-    private final PhysicalType numericType;
+    /// The decoders of the column's pages, by encoding.
+    private final ValueDecoderFactory decoders;
 
     /// Where the decoder charges each page before decoding it.
     private final WorkingSet.Column workingSet;
@@ -255,15 +240,7 @@ public class PageDecoder {
         this.decompressorFactory = decompressorFactory;
         this.fixedListFastPathEnabled = fixedListFastPathEnabled;
         this.form = workingSet.form();
-        int width = switch (column.type()) {
-            case BYTE_ARRAY -> 0;
-            case INT96 -> 12;
-            case FIXED_LEN_BYTE_ARRAY -> FixedWidthValidator.requireWidth(null, column);
-            default -> -1;
-        };
-        this.widensFloat16 = width > 0 && !form.isBinary();
-        this.binaryWidth = form.isBinary() ? width : -1;
-        this.numericType = widensFloat16 ? PhysicalType.FLOAT : column.type();
+        this.decoders = new ValueDecoderFactory(column, workingSet);
     }
 
     /// Reads a data page (`V1` or `V2`), in any encoding the format defines for its type: its
@@ -282,8 +259,14 @@ public class PageDecoder {
     public DecodedPage decode(DataPage dataPage, Dictionary dictionary, LevelScratch scratch, DecodeBuffers buffers,
                               boolean outlivesTask) {
         ParsedPage page = read(dataPage, dictionary, scratch, outlivesTask, buffers);
-        NumericPageValues numeric = binaryWidth < 0 ? numericValues(page, dictionary, scratch, outlivesTask) : null;
-        BinaryPageValues binary = binaryWidth < 0 ? null : binaryValues(page, dictionary, scratch, outlivesTask);
+        int maxDefLevel = column.maxDefinitionLevel();
+        NumericPageValues numeric = form.isBinary() ? null
+                : NumericPageValues.of(form, page.definitionLevels, maxDefLevel, page.numValues, page.nonNull,
+                        decoders.valueDecoder(page, dictionary, scratch, outlivesTask));
+        BinaryPageValues binary = form.isBinary()
+                ? BinaryPageValues.of(page.definitionLevels, maxDefLevel, page.numValues, page.nonNull,
+                        decoders.binaryDecoder(page, dictionary, scratch, outlivesTask))
+                : null;
         page.commit(column);
         return new DecodedPage(page.numValues, page.definitionLevels, page.repetitionLevels,
                 page.fixedListK, numeric, binary, null);
@@ -309,118 +292,17 @@ public class PageDecoder {
             repetitionLevels = scratch.repetitionLevels(numValues);
             Arrays.fill(repetitionLevels, 0, numValues, 0);
         }
-        NumericPageValues numeric = binaryWidth < 0
-                ? NumericPageValues.of(numericType, definitionLevels, maxDefLevel, numValues, 0,
-                        widensFloat16 ? Float16Decoder.plain(0, ByteBuffer.wrap(NO_BYTES))
-                                : plainDecoder(0, ByteBuffer.wrap(NO_BYTES)))
+        NumericPageValues numeric = form.isBinary() ? null
+                : NumericPageValues.of(form, definitionLevels, maxDefLevel, numValues, 0,
+                        decoders.plainValueDecoder(0, ByteBuffer.wrap(NO_BYTES)));
+        BinaryPageValues binary = form.isBinary()
+                ? BinaryPageValues.of(definitionLevels, maxDefLevel, numValues, 0,
+                        decoders.plainBinaryDecoder(definitionLevels, numValues, 0, NO_BYTES, 0, 0, scratch))
                 : null;
-        BinaryPageValues binary = binaryWidth < 0
-                ? null
-                : BinaryPageValues.of(definitionLevels, maxDefLevel, numValues, 0,
-                        plainBinaryDecoder(definitionLevels, numValues, 0, NO_BYTES, 0, 0, scratch));
         return new DecodedPage(numValues, definitionLevels, repetitionLevels, 0, numeric, binary, null);
     }
 
     private static final byte[] NO_BYTES = new byte[0];
-
-    private NumericPageValues numericValues(ParsedPage page, Dictionary dictionary, LevelScratch scratch,
-                                            boolean outlivesTask) {
-        return NumericPageValues.of(numericType, page.definitionLevels, column.maxDefinitionLevel(),
-                page.numValues, page.nonNull, widensFloat16
-                        ? float16Decoder(page, dictionary, scratch, outlivesTask)
-                        : numericDecoder(page, dictionary));
-    }
-
-    /// The decoder of a `FLOAT16` page's encoding over its value section, which checks the section
-    /// and widens each value to a float: a dictionary page's through the chunk's dictionary, which
-    /// holds its entries widened once.
-    private ValueDecoder float16Decoder(ParsedPage page, Dictionary dictionary, LevelScratch scratch,
-                                        boolean outlivesTask) {
-        return switch (page.encoding) {
-            case PLAIN -> Float16Decoder.plain(page.nonNull, page.storedValues != null
-                    ? page.storedValues
-                    : ByteBuffer.wrap(page.data, page.valuesOffset, page.limit - page.valuesOffset));
-            case BYTE_STREAM_SPLIT -> Float16Decoder.byteStreamSplit(page.nonNull, page.data, page.valuesOffset,
-                    page.limit);
-            case DELTA_BYTE_ARRAY -> Float16Decoder.deltaByteArray(page.nonNull, page.data, page.valuesOffset,
-                    page.limit, scratch, valueBytes -> workingSet.page(page.numValues, page.uncompressedSize,
-                            page.decodedBytes, page.encoding, outlivesTask, valueBytes));
-            default -> DictionaryDecoder.of(PhysicalType.FLOAT, page.nonNull, page.data, page.valuesOffset,
-                    page.limit, dictionary);
-        };
-    }
-
-    /// The decoder of a numeric page's encoding over its value section, which checks the section.
-    private ValueDecoder numericDecoder(ParsedPage page, Dictionary dictionary) {
-        PhysicalType type = column.type();
-        return switch (page.encoding) {
-            case PLAIN -> plainDecoder(page.nonNull, page.storedValues != null
-                    ? page.storedValues
-                    : ByteBuffer.wrap(page.data, page.valuesOffset, page.limit - page.valuesOffset));
-            case RLE -> {
-                int rleLength = readSectionLength(page.data, page.valuesOffset, page.limit, "RLE boolean values");
-                int rleOffset = page.valuesOffset + Integer.BYTES;
-                yield DictionaryDecoder.booleans(page.nonNull, page.data, rleOffset, rleOffset + rleLength);
-            }
-            // The stream header is read and checked here, so a malformed one fails with the page
-            case DELTA_BINARY_PACKED -> new DeltaBinaryPackedDecoder(page.data, page.valuesOffset, page.limit);
-            case ALP -> AlpDecoder.validated(page.data, page.valuesOffset, page.limit, page.nonNull, type);
-            case BYTE_STREAM_SPLIT -> ByteStreamSplitDecoder.of(type, page.nonNull, page.data, page.valuesOffset,
-                    page.limit);
-            default -> DictionaryDecoder.of(type, page.nonNull, page.data, page.valuesOffset, page.limit, dictionary);
-        };
-    }
-
-    /// The decoder of a numeric page's `PLAIN` values in `values`: packed one per bit for a
-    /// `BOOLEAN` column, little-endian numbers for any other.
-    private ValueDecoder plainDecoder(int nonNull, ByteBuffer values) {
-        return column.type() == PhysicalType.BOOLEAN
-                ? PlainBooleanDecoder.of(nonNull, values)
-                : PlainDecoder.of(column.type(), nonNull, values);
-    }
-
-    private BinaryPageValues binaryValues(ParsedPage page, Dictionary dictionary, LevelScratch scratch,
-                                          boolean outlivesTask) {
-        return BinaryPageValues.of(page.definitionLevels, column.maxDefinitionLevel(), page.numValues, page.nonNull,
-                binaryDecoder(page, dictionary, scratch, outlivesTask));
-    }
-
-    /// The decoder of a binary page's encoding over its value section, which checks the section and
-    /// measures the page's rows.
-    private BinaryDecoder binaryDecoder(ParsedPage page, Dictionary dictionary, LevelScratch scratch,
-                                        boolean outlivesTask) {
-        int maxDefLevel = column.maxDefinitionLevel();
-        return switch (page.encoding) {
-            case PLAIN -> plainBinaryDecoder(page.definitionLevels, page.numValues, page.nonNull, page.data,
-                    page.valuesOffset, page.limit, scratch);
-            case BYTE_STREAM_SPLIT -> FixedWidthBinaryDecoder.byteStreamSplit(binaryWidth, page.definitionLevels, maxDefLevel,
-                    page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch);
-            case DELTA_LENGTH_BYTE_ARRAY -> VariableWidthDecoder.deltaLength(page.definitionLevels, maxDefLevel,
-                    page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch);
-            case DELTA_BYTE_ARRAY -> VariableWidthDecoder.deltaByteArray(binaryWidth, page.definitionLevels,
-                    maxDefLevel, page.numValues, page.nonNull, page.data, page.valuesOffset, page.limit, scratch,
-                    valueBytes -> workingSet.page(page.numValues, page.uncompressedSize, page.decodedBytes,
-                            page.encoding, outlivesTask, valueBytes));
-            default -> {
-                if (!(dictionary instanceof Dictionary.ByteArrayDictionary binaryDictionary)) {
-                    throw new ParquetReadException("A " + column.type() + " page refers to a dictionary of another type");
-                }
-                yield BinaryIdsDecoder.of(page.nonNull, page.data, page.valuesOffset, page.limit, binaryDictionary);
-            }
-        };
-    }
-
-    /// The decoder of a binary page's `PLAIN` values: length-prefixed for a `BYTE_ARRAY` column,
-    /// [#binaryWidth] bytes each for any other.
-    private BinaryDecoder plainBinaryDecoder(int[] definitionLevels, int numValues, int nonNull, byte[] data,
-                                             int offset, int limit, LevelScratch scratch) {
-        int maxDefLevel = column.maxDefinitionLevel();
-        return binaryWidth == 0
-                ? VariableWidthDecoder.plain(column.type(), definitionLevels, maxDefLevel, numValues, nonNull, data,
-                        offset, limit, scratch)
-                : FixedWidthBinaryDecoder.plain(column.type(), binaryWidth, definitionLevels, maxDefLevel, numValues,
-                        nonNull, data, offset, limit, scratch);
-    }
 
     /// A data page as read before its values' reader is built: its values `[valuesOffset,
     /// limit)` of `data`, or `storedValues`, its decoded levels, and the decode event that spans it.
@@ -433,7 +315,7 @@ public class PageDecoder {
     ///        decoded
     /// @param repetitionLevels `null` for a column without repetition, and for a fixed-size-list page
     /// @param fixedListK the elements per record of a fixed-size-list page, `0` for any other page
-    private record ParsedPage(Encoding encoding, byte[] data, int limit, int valuesOffset, ByteBuffer storedValues,
+    record ParsedPage(Encoding encoding, byte[] data, int limit, int valuesOffset, ByteBuffer storedValues,
                               int numValues, int[] definitionLevels, int nonNull, int[] repetitionLevels,
                               int fixedListK, int compressedSize,
                               int uncompressedSize, long decodedBytes, PageDecodedEvent event) {
@@ -456,7 +338,7 @@ public class PageDecoder {
     }
 
     /// Takes a data page whose header its fetch plan parsed, refuses it before decompressing it if its encoding is not
-    /// defined over the column's type ([#requireReader]), and decodes its levels.
+    /// defined over the column's type ([ValueDecoderFactory#requireReader]), and decodes its levels.
     ///
     /// @param outlivesTask whether the values must outlive the task: they are then decompressed or
     ///        copied into `scratch`'s own buffer rather than the task's [#transientBytes]
@@ -467,12 +349,12 @@ public class PageDecoder {
         if (pageHeader.type() == PageType.DATA_PAGE) {
             DataPageHeader header = pageHeader.dataPageHeader();
             requireWithinChunk(header.numValues());
-            requireReader(header.encoding(), header.encodingValue(), dictionary);
+            decoders.requireReader(header.encoding(), header.encodingValue(), dictionary);
         }
         else if (pageHeader.type() == PageType.DATA_PAGE_V2) {
             DataPageHeaderV2 header = pageHeader.dataPageHeaderV2();
             requireWithinChunk(header.numValues());
-            requireReader(header.encoding(), header.encodingValue(), dictionary);
+            decoders.requireReader(header.encoding(), header.encodingValue(), dictionary);
         }
         else {
             throw new ParquetReadException("Unexpected page type for a data page: " + pageHeader.type());
@@ -631,73 +513,20 @@ public class PageDecoder {
     }
 
     /// Whether a page in `encoding` whose value section is stored uncompressed is read where it
-    /// lies in the fetched page, rather than from a copy: `PLAIN` values of a fixed-width numeric or
-    /// boolean column, which [PlainDecoder] reads from a buffer of any kind. The fetched page stays
-    /// reachable until the page's last fill through the decoder, which holds a slice of it.
+    /// lies in the fetched page, rather than from a copy: `PLAIN` values of a column decoded into a
+    /// primitive array, which [dev.hardwood.internal.encoding.PlainDecoder],
+    /// [dev.hardwood.internal.encoding.PlainBooleanDecoder] and [Float16Decoder] read from a buffer
+    /// of any kind. The fetched page stays reachable until the page's last fill through the
+    /// decoder, which holds a slice of it.
     private boolean readsStoredValues(Encoding encoding) {
-        return encoding == Encoding.PLAIN && binaryWidth < 0;
+        return encoding == Encoding.PLAIN && !form.isBinary();
     }
 
-    /// Refuses a page whose encoding has no reader for the column's type. The format defines each
-    /// encoding over a fixed set of physical types, and every pair it defines has a reader, so a
-    /// refusal here is the format's: a malformed file, except for an encoding this release does not
-    /// know.
-    ///
-    /// @throws ParquetReadException if the encoding is not defined over the column's type, or is
-    ///         dictionary-encoded in a chunk without a dictionary
-    /// @throws UnsupportedOperationException for an encoding this release does not know
-    private void requireReader(Encoding encoding, int encodingValue, Dictionary dictionary) {
-        PhysicalType type = column.type();
-        switch (encoding) {
-            case PLAIN -> {
-            }
-            case RLE_DICTIONARY, PLAIN_DICTIONARY -> {
-                if (dictionary == null) {
-                    throw new ParquetReadException("Dictionary page not found for " + encoding + " encoding");
-                }
-            }
-            case BYTE_STREAM_SPLIT -> {
-                if (type == PhysicalType.BOOLEAN || type == PhysicalType.BYTE_ARRAY || type == PhysicalType.INT96) {
-                    throw undefinedOverType(Encoding.BYTE_STREAM_SPLIT, type, PhysicalType.INT32, PhysicalType.INT64,
-                            PhysicalType.FLOAT, PhysicalType.DOUBLE, PhysicalType.FIXED_LEN_BYTE_ARRAY);
-                }
-            }
-            case ALP -> {
-                if (type != PhysicalType.FLOAT && type != PhysicalType.DOUBLE) {
-                    throw undefinedOverType(Encoding.ALP, type, PhysicalType.FLOAT, PhysicalType.DOUBLE);
-                }
-            }
-            case DELTA_BINARY_PACKED -> {
-                if (type != PhysicalType.INT32 && type != PhysicalType.INT64) {
-                    throw undefinedOverType(Encoding.DELTA_BINARY_PACKED, type, PhysicalType.INT32, PhysicalType.INT64);
-                }
-            }
-            case DELTA_LENGTH_BYTE_ARRAY -> {
-                if (type != PhysicalType.BYTE_ARRAY) {
-                    throw undefinedOverType(Encoding.DELTA_LENGTH_BYTE_ARRAY, type, PhysicalType.BYTE_ARRAY);
-                }
-            }
-            case DELTA_BYTE_ARRAY -> {
-                if (type != PhysicalType.BYTE_ARRAY && type != PhysicalType.FIXED_LEN_BYTE_ARRAY) {
-                    throw undefinedOverType(Encoding.DELTA_BYTE_ARRAY, type, PhysicalType.BYTE_ARRAY,
-                            PhysicalType.FIXED_LEN_BYTE_ARRAY);
-                }
-            }
-            // In the value position RLE carries booleans and nothing else; the format also gives it
-            // the level streams and dictionary indices, which do not come through here
-            case RLE -> {
-                if (type != PhysicalType.BOOLEAN) {
-                    throw new ParquetReadException("RLE encodes only boolean values in a data page, not " + type);
-                }
-            }
-            case BIT_PACKED -> throw new ParquetReadException(
-                    "BIT_PACKED encodes levels and is not valid for a data page's values");
-            // UNKNOWN stands for every Thrift value this release cannot name, so the raw value says
-            // which encoding was met. Like an ALP variant AlpDecoder does not know, it is a gap in
-            // this release rather than a malformed file.
-            case UNKNOWN -> throw new UnsupportedOperationException(
-                    "Encoding not yet supported: UNKNOWN (Thrift encoding value " + encodingValue + ")");
-        }
+    /// The fixed-size-list fast path is restricted to elements a batch holds in a primitive
+    /// array, which the fixed-width assembly can bulk-copy. Elements held in
+    /// `BinaryBatchValues` take the regular path.
+    private boolean isFixedListElementSupported() {
+        return !form.isBinary();
     }
 
     /// The `k` of a page the fixed-size-list fast path takes, `0` for any other page.
@@ -844,13 +673,6 @@ public class PageDecoder {
         return Integer.SIZE - Integer.numberOfLeadingZeros(maxValue);
     }
 
-    /// The fixed-size-list fast path is restricted to elements a batch holds in a primitive
-    /// array, which the fixed-width assembly can bulk-copy. Elements held in
-    /// `BinaryBatchValues` take the regular path.
-    private boolean isFixedListElementSupported() {
-        return !form.isBinary();
-    }
-
     /// Whether the column's level geometry is a single-level `LIST` the fast path
     /// can target: `maxRep == 1` with either an optional list (`maxDef == 2`) or a
     /// required list of required elements (`maxDef == 1`).
@@ -910,7 +732,7 @@ public class PageDecoder {
 
     /// Reads the 4-byte little-endian length prefix of a section of `data` at `offset`, and checks
     /// that the section it announces ends within the page.
-    private static int readSectionLength(byte[] data, int offset, int limit, String section) {
+    static int readSectionLength(byte[] data, int offset, int limit, String section) {
         return readSectionLength(ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN), offset, limit, section);
     }
 
@@ -936,28 +758,4 @@ public class PageDecoder {
         return header.isCompressed() && compressedValuesLen > 0;
     }
 
-    /// Refusal for a page whose declared encoding is not defined over its column's physical type.
-    ///
-    /// The format names the physical types each encoding may carry, so such a page is a malformed
-    /// file rather than a gap in this release — which is why this is a [ParquetReadException] and
-    /// not the [UnsupportedOperationException] an unrecognized encoding raises. Reading it anyway
-    /// would take values of the wrong shape: wrong in the values, and wrong in the type the
-    /// consumer casts to.
-    ///
-    /// @param encoding the encoding the page declares
-    /// @param type the column's physical type
-    /// @param definedOver the physical types the format defines `encoding` over
-    /// @return the exception to throw
-    private static ParquetReadException undefinedOverType(Encoding encoding, PhysicalType type,
-            PhysicalType... definedOver) {
-        StringBuilder legalTypes = new StringBuilder();
-        for (PhysicalType candidate : definedOver) {
-            if (!legalTypes.isEmpty()) {
-                legalTypes.append(", ");
-            }
-            legalTypes.append(candidate);
-        }
-        return new ParquetReadException(encoding + " is not defined over " + type
-                + "; the format defines it over " + legalTypes + " only");
-    }
 }
