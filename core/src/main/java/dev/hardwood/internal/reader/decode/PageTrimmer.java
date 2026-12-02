@@ -54,10 +54,7 @@ public final class PageTrimmer {
             count = regularRuns(page.size(), page.repetitionLevels(), mask, starts, lengths);
         }
         KeptRuns runs = KeptRuns.of(starts, lengths, count, page.size());
-        int kept = 0;
-        for (int i = 0; i < count; i++) {
-            kept += lengths[i];
-        }
+        int kept = runs.total();
         int[] definitionLevels = keep(page.definitionLevels(), starts, lengths, count, kept,
                 page.definitionLevels() == null ? null : scratch.keptDefinitionLevels(kept));
         int[] repetitionLevels = keep(page.repetitionLevels(), starts, lengths, count, kept,
