@@ -11,13 +11,11 @@ import java.util.Arrays;
 
 import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilterBuilder;
 import dev.hardwood.internal.bloomfilter.XxHash64;
-import dev.hardwood.internal.encoding.AlpEncoder;
-import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.internal.encoding.DictionaryEncoder;
 import dev.hardwood.internal.encoding.PlainEncoder;
-import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.internal.encoding.ValueEncoder;
 import dev.hardwood.metadata.Statistics;
-import dev.hardwood.writer.ColumnEncoding;
 
 /// [ChunkValues] for `FLOAT` columns. Values intern by their raw IEEE-754 bit pattern through
 /// an `INT32` [DictionaryEncoder] — the 4-byte little-endian `PLAIN` layout of a `FLOAT` and of
@@ -29,10 +27,6 @@ final class FloatChunkValues extends ChunkValues {
     private final float[] window;
     private final DictionaryEncoder dictionary; // null when dictionary encoding is disabled
     private FloatStatisticsCollector statistics = new FloatStatisticsCollector();
-    /// The chunk's ALP preset, searched for on its first ALP page from all of its stored values.
-    private int[] alpPreset;
-    /// Created on the column's first ALP page and kept for the rest, so its buffers are reused.
-    private AlpEncoder alp;
 
     private FloatColumnSource source;
     private int size;
@@ -104,8 +98,8 @@ final class FloatChunkValues extends ChunkValues {
     }
 
     @Override
-    byte[] encodeDictionaryBody() {
-        return PlainEncoder.encodeInts(dictionary.values(), 0, dictionary.size());
+    void encodeDictionaryBody(ByteArrayBuilder out) {
+        PlainEncoder.INSTANCE.encodeInts(dictionary.values(), 0, dictionary.size(), out);
     }
 
     @Override
@@ -127,7 +121,6 @@ final class FloatChunkValues extends ChunkValues {
     @Override
     void startChunk() {
         statistics = new FloatStatisticsCollector();
-        alpPreset = null;
         if (dictionary != null) {
             dictionary.clear();
         }
@@ -179,28 +172,13 @@ final class FloatChunkValues extends ChunkValues {
     }
 
     @Override
-    void encodeInto(ByteArrayBuilder out, ColumnEncoding encoding, int from, int count) {
-        switch (encoding) {
-            case PLAIN -> {
-                int at = out.reserve(PlainEncoder.fixedWidthLength(count, Float.BYTES));
-                PlainEncoder.encodeFloats(plain, from, count, out.array(), at);
-            }
-            case BYTE_STREAM_SPLIT -> {
-                int at = out.reserve(PlainEncoder.fixedWidthLength(count, Float.BYTES));
-                ByteStreamSplitEncoder.splitFloats(plain, from, count, out.array(), at);
-            }
-            case ALP -> {
-                if (alpPreset == null) {
-                    alpPreset = AlpEncoder.presetFloats(plain, 0, plainCount);
-                }
-                if (alp == null) {
-                    alp = new AlpEncoder(Float.BYTES);
-                }
-                int length = alp.encodeFloats(plain, from, count, alpPreset);
-                out.write(alp.buffer(), 0, length);
-            }
-            default -> throw unsupported(encoding, PhysicalType.FLOAT);
-        }
+    void prepareEncoding(ValueEncoder encoder) {
+        encoder.prepareFloats(plain, plainCount);
+    }
+
+    @Override
+    void encodeInto(ByteArrayBuilder out, ValueEncoder encoder, int from, int count) {
+        encoder.encodeFloats(plain, from, count, out);
     }
 
     @Override

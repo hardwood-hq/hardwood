@@ -46,8 +46,8 @@ class FixedWidthDictionaryEncoderTest {
             // What a chunk retains decides where the writer cuts a row group, so it must not change
             // with the dictionary either.
             assertThat(fixed.retainedBytes()).isEqualTo(binary.retainedBytes());
-            assertThat(PlainEncoder.encodeFixedLenByteArrays(fixed.values(), 0, fixed.size(), width))
-                    .isEqualTo(PlainEncoder.encodeFixedLenByteArrays(binary.values(), 0, binary.size(), width));
+            assertThat(EncodedValues.plainFixedLenByteArrays(fixed.values(), fixed.size(), width))
+                    .isEqualTo(EncodedValues.plainFixedLenByteArrays(binary.values(), binary.size(), width));
 
             fixed.clear();
             binary.clear();

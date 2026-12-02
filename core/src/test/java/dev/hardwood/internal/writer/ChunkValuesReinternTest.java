@@ -15,6 +15,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
+import dev.hardwood.internal.encoding.PlainEncoder;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.schema.ColumnSchema;
@@ -93,7 +95,7 @@ class ChunkValuesReinternTest {
 
     private static byte[] plain(ChunkValues values) {
         ByteArrayBuilder out = new ByteArrayBuilder();
-        values.encodeInto(out, ColumnEncoding.PLAIN, 0, COUNT);
+        values.encodeInto(out, PlainEncoder.INSTANCE, 0, COUNT);
         return Arrays.copyOf(out.array(), out.length());
     }
 

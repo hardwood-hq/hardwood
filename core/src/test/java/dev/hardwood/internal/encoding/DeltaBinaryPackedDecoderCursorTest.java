@@ -27,7 +27,7 @@ class DeltaBinaryPackedDecoderCursorTest {
 
     private static final int COUNT = 1_000;
     private static final long[] VALUES = values();
-    private static final byte[] ENCODED = DeltaBinaryPackedEncoder.encodeLongs(VALUES, 0, COUNT);
+    private static final byte[] ENCODED = EncodedValues.deltaLongs(VALUES, 0, COUNT);
 
     private static long[] values() {
         long[] values = new long[COUNT];
@@ -102,7 +102,7 @@ class DeltaBinaryPackedDecoderCursorTest {
         for (int i = 1; i < values.length; i++) {
             values[i] = values[i - 1] + 3;
         }
-        byte[] encoded = DeltaBinaryPackedEncoder.encodeInts(values, 0, values.length);
+        byte[] encoded = EncodedValues.deltaInts(values, 0, values.length);
         DeltaBinaryPackedDecoder decoder = new DeltaBinaryPackedDecoder(encoded, 0, encoded.length);
         int[] out = new int[260];
 

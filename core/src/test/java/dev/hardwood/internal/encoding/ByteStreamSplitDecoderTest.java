@@ -42,7 +42,7 @@ class ByteStreamSplitDecoderTest {
             values[i] = (int) bits(i);
         }
         byte[] data = new byte[OFFSET + count * Integer.BYTES];
-        ByteStreamSplitEncoder.splitInts(values, 0, count, data, OFFSET);
+        System.arraycopy(EncodedValues.byteStreamSplitInts(values, 0, count), 0, data, OFFSET, count * Integer.BYTES);
 
         int[] out = new int[DEST_POS + count];
         ByteStreamSplitDecoder.decodeInts(data, OFFSET + start, count, out, DEST_POS, count - start);
@@ -59,7 +59,7 @@ class ByteStreamSplitDecoderTest {
             values[i] = Float.intBitsToFloat((int) bits(i) & 0xBFFFFFFF);
         }
         byte[] data = new byte[OFFSET + count * Float.BYTES];
-        ByteStreamSplitEncoder.splitFloats(values, 0, count, data, OFFSET);
+        System.arraycopy(EncodedValues.byteStreamSplitFloats(values, 0, count), 0, data, OFFSET, count * Float.BYTES);
 
         float[] out = new float[DEST_POS + count];
         ByteStreamSplitDecoder.decodeFloats(data, OFFSET + start, count, out, DEST_POS, count - start);
@@ -76,7 +76,7 @@ class ByteStreamSplitDecoderTest {
             values[i] = bits(i);
         }
         byte[] data = new byte[OFFSET + count * Long.BYTES];
-        ByteStreamSplitEncoder.splitLongs(values, 0, count, data, OFFSET);
+        System.arraycopy(EncodedValues.byteStreamSplitLongs(values, 0, count), 0, data, OFFSET, count * Long.BYTES);
 
         long[] out = new long[DEST_POS + count];
         ByteStreamSplitDecoder.decodeLongs(data, OFFSET + start, count, out, DEST_POS, count - start);
@@ -93,7 +93,7 @@ class ByteStreamSplitDecoderTest {
             values[i] = Double.longBitsToDouble(bits(i) & 0xBFFFFFFFFFFFFFFFL);
         }
         byte[] data = new byte[OFFSET + count * Double.BYTES];
-        ByteStreamSplitEncoder.splitDoubles(values, 0, count, data, OFFSET);
+        System.arraycopy(EncodedValues.byteStreamSplitDoubles(values, 0, count), 0, data, OFFSET, count * Double.BYTES);
 
         double[] out = new double[DEST_POS + count];
         ByteStreamSplitDecoder.decodeDoubles(data, OFFSET + start, count, out, DEST_POS, count - start);
@@ -111,7 +111,7 @@ class ByteStreamSplitDecoderTest {
             plain[i] = (byte) (i * 29 + 7);
         }
         byte[] data = new byte[OFFSET + plain.length];
-        ByteStreamSplitEncoder.encode(plain, 0, count, width, data, OFFSET);
+        System.arraycopy(EncodedValues.byteStreamSplit(plain, 0, count, width), 0, data, OFFSET, plain.length);
 
         byte[] out = new byte[DEST_POS + plain.length];
         ByteStreamSplitDecoder.decodeFixed(data, OFFSET + start, count, width, count - start, out, DEST_POS);

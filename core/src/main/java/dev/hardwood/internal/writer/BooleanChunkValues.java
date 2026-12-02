@@ -10,10 +10,10 @@ package dev.hardwood.internal.writer;
 import java.util.Arrays;
 
 import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilterBuilder;
-import dev.hardwood.internal.encoding.PlainEncoder;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
+import dev.hardwood.internal.encoding.ValueEncoder;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.Statistics;
-import dev.hardwood.writer.ColumnEncoding;
 
 /// [ChunkValues] for `BOOLEAN` columns. Booleans are never dictionary-encoded — a two-value
 /// dictionary cannot beat the bit-packed `PLAIN` layout — so every page is `PLAIN`.
@@ -146,7 +146,7 @@ final class BooleanChunkValues extends ChunkValues {
     }
 
     @Override
-    byte[] encodeDictionaryBody() {
+    void encodeDictionaryBody(ByteArrayBuilder out) {
         throw new UnsupportedOperationException("BOOLEAN columns are never dictionary-encoded");
     }
 
@@ -181,15 +181,8 @@ final class BooleanChunkValues extends ChunkValues {
     }
 
     @Override
-    void encodeInto(ByteArrayBuilder out, ColumnEncoding encoding, int from, int count) {
-        // BOOLEAN carries no optional encoding: the delta encodings are for integers and byte
-        // arrays, byte-stream-split needs a fixed byte width a bit-packed boolean has not, and
-        // RLE for boolean data pages is a separate increment.
-        if (encoding != ColumnEncoding.PLAIN) {
-            throw unsupported(encoding, PhysicalType.BOOLEAN);
-        }
-        int at = out.reserve(PlainEncoder.booleansLength(count));
-        PlainEncoder.encodeBooleans(plain, from, count, out.array(), at);
+    void encodeInto(ByteArrayBuilder out, ValueEncoder encoder, int from, int count) {
+        encoder.encodeBooleans(plain, from, count, out);
     }
 
     @Override

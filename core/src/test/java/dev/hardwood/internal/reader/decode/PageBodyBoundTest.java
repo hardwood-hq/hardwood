@@ -20,11 +20,7 @@ import org.junit.jupiter.api.Test;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.compression.DecompressorFactory;
 import dev.hardwood.internal.compression.SnappyCompressor;
-import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
-import dev.hardwood.internal.encoding.DeltaBinaryPackedEncoder;
-import dev.hardwood.internal.encoding.DeltaByteArrayEncoder;
-import dev.hardwood.internal.encoding.DeltaLengthByteArrayEncoder;
-import dev.hardwood.internal.encoding.PlainEncoder;
+import dev.hardwood.internal.encoding.EncodedValues;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.thrift.PageHeaderWriter;
@@ -71,9 +67,9 @@ class PageBodyBoundTest {
     @Test
     void aSnappyPageDeclaringMoreValuesThanItsBodyHoldsFails() {
         Reader decoder = decoder(CompressionCodec.SNAPPY, Encoding.PLAIN);
-        decoder.read(snappyPage(125, PlainEncoder.encodeLongs(sequence(125), 0, 125)), null);
+        decoder.read(snappyPage(125, EncodedValues.plainLongs(sequence(125), 0, 125)), null);
 
-        ByteBuffer shortPage = snappyPage(100, PlainEncoder.encodeLongs(sequence(2), 0, 2));
+        ByteBuffer shortPage = snappyPage(100, EncodedValues.plainLongs(sequence(2), 0, 2));
 
         assertThatThrownBy(() -> decoder.read(shortPage, null))
                 .isInstanceOf(ParquetReadException.class)
@@ -83,10 +79,10 @@ class PageBodyBoundTest {
     @Test
     void anUncompressedPageWhoseBodyIsShorterThanItsDeclaredSizeFails() {
         Reader decoder = decoder(CompressionCodec.UNCOMPRESSED, Encoding.PLAIN);
-        byte[] fullBody = PlainEncoder.encodeLongs(sequence(125), 0, 125);
+        byte[] fullBody = EncodedValues.plainLongs(sequence(125), 0, 125);
         decoder.read(page(125, fullBody, fullBody.length, Encoding.PLAIN), null);
 
-        byte[] shortBody = PlainEncoder.encodeLongs(sequence(2), 0, 2);
+        byte[] shortBody = EncodedValues.plainLongs(sequence(2), 0, 2);
         ByteBuffer shortPage = page(100, shortBody, 800, Encoding.PLAIN);
 
         assertThatThrownBy(() -> decoder.read(shortPage, null))
@@ -100,7 +96,7 @@ class PageBodyBoundTest {
     void aDictionaryIndexStreamRunningPastItsPageFails() {
         Reader decoder = decoder(CompressionCodec.SNAPPY, Encoding.RLE_DICTIONARY);
         Reader plainDecoder = decoder(CompressionCodec.SNAPPY, Encoding.PLAIN);
-        plainDecoder.read(snappyPage(125, PlainEncoder.encodeLongs(sequence(125), 0, 125)), null);
+        plainDecoder.read(snappyPage(125, EncodedValues.plainLongs(sequence(125), 0, 125)), null);
 
         byte[] indices = { 1, (13 << 1) | 1, 0b0101_0101 };
         ByteBuffer shortPage = snappyPage(100, indices, Encoding.RLE_DICTIONARY);
@@ -117,11 +113,11 @@ class PageBodyBoundTest {
         ColumnMetaData metaData = metaData(CompressionCodec.SNAPPY, Encoding.PLAIN);
         try (HardwoodContextImpl context = HardwoodContextImpl.create()) {
             Dictionary large = DictionaryParser.parse(
-                    DataPage.parse(snappyDictionaryPage(125, PlainEncoder.encodeLongs(sequence(125), 0, 125)), 0),
+                    DataPage.parse(snappyDictionaryPage(125, EncodedValues.plainLongs(sequence(125), 0, 125)), 0),
                     INT64_COLUMN, metaData, context);
             assertThat(large.size()).isEqualTo(125);
 
-            byte[] shortBody = PlainEncoder.encodeLongs(sequence(2), 0, 2);
+            byte[] shortBody = EncodedValues.plainLongs(sequence(2), 0, 2);
             ByteBuffer shortPage = snappyDictionaryPage(100, shortBody);
             int compressedSize = new SnappyCompressor().compress(shortBody, 0, shortBody.length).length;
 
@@ -140,7 +136,7 @@ class PageBodyBoundTest {
     @Test
     void aV2PageWhoseCompressedValueRegionIsShorterThanItsValuesFails() {
         Reader decoder = decoder(INT64_COLUMN, CompressionCodec.SNAPPY, Encoding.PLAIN);
-        byte[] fullBody = PlainEncoder.encodeLongs(sequence(125), 0, 125);
+        byte[] fullBody = EncodedValues.plainLongs(sequence(125), 0, 125);
         decoder.read(snappyPageV2(125, fullBody), null);
 
         ByteBuffer shortPage = snappyPageV2(125, Arrays.copyOf(fullBody, 500));
@@ -215,7 +211,7 @@ class PageBodyBoundTest {
     /// the buffer would return the first page's values in full.
     @Test
     void aDeltaBinaryPackedPageCutShortFails() {
-        byte[] fullBody = DeltaBinaryPackedEncoder.encodeLongs(scattered(125), 0, 125);
+        byte[] fullBody = EncodedValues.deltaLongs(scattered(125), 0, 125);
 
         assertThatThrownBy(() -> decodeFullThenCut(INT64_COLUMN, Encoding.DELTA_BINARY_PACKED, fullBody))
                 .isInstanceOf(ParquetReadException.class)
@@ -224,7 +220,7 @@ class PageBodyBoundTest {
 
     @Test
     void aDeltaLengthByteArrayPageCutShortFails() {
-        byte[] fullBody = encodeByteArrays(DeltaLengthByteArrayEncoder::encode);
+        byte[] fullBody = encodeByteArrays(EncodedValues::deltaLengthByteArrays);
 
         assertThatThrownBy(() -> decodeFullThenCut(BYTE_ARRAY_COLUMN, Encoding.DELTA_LENGTH_BYTE_ARRAY, fullBody))
                 .isInstanceOf(ParquetReadException.class)
@@ -233,7 +229,7 @@ class PageBodyBoundTest {
 
     @Test
     void aDeltaByteArrayPageCutShortFails() {
-        byte[] fullBody = encodeByteArrays(DeltaByteArrayEncoder::encode);
+        byte[] fullBody = encodeByteArrays(EncodedValues::deltaByteArrays);
 
         assertThatThrownBy(() -> decodeFullThenCut(BYTE_ARRAY_COLUMN, Encoding.DELTA_BYTE_ARRAY, fullBody))
                 .isInstanceOf(ParquetReadException.class)
@@ -242,8 +238,8 @@ class PageBodyBoundTest {
 
     @Test
     void aByteStreamSplitPageCutShortFails() {
-        byte[] plain = PlainEncoder.encodeLongs(sequence(125), 0, 125);
-        byte[] fullBody = ByteStreamSplitEncoder.encode(plain, 0, 125, Long.BYTES);
+        byte[] plain = EncodedValues.plainLongs(sequence(125), 0, 125);
+        byte[] fullBody = EncodedValues.byteStreamSplit(plain, 0, 125, Long.BYTES);
 
         assertThatThrownBy(() -> decodeFullThenCut(INT64_COLUMN, Encoding.BYTE_STREAM_SPLIT, fullBody))
                 .isInstanceOf(ParquetReadException.class)
@@ -260,7 +256,7 @@ class PageBodyBoundTest {
     /// decoded next has stale bytes behind its end.
     private static void primeWithALargePage() {
         decoder(INT64_COLUMN, CompressionCodec.SNAPPY, Encoding.PLAIN)
-                .read(snappyPage(125, PlainEncoder.encodeLongs(sequence(125), 0, 125)), null);
+                .read(snappyPage(125, EncodedValues.plainLongs(sequence(125), 0, 125)), null);
     }
 
     /// Values whose deltas vary, so that a delta block packs them at a non-zero bit width.

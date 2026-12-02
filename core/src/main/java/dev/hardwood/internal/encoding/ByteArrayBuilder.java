@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.internal.writer;
+package dev.hardwood.internal.encoding;
 
 import java.util.Arrays;
 
@@ -22,16 +22,19 @@ import java.util.Arrays;
 ///
 /// The lent array is valid only until the next write, and [#reset()] lets one builder serve
 /// every page of a chunk rather than allocating and regrowing one per page.
-final class ByteArrayBuilder {
+public final class ByteArrayBuilder {
+
+    /// The most bytes a builder holds, below the JVM's array-length ceiling.
+    public static final int MAX_CAPACITY = Integer.MAX_VALUE - 8;
 
     private byte[] buf;
     private int count;
 
-    ByteArrayBuilder() {
+    public ByteArrayBuilder() {
         this(32);
     }
 
-    ByteArrayBuilder(int initialCapacity) {
+    public ByteArrayBuilder(int initialCapacity) {
         if (initialCapacity < 0) {
             throw new IllegalArgumentException("Negative initial capacity: " + initialCapacity);
         }
@@ -40,7 +43,7 @@ final class ByteArrayBuilder {
 
     /// Appends one byte, of which only the low eight bits are kept — matching the
     /// [java.io.OutputStream#write(int)] contract the level streams are written through.
-    void write(int b) {
+    public void write(int b) {
         if (count == buf.length) {
             grow(count + 1);
         }
@@ -48,7 +51,7 @@ final class ByteArrayBuilder {
     }
 
     /// Appends `length` bytes of `source` starting at `offset`.
-    void write(byte[] source, int offset, int length) {
+    public void write(byte[] source, int offset, int length) {
         int needed = Math.addExact(count, length);
         if (needed > buf.length) {
             grow(needed);
@@ -58,29 +61,29 @@ final class ByteArrayBuilder {
     }
 
     /// Appends `length` copies of the byte `b`, of which only the low eight bits are kept.
-    void fill(int b, int length) {
+    public void fill(int b, int length) {
         int at = reserve(length);
         Arrays.fill(buf, at, count, (byte) b);
     }
 
     /// Appends every byte of `source`.
-    void writeBytes(byte[] source) {
+    public void writeBytes(byte[] source) {
         write(source, 0, source.length);
     }
 
     /// Empties the buffer, keeping the capacity it has grown to.
-    void reset() {
+    public void reset() {
         count = 0;
     }
 
     /// The backing array. Only the first [#length()] bytes are written data, and the array is
     /// replaced by any write that outgrows it.
-    byte[] array() {
+    public byte[] array() {
         return buf;
     }
 
     /// The number of bytes written so far.
-    int length() {
+    public int length() {
         return count;
     }
 
@@ -93,7 +96,7 @@ final class ByteArrayBuilder {
     /// Reserving may replace the backing array, so **take the offset into a local and fetch
     /// [#array()] afterwards** — `fill(array(), reserve(n))` evaluates the array reference
     /// before the growth and writes into the array that was just replaced.
-    int reserve(int length) {
+    public int reserve(int length) {
         if (length < 0) {
             throw new IllegalArgumentException("Cannot reserve a negative length: " + length);
         }
@@ -107,14 +110,14 @@ final class ByteArrayBuilder {
     }
 
     /// Grows the backing array to hold at least `needed` bytes, doubling up to
-    /// [RowGroupBuffer#MAX_STORE_CAPACITY] so that a buffer filled a byte at a time is copied a
+    /// [#MAX_CAPACITY] so that a buffer filled a byte at a time is copied a
     /// bounded number of times however large it gets.
     private void grow(int needed) {
-        if (needed > RowGroupBuffer.MAX_STORE_CAPACITY) {
+        if (needed > MAX_CAPACITY) {
             throw new IllegalStateException(
-                    "A byte buffer cannot hold more than " + RowGroupBuffer.MAX_STORE_CAPACITY + " bytes");
+                    "A byte buffer cannot hold more than " + MAX_CAPACITY + " bytes");
         }
-        long doubled = Math.min(2L * buf.length, RowGroupBuffer.MAX_STORE_CAPACITY);
+        long doubled = Math.min(2L * buf.length, MAX_CAPACITY);
         buf = Arrays.copyOf(buf, Math.max(needed, (int) doubled));
     }
 }

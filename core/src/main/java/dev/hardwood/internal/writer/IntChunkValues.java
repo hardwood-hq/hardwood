@@ -11,13 +11,11 @@ import java.util.Arrays;
 
 import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilterBuilder;
 import dev.hardwood.internal.bloomfilter.XxHash64;
-import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
-import dev.hardwood.internal.encoding.DeltaBinaryPackedEncoder;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.internal.encoding.DictionaryEncoder;
 import dev.hardwood.internal.encoding.PlainEncoder;
-import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.internal.encoding.ValueEncoder;
 import dev.hardwood.metadata.Statistics;
-import dev.hardwood.writer.ColumnEncoding;
 
 /// [ChunkValues] for `INT32` columns.
 final class IntChunkValues extends ChunkValues {
@@ -101,8 +99,8 @@ final class IntChunkValues extends ChunkValues {
     }
 
     @Override
-    byte[] encodeDictionaryBody() {
-        return PlainEncoder.encodeInts(dictionary.values(), 0, dictionary.size());
+    void encodeDictionaryBody(ByteArrayBuilder out) {
+        PlainEncoder.INSTANCE.encodeInts(dictionary.values(), 0, dictionary.size(), out);
     }
 
     @Override
@@ -168,19 +166,8 @@ final class IntChunkValues extends ChunkValues {
     }
 
     @Override
-    void encodeInto(ByteArrayBuilder out, ColumnEncoding encoding, int from, int count) {
-        switch (encoding) {
-            case PLAIN -> {
-                int at = out.reserve(PlainEncoder.fixedWidthLength(count, Integer.BYTES));
-                PlainEncoder.encodeInts(plain, from, count, out.array(), at);
-            }
-            case BYTE_STREAM_SPLIT -> {
-                int at = out.reserve(PlainEncoder.fixedWidthLength(count, Integer.BYTES));
-                ByteStreamSplitEncoder.splitInts(plain, from, count, out.array(), at);
-            }
-            case DELTA_BINARY_PACKED -> out.writeBytes(DeltaBinaryPackedEncoder.encodeInts(plain, from, count));
-            default -> throw unsupported(encoding, PhysicalType.INT32);
-        }
+    void encodeInto(ByteArrayBuilder out, ValueEncoder encoder, int from, int count) {
+        encoder.encodeInts(plain, from, count, out);
     }
 
     @Override

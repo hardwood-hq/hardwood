@@ -12,7 +12,7 @@ import java.util.Arrays;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
+import dev.hardwood.internal.encoding.EncodedValues;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.PlainBytes;
 
@@ -31,7 +31,7 @@ class ByteStreamSplitBinaryFillTest {
         for (int i = 0; i < plain.length; i++) {
             plain[i] = (byte) (i * 29 + 7);
         }
-        byte[] split = ByteStreamSplitEncoder.encode(plain, 0, count, width);
+        byte[] split = EncodedValues.byteStreamSplit(plain, 0, count, width);
         BinaryPageValues values = DataPages.binarySplit(width, null, 0, count, NumericPageValues.countNonNull(null, 0, count), split, 0, split.length,
                 new PageDecoder.LevelScratch());
 

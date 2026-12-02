@@ -8,6 +8,8 @@
 package dev.hardwood.internal.writer;
 
 import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilterBuilder;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
+import dev.hardwood.internal.encoding.ValueEncoder;
 import dev.hardwood.internal.schema.AnnotationKind;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.Statistics;
@@ -54,14 +56,6 @@ abstract class ChunkValues {
             default -> throw new IllegalArgumentException(
                     "Writer does not support physical type " + type + " for column " + column.name());
         };
-    }
-
-    /// Rejects an encoding this physical type cannot carry. Configuration validation has already
-    /// excluded every such pair at writer creation, so reaching here is a writer defect rather
-    /// than a caller's mistake.
-    static IllegalStateException unsupported(ColumnEncoding encoding, PhysicalType type) {
-        return new IllegalStateException(
-                "Encoding " + encoding + " is not applicable to a " + type + " column");
     }
 
     /// The capacity a filled value store grows to: half again as much, so a row group's worth of
@@ -258,8 +252,9 @@ abstract class ChunkValues {
         return null;
     }
 
-    /// The `PLAIN`-encoded dictionary body — the distinct values in index order.
-    abstract byte[] encodeDictionaryBody();
+    /// Appends the dictionary page body to `out`: the distinct values in index order,
+    /// `PLAIN`-encoded.
+    abstract void encodeDictionaryBody(ByteArrayBuilder out);
 
     /// Copies the present value at `valueIndex` into this chunk's value store, appending it after
     /// the values stored before it. The store holds every value the chunk did not intern, for the
@@ -267,19 +262,19 @@ abstract class ChunkValues {
     /// and the batch the value arrived in is gone by then.
     abstract void store(int valueIndex);
 
-    /// Encodes `count` stored values starting at `from` — the value range of one page — with
-    /// `encoding`, appending them to `out`. `encoding` is this column's resolved policy and never
-    /// [ColumnEncoding#AUTO]: a chunk that kept its dictionary writes an index stream instead and
-    /// never reaches here.
+    /// Hands `encoder` every value this chunk stores, once the chunk is complete and before its
+    /// first page is encoded, for an encoding that sizes itself to the whole chunk. Only `ALP`
+    /// does, so only the `FLOAT` and `DOUBLE` stores pass anything.
+    void prepareEncoding(ValueEncoder encoder) {
+    }
+
+    /// Encodes `count` stored values starting at `from`, the value range of one page, through
+    /// `encoder`, appending them to `out`. A chunk that kept its dictionary writes an index stream
+    /// instead and never reaches here.
     ///
     /// Each page encodes its range standalone, carrying whatever header or baseline its encoding
     /// needs, because a reader may seek to any page and must decode it without the page before.
-    ///
-    /// The section goes into the page body directly rather than into an array the caller copies
-    /// in. Where the encoded length follows from the count — every encoding but the delta family,
-    /// whose length is a property of the values — the room is reserved in `out` and filled in
-    /// place, so a page's value bytes are produced exactly once.
-    abstract void encodeInto(ByteArrayBuilder out, ColumnEncoding encoding, int from, int count);
+    abstract void encodeInto(ByteArrayBuilder out, ValueEncoder encoder, int from, int count);
 
     /// Collects the statistics of one data page and merges them into the chunk's. The page's
     /// present values are the stored values `[valueFrom, valueFrom + valueCount)`, or, where

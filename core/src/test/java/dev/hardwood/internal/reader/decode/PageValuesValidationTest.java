@@ -14,8 +14,7 @@ import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 
-import dev.hardwood.internal.encoding.DeltaBinaryPackedEncoder;
-import dev.hardwood.internal.encoding.DeltaLengthByteArrayEncoder;
+import dev.hardwood.internal.encoding.EncodedValues;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.metadata.CompressionCodec;
@@ -313,7 +312,7 @@ class PageValuesValidationTest {
 
     @Test
     void rejectsDeltaLengthValueBytesBeyondWhatTheLengthsGive() {
-        byte[] body = DataPages.concat(DeltaBinaryPackedEncoder.encodeInts(new int[]{ 3 }, 0, 1), utf8("abcd"));
+        byte[] body = DataPages.concat(EncodedValues.deltaInts(new int[]{ 3 }, 0, 1), utf8("abcd"));
 
         assertThatThrownBy(() -> DataPages.readRequired(Encoding.DELTA_LENGTH_BYTE_ARRAY, PhysicalType.BYTE_ARRAY,
                 null, 1, body))
@@ -323,7 +322,7 @@ class PageValuesValidationTest {
 
     @Test
     void rejectsANegativeDeltaLength() {
-        byte[] body = DataPages.concat(DeltaBinaryPackedEncoder.encodeInts(new int[]{ -1 }, 0, 1), utf8("a"));
+        byte[] body = DataPages.concat(EncodedValues.deltaInts(new int[]{ -1 }, 0, 1), utf8("a"));
 
         assertThatThrownBy(() -> DataPages.readRequired(Encoding.DELTA_LENGTH_BYTE_ARRAY, PhysicalType.BYTE_ARRAY,
                 null, 1, body))
@@ -335,7 +334,7 @@ class PageValuesValidationTest {
     @Test
     void rejectsDeltaLengthsSummingPastAnArray() {
         byte[] body = DataPages.concat(
-                DeltaBinaryPackedEncoder.encodeInts(new int[]{ Integer.MAX_VALUE, 1 }, 0, 2), utf8("a"));
+                EncodedValues.deltaInts(new int[]{ Integer.MAX_VALUE, 1 }, 0, 2), utf8("a"));
 
         assertThatThrownBy(() -> DataPages.readRequired(Encoding.DELTA_LENGTH_BYTE_ARRAY, PhysicalType.BYTE_ARRAY,
                 null, 2, body))
@@ -359,8 +358,8 @@ class PageValuesValidationTest {
     @Test
     void rejectsAPrefixOfTheFirstValueBeforeChargingTheValues() {
         ColumnSchema column = DataPages.required(PhysicalType.BYTE_ARRAY, null);
-        byte[] body = DataPages.concat(DeltaBinaryPackedEncoder.encodeInts(new int[]{ 2_000_000_000 }, 0, 1),
-                DeltaBinaryPackedEncoder.encodeInts(new int[]{ 0 }, 0, 1));
+        byte[] body = DataPages.concat(EncodedValues.deltaInts(new int[]{ 2_000_000_000 }, 0, 1),
+                EncodedValues.deltaInts(new int[]{ 0 }, 0, 1));
         PageDecoder decoder = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED,
                 new WorkingSet(1, 1024 * 1024).column(0, column));
 
@@ -427,7 +426,7 @@ class PageValuesValidationTest {
     void readsAnAllNullDeltaLengthPage() {
         ColumnSchema column = DataPages.optional(PhysicalType.BYTE_ARRAY, null);
         byte[] body = DataPages.concat(DataPages.levelSection(1, 0, 0, 0),
-                DeltaLengthByteArrayEncoder.encode(new byte[0], new int[]{ 0 }, 0, 0));
+                EncodedValues.deltaLengthByteArrays(new byte[0], new int[]{ 0 }, 0, 0));
 
         assertThat((byte[][]) read(column, Encoding.DELTA_LENGTH_BYTE_ARRAY, 3, body, null))
                 .isDeepEqualTo(new byte[3][]);
@@ -437,7 +436,7 @@ class PageValuesValidationTest {
     void readsAnAllNullDeltaByteArrayPage() {
         ColumnSchema column = DataPages.optional(PhysicalType.BYTE_ARRAY, null);
         byte[] body = DataPages.concat(DataPages.levelSection(1, 0, 0, 0),
-                DeltaBinaryPackedEncoder.encodeInts(new int[0], 0, 0), DeltaBinaryPackedEncoder.encodeInts(new int[0], 0, 0));
+                EncodedValues.deltaInts(new int[0], 0, 0), EncodedValues.deltaInts(new int[0], 0, 0));
 
         assertThat((byte[][]) read(column, Encoding.DELTA_BYTE_ARRAY, 3, body, null))
                 .isDeepEqualTo(new byte[3][]);
@@ -536,8 +535,8 @@ class PageValuesValidationTest {
     /// A required `DELTA_BYTE_ARRAY` page: the prefix lengths, the suffix lengths, then `suffixes`.
     private static Object readDeltaByteArray(PhysicalType type, Integer typeLength, int[] prefixLengths,
                                              int[] suffixLengths, String suffixes) {
-        byte[] body = DataPages.concat(DeltaBinaryPackedEncoder.encodeInts(prefixLengths, 0, prefixLengths.length),
-                DeltaBinaryPackedEncoder.encodeInts(suffixLengths, 0, suffixLengths.length), utf8(suffixes));
+        byte[] body = DataPages.concat(EncodedValues.deltaInts(prefixLengths, 0, prefixLengths.length),
+                EncodedValues.deltaInts(suffixLengths, 0, suffixLengths.length), utf8(suffixes));
         return DataPages.readRequired(Encoding.DELTA_BYTE_ARRAY, type, typeLength, prefixLengths.length, body);
     }
 

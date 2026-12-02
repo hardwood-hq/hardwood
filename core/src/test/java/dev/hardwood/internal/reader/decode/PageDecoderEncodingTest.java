@@ -13,7 +13,7 @@ import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 
-import dev.hardwood.internal.encoding.DeltaByteArrayEncoder;
+import dev.hardwood.internal.encoding.EncodedValues;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
@@ -247,7 +247,7 @@ class PageDecoderEncodingTest {
             System.arraycopy(bytes, 0, data, i * FIXED_LENGTH, FIXED_LENGTH);
             offsets[i + 1] = (i + 1) * FIXED_LENGTH;
         }
-        return DeltaByteArrayEncoder.encode(data, offsets, 0, values.length);
+        return EncodedValues.deltaByteArrays(data, offsets, 0, values.length);
     }
 
     /// Reads a minimal `DATA_PAGE` declaring `encoding` over a required column of `type`, its

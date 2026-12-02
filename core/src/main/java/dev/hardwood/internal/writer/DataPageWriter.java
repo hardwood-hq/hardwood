@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.zip.CRC32;
 
 import dev.hardwood.internal.compression.Compressor;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.internal.thrift.PageHeaderWriter;
 import dev.hardwood.internal.thrift.ThriftCompactWriter;
 import dev.hardwood.metadata.CompressionCodec;
