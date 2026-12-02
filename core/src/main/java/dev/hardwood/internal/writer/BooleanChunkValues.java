@@ -15,18 +15,18 @@ import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.Statistics;
 import dev.hardwood.writer.ColumnEncoding;
 
-/// [ValueEncoder] for `BOOLEAN` columns. Booleans are never dictionary-encoded — a two-value
+/// [ChunkValues] for `BOOLEAN` columns. Booleans are never dictionary-encoded — a two-value
 /// dictionary cannot beat the bit-packed `PLAIN` layout — so every page is `PLAIN`.
 ///
 /// The chunk's values are retained one bit each rather than one `boolean` each. The row group's
 /// flush trigger charges a `BOOLEAN` value the bit it occupies `PLAIN`-encoded, so a `boolean[]`
 /// store — a byte per value — would hold eight times what `rowGroupBufferTargetBytes` was told it may,
 /// which at the default target is a gigabyte for a single column.
-final class BooleanValueEncoder extends ValueEncoder {
+final class BooleanChunkValues extends ChunkValues {
 
     /// This chunk's stored values, one bit each: value `i` is bit `i & 63` of `plain[i >>> 6]`.
     /// `plainCapacity` counts values rather than words, so the store grows on the same schedule
-    /// and against the same ceiling as the fixed-width encoders'.
+    /// and against the same ceiling as the fixed-width stores'.
     private long[] plain;
     private int plainCapacity;
     private int plainCount;
@@ -38,7 +38,7 @@ final class BooleanValueEncoder extends ValueEncoder {
     private int windowBase;
     private int windowLength;
 
-    BooleanValueEncoder(int startingCapacity) {
+    BooleanChunkValues(int startingCapacity) {
         this.plainCapacity = startingCapacity;
         this.plain = new long[wordsFor(plainCapacity)];
         this.window = new boolean[windowCapacity(startingCapacity)];

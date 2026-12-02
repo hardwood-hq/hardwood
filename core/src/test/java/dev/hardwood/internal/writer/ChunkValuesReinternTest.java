@@ -23,12 +23,12 @@ import dev.hardwood.writer.ColumnEncoding;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// A chunk recovered at flush interns its stored values again ([ValueEncoder#reinternStored]),
+/// A chunk recovered at flush interns its stored values again ([ChunkValues#reinternStored]),
 /// and one the exact comparison then rejects resolves them back out
-/// ([ValueEncoder#storeDictionaryValue]). Both must preserve every value and its order, and the
+/// ([ChunkValues#storeDictionaryValue]). Both must preserve every value and its order, and the
 /// dictionary must count distinct values as interning on arrival does: by raw bit pattern for
 /// floating point, by content for binary.
-class ValueEncoderReinternTest {
+class ChunkValuesReinternTest {
 
     private static final int COUNT = 5_000;
 
@@ -73,7 +73,7 @@ class ValueEncoderReinternTest {
     @ParameterizedTest
     @MethodSource("sources")
     void reinternThenResolveKeepsEveryValueInOrder(PhysicalType type, ColumnSource source) {
-        ValueEncoder values = encoder(type);
+        ChunkValues values = encoder(type);
         values.reset(source);
         values.storeRun(0, COUNT);
         byte[] plain = plain(values);
@@ -91,13 +91,13 @@ class ValueEncoderReinternTest {
         assertThat(plain(values)).isEqualTo(plain);
     }
 
-    private static byte[] plain(ValueEncoder values) {
+    private static byte[] plain(ChunkValues values) {
         ByteArrayBuilder out = new ByteArrayBuilder();
         values.encodeInto(out, ColumnEncoding.PLAIN, 0, COUNT);
         return Arrays.copyOf(out.array(), out.length());
     }
 
-    private static ValueEncoder encoder(PhysicalType type) {
+    private static ChunkValues encoder(PhysicalType type) {
         FileSchema.Builder schema = FileSchema.builder("m");
         if (type == PhysicalType.FIXED_LEN_BYTE_ARRAY) {
             schema.primitive("v", type, RepetitionType.REQUIRED, col -> col.typeLength(4));
@@ -106,6 +106,6 @@ class ValueEncoderReinternTest {
             schema.primitive("v", type, RepetitionType.REQUIRED);
         }
         ColumnSchema column = schema.build().getColumn(0);
-        return ValueEncoder.forColumn(column, ColumnEncoding.AUTO, 64, 1024);
+        return ChunkValues.forColumn(column, ColumnEncoding.AUTO, 64, 1024);
     }
 }

@@ -24,7 +24,7 @@ final class ColumnIndexBuilder {
 
     private static final byte[] NO_BOUND = new byte[0];
 
-    private final ValueEncoder values;
+    private final ChunkValues values;
     private boolean expressible;
     private boolean[] nullPages = new boolean[16];
     private long[] nullCounts = new long[16];
@@ -40,7 +40,7 @@ final class ColumnIndexBuilder {
 
     /// @param values the chunk's value encoder, which compares its bounds
     /// @param bounded whether the column has an order its bounds are written in
-    ColumnIndexBuilder(ValueEncoder values, boolean bounded) {
+    ColumnIndexBuilder(ChunkValues values, boolean bounded) {
         this.values = values;
         this.expressible = bounded;
     }

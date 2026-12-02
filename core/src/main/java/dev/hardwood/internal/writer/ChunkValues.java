@@ -17,38 +17,38 @@ import dev.hardwood.writer.ColumnEncoding;
 /// The per-physical-type half of a column chunk's value section: reading typed values from the
 /// batch source, the typed `PLAIN` buffer, the (optional) dictionary, and the typed statistics.
 /// [ColumnChunkBuffer] owns the type-agnostic half — repetition / definition level streams, page
-/// sealing, compression, CRC, and the dictionary-index stream — and drives this encoder a run of
+/// sealing, compression, CRC, and the dictionary-index stream — and drives these values a run of
 /// present values at a time for a column that repeats nowhere on its path, and value by value as
 /// the [RecordShredder] streams a record range in for any other.
 ///
 /// The buffer passes only source positions, so every type-specific line lives here behind a
-/// type-agnostic shredder and page sealer. A concrete encoder reads a present value at its
+/// type-agnostic shredder and page sealer. A concrete store reads a present value at its
 /// position through a window it fills from the source in bulk, and feeds it to the dictionary or
 /// the `PLAIN` buffer.
 /// Statistics are taken at flush, page by page, from what the chunk holds: a page's values are
 /// compared once, by that page's collector, and the chunk's statistics are the merge of its
 /// pages'.
-abstract class ValueEncoder {
+abstract class ChunkValues {
 
-    /// Selects the encoder for a column's physical type. `encoding` is the column's resolved
+    /// Selects the store for a column's physical type. `encoding` is the column's resolved
     /// policy, which builds a dictionary only under [ColumnEncoding#AUTO];
     /// `statisticsTruncationLength` bounds `BYTE_ARRAY` `min` / `max` bounds.
-    static ValueEncoder forColumn(ColumnSchema column, ColumnEncoding encoding,
-                                  int statisticsTruncationLength, int startingCapacity) {
+    static ChunkValues forColumn(ColumnSchema column, ColumnEncoding encoding,
+                                 int statisticsTruncationLength, int startingCapacity) {
         PhysicalType type = column.type();
         boolean unsigned = AnnotationKind.ordersUnsigned(column.logicalType());
         // Only AUTO decides between a dictionary and something else, so only AUTO needs one
         // built: a column under a named policy pays neither the interning nor the index array.
         boolean dictionary = encoding == ColumnEncoding.AUTO;
         return switch (type) {
-            case INT32 -> new IntValueEncoder(dictionary, unsigned, startingCapacity);
-            case INT64 -> new LongValueEncoder(dictionary, unsigned, startingCapacity);
-            case FLOAT -> new FloatValueEncoder(dictionary, startingCapacity);
-            case DOUBLE -> new DoubleValueEncoder(dictionary, startingCapacity);
-            case BOOLEAN -> new BooleanValueEncoder(startingCapacity);
-            case BYTE_ARRAY -> new BinaryValueEncoder(dictionary, null, startingCapacity,
+            case INT32 -> new IntChunkValues(dictionary, unsigned, startingCapacity);
+            case INT64 -> new LongChunkValues(dictionary, unsigned, startingCapacity);
+            case FLOAT -> new FloatChunkValues(dictionary, startingCapacity);
+            case DOUBLE -> new DoubleChunkValues(dictionary, startingCapacity);
+            case BOOLEAN -> new BooleanChunkValues(startingCapacity);
+            case BYTE_ARRAY -> new BinaryChunkValues(dictionary, null, startingCapacity,
                     () -> BinaryStatistics.forColumn(column, statisticsTruncationLength));
-            case FIXED_LEN_BYTE_ARRAY -> new BinaryValueEncoder(dictionary,
+            case FIXED_LEN_BYTE_ARRAY -> new BinaryChunkValues(dictionary,
                     column.typeLength(), startingCapacity,
                     () -> BinaryStatistics.forColumn(column, statisticsTruncationLength));
             default -> throw new IllegalArgumentException(
@@ -231,11 +231,11 @@ abstract class ValueEncoder {
     abstract int dictionarySize();
 
     /// The exact number of distinct present values this chunk holds, or [#UNKNOWN_DISTINCT_COUNT]
-    /// where the encoder cannot state it — a column encoding without a dictionary has not counted
+    /// where the store cannot state it — a column encoding without a dictionary has not counted
     /// them. Only meaningful while the chunk still has whatever structure the count comes from.
     abstract long exactDistinctCount();
 
-    /// Stands for a cardinality an encoder cannot state, which keeps `distinct_count` out of the
+    /// Stands for a cardinality a store cannot state, which keeps `distinct_count` out of the
     /// statistics rather than guessing at it.
     static final long UNKNOWN_DISTINCT_COUNT = -1;
 
@@ -358,7 +358,7 @@ abstract class ValueEncoder {
     /// dictionary entry while the chunk is still interning.
     static final long INDEX_BYTES = Integer.BYTES;
 
-    /// The bytes this encoder retains for the chunk it is accumulating: its value store and, where
+    /// The bytes this store retains for the chunk it is accumulating: its value store and, where
     /// it has one, its dictionary. Charged from what the chunk holds rather than from what its
     /// buffers have grown to, since the stores keep their capacity across chunks and a reset chunk
     /// holds nothing.

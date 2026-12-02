@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// The table is the writer's answer to "what can this type carry", and anything enumerating the
 /// writer's capabilities reads it rather than keeping a copy. That only holds while it agrees
 /// with the encoders themselves, and one of the two answers it gives is reached from a single
-/// encoder: `BooleanValueEncoder` asks the table whether a `BOOLEAN` can be dictionary-encoded,
+/// encoder: `BooleanChunkValues` asks the table whether a `BOOLEAN` can be dictionary-encoded,
 /// while the other five decide from whether they were given a dictionary to fill. Nothing but
 /// this test holds those two accounts to each other.
 class EncodingSupportTest {
@@ -35,7 +35,7 @@ class EncodingSupportTest {
             if (type == PhysicalType.INT96) {
                 continue; // Not writable, so it has no encoder to disagree with.
             }
-            ValueEncoder encoder = ValueEncoder.forColumn(column(type), ColumnEncoding.AUTO, 64, 4096);
+            ChunkValues encoder = ChunkValues.forColumn(column(type), ColumnEncoding.AUTO, 64, 4096);
 
             assertThat(encoder.dictionaryCapable())
                     .as("%s: EncodingSupport says %s", type, EncodingSupport.dictionaryCapable(type))
@@ -47,7 +47,7 @@ class EncodingSupportTest {
     /// describes what `AUTO` may reach rather than what every chunk holds.
     @Test
     void aNamedPolicyBuildsNoDictionary() {
-        ValueEncoder encoder = ValueEncoder.forColumn(
+        ChunkValues encoder = ChunkValues.forColumn(
                 column(PhysicalType.INT64), ColumnEncoding.PLAIN, 64, 4096);
 
         assertThat(encoder.dictionaryCapable()).isFalse();

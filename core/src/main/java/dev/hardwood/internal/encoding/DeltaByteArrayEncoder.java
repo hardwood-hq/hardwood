@@ -30,7 +30,7 @@ public final class DeltaByteArrayEncoder {
 
     /// Encodes `count` byte arrays held end to end in `data`, value `i` occupying
     /// `data[offsets[i], offsets[i + 1])` — the layout
-    /// [dev.hardwood.internal.writer.BinaryValueEncoder] stores a chunk's values in.
+    /// [dev.hardwood.internal.writer.BinaryChunkValues] stores a chunk's values in.
     ///
     /// @param data the buffer holding every value's bytes
     /// @param offsets value starts, one longer than the value count

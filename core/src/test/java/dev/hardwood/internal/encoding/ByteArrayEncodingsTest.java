@@ -223,7 +223,7 @@ class ByteArrayEncodingsTest {
 
     /// Values packed end to end behind cumulative offsets — value `i` occupying
     /// `data[offsets[i], offsets[i + 1])` — the layout
-    /// [dev.hardwood.internal.writer.BinaryValueEncoder] stores a chunk's values in.
+    /// [dev.hardwood.internal.writer.BinaryChunkValues] stores a chunk's values in.
     private record Packed(byte[] data, int[] offsets) {
 
         static Packed of(List<byte[]> values) {

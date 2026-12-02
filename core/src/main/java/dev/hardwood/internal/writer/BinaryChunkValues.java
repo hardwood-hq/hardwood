@@ -21,12 +21,12 @@ import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.Statistics;
 import dev.hardwood.writer.ColumnEncoding;
 
-/// [ValueEncoder] for binary columns. Serves both `BYTE_ARRAY` (variable length, a 4-byte
+/// [ChunkValues] for binary columns. Serves both `BYTE_ARRAY` (variable length, a 4-byte
 /// length prefix per value) and `FIXED_LEN_BYTE_ARRAY` (a schema-declared fixed width, no
 /// prefix), selected by `typeLength` (`null` for `BYTE_ARRAY`). Values intern through the
 /// [BinaryDictionary] for the column's width, and statistics use unsigned lexicographic order with
 /// `BYTE_ARRAY` bound truncation.
-final class BinaryValueEncoder extends ValueEncoder {
+final class BinaryChunkValues extends ChunkValues {
 
     /// This chunk's stored values, packed end to end: value `i` occupies
     /// `plainData[plainOffsets[i], plainOffsets[i + 1])`. The bytes are copied rather than
@@ -50,8 +50,8 @@ final class BinaryValueEncoder extends ValueEncoder {
     private int windowBase;
     private int windowLength;
 
-    BinaryValueEncoder(boolean buildDictionary, Integer typeLength, int startingCapacity,
-                       Supplier<BinaryStatistics> statisticsFactory) {
+    BinaryChunkValues(boolean buildDictionary, Integer typeLength, int startingCapacity,
+                      Supplier<BinaryStatistics> statisticsFactory) {
         this.plainOffsets = new int[startingCapacity + 1];
         this.window = new byte[windowCapacity(startingCapacity)][];
         this.dictionary = buildDictionary ? BinaryDictionary.forTypeLength(typeLength) : null;
