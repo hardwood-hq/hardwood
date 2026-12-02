@@ -32,12 +32,18 @@ final class DoubleStatisticsCollector extends StatisticsCollector<DoubleStatisti
         extend(value, value);
     }
 
-    void accept(double value) {
-        if (Double.isNaN(value)) {
-            nanCount++;
-            return; // NaN never participates in min/max
+    /// Extends the statistics by one page whose bounds the caller has taken.
+    ///
+    /// @param low the least of the page's values that are not `NaN`, ignored where there is none.
+    ///         A zero may carry either sign.
+    /// @param high the greatest of them, under the same rules
+    /// @param valueCount the page's present values
+    /// @param nans how many of them are `NaN`
+    void acceptPage(double low, double high, int valueCount, int nans) {
+        nanCount += nans;
+        if (nans < valueCount) {
+            extend(low, high);
         }
-        extend(value, value);
     }
 
     private void extend(double low, double high) {

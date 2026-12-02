@@ -40,6 +40,7 @@ allocation profiling, `-rf json -rff out.json` for machine-readable results,
 | `DictionaryInListBenchmark` | Kernels deciding an `IN` leaf against a row group's dictionary when every literal is absent: the shipped method against the former sorted search and the prototypes it was chosen from (pass per literal, hash set, range bitmask), over `INT64`, `INT32`, `DOUBLE` and `FIXED_LEN_BYTE_ARRAY(16)` (#1594) | none (in-memory) |
 | `DictionaryPageParseBenchmark` | One dictionary page set up through each of the parser's two entry points, against the decode floor (#1096) | self-generating |
 | `DictionaryPageSetupBenchmark` | Per-column-chunk dictionary setup — page-header parse and checksum — over many row groups (#1096) | self-generating |
+| `PageBoundsWriteBenchmark` | An uncompressed write whose page bounds are taken value by value, over `INT32`, `INT64`, `FLOAT` and `DOUBLE`: a dictionary column of 1,000 or 100,000 entries followed by a `PLAIN` column (#1787) | none (in-memory) |
 | `PagePruningBenchmark` | Page-index pruning of one row group over a sorted column of 1,000 and 100,000 pages: the page decision with and without the ordered search, and parse plus decision together, for a point and a 10% predicate (#838) | self-generating |
 | `PageHandlingBenchmark` | Per-page decompression vs. full page decode | taxi data, downloaded by `./mvnw verify -Pperformance-test` |
 | `MemoryMapBenchmark` | Raw I/O floor: mmap + copy of a whole file, no decode | taxi data, downloaded by `./mvnw verify -Pperformance-test` |

@@ -173,19 +173,53 @@ final class LongChunkValues extends ChunkValues {
     @Override
     PageBounds pageStatistics(int[] indices, int valueFrom, int valueCount, long nullCount) {
         LongStatisticsCollector page = new LongStatisticsCollector(unsignedOrder);
-        int end = valueFrom + valueCount;
         if (indices != null) {
-            long[] entries = dictionary.values();
-            for (int i = valueFrom; i < end; i++) {
-                page.accept(entries[indices[i]]);
-            }
+            dictionaryBounds(page, indices, valueFrom, valueCount);
         }
         else {
-            for (int i = valueFrom; i < end; i++) {
-                page.accept(plain[i]);
-            }
+            plainBounds(page, valueFrom, valueCount);
         }
         return PageBounds.finish(statistics, page, valueCount, nullCount);
+    }
+
+    /// Takes the bounds of a page whose values are the dictionary entries `indices` names. It has a
+    /// method of its own, apart from [#plainBounds], for the reason [ChunkValues#pageStatistics]
+    /// gives.
+    private void dictionaryBounds(LongStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
+        long[] entries = dictionary.values();
+        int end = valueFrom + valueCount;
+        long flip = unsignedOrder ? Long.MIN_VALUE : 0;
+        long min = Long.MAX_VALUE;
+        long max = Long.MIN_VALUE;
+        for (int i = valueFrom; i < end; i++) {
+            long value = entries[indices[i]] ^ flip;
+            if (value < min) {
+                min = value;
+            }
+            if (value > max) {
+                max = value;
+            }
+        }
+        page.acceptPage(min ^ flip, max ^ flip, valueCount);
+    }
+
+    /// Takes the bounds of a page of stored values, as [#dictionaryBounds] does for dictionary entries.
+    private void plainBounds(LongStatisticsCollector page, int valueFrom, int valueCount) {
+        long[] values = plain;
+        int end = valueFrom + valueCount;
+        long flip = unsignedOrder ? Long.MIN_VALUE : 0;
+        long min = Long.MAX_VALUE;
+        long max = Long.MIN_VALUE;
+        for (int i = valueFrom; i < end; i++) {
+            long value = values[i] ^ flip;
+            if (value < min) {
+                min = value;
+            }
+            if (value > max) {
+                max = value;
+            }
+        }
+        page.acceptPage(min ^ flip, max ^ flip, valueCount);
     }
 
     @Override

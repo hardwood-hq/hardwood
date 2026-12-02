@@ -173,19 +173,53 @@ final class IntChunkValues extends ChunkValues {
     @Override
     PageBounds pageStatistics(int[] indices, int valueFrom, int valueCount, long nullCount) {
         IntStatisticsCollector page = new IntStatisticsCollector(unsignedOrder);
-        int end = valueFrom + valueCount;
         if (indices != null) {
-            int[] entries = dictionary.values();
-            for (int i = valueFrom; i < end; i++) {
-                page.accept(entries[indices[i]]);
-            }
+            dictionaryBounds(page, indices, valueFrom, valueCount);
         }
         else {
-            for (int i = valueFrom; i < end; i++) {
-                page.accept(plain[i]);
-            }
+            plainBounds(page, valueFrom, valueCount);
         }
         return PageBounds.finish(statistics, page, valueCount, nullCount);
+    }
+
+    /// Takes the bounds of a page whose values are the dictionary entries `indices` names. It has a
+    /// method of its own, apart from [#plainBounds], for the reason [ChunkValues#pageStatistics]
+    /// gives.
+    private void dictionaryBounds(IntStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
+        int[] entries = dictionary.values();
+        int end = valueFrom + valueCount;
+        int flip = unsignedOrder ? Integer.MIN_VALUE : 0;
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        for (int i = valueFrom; i < end; i++) {
+            int value = entries[indices[i]] ^ flip;
+            if (value < min) {
+                min = value;
+            }
+            if (value > max) {
+                max = value;
+            }
+        }
+        page.acceptPage(min ^ flip, max ^ flip, valueCount);
+    }
+
+    /// Takes the bounds of a page of stored values, as [#dictionaryBounds] does for dictionary entries.
+    private void plainBounds(IntStatisticsCollector page, int valueFrom, int valueCount) {
+        int[] values = plain;
+        int end = valueFrom + valueCount;
+        int flip = unsignedOrder ? Integer.MIN_VALUE : 0;
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        for (int i = valueFrom; i < end; i++) {
+            int value = values[i] ^ flip;
+            if (value < min) {
+                min = value;
+            }
+            if (value > max) {
+                max = value;
+            }
+        }
+        page.acceptPage(min ^ flip, max ^ flip, valueCount);
     }
 
     @Override

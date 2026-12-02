@@ -117,7 +117,7 @@ A benchmark gets its data in one of five ways:
 | Downloaded taxi and Overture files | `AvroRowReaderBenchmark` | below `performance-testing/test-data-setup/target`, overridable with `-p dataRoot=...` |
 | Generated corpus files | the nested, mixed and wide benchmarks; some single-class benchmarks through the `performance-testing/generate_*.py` scripts | `performance-testing/test-data-setup/target/benchmark-data`, overridable with `-Dperf.dataDir` |
 | Files the benchmark writes on first use | `NamedWideReadBenchmark` | `performance-testing/test-data-setup/target/benchmark-data`, overridable with `-p dataDir=...` |
-| In-memory fixture | `FlatWriteBenchmark`, `WriteEncodingBenchmark`, `InternedNameMapBenchmark` | built per trial, by `FlatWriteFixture` for the write benchmarks and from `FieldNames` for `InternedNameMapBenchmark` |
+| In-memory fixture | `FlatWriteBenchmark`, `WriteEncodingBenchmark`, `PageBoundsWriteBenchmark`, `InternedNameMapBenchmark` | built per trial: by `FlatWriteFixture` for `FlatWriteBenchmark` and `WriteEncodingBenchmark`, from a seeded `Random` for `PageBoundsWriteBenchmark`, and from `FieldNames` for `InternedNameMapBenchmark` |
 
 Generated data is deterministic: every generator draws from a `java.util.Random` with a fixed seed, so every machine measures the same bytes and a number from one month is comparable with one from the next.
 
@@ -194,6 +194,8 @@ Both sides write to memory by default (`InMemoryOutputFile` for Hardwood, `Memor
 The trial setup writes the fixture once through every method before timing starts. It prints each contender's file size next to the configuration, because a faster contender that writes a larger file has not won. It fails the run if the two Hardwood APIs produce files of different size, or if the row-writer variants produce bytes different from `hardwoodRow`, since either means the methods are not doing the same work. The parquet-java file is checked only by reading it back through Hardwood and counting its rows; that the two writers store the same values is established by the round-trip, equivalence and interop tests, not in the benchmark. Run it with `-prof gc`, so the allocation rate is reported alongside the time.
 
 `WriteEncodingBenchmark` shares `FlatWriteFixture` and measures Hardwood's columnar API alone under different per-column encoding policies.
+
+`PageBoundsWriteBenchmark` writes two numeric columns of one type on the calling thread, one `PLAIN` and one behind a dictionary, so that the pass taking each page's bounds is a visible share of the write.
 
 ### Controlling a Benchmark
 

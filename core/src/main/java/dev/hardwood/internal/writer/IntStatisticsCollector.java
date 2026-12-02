@@ -49,6 +49,19 @@ final class IntStatisticsCollector extends StatisticsCollector<IntStatisticsColl
         hasValues = true;
     }
 
+    /// Extends the statistics by one page whose bounds the caller has taken.
+    ///
+    /// @param low the page's least value in the column's order, ignored for a page without values
+    /// @param high its greatest value, likewise ignored
+    /// @param valueCount the page's present values
+    void acceptPage(int low, int high, int valueCount) {
+        if (valueCount > 0) {
+            min = Math.min(min, low ^ bias);
+            max = Math.max(max, high ^ bias);
+            hasValues = true;
+        }
+    }
+
     @Override
     void mergeValues(IntStatisticsCollector page) {
         if (page.hasValues) {

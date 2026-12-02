@@ -15,10 +15,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Random;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.hardwood.InMemoryFiles;
@@ -52,10 +56,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// finds.
 class WriterPageIndexTest {
 
+    private static final int PAGE_ROWS = 10_000;
+
     private static final WriterConfig UNCOMPRESSED = WriterConfig.builder()
             .compression(Compression.uncompressed())
-            .pageTargetRows(10_000)
+            .pageTargetRows(PAGE_ROWS)
             .build();
+
+    /// The largest dictionary whose entries a page scan tracks. A chunk with a larger one, like a
+    /// `PLAIN` chunk, has its page bounds taken value by value.
+    private static final int MAX_TRACKED_DICTIONARY_ENTRIES = 1 << 16;
 
     @Test
     void locatesEveryPageAndBoundsItsValues() throws Exception {
@@ -243,41 +253,62 @@ class WriterPageIndexTest {
         assertThat(chunk(file, 0, 0).metaData().statistics().nanCount()).isEqualTo(6_667);
     }
 
-    @Test
-    void boundsThePagesOfADictionaryTooLargeToTrackPerEntry() throws Exception {
-        // 100,000 distinct values, each four times in a row: a dictionary that wins every probe, and
-        // larger than the dictionaries whose entries a page scan tracks.
-        int[] values = new int[400_000];
-        for (int i = 0; i < values.length; i++) {
-            values[i] = i / 4;
-        }
-        byte[] file = write(ints(RepetitionType.REQUIRED), UNCOMPRESSED, batch -> batch.ints(0, values));
+    @ParameterizedTest(name = "{0}, dictionary = {1}")
+    @MethodSource("numericColumns")
+    void boundsEveryPageOfANumericColumnByItsOwnValues(Numeric kind, boolean dictionary) throws Exception {
+        long[] values = kind.values(false);
+        boolean[] nulls = Numeric.nulls();
+        byte[] file = write(kind.schema(), Numeric.config(dictionary), batch -> kind.fill(batch, values, nulls));
 
-        assertThat(chunk(file, 0, 0).metaData().dictionaryPageOffset()).isNotNull();
-        ColumnIndex columns = index(file, 0, 0).columns();
-        assertThat(columns.nullPages()).hasSize(40);
-        for (int p = 0; p < 40; p++) {
-            int[] page = Arrays.copyOfRange(values, p * 10_000, (p + 1) * 10_000);
-            assertThat(columns.minValues().get(p)).as("min of page %d", p).isEqualTo(le(Arrays.stream(page).min().getAsInt()));
-            assertThat(columns.maxValues().get(p)).as("max of page %d", p).isEqualTo(le(Arrays.stream(page).max().getAsInt()));
+        Index index = index(file, 0, 0);
+        assertBoundsAreTakenValueByValue(file, index.chunk(), dictionary);
+        ColumnIndex columns = index.columns();
+        assertThat(columns.nullPages()).hasSize(Numeric.PAGES);
+        long nans = 0;
+        for (int page = 0; page < Numeric.PAGES; page++) {
+            Bounds expected = Bounds.of(kind, values, nulls, page * PAGE_ROWS, (page + 1) * PAGE_ROWS);
+            assertThat(columns.nullPages()[page]).as("page %d is null", page).isEqualTo(page == Numeric.NULL_PAGE);
+            assertThat(columns.minValues().get(page)).as("min of page %d", page).isEqualTo(expected.min());
+            assertThat(columns.maxValues().get(page)).as("max of page %d", page).isEqualTo(expected.max());
+            assertThat(columns.nullCounts()[page]).as("nulls of page %d", page).isEqualTo(expected.nulls());
+            if (kind.floatingPoint) {
+                assertThat(columns.nanCounts()[page]).as("NaNs of page %d", page).isEqualTo(expected.nans());
+            }
+            nans += expected.nans();
         }
+        if (kind.floatingPoint) {
+            assertThat(nans).as("the column holds NaNs").isPositive();
+        }
+        else {
+            assertThat(columns.nanCounts()).isNull();
+        }
+
+        Bounds expected = Bounds.of(kind, values, nulls, 0, Numeric.ROWS);
+        Statistics statistics = index.chunk().metaData().statistics();
+        assertThat(statistics.minValue()).as("min of the chunk").isEqualTo(expected.min());
+        assertThat(statistics.maxValue()).as("max of the chunk").isEqualTo(expected.max());
+        assertThat(statistics.nullCount()).as("nulls of the chunk").isEqualTo(expected.nulls());
+        assertThat(statistics.nanCount()).as("NaNs of the chunk").isEqualTo(kind.floatingPoint ? expected.nans() : null);
     }
 
-    @Test
-    void writesNoColumnIndexForAPageOfNothingButNaN() throws Exception {
-        double[] values = new double[20_000];
-        for (int i = 0; i < values.length; i++) {
-            values[i] = i < 10_000 ? Double.NaN : i;
-        }
-        FileSchema schema = FileSchema.builder("schema")
-                .primitive("d", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
-                .build();
-        byte[] file = write(schema, UNCOMPRESSED, batch -> batch.doubles(0, values));
+    @ParameterizedTest(name = "{0}, dictionary = {1}")
+    @MethodSource("floatingPointColumns")
+    void writesNoColumnIndexForAPageOfNothingButNaN(Numeric kind, boolean dictionary) throws Exception {
+        long[] values = kind.values(true);
+        boolean[] nulls = Numeric.nulls();
+        byte[] file = write(kind.schema(), Numeric.config(dictionary), batch -> kind.fill(batch, values, nulls));
 
-        ColumnChunk chunk = chunk(file, 0, 0);
-        assertThat(chunk.columnIndexOffset()).isNull();
-        assertThat(chunk.columnIndexLength()).isNull();
-        assertThat(index(file, 0, 0).offsets().pageLocations()).hasSize(2);
+        Index index = index(file, 0, 0);
+        assertBoundsAreTakenValueByValue(file, index.chunk(), dictionary);
+        assertThat(index.chunk().columnIndexOffset()).isNull();
+        assertThat(index.chunk().columnIndexLength()).isNull();
+        assertThat(index.offsets().pageLocations()).hasSize(Numeric.PAGES);
+        Bounds expected = Bounds.of(kind, values, nulls, 0, Numeric.ROWS);
+        Statistics statistics = index.chunk().metaData().statistics();
+        assertThat(statistics.minValue()).as("min of the chunk").isEqualTo(expected.min());
+        assertThat(statistics.maxValue()).as("max of the chunk").isEqualTo(expected.max());
+        assertThat(statistics.nullCount()).as("nulls of the chunk").isEqualTo(expected.nulls());
+        assertThat(statistics.nanCount()).as("NaNs of the chunk").isEqualTo(expected.nans());
     }
 
     @Test
@@ -414,6 +445,267 @@ class WriterPageIndexTest {
     }
 
     // ==================== Helpers ====================
+
+    static Stream<Arguments> numericColumns() {
+        return Stream.of(Numeric.values()).flatMap(WriterPageIndexTest::plainAndDictionary);
+    }
+
+    static Stream<Arguments> floatingPointColumns() {
+        return Stream.of(Numeric.FLOAT, Numeric.DOUBLE).flatMap(WriterPageIndexTest::plainAndDictionary);
+    }
+
+    private static Stream<Arguments> plainAndDictionary(Numeric kind) {
+        return Stream.of(Arguments.of(kind, false), Arguments.of(kind, true));
+    }
+
+    /// A numeric column of 40 pages whose bounds the writer takes value by value, either as a
+    /// `PLAIN` chunk or behind a dictionary too large to track per page. Values are held as bit
+    /// patterns, one `long` per row.
+    ///
+    /// Three pages hold zeros only (of both signs, positive, negative), one holds nulls only, and
+    /// two hold a single value: the greatest of the column's order, then the least, which in a
+    /// floating-point column are the infinities, each among `NaN`s. Every other page holds 2,500
+    /// random bit patterns, each four times in a row, so a floating-point column has `NaN`s of
+    /// many payloads. Such a page has one special value at its middle and the column's least or
+    /// greatest value in its first or last row, so a scan that drops that row has the wrong bound.
+    /// Every seventh row is null, a page's first and last row excepted.
+    private enum Numeric {
+        INT32(Integer.BYTES, false),
+        UINT32(Integer.BYTES, false),
+        INT64(Long.BYTES, false),
+        UINT64(Long.BYTES, false),
+        FLOAT(Float.BYTES, true),
+        DOUBLE(Double.BYTES, true);
+
+        static final int PAGES = 40;
+        static final int ROWS = PAGES * PAGE_ROWS;
+        static final int REPEATS = 4;
+        static final int ZERO_PAGES = 3;
+        static final int NULL_PAGE = 3;
+        static final int GREATEST_PAGE = 4;
+        static final int LEAST_PAGE = 5;
+        static final int FIRST_MIXED_PAGE = 6;
+
+        private final int width;
+        private final boolean floatingPoint;
+
+        Numeric(int width, boolean floatingPoint) {
+            this.width = width;
+            this.floatingPoint = floatingPoint;
+        }
+
+        static WriterConfig config(boolean dictionary) {
+            WriterConfig.Builder config = WriterConfig.builder()
+                    .compression(Compression.uncompressed())
+                    .pageTargetRows(PAGE_ROWS);
+            return dictionary ? config.build() : config.encoding("v", ColumnEncoding.PLAIN).build();
+        }
+
+        /// A null every seventh row, except in the first and last row of a page, and in every row
+        /// of the null page.
+        static boolean[] nulls() {
+            boolean[] nulls = new boolean[ROWS];
+            for (int i = 0; i < ROWS; i++) {
+                int inPage = i % PAGE_ROWS;
+                nulls[i] = i / PAGE_ROWS == NULL_PAGE || i % 7 == 3 && inPage != 0 && inPage != PAGE_ROWS - 1;
+            }
+            return nulls;
+        }
+
+        FileSchema schema() {
+            FileSchema.Builder builder = FileSchema.builder("schema");
+            return switch (this) {
+                case INT32 -> builder.primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL).build();
+                case UINT32 -> builder.primitive("v", LogicalType.intType(32, false), RepetitionType.OPTIONAL).build();
+                case INT64 -> builder.primitive("v", PhysicalType.INT64, RepetitionType.OPTIONAL).build();
+                case UINT64 -> builder.primitive("v", LogicalType.intType(64, false), RepetitionType.OPTIONAL).build();
+                case FLOAT -> builder.primitive("v", PhysicalType.FLOAT, RepetitionType.OPTIONAL).build();
+                case DOUBLE -> builder.primitive("v", PhysicalType.DOUBLE, RepetitionType.OPTIONAL).build();
+            };
+        }
+
+        /// The column's values, one per row.
+        ///
+        /// @param nanPage whether the last page holds nothing but `NaN`, each of its own payload
+        long[] values(boolean nanPage) {
+            Random random = new Random(1787L);
+            long[] special = special();
+            long[] values = new long[ROWS];
+            int mixedPages = nanPage ? PAGES - 1 : PAGES;
+            for (int i = 0; i < ROWS; i += REPEATS) {
+                int entry = i / REPEATS;
+                int page = i / PAGE_ROWS;
+                long value = width == Integer.BYTES ? random.nextInt() : random.nextLong();
+                if (page < ZERO_PAGES) {
+                    // Both signs, then positive zeros only, then negative zeros only.
+                    value = zero(page == 0 ? (entry & 1) == 0 : page == 2);
+                }
+                else if (page == GREATEST_PAGE || page == LEAST_PAGE) {
+                    value = floatingPoint && (entry & 1) == 1 ? nan(entry) : extreme(page == LEAST_PAGE);
+                }
+                else if (page >= mixedPages) {
+                    value = nan(entry);
+                }
+                else if (i % PAGE_ROWS == PAGE_ROWS / 2) {
+                    value = special[page % special.length];
+                }
+                for (int r = 0; r < REPEATS; r++) {
+                    values[i + r] = value;
+                }
+            }
+            for (int page = FIRST_MIXED_PAGE; page < mixedPages; page++) {
+                // One extreme per page, in its first or last row, taking each combination in turn.
+                int row = page % 2 == 0 ? page * PAGE_ROWS : (page + 1) * PAGE_ROWS - 1;
+                values[row] = extreme(page % 4 < 2);
+            }
+            return values;
+        }
+
+        void fill(ColumnBatch batch, long[] values, boolean[] nulls) {
+            switch (this) {
+                case INT32, UINT32 -> {
+                    int[] ints = new int[ROWS];
+                    for (int i = 0; i < ROWS; i++) {
+                        ints[i] = (int) values[i];
+                    }
+                    batch.ints(0, ints, nulls);
+                }
+                case INT64, UINT64 -> batch.longs(0, values, nulls);
+                case FLOAT -> {
+                    float[] floats = new float[ROWS];
+                    for (int i = 0; i < ROWS; i++) {
+                        floats[i] = Float.intBitsToFloat((int) values[i]);
+                    }
+                    batch.floats(0, floats, nulls);
+                }
+                case DOUBLE -> {
+                    double[] doubles = new double[ROWS];
+                    for (int i = 0; i < ROWS; i++) {
+                        doubles[i] = Double.longBitsToDouble(values[i]);
+                    }
+                    batch.doubles(0, doubles, nulls);
+                }
+            }
+        }
+
+        /// Values worth a place in a page that are not an end of the column's order: the ends of
+        /// the other integer order and its neighbours, or a `NaN` and both zeros.
+        long[] special() {
+            return switch (this) {
+                case INT32 -> new long[] { 0, -1, 1 };
+                case UINT32 -> new long[] { Integer.MIN_VALUE, Integer.MAX_VALUE, 1 };
+                case INT64 -> new long[] { 0, -1, 1 };
+                case UINT64 -> new long[] { Long.MIN_VALUE, Long.MAX_VALUE, 1 };
+                case FLOAT, DOUBLE -> new long[] { nan(0), zero(true), zero(false) };
+            };
+        }
+
+        /// The least value in the column's order, or the greatest.
+        long extreme(boolean least) {
+            return switch (this) {
+                case INT32 -> least ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+                case INT64 -> least ? Long.MIN_VALUE : Long.MAX_VALUE;
+                case UINT32, UINT64 -> least ? 0 : -1;
+                case FLOAT -> Float.floatToRawIntBits(least ? Float.NEGATIVE_INFINITY : Float.POSITIVE_INFINITY);
+                case DOUBLE -> Double.doubleToRawLongBits(least ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY);
+            };
+        }
+
+        long zero(boolean negative) {
+            return switch (this) {
+                case FLOAT -> Float.floatToRawIntBits(negative ? -0.0f : 0.0f);
+                case DOUBLE -> Double.doubleToRawLongBits(negative ? -0.0 : 0.0);
+                default -> 0;
+            };
+        }
+
+        /// A `NaN` of a floating-point kind carrying `payload` in its low bits.
+        long nan(int payload) {
+            return this == FLOAT
+                    ? Float.floatToRawIntBits(Float.NaN) | payload
+                    : Double.doubleToRawLongBits(Double.NaN) | payload;
+        }
+
+        boolean isNaN(long bits) {
+            return switch (this) {
+                case FLOAT -> Float.isNaN(Float.intBitsToFloat((int) bits));
+                case DOUBLE -> Double.isNaN(Double.longBitsToDouble(bits));
+                default -> false;
+            };
+        }
+
+        /// Compares two values in the column's order: signed, unsigned, or IEEE-754 total order
+        /// with `-0.0` below `+0.0`.
+        int compare(long left, long right) {
+            return switch (this) {
+                case INT32 -> Integer.compare((int) left, (int) right);
+                case UINT32 -> Integer.compareUnsigned((int) left, (int) right);
+                case INT64 -> Long.compare(left, right);
+                case UINT64 -> Long.compareUnsigned(left, right);
+                case FLOAT -> Float.compare(Float.intBitsToFloat((int) left), Float.intBitsToFloat((int) right));
+                case DOUBLE -> Double.compare(Double.longBitsToDouble(left), Double.longBitsToDouble(right));
+            };
+        }
+
+        /// A bound as the format writes it: little-endian, a zero bound of a floating-point column
+        /// normalized to `-0.0` as a minimum and `+0.0` as a maximum.
+        byte[] bound(long bits, boolean minimum) {
+            long written = floatingPoint && compare(bits, zero(true)) >= 0 && compare(bits, zero(false)) <= 0
+                    ? zero(minimum)
+                    : bits;
+            ByteBuffer buffer = ByteBuffer.allocate(width).order(ByteOrder.LITTLE_ENDIAN);
+            if (width == Integer.BYTES) {
+                buffer.putInt((int) written);
+            }
+            else {
+                buffer.putLong(written);
+            }
+            return buffer.array();
+        }
+    }
+
+    /// What a span of a [Numeric] column's rows should be bounded by, taken from the rows
+    /// themselves. A span without a value to bound has empty bounds, as a null page is written.
+    private record Bounds(byte[] min, byte[] max, long nulls, long nans) {
+
+        static Bounds of(Numeric kind, long[] values, boolean[] nulls, int from, int to) {
+            boolean bounded = false;
+            long min = 0;
+            long max = 0;
+            long nullCount = 0;
+            long nanCount = 0;
+            for (int i = from; i < to; i++) {
+                if (nulls[i]) {
+                    nullCount++;
+                }
+                else if (kind.isNaN(values[i])) {
+                    nanCount++;
+                }
+                else {
+                    min = !bounded || kind.compare(values[i], min) < 0 ? values[i] : min;
+                    max = !bounded || kind.compare(values[i], max) > 0 ? values[i] : max;
+                    bounded = true;
+                }
+            }
+            return bounded
+                    ? new Bounds(kind.bound(min, true), kind.bound(max, false), nullCount, nanCount)
+                    : new Bounds(new byte[0], new byte[0], nullCount, nanCount);
+        }
+    }
+
+    /// Asserts that a chunk is one whose page bounds are taken value by value: a chunk without a
+    /// dictionary, or, where `dictionary` is set, one whose dictionary is too large to track.
+    private static void assertBoundsAreTakenValueByValue(byte[] file, ColumnChunk chunk, boolean dictionary) {
+        Long offset = chunk.metaData().dictionaryPageOffset();
+        if (!dictionary) {
+            assertThat(offset).as("dictionary page of a PLAIN chunk").isNull();
+            return;
+        }
+        assertThat(offset).as("dictionary page").isNotNull();
+        PageHeader header = PageHeaderReader.read(new ThriftCompactReader(ByteBuffer.wrap(file), Math.toIntExact(offset)));
+        assertThat(header.dictionaryPageHeader().numValues()).as("dictionary entries")
+                .isGreaterThan(MAX_TRACKED_DICTIONARY_ENTRIES);
+    }
 
     private record Index(ColumnChunk chunk, OffsetIndex offsets, ColumnIndex columns) {
     }
