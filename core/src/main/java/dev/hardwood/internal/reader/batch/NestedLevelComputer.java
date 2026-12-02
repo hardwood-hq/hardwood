@@ -39,22 +39,7 @@ public final class NestedLevelComputer {
     /// convention used at the API surface). When non-null, the array has
     /// length `(valueCount + 63) >>> 6` words.
     public static long[] computeElementValidity(int[] defLevels, int valueCount, int maxDefLevel) {
-        if (defLevels == null || maxDefLevel == 0) {
-            return null;
-        }
-        long[] validity = null;
-        for (int i = 0; i < valueCount; i++) {
-            if (defLevels[i] < maxDefLevel) {
-                if (validity == null) {
-                    validity = new long[(valueCount + 63) >>> 6];
-                    BitmapWords.setRange(validity, 0, i);
-                }
-            }
-            else if (validity != null) {
-                validity[i >>> 6] |= 1L << i;
-            }
-        }
-        return validity;
+        return defLevels == null || maxDefLevel == 0 ? null : reaching(defLevels, valueCount, maxDefLevel);
     }
 
     /// Compute multi-level offsets with a trailing sentinel.
@@ -531,7 +516,15 @@ public final class NestedLevelComputer {
             return null;
         }
         long[] validity = new long[(n + 63) >>> 6];
-        for (int w = 0; w < validity.length; w++) {
+        markReaching(defs, n, threshold, validity);
+        return validity;
+    }
+
+    /// Writes into the first `(n + 63) >>> 6` words of `validity` the validity over all `n`
+    /// positions marking those whose definition level is at least `threshold`.
+    public static void markReaching(int[] defs, int n, int threshold, long[] validity) {
+        int words = (n + 63) >>> 6;
+        for (int w = 0; w < words; w++) {
             int base = w << 6;
             int end = Math.min(64, n - base);
             long word = 0;
@@ -540,7 +533,6 @@ public final class NestedLevelComputer {
             }
             validity[w] = word;
         }
-        return validity;
     }
 
     /// Fills the real-to-raw map of the `leaves` leaves and their validity, either of which may be
