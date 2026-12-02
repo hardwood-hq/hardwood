@@ -1531,7 +1531,8 @@ public class ParquetFileReader implements Closeable {
         /// Read only the rows at physical positions `[start, end)`. With a
         /// [#filter(FilterPredicate)], the reader returns the rows in that range that match it.
         /// Positions count the rows of the file's row groups in file order; with a
-        /// [#filter(RowGroupPredicate)], only the row groups it keeps. Row groups outside the
+        /// [#filter(RowGroupPredicate)], only the row groups it keeps. A row is a record: on a
+        /// repeated column, a record and all its leaf values are kept or dropped together. Row groups outside the
         /// range are not read. Where the file has an OffsetIndex, the pages after the range's
         /// end are not fetched, nor those before its start unless a nested column of the read
         /// has no OffsetIndex; such pages are read and their rows discarded.
@@ -1645,7 +1646,8 @@ public class ParquetFileReader implements Closeable {
         /// Read only the rows at physical positions `[start, end)`. With a
         /// [#filter(FilterPredicate)], every column returns the rows in that range that match it.
         /// Positions count the rows of every input file's row groups, in file order; with a
-        /// [#filter(RowGroupPredicate)], only the row groups it keeps. Row groups outside the
+        /// [#filter(RowGroupPredicate)], only the row groups it keeps. A row is a record: on a
+        /// repeated column, a record and all its leaf values are kept or dropped together. Row groups outside the
         /// range are not read. Where a file has an OffsetIndex, the pages after the range's end
         /// are not fetched, nor those before its start where that start lies in the first file
         /// and every nested column of the read has an OffsetIndex; otherwise the pages before it

@@ -5016,6 +5016,43 @@ for _name, _version, _patch, _described, _row_group_size in (
     print(f"\nGenerated {_path}: 500 rows, dictionary-encoded tags, {_described}")
 
 # =====================================================================
+# Repeated columns with a Page Index, for the column readers' rowRange /
+# skip / head: every nested column has an OffsetIndex, so the mask gate is
+# open and a physical window masks both of its ends on the nested pages.
+# Three row groups of 1000 rows in small v2 pages; `tags` cycles through
+# lists of one to three elements, a null list and an empty list, and
+# `nested` is a list of lists, empty every seventh row.
+# =====================================================================
+
+def _range_tags(i):
+    k = i % 5
+    if k == 3:
+        return None
+    if k == 4:
+        return []
+    return [i * 10 + j for j in range(k + 1)]
+
+_range_ids = list(range(3000))
+pq.write_table(
+    pa.table({
+        'id': pa.array(_range_ids, pa.int64()),
+        'tags': pa.array([_range_tags(i) for i in _range_ids], pa.list_(pa.int64())),
+        'nested': pa.array([[[i] * (i % 3)] if i % 7 else [] for i in _range_ids],
+                           pa.list_(pa.list_(pa.int64()))),
+    }),
+    'core/src/test/resources/nested_row_range.parquet',
+    row_group_size=1000,
+    data_page_size=512,
+    write_batch_size=50,
+    data_page_version='2.0',
+    use_dictionary=False,
+    compression='NONE',
+    write_page_index=True,
+)
+print("\nGenerated core/src/test/resources/nested_row_range.parquet: 3000 rows, 3 row groups, "
+      "list and list-of-list columns with a Page Index")
+
+# =====================================================================
 # Nested LIST<STRING> column with DATA_PAGE (v1) pages and no Page Index.
 # Closes the row-group-wide mask gate: the rep-level prefix lives inside
 # the compressed area on a v1 page, so counting top-level records would

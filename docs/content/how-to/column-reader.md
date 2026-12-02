@@ -78,7 +78,7 @@ try (ParquetFileReader parquet = ParquetFileReader.open(InputFile.of(path));
 }
 ```
 
-The controls apply to every column of a `ColumnReaders` alike. How each counts with and without a filter, and which combinations `build()` rejects, is in [Row Limit](query-controls.md#row-limit), [Skipping Rows](query-controls.md#skipping-rows-skip) and [Reading a Row Range](query-controls.md#reading-a-row-range-rowrange).
+The controls apply to every column of a `ColumnReaders` alike. They count records, not leaf values: on a repeated column, a record is kept or dropped with all its values, so `getValueCount()` can exceed the number of rows selected. How each counts with and without a filter, and which combinations `build()` rejects, is in [Row Limit](query-controls.md#row-limit), [Skipping Rows](query-controls.md#skipping-rows-skip) and [Reading a Row Range](query-controls.md#reading-a-row-range-rowrange).
 
 ### Reading Multiple Columns
 

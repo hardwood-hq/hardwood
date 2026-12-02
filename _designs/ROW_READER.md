@@ -160,6 +160,7 @@ Tests: `ParquetReaderTest`, `BuilderCombinationTest`, `MultiFilePlanningTest`, `
 - **Page-level skip past the first file (#381).** A `skip` residue that lands in a later file is decoded and discarded; the per-page mask that drops it in the first file is not applied there.
 - **Page-level seek without an OffsetIndex (#378).** Locating the target page of a file without an OffsetIndex needs page locations synthesised from a header walk.
 - **`tail` over several files.** Rejected at `build()` with `UnsupportedOperationException`; the tail plan and its mask probe are single-file.
+- **`rowRange` on the row reader (#2060).** A physical row window that a filter narrows rather than shifts exists only on the column readers ([COLUMN_READER.md](COLUMN_READER.md#row-selection)); a `RowReader` under a filter positions only by matching rows, through `skip`.
 - **`tail` with a filter (#542).** Rejected at `build()`; see [RECORD_FILTERING.md](RECORD_FILTERING.md#row-selection-over-the-filtered-relation).
 - **Row-layer overhead (#1045).** Reading a file through `RowReader` costs measurably more CPU and allocation than reading the same columns through `ColumnReaders`.
 - **Reader choice per read (#732).** The flat/nested choice is one decision for the read, taken from the decoded projection against the reference schema. A decoded column that repeats, or whose top-level field is a group, puts every column of that read on the nested path. A column neither projected nor referenced by the predicate does not.

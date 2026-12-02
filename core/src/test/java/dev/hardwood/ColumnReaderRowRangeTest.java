@@ -22,6 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.reader.fetch.IoBudget;
@@ -30,6 +31,7 @@ import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.FilterPredicate;
+import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetFileReader.ColumnReadersBuilder;
 import dev.hardwood.reader.RowGroupPredicate;
@@ -283,6 +285,108 @@ class ColumnReaderRowRangeTest {
             }
         }
         assertThat(rows).containsExactlyElementsOf(expected);
+    }
+
+    static Stream<Arguments> nestedWithOffsetIndex() {
+        return Stream.of(
+                Arguments.of("range inside a row group", (UnaryOperator<ColumnReadersBuilder>) b -> b.rowRange(123, 877),
+                        123, 877),
+                Arguments.of("range across row groups", (UnaryOperator<ColumnReadersBuilder>) b -> b.rowRange(500, 2500),
+                        500, 2500),
+                Arguments.of("range over a row-group boundary", (UnaryOperator<ColumnReadersBuilder>) b -> b.rowRange(999, 1001),
+                        999, 1001),
+                Arguments.of("range of one row", (UnaryOperator<ColumnReadersBuilder>) b -> b.rowRange(1777, 1778),
+                        1777, 1778),
+                Arguments.of("range past the end", (UnaryOperator<ColumnReadersBuilder>) b -> b.rowRange(2990, 4000),
+                        2990, 3000),
+                Arguments.of("range + filter matching all", (UnaryOperator<ColumnReadersBuilder>) b -> b
+                        .filter(FilterPredicate.gtEq("id", 0L)).rowRange(500, 2500), 500, 2500),
+                Arguments.of("range + filter above its start", (UnaryOperator<ColumnReadersBuilder>) b -> b
+                        .filter(FilterPredicate.gtEq("id", 1200L)).rowRange(500, 2500), 1200, 2500),
+                Arguments.of("range + filter below its end", (UnaryOperator<ColumnReadersBuilder>) b -> b
+                        .filter(FilterPredicate.lt("id", 1700L)).rowRange(500, 2500), 500, 1700),
+                Arguments.of("skip + head", (UnaryOperator<ColumnReadersBuilder>) b -> b.skip(123).head(754),
+                        123, 877),
+                Arguments.of("filter + skip + head", (UnaryOperator<ColumnReadersBuilder>) b -> b
+                        .filter(FilterPredicate.gtEq("id", 1000L)).skip(123).head(754), 1123, 1877));
+    }
+
+    /// Every nested column has an OffsetIndex, so the mask-capability gate is open and the window
+    /// masks both of its ends on the nested pages, which hold null, empty and variable-length lists
+    /// and a list of lists. The positions count records, not leaf values.
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("nestedWithOffsetIndex")
+    void nestedColumnsWithOffsetIndex(String name, UnaryOperator<ColumnReadersBuilder> controls, int from, int to)
+            throws Exception {
+        Path file = RES.resolve("nested_row_range.parquet");
+        ColumnProjection projection = ColumnProjection.columns("id", "tags.list.element",
+                "nested.list.element.list.element");
+        List<String> all = records(file, projection, b -> b);
+        assertThat(all).hasSize(3000);
+        assertThat(records(file, projection, controls)).containsExactlyElementsOf(all.subList(from, to));
+        assertThat(records(file, projection, b -> controls.apply(b.batchSize(37))))
+                .containsExactlyElementsOf(all.subList(from, to));
+    }
+
+    /// The fast path for fixed-size lists under a range and a skip, with and without a filter.
+    @ParameterizedTest
+    @ValueSource(strings = { "fixed_size_list_k4_v1.parquet", "fixed_size_list_k4_v2.parquet" })
+    void fixedSizeList(String name) throws Exception {
+        Path file = RES.resolve(name);
+        ColumnProjection projection = ColumnProjection.columns("id", "vec.list.element");
+        List<String> all = records(file, projection, b -> b);
+        assertThat(all).hasSize(300);
+        assertThat(records(file, projection, b -> b.rowRange(37, 280))).containsExactlyElementsOf(all.subList(37, 280));
+        assertThat(records(file, projection, b -> b.skip(37).head(100)))
+                .containsExactlyElementsOf(all.subList(37, 137));
+        assertThat(records(file, projection, b -> b.filter(FilterPredicate.gtEq("id", 50)).rowRange(37, 280)))
+                .containsExactlyElementsOf(all.subList(50, 280));
+    }
+
+    /// Each record of the read, its columns rendered side by side.
+    private static List<String> records(Path file, ColumnProjection projection,
+                                        UnaryOperator<ColumnReadersBuilder> controls) throws IOException {
+        List<String> records = new ArrayList<>();
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+             ColumnReaders columns = controls.apply(reader.buildColumnReaders(projection)).build()) {
+            while (columns.nextBatch()) {
+                for (int i = 0; i < columns.getRecordCount(); i++) {
+                    StringBuilder record = new StringBuilder();
+                    for (int c = 0; c < columns.getColumnCount(); c++) {
+                        record.append(c > 0 ? " " : "").append(render(columns.getColumnReader(c), 0, i));
+                    }
+                    records.add(record.toString());
+                }
+            }
+        }
+        return records;
+    }
+
+    /// Item `i` of layer `layer` of the current batch of `column`, with its nested items.
+    private static String render(ColumnReader column, int layer, int i) {
+        if (layer == column.getLayerCount()) {
+            if (column.getLeafValidity().isNull(i)) {
+                return "null";
+            }
+            return switch (column.getColumnSchema().type()) {
+                case INT32 -> Integer.toString(column.getInts()[i]);
+                case INT64 -> Long.toString(column.getLongs()[i]);
+                case FLOAT -> Float.toString(column.getFloats()[i]);
+                default -> throw new IllegalArgumentException("Unexpected type: " + column.getColumnSchema().type());
+            };
+        }
+        if (column.getLayerValidity(layer).isNull(i)) {
+            return "null";
+        }
+        if (column.getLayerKind(layer) != LayerKind.REPEATED) {
+            return render(column, layer + 1, i);
+        }
+        int[] offsets = column.getLayerOffsets(layer);
+        StringBuilder items = new StringBuilder("[");
+        for (int j = offsets[i]; j < offsets[i + 1]; j++) {
+            items.append(j > offsets[i] ? "," : "").append(render(column, layer + 1, j));
+        }
+        return items.append(']').toString();
     }
 
     private static CountingInputFile counting(Path path) throws IOException {
