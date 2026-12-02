@@ -182,17 +182,17 @@ public class RowRanges {
         return new RowRanges(pos == result.length ? result : Arrays.copyOf(result, pos), false);
     }
 
-    /// Returns the number of rows this set keeps of a row group of `rowGroupRowCount` rows.
-    public long rowCount(long rowGroupRowCount) {
+    /// Returns the number of rows this set keeps below row `row`: of a row group of `row` rows,
+    /// every row it keeps.
+    public long rowCount(long row) {
         if (all) {
-            return rowGroupRowCount;
+            return row;
         }
         long count = 0;
-        for (int i = 0; i < ranges.length; i += 2) {
-            long end = Math.min(ranges[i + 1], rowGroupRowCount);
-            if (end > ranges[i]) {
-                count += end - ranges[i];
-            }
+        for (int i = 0; i < ranges.length && ranges[i] < row; i += 2) {
+            // the loop stops at the first interval starting at `row` or later, so every one it
+            // visits keeps at least one row below `row`
+            count += Math.min(ranges[i + 1], row) - ranges[i];
         }
         return count;
     }
