@@ -205,6 +205,20 @@ final class NestedBatchIndex {
         return ml[0][recordIndex + 1];
     }
 
+    /// The position among column `projCol`'s values of the first leaf of item `index` at offsets
+    /// level `fromLevel`: the column's offsets followed from that level inward to its values. An
+    /// item at the column's own repetition level, or of a column without offsets, is its first
+    /// leaf already.
+    int firstLeaf(int projCol, int fromLevel, int index) {
+        int[][] levels = multiOffsets[projCol];
+        if (levels != null) {
+            for (int level = fromLevel; level < levels.length; level++) {
+                index = levels[level][index];
+            }
+        }
+        return index;
+    }
+
     /// Get the start index at a given multi-level offset level.
     int getLevelStart(int projectedCol, int level, int itemIndex) {
         return multiOffsets[projectedCol][level][itemIndex];

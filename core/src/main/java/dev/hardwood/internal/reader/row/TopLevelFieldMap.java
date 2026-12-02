@@ -76,14 +76,14 @@ final class TopLevelFieldMap {
 
         /// @param nameToIndex       name → child ordinal (boundary lookup)
         /// @param children          ordinal → descriptor (internal lookup)
-        /// @param firstPrimitiveCol projected column of first primitive child, or -1 if none
-        /// @param firstLeafProjCol  projected column of first leaf at any depth under this
-        ///                          struct (same as `firstPrimitiveCol` when the struct has
-        ///                          a direct primitive child), or -1 if no leaf is projected
+        /// @param firstLeafProjCol  projected column of the struct's first primitive child, else of
+        ///                          its first leaf at any depth, `-1` if no leaf is projected: the
+        ///                          column whose definition levels say whether the struct is null,
+        ///                          read at a struct instance's first leaf in it
+        ///                          ([NestedBatchIndex#firstLeaf], from the struct's repetition level)
         record Struct(SchemaNode.GroupNode schema,
                       InternedNameMap nameToIndex,
                       FieldDesc[] children,
-                      int firstPrimitiveCol,
                       int firstLeafProjCol) implements FieldDesc {
 
             @Override
@@ -249,7 +249,7 @@ final class TopLevelFieldMap {
         int firstLeafProjCol = firstPrimitiveCol >= 0
                 ? firstPrimitiveCol
                 : findFirstLeafProjCol(group, projectedSchema);
-        return new FieldDesc.Struct(group, new InternedNameMap(names), children, firstPrimitiveCol, firstLeafProjCol);
+        return new FieldDesc.Struct(group, new InternedNameMap(names), children, firstLeafProjCol);
     }
 
     static FieldDesc.ListOf buildListDesc(SchemaNode.GroupNode listGroup,

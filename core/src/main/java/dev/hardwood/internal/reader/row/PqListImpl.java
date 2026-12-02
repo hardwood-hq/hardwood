@@ -363,7 +363,7 @@ final class PqListImpl implements PqList {
         }
 
         // Check null/empty using defLevel at the first value position
-        int firstValueIdx = resolveFirstValue(batch, projCol, start, mlLevel, leafMaxRep);
+        int firstValueIdx = batch.firstLeaf(projCol, mlLevel + 1, start);
         int defLevel = batch.getDefLevel(projCol, firstValueIdx);
         if (defLevel < listDesc.nullDefLevel()) {
             return null; // null list
@@ -384,7 +384,6 @@ final class PqListImpl implements PqList {
                                               int rowIndex, int valueIndex) {
         int projCol = listDesc.firstLeafProjCol();
         int mlLevel = listDesc.schema().maxRepetitionLevel();
-        int leafMaxRep = batch.getMaxRepLevel(projCol);
 
         int start;
         if (valueIndex >= 0 && mlLevel > 0) {
@@ -392,17 +391,7 @@ final class PqListImpl implements PqList {
         } else {
             start = batch.getListStart(projCol, rowIndex);
         }
-        return resolveFirstValue(batch, projCol, start, mlLevel, leafMaxRep);
-    }
-
-    private static int resolveFirstValue(NestedBatchIndex batch, int projCol,
-                                         int start, int mlLevel, int leafMaxRep) {
-        // Chase through ml levels to get an actual value index
-        int idx = start;
-        for (int level = mlLevel + 1; level < leafMaxRep; level++) {
-            idx = batch.getLevelStart(projCol, level, idx);
-        }
-        return idx;
+        return batch.firstLeaf(projCol, mlLevel + 1, start);
     }
 
     // ==================== Internal: Element Access ====================
@@ -452,8 +441,7 @@ final class PqListImpl implements PqList {
         }
         int projCol = listDesc.firstLeafProjCol();
         int itemIndex = start + index;
-        int firstValue = resolveFirstValue(batch, projCol, itemIndex, subLevel - 1,
-                batch.getMaxRepLevel(projCol));
+        int firstValue = batch.firstLeaf(projCol, subLevel, itemIndex);
         int defLevel = batch.getDefLevel(projCol, firstValue);
 
         return defLevel < group.maxDefinitionLevel();
@@ -511,8 +499,7 @@ final class PqListImpl implements PqList {
         // Check null/empty
         int leafMaxRep = batch.getMaxRepLevel(projCol);
         int innerSubLevel = (subLevel < leafMaxRep - 1) ? subLevel + 1 : -1;
-        int firstValue = resolveFirstValue(batch, projCol, innerStart,
-                subLevel, leafMaxRep);
+        int firstValue = batch.firstLeaf(projCol, subLevel + 1, innerStart);
         int defLevel = batch.getDefLevel(projCol, firstValue);
         if (defLevel < nullDef) {
             return null;
@@ -567,29 +554,14 @@ final class PqListImpl implements PqList {
     }
 
     private boolean isStructElementNull(TopLevelFieldMap.FieldDesc.Struct structDesc, int valueIdx) {
-        int primCol = structDesc.firstPrimitiveCol();
-        if (primCol >= 0) {
-            int defLevel = batch.getDefLevel(primCol, valueIdx);
-            return defLevel < structDesc.schema().maxDefinitionLevel();
-        }
-        // Struct has no direct primitive child; fall back to the first leaf at any
-        // depth. In leaf mode (subLevel < 0) `valueIdx` is already a leaf position
-        // in that leaf column. In nested mode it is a rep-level ordinal at the
-        // struct's level; chase through the leaf column's multi-level offsets.
-        int leafCol = structDesc.firstLeafProjCol();
-        if (leafCol < 0) {
+        int col = structDesc.firstLeafProjCol();
+        if (col < 0) {
             return false;
         }
-        int pos = valueIdx;
-        if (subLevel >= 0) {
-            int structRep = structDesc.schema().maxRepetitionLevel();
-            int leafMaxRep = batch.getMaxRepLevel(leafCol);
-            for (int k = structRep; k < leafMaxRep; k++) {
-                pos = batch.getLevelStart(leafCol, k, pos);
-            }
-        }
-        int defLevel = batch.getDefLevel(leafCol, pos);
-        return defLevel < structDesc.schema().maxDefinitionLevel();
+        // In leaf mode (subLevel < 0) `valueIdx` is already a leaf position; in nested mode it
+        // indexes the items at the struct's repetition level.
+        int pos = subLevel >= 0 ? batch.firstLeaf(col, structDesc.schema().maxRepetitionLevel(), valueIdx) : valueIdx;
+        return batch.getDefLevel(col, pos) < structDesc.schema().maxDefinitionLevel();
     }
 
     @Override
