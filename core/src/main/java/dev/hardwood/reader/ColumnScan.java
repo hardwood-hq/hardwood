@@ -349,30 +349,25 @@ final class ColumnScan implements Closeable {
     /// lazily from the sliced raw arrays, so no layer bookkeeping is rebuilt here.
     private static NestedBatch compactNestedBatch(NestedBatch src, int[] kept, int count) {
         int[] recordOffsets = src.recordOffsets;
-        int srcRecordCount = src.recordCount;
-        int srcValueCount = src.valueCount;
 
         // Total kept leaf slots, to size the gather index up front.
         int total = 0;
         for (int j = 0; j < count; j++) {
             int r = kept[j];
-            int start = recordOffsets[r];
-            int end = (r + 1 < srcRecordCount) ? recordOffsets[r + 1] : srcValueCount;
-            total += end - start;
+            total += recordOffsets[r + 1] - recordOffsets[r];
         }
 
         int[] keptLeaves = new int[total];
-        int[] newRecordOffsets = new int[count];
+        int[] newRecordOffsets = new int[count + 1];
         int pos = 0;
         for (int j = 0; j < count; j++) {
             int r = kept[j];
             newRecordOffsets[j] = pos;
-            int start = recordOffsets[r];
-            int end = (r + 1 < srcRecordCount) ? recordOffsets[r + 1] : srcValueCount;
-            for (int k = start; k < end; k++) {
+            for (int k = recordOffsets[r]; k < recordOffsets[r + 1]; k++) {
                 keptLeaves[pos++] = k;
             }
         }
+        newRecordOffsets[count] = total;
 
         NestedBatch out = new NestedBatch();
         out.fileName = src.fileName;

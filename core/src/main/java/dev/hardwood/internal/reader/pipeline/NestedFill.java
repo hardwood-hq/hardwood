@@ -136,7 +136,7 @@ final class NestedFill {
         batch.values = out;
         batch.recordCount = records;
         batch.valueCount = values;
-        batch.recordOffsets = keepLevels ? recordOffsets(segments, records) : null;
+        batch.recordOffsets = keepLevels ? recordOffsets(segments, records, values) : null;
         batch.definitionLevels = keepLevels ? definitionLevels : null;
         batch.repetitionLevels = keepLevels ? repetitionLevels : null;
         batch.fixedListK = fixedWidth ? k : 0;
@@ -181,9 +181,10 @@ final class NestedFill {
         }
     }
 
-    /// The cell value offset of each record the segments start.
-    private static int[] recordOffsets(List<NestedSegment> segments, int records) {
-        int[] recordOffsets = new int[records];
+    /// The cell value offset of each record the segments start, followed by the cell's `values`.
+    private static int[] recordOffsets(List<NestedSegment> segments, int records, int values) {
+        int[] recordOffsets = new int[records + 1];
+        recordOffsets[records] = values;
         for (int i = 0; i < segments.size(); i++) {
             NestedSegment segment = segments.get(i);
             PageMeasure measure = segment.page.measure;

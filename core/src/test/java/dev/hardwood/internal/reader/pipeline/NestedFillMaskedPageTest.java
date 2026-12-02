@@ -63,7 +63,7 @@ class NestedFillMaskedPageTest {
         assertThat(batch.valueCount).isEqualTo(7);
         assertThat(batch.definitionLevels).containsExactly(3, 3, 0, 3, 3, 3, 3);
         assertThat(batch.repetitionLevels).containsExactly(0, 1, 0, 0, 1, 0, 1);
-        assertThat(batch.recordOffsets).containsExactly(0, 2, 3, 5);
+        assertThat(batch.recordOffsets).containsExactly(0, 2, 3, 5, 7);
         assertThat(presentInts(batch)).containsExactly(1, 2, 10, 11, 30, 31);
     }
 
@@ -77,7 +77,7 @@ class NestedFillMaskedPageTest {
         assertThat(batch.fixedListK).isEqualTo(2);
         assertThat(batch.definitionLevels).isNull();
         assertThat(batch.repetitionLevels).isNull();
-        assertThat(batch.recordOffsets).containsExactly(0, 2);
+        assertThat(batch.recordOffsets).containsExactly(0, 2, 4);
         assertThat((int[]) batch.values).containsExactly(10, 11, 30, 31);
     }
 
@@ -94,10 +94,10 @@ class NestedFillMaskedPageTest {
         NestedBatch first = column.fill(cell(page, 0, 2));
         NestedBatch second = column.fill(cell(page, 2, 3));
 
-        assertThat(first.recordOffsets).containsExactly(0, 2);
+        assertThat(first.recordOffsets).containsExactly(0, 2, 3);
         assertThat(first.repetitionLevels).containsExactly(0, 1, 0);
         assertThat((int[]) first.values).containsExactly(30, 31, 50);
-        assertThat(second.recordOffsets).containsExactly(0);
+        assertThat(second.recordOffsets).containsExactly(0, 2);
         assertThat(second.repetitionLevels).containsExactly(0, 1);
         assertThat((int[]) second.values).containsExactly(60, 61);
     }
@@ -121,7 +121,7 @@ class NestedFillMaskedPageTest {
         NestedBatch second = column.fill(cell(page, 2, 3));
 
         assertThat(strings(first)).containsExactly("bb", "ccc", "dd");
-        assertThat(first.recordOffsets).containsExactly(0, 1);
+        assertThat(first.recordOffsets).containsExactly(0, 1, 3);
         assertThat(strings(second)).containsExactly("e");
     }
 

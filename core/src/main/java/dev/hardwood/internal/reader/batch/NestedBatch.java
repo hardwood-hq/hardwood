@@ -33,6 +33,8 @@ public final class NestedBatch {
     public int valueCount;
     public int[] definitionLevels;
     public int[] repetitionLevels;
+    /// The value index each record starts at, followed by [#valueCount]: length
+    /// `recordCount + 1`, so record `r` spans `[recordOffsets[r], recordOffsets[r + 1])`.
     public int[] recordOffsets;
 
     // File name of the originating file (set by the cell's fill before publish)
