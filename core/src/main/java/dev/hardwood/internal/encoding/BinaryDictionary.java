@@ -1,0 +1,66 @@
+/*
+ *  SPDX-License-Identifier: Apache-2.0
+ *
+ *  Copyright The original authors
+ *
+ *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
+ */
+package dev.hardwood.internal.encoding;
+
+/// Builds a column-chunk dictionary for binary values (`BYTE_ARRAY` / `FIXED_LEN_BYTE_ARRAY`),
+/// assigning indices in first-seen order: the first distinct value is index `0`, the next new
+/// value index `1`, and so on.
+///
+/// The distinct values are kept in index order so the dictionary page can be `PLAIN`-encoded
+/// directly from [#values]. Implementations differ only in how they find a value already seen, so
+/// the same values interned in the same order give the same indices and the same [#values] in
+/// either: [BinaryDictionaryEncoder] keys on content, and [FixedWidthDictionaryEncoder] on a
+/// narrow fixed-width value's bytes read as a number.
+public sealed interface BinaryDictionary permits BinaryDictionaryEncoder, FixedWidthDictionaryEncoder {
+
+    /// The dictionary for a column whose values are `typeLength` bytes each, or of varying length
+    /// where `typeLength` is `null`.
+    static BinaryDictionary forTypeLength(Integer typeLength) {
+        return typeLength != null && typeLength <= FixedWidthDictionaryEncoder.MAX_WIDTH
+                ? new FixedWidthDictionaryEncoder(typeLength)
+                : new BinaryDictionaryEncoder();
+    }
+
+    /// The index `value` is assigned, assigning the next one if it has not been seen. A new value
+    /// is copied, since the caller's array may be a window over a batch the writer must not still
+    /// reference when the dictionary page is encoded.
+    int intern(byte[] value);
+
+    /// The index the value `data[from, to)` is assigned, assigning the next one if it has not been
+    /// seen; [#intern(byte[])] over a range of a packed buffer, which copies only a value that is
+    /// new.
+    int intern(byte[] data, int from, int to);
+
+    /// Empties the dictionary for a new column chunk, keeping the table it has grown to but
+    /// releasing the values themselves. A chunk that gives up its dictionary has just resolved
+    /// every one of those values into its own store, so holding the entries until each slot is
+    /// overwritten would keep two copies of the chunk's distinct values.
+    void clear();
+
+    /// The number of distinct values assigned so far.
+    int size();
+
+    /// The running sum of the distinct values' content lengths (no framing overhead).
+    long contentBytes();
+
+    /// The distinct values in index order; only indices `[0, size)` are meaningful.
+    byte[][] values();
+
+    /// The bytes this dictionary retains: the distinct values' own bytes and the `byte[]` holding
+    /// each, the value array's references, and the table that finds them. Charged from [#size]
+    /// rather than from the table's allocated length, so that a cleared dictionary charges
+    /// nothing.
+    long retainedBytes();
+
+    /// A `byte[]`'s object header and length, which a dictionary of many short values pays more
+    /// for than for the values themselves.
+    int ARRAY_HEADER_BYTES = 16;
+
+    /// A reference in the value array, under compressed oops.
+    int REFERENCE_BYTES = 4;
+}

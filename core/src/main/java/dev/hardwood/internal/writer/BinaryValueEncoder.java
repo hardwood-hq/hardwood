@@ -12,7 +12,7 @@ import java.util.function.Supplier;
 
 import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilterBuilder;
 import dev.hardwood.internal.bloomfilter.XxHash64;
-import dev.hardwood.internal.encoding.BinaryDictionaryEncoder;
+import dev.hardwood.internal.encoding.BinaryDictionary;
 import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
 import dev.hardwood.internal.encoding.DeltaByteArrayEncoder;
 import dev.hardwood.internal.encoding.DeltaLengthByteArrayEncoder;
@@ -23,8 +23,8 @@ import dev.hardwood.writer.ColumnEncoding;
 
 /// [ValueEncoder] for binary columns. Serves both `BYTE_ARRAY` (variable length, a 4-byte
 /// length prefix per value) and `FIXED_LEN_BYTE_ARRAY` (a schema-declared fixed width, no
-/// prefix), selected by `typeLength` (`null` for `BYTE_ARRAY`). Values intern through a
-/// content-keyed [BinaryDictionaryEncoder], and statistics use unsigned lexicographic order with
+/// prefix), selected by `typeLength` (`null` for `BYTE_ARRAY`). Values intern through the
+/// [BinaryDictionary] for the column's width, and statistics use unsigned lexicographic order with
 /// `BYTE_ARRAY` bound truncation.
 final class BinaryValueEncoder extends ValueEncoder {
 
@@ -40,7 +40,7 @@ final class BinaryValueEncoder extends ValueEncoder {
     private long plainValueBits;
 
     private final byte[][] window;
-    private final BinaryDictionaryEncoder dictionary; // null when dictionary encoding is disabled
+    private final BinaryDictionary dictionary; // null when dictionary encoding is disabled
     private final Supplier<BinaryStatistics> statisticsFactory;
     private BinaryStatistics statistics;
     private final Integer typeLength; // null for BYTE_ARRAY, the fixed width for FIXED_LEN_BYTE_ARRAY
@@ -54,7 +54,7 @@ final class BinaryValueEncoder extends ValueEncoder {
                        Supplier<BinaryStatistics> statisticsFactory) {
         this.plainOffsets = new int[startingCapacity + 1];
         this.window = new byte[windowCapacity(startingCapacity)][];
-        this.dictionary = buildDictionary ? new BinaryDictionaryEncoder() : null;
+        this.dictionary = buildDictionary ? BinaryDictionary.forTypeLength(typeLength) : null;
         // FIXED_LEN_BYTE_ARRAY bounds are written whole and always exact — a fixed width already
         // bounds them — so only BYTE_ARRAY truncates. Integer.MAX_VALUE disables truncation, since
         // no value can be longer than that.
