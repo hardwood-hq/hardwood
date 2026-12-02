@@ -167,7 +167,7 @@ columns.writeBatch(batch -> batch
         .ints("preferred_colors.list.element.list.element", new int[] { 255, 0, 0, 255, 0, 128, 255, 128 }));
 ```
 
-A vector group also takes `list(...)` offsets like any list. The rules for both are in [Logical types and row setters](../reference/writer.md#logical-types-and-row-setters); [Store Embedding Vectors](embeddings.md) walks through a vector column end to end.
+A vector group also takes `list(...)` offsets like any list. The rules for both are in [Logical types and row setters](../reference/writer.md#logical-types-and-row-setters); [Store Embedding Vectors](embeddings.md) covers declaring a vector column and writing it row by row.
 
 `create` rejects a repeated field that no `LIST` or `MAP` annotation accounts for; see [Schema Shapes](../reference/writer.md#schema-shapes). The legacy two-level lists a schema read from an existing file may carry are writable here, addressed through the annotated group's path exactly as the three-level layout is.
 
