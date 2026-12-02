@@ -185,19 +185,60 @@ final class DoubleChunkValues extends ChunkValues {
     @Override
     PageBounds pageStatistics(int[] indices, int valueFrom, int valueCount, long nullCount) {
         DoubleStatisticsCollector page = new DoubleStatisticsCollector();
-        int end = valueFrom + valueCount;
         if (indices != null) {
-            long[] entries = dictionary.values();
-            for (int i = valueFrom; i < end; i++) {
-                page.accept(Double.longBitsToDouble(entries[indices[i]]));
-            }
+            dictionaryBounds(page, indices, valueFrom, valueCount);
         }
         else {
-            for (int i = valueFrom; i < end; i++) {
-                page.accept(plain[i]);
-            }
+            plainBounds(page, valueFrom, valueCount);
         }
         return PageBounds.finish(statistics, page, valueCount, nullCount);
+    }
+
+    /// Takes the bounds of a page whose values are the dictionary entries `indices` names. It has a
+    /// method of its own, apart from [#plainBounds], for the reason [ChunkValues#pageStatistics]
+    /// gives. `<` and `>` leave a `NaN` out by themselves, and a zero bound may carry either sign,
+    /// since it is normalized when it is encoded.
+    private void dictionaryBounds(DoubleStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
+        long[] entries = dictionary.values();
+        int end = valueFrom + valueCount;
+        double min = Double.POSITIVE_INFINITY;
+        double max = Double.NEGATIVE_INFINITY;
+        int nans = 0;
+        for (int i = valueFrom; i < end; i++) {
+            double value = Double.longBitsToDouble(entries[indices[i]]);
+            if (Double.isNaN(value)) {
+                nans++;
+            }
+            if (value < min) {
+                min = value;
+            }
+            if (value > max) {
+                max = value;
+            }
+        }
+        page.acceptPage(min, max, valueCount, nans);
+    }
+
+    /// Takes the bounds of a page of stored values, as [#dictionaryBounds] does for dictionary entries.
+    private void plainBounds(DoubleStatisticsCollector page, int valueFrom, int valueCount) {
+        double[] values = plain;
+        int end = valueFrom + valueCount;
+        double min = Double.POSITIVE_INFINITY;
+        double max = Double.NEGATIVE_INFINITY;
+        int nans = 0;
+        for (int i = valueFrom; i < end; i++) {
+            double value = values[i];
+            if (Double.isNaN(value)) {
+                nans++;
+            }
+            if (value < min) {
+                min = value;
+            }
+            if (value > max) {
+                max = value;
+            }
+        }
+        page.acceptPage(min, max, valueCount, nans);
     }
 
     @Override

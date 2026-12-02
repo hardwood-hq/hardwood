@@ -18,8 +18,8 @@ import dev.hardwood.metadata.Statistics;
 /// Two ordering rules the format mandates for floating point: `NaN` values never extend the
 /// bounds (a chunk of only `NaN` carries a null count and a NaN count but no bounds), and a zero
 /// bound is sign-normalized so a reader's `[min, max]` test is correct for either signed zero —
-/// the `min` of a zero is written as `-0.0`, the `max` of a zero as `+0.0`. `-0.0` sorts below
-/// `+0.0` via [Float#compare] while the bounds are accumulated.
+/// the `min` of a zero is written as `-0.0`, the `max` of a zero as `+0.0`. An accumulated bound
+/// may be a zero of either sign; only the encoded bound is normalized.
 ///
 /// The NaN count is recorded for every chunk, zero included: the format requires it of a
 /// floating-point column under the type-defined order, and a recorded `0` is the only thing that
@@ -42,12 +42,18 @@ final class FloatStatisticsCollector extends StatisticsCollector<FloatStatistics
         extend(value, value);
     }
 
-    void accept(float value) {
-        if (Float.isNaN(value)) {
-            nanCount++;
-            return; // NaN never participates in min/max
+    /// Extends the statistics by one page whose bounds the caller has taken.
+    ///
+    /// @param low the least of the page's values that are not `NaN`, ignored where there is none.
+    ///         A zero may carry either sign.
+    /// @param high the greatest of them, under the same rules
+    /// @param valueCount the page's present values
+    /// @param nans how many of them are `NaN`
+    void acceptPage(float low, float high, int valueCount, int nans) {
+        nanCount += nans;
+        if (nans < valueCount) {
+            extend(low, high);
         }
-        extend(value, value);
     }
 
     private void extend(float low, float high) {

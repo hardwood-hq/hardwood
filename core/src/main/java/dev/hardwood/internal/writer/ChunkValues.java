@@ -280,6 +280,11 @@ abstract class ChunkValues {
     /// present values are the stored values `[valueFrom, valueFrom + valueCount)`, or, where
     /// `indices` is not `null`, the dictionary entries those positions of `indices` name.
     ///
+    /// The numeric subclasses scan the two cases in a method each, keep the bounds in locals and hand
+    /// them to the collector once per page. Two loops in one method share its profile, so the one
+    /// a flush reaches second can be compiled before its call sites count as hot, and a call in it
+    /// then stays a call per value. `PageBoundsWriteBenchmark` measures that.
+    ///
     /// @param nullCount the page's absent slots
     /// @return the page's bounds for the chunk's `ColumnIndex`
     abstract PageBounds pageStatistics(int[] indices, int valueFrom, int valueCount, long nullCount);

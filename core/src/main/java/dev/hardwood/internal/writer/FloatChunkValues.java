@@ -184,19 +184,60 @@ final class FloatChunkValues extends ChunkValues {
     @Override
     PageBounds pageStatistics(int[] indices, int valueFrom, int valueCount, long nullCount) {
         FloatStatisticsCollector page = new FloatStatisticsCollector();
-        int end = valueFrom + valueCount;
         if (indices != null) {
-            int[] entries = dictionary.values();
-            for (int i = valueFrom; i < end; i++) {
-                page.accept(Float.intBitsToFloat(entries[indices[i]]));
-            }
+            dictionaryBounds(page, indices, valueFrom, valueCount);
         }
         else {
-            for (int i = valueFrom; i < end; i++) {
-                page.accept(plain[i]);
-            }
+            plainBounds(page, valueFrom, valueCount);
         }
         return PageBounds.finish(statistics, page, valueCount, nullCount);
+    }
+
+    /// Takes the bounds of a page whose values are the dictionary entries `indices` names. It has a
+    /// method of its own, apart from [#plainBounds], for the reason [ChunkValues#pageStatistics]
+    /// gives. `<` and `>` leave a `NaN` out by themselves, and a zero bound may carry either sign,
+    /// since it is normalized when it is encoded.
+    private void dictionaryBounds(FloatStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
+        int[] entries = dictionary.values();
+        int end = valueFrom + valueCount;
+        float min = Float.POSITIVE_INFINITY;
+        float max = Float.NEGATIVE_INFINITY;
+        int nans = 0;
+        for (int i = valueFrom; i < end; i++) {
+            float value = Float.intBitsToFloat(entries[indices[i]]);
+            if (Float.isNaN(value)) {
+                nans++;
+            }
+            if (value < min) {
+                min = value;
+            }
+            if (value > max) {
+                max = value;
+            }
+        }
+        page.acceptPage(min, max, valueCount, nans);
+    }
+
+    /// Takes the bounds of a page of stored values, as [#dictionaryBounds] does for dictionary entries.
+    private void plainBounds(FloatStatisticsCollector page, int valueFrom, int valueCount) {
+        float[] values = plain;
+        int end = valueFrom + valueCount;
+        float min = Float.POSITIVE_INFINITY;
+        float max = Float.NEGATIVE_INFINITY;
+        int nans = 0;
+        for (int i = valueFrom; i < end; i++) {
+            float value = values[i];
+            if (Float.isNaN(value)) {
+                nans++;
+            }
+            if (value < min) {
+                min = value;
+            }
+            if (value > max) {
+                max = value;
+            }
+        }
+        page.acceptPage(min, max, valueCount, nans);
     }
 
     @Override
