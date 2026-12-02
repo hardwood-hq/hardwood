@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Paths;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
@@ -152,31 +154,111 @@ class FileMetadataCacheTest {
         }
     }
 
-    /// A load a read claimed runs its read and parse where the read runs them, and a lookup of the
-    /// file meanwhile joins it rather than loading the file again.
+    /// A lookup of a file whose claimed load has a job running waits for the job, then takes the
+    /// load over from the footer the job read, rather than reading the file again; the read's
+    /// parse then finds the load taken over.
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
-    void aLookupJoinsALoadAReadClaimed() throws Exception {
+    void aLookupWaitsForARunningJobOfAClaimedLoadAndTakesTheLoadOver() throws Exception {
+        LatchInputFile inputFile = LatchInputFile.blocked(LATER_FILE);
+        FileMetadataCache cache = cache(inputFile, Runnable::run);
+
+        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            FileMetadataCache.ClaimedLoad load = cache.claim(0).load();
+            assertThat(load.readsInPlace()).isFalse();
+            Future<Boolean> read = threads.submit(load::read);
+            assertThat(inputFile.awaitFooterRead()).isTrue();
+            AtomicReference<FileMetaData> looked = new AtomicReference<>();
+            Thread lookup = Thread.ofVirtual().start(() -> {
+                try {
+                    looked.set(cache.getFileMetaData(0));
+                }
+                catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+            awaitParked(lookup);
+
+            inputFile.releaseFooterRead();
+            assertThat(read.get(WAIT_SECONDS, TimeUnit.SECONDS)).as("the job read the footer").isTrue();
+            assertThat(lookup.join(Duration.ofSeconds(WAIT_SECONDS))).as("the lookup returned").isTrue();
+            FileMetaData metadata = looked.get();
+
+            assertThat(metadata.numRows()).isEqualTo(100);
+            assertThat(load.parse()).as("the read's parse of a load taken over").isNull();
+            assertThat(((PreparedFile) load.outcome().get(WAIT_SECONDS, TimeUnit.SECONDS)).metaData()).isSameAs(metadata);
+            assertThat(inputFile.openCount()).isEqualTo(1);
+        }
+        finally {
+            inputFile.releaseFooterRead();
+            cache.close();
+            inputFile.close();
+        }
+    }
+
+    /// A lookup of a file whose claimed load has started no job loads the file itself, on the
+    /// calling thread, which on a context of zero threads may be the only one to run the read's
+    /// jobs: the read's jobs then do nothing, and giving the load up leaves the caller's footer.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aLookupTakesOverAClaimedLoadNoJobHasStarted() throws Exception {
         LatchInputFile inputFile = LatchInputFile.unblocked(LATER_FILE);
         FileMetadataCache cache = cache(inputFile, Runnable::run);
 
-        try (ExecutorService callers = Executors.newVirtualThreadPerTaskExecutor()) {
+        try {
             FileMetadataCache.ClaimedLoad load = cache.claim(0).load();
-            assertThat(load).isNotNull();
-            assertThat(load.readsInPlace()).isFalse();
-            assertThat(cache.claim(0).pending()).as("the claimed load under way").isNotNull();
-            Future<FileMetaData> lookup = callers.submit(() -> cache.getFileMetaData(0));
 
-            load.read();
-            FileMetaData parsed = load.parse().metaData();
+            FileMetaData metadata = cache.getFileMetaData(0);
 
-            assertThat(lookup.get(WAIT_SECONDS, TimeUnit.SECONDS)).isSameAs(parsed);
-            assertThat(parsed.numRows()).isEqualTo(100);
+            assertThat(metadata.numRows()).isEqualTo(100);
+            assertThat(load.read()).as("the read's read of a load taken over").isFalse();
+            assertThat(load.parse()).as("the read's parse of a load taken over").isNull();
+            load.fail(new IOException("the read's failure"));
+            load.abandon();
+            assertThat(cache.claim(0).file().metaData()).isSameAs(metadata);
             assertThat(inputFile.openCount()).isEqualTo(1);
         }
         finally {
             cache.close();
             inputFile.close();
+        }
+    }
+
+    /// A lookup of a file whose claimed load's read failed, and which the read has not given up
+    /// yet, takes the load over and reads the file again; the read's giving up then leaves the
+    /// caller's footer.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aLookupTakesOverAClaimedLoadWhoseReadFailed() throws Exception {
+        LatchInputFile inputFile = LatchInputFile.failingOnce(LATER_FILE);
+        FileMetadataCache cache = cache(inputFile, Runnable::run);
+
+        try {
+            FileMetadataCache.ClaimedLoad load = cache.claim(0).load();
+            assertThatThrownBy(load::read).isInstanceOf(IOException.class)
+                    .hasMessage("[" + inputFile.name() + "] Failed to read metadata");
+
+            FileMetaData metadata = cache.getFileMetaData(0);
+            load.abandon();
+
+            assertThat(metadata.numRows()).isEqualTo(100);
+            assertThat(cache.claim(0).file().metaData()).isSameAs(metadata);
+            assertThat(inputFile.openCount()).isEqualTo(2);
+        }
+        finally {
+            cache.close();
+            inputFile.close();
+        }
+    }
+
+    /// Waits until `thread` parks, as a lookup waiting for a running job does.
+    private static void awaitParked(Thread thread) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while (thread.getState() != Thread.State.WAITING) {
+            if (!thread.isAlive() || System.nanoTime() - deadline >= 0) {
+                throw new AssertionError("Expected the lookup to wait, but it is " + thread.getState());
+            }
+            Thread.sleep(1);
         }
     }
 
@@ -308,17 +390,25 @@ class FileMetadataCacheTest {
         private final AtomicInteger openCount = new AtomicInteger();
         private final AtomicInteger closeCount = new AtomicInteger();
 
-        private LatchInputFile(String path, boolean blocked) {
+        private final boolean failFirst;
+
+        private LatchInputFile(String path, boolean blocked, boolean failFirst) {
             this.delegate = InputFile.of(Paths.get(path));
             this.releaseFooterRead = new CountDownLatch(blocked ? 1 : 0);
+            this.failFirst = failFirst;
+        }
+
+        /// A file whose first footer read fails.
+        static LatchInputFile failingOnce(String path) {
+            return new LatchInputFile(path, false, true);
         }
 
         static LatchInputFile blocked(String path) {
-            return new LatchInputFile(path, true);
+            return new LatchInputFile(path, true, false);
         }
 
         static LatchInputFile unblocked(String path) {
-            return new LatchInputFile(path, false);
+            return new LatchInputFile(path, false, false);
         }
 
         boolean awaitFooterRead() throws InterruptedException {
@@ -346,6 +436,9 @@ class FileMetadataCacheTest {
         @Override
         public ByteBuffer readRange(long offset, int length) throws IOException {
             if (FetchReason.current().startsWith("footer-") && firstFooterRead.compareAndSet(true, false)) {
+                if (failFirst) {
+                    throw new IOException("The first footer read fails");
+                }
                 footerReadStarted.countDown();
                 try {
                     if (!releaseFooterRead.await(WAIT_SECONDS, TimeUnit.SECONDS)) {

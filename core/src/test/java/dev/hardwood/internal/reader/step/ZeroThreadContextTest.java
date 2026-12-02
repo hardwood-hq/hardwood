@@ -216,7 +216,7 @@ class ZeroThreadContextTest {
 
         abstract long expected();
 
-        private static long idSum() {
+        static long idSum() {
             return (long) ROWS * (ROWS - 1) / 2;
         }
 
@@ -257,6 +257,107 @@ class ZeroThreadContextTest {
                     thread -> thread == Thread.currentThread() || thread.isVirtual());
         }
         assertThat(ioTasks).as("tasks on the I/O executor").hasPositiveValue();
+    }
+
+    /// A lookup on the read's own thread of a footer the read has claimed and not started to load,
+    /// which only that thread would load, loads it itself; the read's own read of the footer,
+    /// started afterwards, finds the load taken over, and the read then reads every file.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aLookupOnTheReadsThreadTakesOverAFooterLoadTheReadHasNotStarted() throws Exception {
+        List<CountingInputFile> inputs = countingInputs();
+        GatedExecutor io = new GatedExecutor();
+        try (HardwoodContextImpl context = HardwoodContextImpl.withIoExecutor(0, io);
+             ParquetFileReader reader = ParquetFileReader.openAll(List.copyOf(inputs), context);
+             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns("id")).build()) {
+            assertThat(inputs.get(1).footerReadCount()).as("footer reads of the file before the lookup").isZero();
+
+            assertThat(reader.getFileMetaData(1).numRows()).isEqualTo(ROWS_PER_FILE);
+            assertThat(reader.getRowGroupIndexes(2, 0).getOffsetIndex(0).pageLocations()).isNotEmpty();
+            io.open();
+
+            assertThat(sumIds(columns)).isEqualTo(Read.idSum());
+            assertThat(inputs.get(1).footerReadCount()).as("footer reads of the file: one load's trailer and body").isEqualTo(2);
+        }
+    }
+
+    /// A lookup on the read's own thread of a footer the read has read and not parsed, which only
+    /// that thread would parse, parses it from the tail the read read; the read's parse then finds
+    /// the load taken over, and the read reads every file.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aLookupOnTheReadsThreadTakesOverAFooterTheReadHasReadAndNotParsed() throws Exception {
+        List<CountingInputFile> inputs = countingInputs();
+        try (HardwoodContextImpl context = HardwoodContextImpl.withIoExecutor(0, countingIoExecutor());
+             ParquetFileReader reader = ParquetFileReader.openAll(List.copyOf(inputs), context);
+             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns("id")).build()) {
+            awaitFooterRead(inputs.get(1));
+
+            assertThat(reader.getFileMetaData(1).numRows()).isEqualTo(ROWS_PER_FILE);
+
+            assertThat(sumIds(columns)).isEqualTo(Read.idSum());
+            assertThat(inputs.get(1).footerReadCount()).as("footer reads of the file: one load's trailer and body").isEqualTo(2);
+        }
+    }
+
+    private static List<CountingInputFile> countingInputs() {
+        List<CountingInputFile> inputs = new ArrayList<>();
+        for (Path path : files) {
+            inputs.add(new CountingInputFile(InputFile.of(path)));
+        }
+        return inputs;
+    }
+
+    private static long sumIds(ColumnReaders columns) throws IOException {
+        ColumnReader id = columns.getColumnReader("id");
+        long sum = 0;
+        while (columns.nextBatch()) {
+            long[] ids = id.getLongs();
+            for (int i = 0; i < columns.getRecordCount(); i++) {
+                sum += ids[i];
+            }
+        }
+        return sum;
+    }
+
+    /// Waits until the footer of `input` has been read, on a thread of the read's I/O.
+    private static void awaitFooterRead(CountingInputFile input) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (input.footerReadCount() == 0) {
+            if (System.nanoTime() - deadline >= 0) {
+                throw new AssertionError("Expected the footer of " + input.name() + " to be read");
+            }
+            Thread.sleep(1);
+        }
+    }
+
+    /// An I/O executor that holds the tasks it is given until it is opened, then runs them and
+    /// every later task on virtual threads.
+    private static final class GatedExecutor implements Executor {
+
+        private final List<Runnable> held = new ArrayList<>();
+        private boolean open;
+
+        @Override
+        public void execute(Runnable task) {
+            synchronized (this) {
+                if (!open) {
+                    held.add(task);
+                    return;
+                }
+            }
+            Thread.ofVirtual().start(task);
+        }
+
+        void open() {
+            List<Runnable> released;
+            synchronized (this) {
+                open = true;
+                released = List.copyOf(held);
+                held.clear();
+            }
+            released.forEach(task -> Thread.ofVirtual().start(task));
+        }
     }
 
     /// The parent reader closed on another thread while the consumer waits for a held read: the

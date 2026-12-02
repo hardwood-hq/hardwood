@@ -418,11 +418,8 @@ public class ParquetFileReader implements Closeable {
     /// footer, as [#getFileMetaData(int)] does, but reads no index; the handle reads each index
     /// when it is first asked for. See [RowGroupIndexes] for how its columns are numbered.
     ///
-    /// The call may be made while row and column readers of this reader are open. For a file such
-    /// a read is due to reach but has not, the call waits for the footer that read is loading, as
-    /// [#getFileMetaData(int)] does. On a context of zero threads only the read's own thread loads
-    /// it, so that thread must not make the call for such a file before advancing the read: the
-    /// call would not return.
+    /// The call may be made while row and column readers of this reader are open, on any thread,
+    /// that of a read included.
     ///
     /// @param fileIndex zero-based physical input file index, in `[0, getFileCount())`
     /// @param rowGroupIndex the row group's index in that file's [FileMetaData#rowGroups()]

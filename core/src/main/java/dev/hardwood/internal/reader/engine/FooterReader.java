@@ -9,6 +9,7 @@ package dev.hardwood.internal.reader.engine;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import dev.hardwood.InputFile;
@@ -45,13 +46,9 @@ final class FooterReader {
     }
 
     /// Started, and waiting for a load of the footer that the reader's [FileMetadataCache] runs
-    /// for someone else: another read of the reader, or a caller outside a read.
-    private record Waiting() implements FooterLoad {
-
-        @Override
-        public Charge charge() {
-            return null;
-        }
+    /// for someone else: another read of the reader, or a caller outside a read. `charge` holds the
+    /// tail this read read where the load was taken over from it after its read, `null` otherwise.
+    private record Waiting(Charge charge) implements FooterLoad {
     }
 
     /// A load this read runs: `job` reads its tail or parses it. `charge` is `null` for a file held
@@ -94,7 +91,7 @@ final class FooterReader {
     /// and its footers wait behind its data.
     static final int DEFAULT_MAX_FILES_AHEAD = 64;
 
-    private static final Waiting WAITING = new Waiting();
+    private static final Waiting WAITING = new Waiting(null);
     private static final GivenUp GIVEN_UP = new GivenUp();
 
     private final FileMetadataCache files;
@@ -200,33 +197,41 @@ final class FooterReader {
         if (closed || i < dropped) {
             return;
         }
-        if (!(footers[i] instanceof Waiting)) {
+        if (!(footers[i] instanceof Waiting waiting)) {
             throw new IllegalStateException("The footer of file " + i + " starts while " + footers[i]);
         }
         FileMetadataCache.Claim claim = files.claim(i);
         FileMetadataCache.ClaimedLoad load = claim.load();
         if (load == null) {
             if (claim.pending() != null) {
-                awaitingOtherReads++;
-                claim.pending().whenComplete((ignored, t) -> results.accept(() -> {
-                    awaitingOtherReads--;
-                    startFooter(i);
-                }));
+                awaitOther(i, claim.pending());
                 return;
             }
-            loaded(i, claim.file(), claim.failure(), null);
+            loaded(i, claim.file(), claim.failure(), waiting.charge());
             return;
+        }
+        if (waiting.charge() != null) {
+            // the load this read's tail went to was dropped by another read: the file is loaded
+            // afresh
+            scheduler.release(waiting.charge());
+            footers[i] = WAITING;
         }
         if (load.readsInPlace()) {
             parse(i, load, null);
             return;
         }
         Charge charge = new Charge();
-        JobScheduler.Job<Void> job = new JobScheduler.Job<>(planner.endKey(), TailedInputFile.tailBytes(),
-                JobScheduler.Kind.FOOTER, charge, buffers -> {
-                    load.read();
-                    return null;
-                }, read -> parse(i, load, charge), t -> {
+        JobScheduler.Job<Boolean> job = new JobScheduler.Job<>(planner.endKey(), TailedInputFile.tailBytes(),
+                JobScheduler.Kind.FOOTER, charge, buffers -> load.read(), read -> {
+                    if (read) {
+                        parse(i, load, charge);
+                    }
+                    else {
+                        // taken over before the read: it holds nothing
+                        scheduler.release(charge);
+                        takenOver(i, load, null);
+                    }
+                }, t -> {
                     // a failed read stays this read's; the next read of the file reads it again
                     load.abandon();
                     scheduler.release(charge);
@@ -234,6 +239,24 @@ final class FooterReader {
                 });
         footers[i] = new Loading(load, job, charge);
         scheduler.add(job);
+    }
+
+    /// Waits, from file `i`'s [Waiting] state, for `pending`, a load of the footer someone else
+    /// runs, and claims the footer again once it completes.
+    private void awaitOther(int i, CompletableFuture<?> pending) {
+        awaitingOtherReads++;
+        pending.whenComplete((ignored, t) -> results.accept(() -> {
+            awaitingOtherReads--;
+            startFooter(i);
+        }));
+    }
+
+    /// File `i`'s load was taken over by a caller outside a read before a job of this read started
+    /// on it: the read waits for that load. `charge` holds the tail this read
+    /// read, which the load taken over uses, until the consumer passes the file.
+    private void takenOver(int i, FileMetadataCache.ClaimedLoad load, Charge charge) {
+        footers[i] = charge == null ? WAITING : new Waiting(charge);
+        awaitOther(i, load.outcome());
     }
 
     private void returnCharge(FooterLoad f) {
@@ -246,7 +269,14 @@ final class FooterReader {
     /// Parses file `i`'s tail, read and holding `charge`, on a job of this read.
     private void parse(int i, FileMetadataCache.ClaimedLoad load, Charge charge) {
         JobScheduler.Job<FileMetadataCache.PreparedFile> job = new JobScheduler.Job<>(planner.endKey(), 0,
-                JobScheduler.Kind.PLAN, null, buffers -> load.parse(), file -> loaded(i, file, null, charge), t -> {
+                JobScheduler.Kind.PLAN, null, buffers -> load.parse(), file -> {
+                    if (file != null) {
+                        loaded(i, file, null, charge);
+                    }
+                    else {
+                        takenOver(i, load, charge);
+                    }
+                }, t -> {
                     // a parse that never ran, refused by a closed context, completes the load too
                     load.fail(t);
                     loaded(i, null, t, charge);
