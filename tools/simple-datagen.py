@@ -5053,6 +5053,31 @@ print("\nGenerated core/src/test/resources/nested_row_range.parquet: 3000 rows, 
       "list and list-of-list columns with a Page Index")
 
 # =====================================================================
+# A filtered head(n) whose matches lie in row groups statistics prove,
+# after one statistics leave undecided that its dictionary then empties:
+# row group 0 holds k = 0..99 but 50, so `k == 50` is within its min/max
+# and absent from its dictionary; row groups 1..6 hold k = 50 only. The
+# matching-row cap must still end the read in row group 1.
+# =====================================================================
+
+_pruned_k = [x for x in range(100) if x != 50]
+_pruned_writer = pq.ParquetWriter(
+    'core/src/test/resources/filtered_head_after_pruned_row_group.parquet',
+    schema=pa.schema([('k', pa.int64()), ('v', pa.int64())]),
+    use_dictionary=['k'],
+    compression='NONE',
+    write_statistics=True,
+)
+_pruned_writer.write_table(pa.table({'k': pa.array(_pruned_k, pa.int64()),
+                                     'v': pa.array(range(len(_pruned_k)), pa.int64())}))
+for _rg in range(1, 7):
+    _pruned_writer.write_table(pa.table({'k': pa.array([50] * 10_000, pa.int64()),
+                                         'v': pa.array(range(_rg * 10_000, (_rg + 1) * 10_000), pa.int64())}))
+_pruned_writer.close()
+print("\nGenerated core/src/test/resources/filtered_head_after_pruned_row_group.parquet: 7 row groups, "
+      "the first undecided by statistics and emptied by its dictionary")
+
+# =====================================================================
 # Nested LIST<STRING> column with DATA_PAGE (v1) pages and no Page Index.
 # Closes the row-group-wide mask gate: the rep-level prefix lives inside
 # the compressed area on a v1 page, so counting top-level records would

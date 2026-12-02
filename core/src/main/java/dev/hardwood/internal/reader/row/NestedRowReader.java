@@ -150,11 +150,10 @@ public final class NestedRowReader implements FileAwareRowReader {
     /// @param context the hardwood context
     /// @param fixedListFastPathEnabled whether the fixed-size-list read fast path may engage
     /// @param filter resolved predicate, or `null` for no filtering
-    /// @param maxRows maximum rows (0 = unlimited). Without a filter this caps scanned
-    ///                rows in the read's batch plan. With a filter it caps *matching*
-    ///                rows (SQL LIMIT): the plan holds it over the row groups statistics
-    ///                prove match in full, and the reader counts matches from the first
-    ///                row group they do not.
+    /// @param maxRows maximum rows (0 = unlimited). Without a filter the read ends at it.
+    ///                With a filter it caps *matching* rows (SQL LIMIT): the batch plan holds it
+    ///                over the row groups statistics prove match in full, and the reader
+    ///                counts matches from the first unproven row group that keeps rows.
     /// @param batchSize records per batch, already resolved by the caller
     /// @param budgetRows the rows of the read's batch byte budget
     ///         ([dev.hardwood.internal.reader.plan.BatchSizing#readAheadBudgetRows])

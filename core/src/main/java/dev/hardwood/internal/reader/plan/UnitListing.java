@@ -20,7 +20,7 @@ import dev.hardwood.schema.FileSchema;
 
 /// A row group of a read, as the listing of its file decided it: its file and its position in
 /// the read and in the file, the key of its first row, what statistics decided of it, each decoded
-/// column's chunk and the rows the read's row limit reaches in it.
+/// column's chunk and the rows of it the read reaches.
 ///
 /// @param index its position among the read's units
 /// @param rowGroup its index in its file, which pruning makes differ from its position
@@ -33,14 +33,15 @@ import dev.hardwood.schema.FileSchema;
 /// @param chunks per decoded column, its chunk in the file; not written once listed
 /// @param skipped its leading rows before the read's physical skip ends, which the read does not
 ///        return; `0` but in the row group the skip lands in
-/// @param end its rows before the read's physical window ends; all of them but in the row group
-///        the window ends in, and without a window
-/// @param limit the rows of the row group the read reaches: up to its window's end and the read's
-///        row limit, its leading skipped rows included; all of them without either
+/// @param limit the rows of the row group the read reaches, its leading skipped rows included: up
+///        to the end of its physical window and to what its row limit leaves; all of them where
+///        neither ends the read in it. Under a filter the row limit counts matching rows, so it
+///        reaches a row group only while statistics prove every row listed so far matches; the
+///        batch plan's matching-row cap ([BatchPlan]) also ends a filtered read
 public record UnitListing(InputFile file, int fileIndex, FileSchema fileSchema, FileColumnOrdinals columnOrdinals,
                    RowGroup metaData, int rowGroup, int index, long base, boolean alwaysMatches,
                    RowGroupFilterEvaluator.LeafDecisions leafDecisions, BitSet bloomFilterColumns,
-                   ColumnChunk[] chunks, long skipped, long end, long limit) {
+                   ColumnChunk[] chunks, long skipped, long limit) {
 
     /// Fails unless each of [#chunks] stores its data in the file being read. It precedes every
     /// read the row group drives, whose offsets would address the other file for such a chunk; a

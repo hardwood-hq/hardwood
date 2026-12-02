@@ -26,11 +26,14 @@ import dev.hardwood.reader.ParquetReadException;
 ///   (filtered reads only);
 /// - at the end of every row group, in reads that end their batches at row-group boundaries
 ///   ([#endsBatchesAtRowGroupBoundaries]);
-/// - at the row cap, which ends the read. Under a filter the cap counts matching rows, so it is
-///   held only while every row group planned so far was proven to match in full, and dropped for
-///   the rest of the read at the first row group that keeps rows and was not;
-/// - at the end of a read's physical window, which ends the read: in the row group it lies in,
-///   after the kept rows before it;
+/// - where the read ends inside a row group, at its row limit or the end of its physical window
+///   ([dev.hardwood.internal.reader.plan.UnitListing#limit()]): after the row group's kept rows
+///   before that end;
+/// - at a filtered read's matching-row cap, which ends the read. It is held only while every row
+///   group planned so far that keeps rows was proven to match in full, where its kept rows are
+///   matching rows, and dropped for the rest of the read at the first one that keeps rows and was
+///   not. Only the batch plan knows this: a row group the listing could not prove may keep no rows
+///   once its Bloom filters, dictionaries and page index are read, and then leaves the cap held;
 /// - at the end of the read.
 ///
 /// A row group that keeps no row takes no part: it closes no batch and drops no cap. Every input
@@ -41,8 +44,7 @@ import dev.hardwood.reader.ParquetReadException;
 /// threads.
 public final class BatchPlan {
 
-    /// The plan of a row group after the row cap or the window's end ended the read; no column
-    /// reaches it.
+    /// The plan of a row group after the read ended; no column reaches it.
     private static final RowGroupBatches AFTER_END =
             new RowGroupBatches(-1, null, false, false, 0, 0, 0, 0, 0, false, -1, 0);
 
@@ -57,10 +59,10 @@ public final class BatchPlan {
     /// File index and always-match flag of the open batch.
     private int openFileIndex = -1;
     private boolean openAlwaysMatches;
-    /// Whether the row cap still applies, and how many rows it leaves.
+    /// Whether the matching-row cap still applies, and how many rows it leaves.
     private boolean capHeld;
     private long capLeft;
-    /// Whether the row cap or the end of the read's physical window has ended the read.
+    /// Whether a row group planned so far ended the read.
     private boolean ended;
     /// The rows the plan takes from every row group planned so far.
     private long plannedRows;
@@ -68,26 +70,32 @@ public final class BatchPlan {
     /// @param capacity the read's batch capacity, in rows
     /// @param endsAtRowGroups whether every batch ends at the end of its row group
     /// @param filtered whether a filter is installed, so that the always-match flag splits batches
-    ///        and the row cap counts matching rows
-    /// @param maxRows the row cap, `0` for none
-    public BatchPlan(int capacity, boolean endsAtRowGroups, boolean filtered, long maxRows) {
+    public BatchPlan(int capacity, boolean endsAtRowGroups, boolean filtered) {
+        this(capacity, endsAtRowGroups, filtered, 0);
+    }
+
+    /// @param capacity the read's batch capacity, in rows
+    /// @param endsAtRowGroups whether every batch ends at the end of its row group
+    /// @param filtered whether a filter is installed, so that the always-match flag splits batches
+    /// @param matchCap a filtered read's cap on matching rows, `0` for none
+    /// @throws IllegalArgumentException if `matchCap` is negative, or set on an unfiltered read,
+    ///         whose row limit ends it at each row group's limit instead
+    public BatchPlan(int capacity, boolean endsAtRowGroups, boolean filtered, long matchCap) {
         if (capacity <= 0) {
             throw new IllegalArgumentException("Batch capacity must be positive, got " + capacity);
         }
-        if (maxRows < 0) {
-            throw new IllegalArgumentException("Row cap must not be negative, got " + maxRows);
+        if (matchCap < 0) {
+            throw new IllegalArgumentException("Matching-row cap must not be negative, got " + matchCap);
+        }
+        if (matchCap > 0 && !filtered) {
+            throw new IllegalArgumentException("A matching-row cap needs a filter, got " + matchCap
+                    + " on an unfiltered read");
         }
         this.capacity = capacity;
         this.endsAtRowGroups = endsAtRowGroups;
         this.filtered = filtered;
-        this.capHeld = maxRows > 0;
-        this.capLeft = maxRows;
-    }
-
-    /// The row cap `cap` raised by `rows`: `0`, no cap, stays so, and a sum past `Long.MAX_VALUE`
-    /// is `Long.MAX_VALUE`, which caps nothing either.
-    public static long raiseCap(long cap, long rows) {
-        return cap == 0 ? 0 : cap > Long.MAX_VALUE - rows ? Long.MAX_VALUE : cap + rows;
+        this.capHeld = matchCap > 0;
+        this.capLeft = matchCap;
     }
 
     /// Whether a read whose columns' values take `forms` ends its batches at row-group boundaries:
@@ -132,9 +140,9 @@ public final class BatchPlan {
     /// @param fileName the name of the row group's file
     /// @param alwaysMatches whether statistics proved every row of the row group matches the filter
     /// @param keptRows the rows of the row group its page masks keep, all of them when none apply
-    /// @param endRows the kept rows of the row group before the read's physical window ends, after
-    ///        which the read ends; `Long.MAX_VALUE` where the window does not end in it, and
-    ///        positive where the row group keeps rows
+    /// @param endRows the kept rows of the row group before the read ends in it, at its row limit
+    ///        or the end of its physical window; `Long.MAX_VALUE` where the read does not end in
+    ///        it, and positive where the row group keeps rows
     public synchronized RowGroupBatches plan(int workItemIndex, int fileIndex, String fileName,
                                              boolean alwaysMatches, long keptRows, long endRows) {
         if (workItemIndex != nextWorkItem) {
@@ -157,25 +165,25 @@ public final class BatchPlan {
             throw new IllegalArgumentException("A row group that keeps rows ends the read after at least one, got "
                     + endRows);
         }
-        if (filtered && !alwaysMatches) {
-            capHeld = false;
-        }
         boolean closesOpenBatch = openRows > 0
                 && (fileIndex != openFileIndex || flag != openAlwaysMatches);
         if (closesOpenBatch) {
             openRows = 0;
         }
+        if (!alwaysMatches) {
+            capHeld = false;
+        }
         long rows = keptRows;
-        boolean endsRead = capHeld && capLeft <= keptRows;
-        if (endsRead) {
+        boolean endsRead = false;
+        if (capHeld && capLeft <= rows) {
             rows = capLeft;
-            ended = true;
+            endsRead = true;
         }
         if (endRows <= rows) {
             rows = endRows;
             endsRead = true;
-            ended = true;
         }
+        ended = endsRead;
         if (capHeld) {
             capLeft -= rows;
         }
@@ -220,8 +228,7 @@ public final class BatchPlan {
     /// @param segmentCount number of segments, `0` when the row group contributes no row
     /// @param signedLastRows rows of the last segment, negated when the segment leaves its batch
     ///        open
-    /// @param endsRead whether the row cap or the end of the read's physical window ends the read
-    ///        at the end of the last segment
+    /// @param endsRead whether the read ends at the end of the last segment
     /// @param readRowsBefore the rows the plan takes from every row group before this one, which
     ///        is the read's row this row group's first planned row is at
     /// @param continuedRows rows the batch the first segment continues holds from earlier row
@@ -262,8 +269,8 @@ public final class BatchPlan {
             return firstRows + (long) (i - 1) * capacity;
         }
 
-        /// The rows the plan takes from the row group: its kept rows, or fewer where the row cap
-        /// or the end of the read's physical window ends the read inside it.
+        /// The rows the plan takes from the row group: its kept rows, or fewer where the read ends
+        /// inside it.
         public long plannedRows() {
             return segmentCount == 0 ? 0 : rowsBefore(segmentCount - 1) + segmentRows(segmentCount - 1);
         }

@@ -33,8 +33,8 @@ import dev.hardwood.reader.ParquetReadException;
 /// the column reads before it closes there where the plan closes it, as it would at the column's
 /// first page of the row group, rather than at the next row group the column reads.
 ///
-/// Records past the row cap are not placed: once the cell the cap ends is sealed, the placer
-/// stops and reports the end of the read.
+/// Records past the read's end are not placed: once the cell the plan ends the read with is sealed,
+/// the placer stops and reports the end of the read.
 ///
 /// The placer decides; its [Sink] fills, completes and publishes, none of which the placer waits
 /// for. Every method returns whether the column goes on: `false` once the read ended. The placer is
@@ -143,8 +143,8 @@ public final class ColumnPlacer<C> {
 
     /// Passes a row group the column is not read in, at its place in the column's page order: ends
     /// the row group before it and seals a batch the plan closes before it, as entering it would,
-    /// and counts every record the plan takes from it as placed. Ends the read where the row cap
-    /// ends it in the row group.
+    /// and counts every record the plan takes from it as placed. Ends the read where the plan ends
+    /// it in the row group.
     ///
     /// @param rowGroup the row group of the column chunk the column is not read in, for failures
     /// @return whether the column goes on
@@ -327,13 +327,13 @@ public final class ColumnPlacer<C> {
     /// from the row group it leaves, seals a batch the plan closes at that row group's end or before
     /// the new row group, and takes the new row group's batches.
     private boolean enterRowGroup(BatchPlan.RowGroupBatches batches) {
-        // A batch of a column with repetition that the row cap ends waits for its last record to
-        // complete, which the first page past the cap shows.
+        // A batch of a column with repetition that ends the read waits for its last record to
+        // complete, which the first page past the read's end shows.
         if (!finishRowGroup()) {
             return false;
         }
         if (batches.workItemIndex() < 0) {
-            throw new IllegalStateException("Batch plan mismatch: the column reached a row group past the row cap that ended the read");
+            throw new IllegalStateException("Batch plan mismatch: the column reached a row group past the one that ended the read");
         }
         if (batches.capacity() != batchCapacity) {
             throw new IllegalStateException("Batch plan mismatch: the plan's batch capacity is "
@@ -381,7 +381,7 @@ public final class ColumnPlacer<C> {
         return true;
     }
 
-    /// Seals the batch the current plan segment closes, and ends the read when the row cap ends it
+    /// Seals the batch the current plan segment closes, and ends the read when the plan ends it
     /// there.
     private boolean closeSegmentBatch() {
         sealOpen();

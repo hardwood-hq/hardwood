@@ -194,7 +194,7 @@ Tests: `FilterOnlyColumnSkipTest`.
 
 ### The row cap
 
-With a filter, `head(N)` caps matching rows. The batch plan holds the cap while every row group with kept rows is a proven one, where assembled rows and matching rows are the same rows, and drops it for the rest of the read at the first undecided row group; from there the reader counts matches. Where the cap falls inside a proven row group, the plan ends the read there: every payload column publishes its last batch and ends its stream, and a filter-only column, which has no page in the row group, ends its stream too.
+With a filter, `head(N)` caps matching rows. The batch plan holds the cap while every row group with kept rows is a proven one, where assembled rows and matching rows are the same rows, and drops it for the rest of the read at the first undecided row group that keeps rows; from there the reader counts matches. A row group statistics leave undecided but its Bloom filters or dictionaries empty keeps no rows and leaves the cap held ([READ_PIPELINE.md](READ_PIPELINE.md#row-limits)). Where the cap falls inside a proven row group, the plan ends the read there: every payload column publishes its last batch and ends its stream, and a filter-only column, which has no page in the row group, ends its stream too.
 
 Tests: `AlwaysMatchingRowGroupTest`, `BatchPlanTest`, `FilterOnlyColumnSkipTest`, `PredicatePushDownTest`.
 

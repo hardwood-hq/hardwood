@@ -117,12 +117,12 @@ final class PagePlanner {
         return true;
     }
 
-    /// `matching` within the read's physical window, where `u` holds an end of it. Where the skip
-    /// lands in `u` and the read masks it, the rows before it are masked out; where the read does
-    /// not, the rows before it are kept beside those the filter keeps, so the rows the plan places
-    /// start with `u`'s leading rows and the consumer drops them. Where the window ends in `u` and
-    /// `u` takes a mask, the rows from that end on are masked out; where it does not, the batch
-    /// plan ends the read at that end ([RowGroupPlanner]).
+    /// `matching` within the rows of `u` the read reaches. Where the skip lands in `u` and the read
+    /// masks it, the rows before it are masked out; where the read does not, the rows before it
+    /// are kept beside those the filter keeps, so the rows the plan places start with `u`'s
+    /// leading rows and the consumer drops them. Where the read ends in `u`, at its row limit or
+    /// its window's end ([UnitListing#limit()]), and `u` takes a mask, the rows from that end on are
+    /// masked out; where it does not, the batch plan ends the read at that end ([RowGroupPlanner]).
     private RowRanges windowed(UnitListing u, RowRanges matching) {
         long numRows = u.metaData().numRows();
         RowRanges windowed = matching;
@@ -134,8 +134,8 @@ final class PagePlanner {
             // rows join the mask; a row group the filter keeps no row of places none of them
             windowed = windowed.union(RowRanges.range(0, u.skipped()));
         }
-        if (u.end() < numRows && takesMask(u)) {
-            windowed = windowed.intersect(RowRanges.range(0, u.end()));
+        if (u.limit() < numRows && takesMask(u)) {
+            windowed = windowed.intersect(RowRanges.range(0, u.limit()));
         }
         return windowed;
     }

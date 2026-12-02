@@ -114,7 +114,7 @@ final class RowGroupPlanner {
     private final PagePlanner pages;
     /// the rows the read's row limit leaves to list. Under a filter the budget counts
     /// the rows of row groups statistics prove to match, every row of which is returned, and the
-    /// first one they leave undecided lifts it, as the batch plan's cap
+    /// first one they leave undecided lifts it
     private long budget;
     private final boolean filteredRead;
     /// the read's physical window `[windowStart, windowEnd)`, in rows of the files' row groups
@@ -193,7 +193,7 @@ final class RowGroupPlanner {
             // them
             UnitListing u = new UnitListing(file, fileIndex, fileSchema, ordinals, rg, kept.fileRowGroupIndex(),
                     from + listings.size(), key, kept.alwaysMatches(), kept.leafDecisions(), kept.bloomFilterColumns(),
-                    chunks, leading, end, leading + Math.min(end - leading, budget));
+                    chunks, leading, leading + Math.min(end - leading, budget));
             budget -= u.limit() - leading;
             key += rg.numRows();
             listings.add(u);
@@ -586,12 +586,12 @@ final class RowGroupPlanner {
         long numRows = u.metaData().numRows();
         BatchPlan.RowGroupBatches batches;
         try {
-            // where the window ends in the row group, the read ends after the rows its plan keeps
-            // before that end: all of them where the plan masked the rest out, the rows up to the
-            // end where it could not
+            // where the read ends in the row group, at its row limit or its window's end, it ends
+            // after the rows the plan keeps before that end: all of them where the plan masked the
+            // rest out, the rows up to the end where it could not
             batches = batchPlan.plan(u.index(), u.fileIndex(), u.file().name(), u.alwaysMatches(),
                     matching.rowCount(numRows),
-                    u.end() < numRows ? matching.rowCountBefore(u.end(), numRows) : Long.MAX_VALUE);
+                    u.limit() < numRows ? matching.rowCountBefore(u.limit(), numRows) : Long.MAX_VALUE);
         }
         catch (ParquetReadException e) {
             // a row count the plan cannot take: the read fails at the unit's first row, and no unit
@@ -608,7 +608,7 @@ final class RowGroupPlanner {
             leadingRows = Math.min(batches.plannedRows(), matching.rowCountBefore(u.skipped(), numRows));
         }
         if (batches.endsRead()) {
-            // the row cap or the window's end ends the read in it: no further file is listed
+            // the read ends in it: no further file is listed
             budget = 0;
         }
         BitSet skipped = new BitSet(schemas.length);

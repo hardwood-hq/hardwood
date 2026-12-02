@@ -31,7 +31,7 @@ class BatchPlanTest {
     /// batches hold is refused.
     @Test
     void aRowGroupOfMoreBatchesThanTheReadCountsFails() {
-        BatchPlan plan = new BatchPlan(4, false, false, 0);
+        BatchPlan plan = new BatchPlan(4, false, false);
 
         assertThatThrownBy(() -> plan.plan(0, 0, "a", false, Long.MAX_VALUE))
                 .isInstanceOf(ParquetReadException.class)
@@ -39,18 +39,9 @@ class BatchPlanTest {
                         + "2147483647 batches of 4 rows");
     }
 
-    /// Raising a cap keeps "no cap" and stops at the largest cap rather than wrapping.
-    @Test
-    void raisingACapSaturates() {
-        assertThat(BatchPlan.raiseCap(0, 10)).isZero();
-        assertThat(BatchPlan.raiseCap(5, 10)).isEqualTo(15);
-        assertThat(BatchPlan.raiseCap(Long.MAX_VALUE - 10, 10)).isEqualTo(Long.MAX_VALUE);
-        assertThat(BatchPlan.raiseCap(Long.MAX_VALUE, 1)).isEqualTo(Long.MAX_VALUE);
-    }
-
     @Test
     void batchesCloseAtCapacityAcrossRowGroupsOfOneFile() {
-        BatchPlan plan = new BatchPlan(4, false, false, 0);
+        BatchPlan plan = new BatchPlan(4, false, false);
 
         RowGroupBatches first = plan.plan(0, 0, "a", false, 10);
         RowGroupBatches second = plan.plan(1, 0, "a", false, 3);
@@ -63,7 +54,7 @@ class BatchPlanTest {
 
     @Test
     void aBatchClosesBeforeTheFirstRowOfAnotherFile() {
-        BatchPlan plan = new BatchPlan(10, false, false, 0);
+        BatchPlan plan = new BatchPlan(10, false, false);
 
         RowGroupBatches first = plan.plan(0, 0, "a", false, 3);
         RowGroupBatches second = plan.plan(1, 1, "b", false, 3);
@@ -76,7 +67,7 @@ class BatchPlanTest {
     /// starts a batch.
     @Test
     void theSameFileNameListedTwiceStillClosesTheBatch() {
-        BatchPlan plan = new BatchPlan(10, false, false, 0);
+        BatchPlan plan = new BatchPlan(10, false, false);
 
         assertThat(replay(plan.plan(0, 0, "a", false, 3), plan.plan(1, 1, "a", false, 3)))
                 .containsExactly("a:3", "a:3");
@@ -84,7 +75,7 @@ class BatchPlanTest {
 
     @Test
     void readsEndingBatchesAtRowGroupBoundariesCloseEveryBatchAtItsRowGroupsEnd() {
-        BatchPlan plan = new BatchPlan(10, true, false, 0);
+        BatchPlan plan = new BatchPlan(10, true, false);
 
         RowGroupBatches first = plan.plan(0, 0, "a", false, 3);
         RowGroupBatches second = plan.plan(1, 0, "a", false, 12);
@@ -96,7 +87,7 @@ class BatchPlanTest {
 
     @Test
     void aFilteredReadKeepsBatchesHomogeneousInTheAlwaysMatchFlag() {
-        BatchPlan plan = new BatchPlan(10, false, true, 0);
+        BatchPlan plan = new BatchPlan(10, false, true);
 
         RowGroupBatches proven = plan.plan(0, 0, "a", true, 3);
         RowGroupBatches provenToo = plan.plan(1, 0, "a", true, 2);
@@ -112,7 +103,7 @@ class BatchPlanTest {
 
     @Test
     void anUnfilteredReadIgnoresTheAlwaysMatchFlag() {
-        BatchPlan plan = new BatchPlan(10, false, false, 0);
+        BatchPlan plan = new BatchPlan(10, false, false);
 
         assertThat(replay(plan.plan(0, 0, "a", true, 3), plan.plan(1, 0, "a", false, 4),
                 plan.plan(2, 0, "a", true, 3)))
@@ -120,7 +111,8 @@ class BatchPlanTest {
     }
 
     /// The rows a row group keeps under its page masks are what the plan places, and a row group
-    /// that keeps none takes no part: it neither closes the open batch nor drops the cap.
+    /// that keeps none takes no part: it neither closes the open batch nor drops the matching-row
+    /// cap, although statistics did not prove it.
     @Test
     void maskedRowGroupsContributeTheirKeptRows() {
         BatchPlan plan = new BatchPlan(10, false, true, 4);
@@ -137,27 +129,12 @@ class BatchPlanTest {
         assertThat(replay(proven, emptied, provenAgain)).containsExactly("a:4:proven");
     }
 
+    /// The read's end, its row limit or the end of its physical window, ends the read after the
+    /// kept rows before it, in the row group it lies in, whether or not that is all the row group
+    /// keeps.
     @Test
-    void theRowCapEndsTheRead() {
-        BatchPlan plan = new BatchPlan(4, false, false, 7);
-
-        RowGroupBatches first = plan.plan(0, 0, "a", false, 5);
-        RowGroupBatches second = plan.plan(1, 0, "a", false, 5);
-        RowGroupBatches third = plan.plan(2, 0, "a", false, 5);
-
-        assertThat(first.endsRead()).isFalse();
-        assertThat(second.endsRead()).isTrue();
-        assertThat(second.plannedRows()).isEqualTo(2);
-        assertThat(second.keptRows()).isEqualTo(5);
-        assertThat(third.workItemIndex()).as("no column reaches a row group past the cap").isEqualTo(-1);
-        assertThat(replay(first, second)).containsExactly("a:4", "a:3");
-    }
-
-    /// The end of a physical window ends the read after the kept rows before it, in the row group
-    /// it lies in, whether or not that is all the row group keeps.
-    @Test
-    void theWindowsEndEndsTheRead() {
-        BatchPlan plan = new BatchPlan(4, false, true, 0);
+    void theReadsEndEndsTheRead() {
+        BatchPlan plan = new BatchPlan(4, false, false);
 
         RowGroupBatches first = plan.plan(0, 0, "a", false, 5);
         RowGroupBatches last = plan.plan(1, 0, "a", false, 5, 2);
@@ -166,13 +143,14 @@ class BatchPlanTest {
         assertThat(first.endsRead()).isFalse();
         assertThat(last.endsRead()).isTrue();
         assertThat(last.plannedRows()).isEqualTo(2);
+        assertThat(last.keptRows()).isEqualTo(5);
         assertThat(after.workItemIndex()).as("no column reaches a row group past the end").isEqualTo(-1);
         assertThat(replay(first, last)).containsExactly("a:4", "a:3");
     }
 
     @Test
-    void aWindowEndingWithTheKeptRowsEndsTheReadThere() {
-        BatchPlan plan = new BatchPlan(4, false, false, 0);
+    void anEndWithTheKeptRowsEndsTheReadThere() {
+        BatchPlan plan = new BatchPlan(4, false, false);
 
         RowGroupBatches only = plan.plan(0, 0, "a", false, 3, 3);
 
@@ -183,15 +161,15 @@ class BatchPlanTest {
 
     @Test
     void aRowGroupThatKeepsRowsEndsTheReadAfterAtLeastOne() {
-        BatchPlan plan = new BatchPlan(4, false, false, 0);
+        BatchPlan plan = new BatchPlan(4, false, false);
 
         assertThatThrownBy(() -> plan.plan(0, 0, "a", false, 3, 0))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("A row group that keeps rows ends the read after at least one, got 0");
     }
 
-    /// Under a filter the cap counts matching rows, so it holds only while every row group with
-    /// rows was proven to match, and the first undecided one drops it for the rest of the read.
+    /// The matching-row cap holds only while every row group with rows was proven to match, and
+    /// the first undecided one drops it for the rest of the read.
     @Test
     void aFilteredReadDropsTheCapAtTheFirstUndecidedRowGroup() {
         BatchPlan plan = new BatchPlan(10, false, true, 5);
@@ -206,11 +184,32 @@ class BatchPlanTest {
     }
 
     @Test
-    void theCapEndsABatchThatSpansRowGroups() {
-        BatchPlan plan = new BatchPlan(10, false, false, 5);
+    void theMatchingRowCapEndsTheReadInAProvenRowGroup() {
+        BatchPlan plan = new BatchPlan(4, false, true, 7);
+
+        RowGroupBatches first = plan.plan(0, 0, "a", true, 5);
+        RowGroupBatches second = plan.plan(1, 0, "a", true, 5);
+        RowGroupBatches third = plan.plan(2, 0, "a", true, 5);
+
+        assertThat(second.endsRead()).isTrue();
+        assertThat(second.plannedRows()).isEqualTo(2);
+        assertThat(third.workItemIndex()).as("no column reaches a row group past the cap").isEqualTo(-1);
+        assertThat(replay(first, second)).containsExactly("a:4:proven", "a:3:proven");
+    }
+
+    @Test
+    void aMatchingRowCapNeedsAFilter() {
+        assertThatThrownBy(() -> new BatchPlan(4, false, false, 5))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("A matching-row cap needs a filter, got 5 on an unfiltered read");
+    }
+
+    @Test
+    void theReadsEndEndsABatchThatSpansRowGroups() {
+        BatchPlan plan = new BatchPlan(10, false, false);
 
         RowGroupBatches first = plan.plan(0, 0, "a", false, 3);
-        RowGroupBatches second = plan.plan(1, 0, "a", false, 4);
+        RowGroupBatches second = plan.plan(1, 0, "a", false, 4, 2);
 
         assertThat(second.closesOpenBatch()).isFalse();
         assertThat(second.endsRead()).isTrue();
@@ -221,7 +220,7 @@ class BatchPlanTest {
     /// planned later continues the plan where the files before it left it.
     @Test
     void rowGroupsArePlannedInWorkListOrder() {
-        BatchPlan plan = new BatchPlan(10, false, false, 0);
+        BatchPlan plan = new BatchPlan(10, false, false);
         plan.plan(0, 0, "a", false, 3);
 
         assertThatThrownBy(() -> plan.plan(2, 1, "b", false, 3))
@@ -236,7 +235,7 @@ class BatchPlanTest {
     /// so no batch mixes rows such a column holds with rows it does not.
     @Test
     void provenRowGroupsNeverShareABatchWithUndecidedOnes() {
-        BatchPlan plan = new BatchPlan(10, false, true, 0);
+        BatchPlan plan = new BatchPlan(10, false, true);
 
         RowGroupBatches undecided = plan.plan(0, 0, "a", false, 3);
         RowGroupBatches proven = plan.plan(1, 0, "a", true, 3);
@@ -250,7 +249,7 @@ class BatchPlanTest {
 
     @Test
     void segmentsDescribeTheirRows() {
-        BatchPlan plan = new BatchPlan(4, false, false, 0);
+        BatchPlan plan = new BatchPlan(4, false, false);
         plan.plan(0, 0, "a", false, 1);
 
         RowGroupBatches batches = plan.plan(1, 0, "a", false, 12);
@@ -267,7 +266,7 @@ class BatchPlanTest {
 
     @Test
     void rejectsANonPositiveCapacity() {
-        assertThatThrownBy(() -> new BatchPlan(0, false, false, 0))
+        assertThatThrownBy(() -> new BatchPlan(0, false, false))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Batch capacity must be positive, got 0");
     }

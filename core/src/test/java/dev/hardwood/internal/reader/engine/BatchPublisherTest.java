@@ -37,7 +37,7 @@ class BatchPublisherTest {
     /// the look-ahead reaches past it by the cap's rows the batched unit leaves.
     @Test
     void needReachesTheNextUnitWhileTheLastBatchMayGoOn() {
-        publisher.add(new BatchPlan(BATCH_ROWS, false, false, 0).plan(0, 0, "a", false, 20), 1000, new BitSet());
+        publisher.add(new BatchPlan(BATCH_ROWS, false, false).plan(0, 0, "a", false, 20), 1000, new BitSet());
 
         JobScheduler.Position at = publisher.position(5000, pastBatched(5000));
 
@@ -50,7 +50,7 @@ class BatchPublisherTest {
     void lookAheadReachesTheCapPastTheFirstUnpublishedRow() {
         BatchPublisher wide = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
         }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.detachingFlat("c", BATCH_ROWS)), BATCH_ROWS, 500);
-        wide.add(new BatchPlan(BATCH_ROWS, false, false, 0).plan(0, 0, "a", false, 20), 1000, new BitSet());
+        wide.add(new BatchPlan(BATCH_ROWS, false, false).plan(0, 0, "a", false, 20), 1000, new BitSet());
 
         JobScheduler.Position at = wide.position(1020, pastBatched(1020));
 
@@ -64,7 +64,7 @@ class BatchPublisherTest {
     void lookAheadCountsTheRowsEachUnitKeeps() {
         BatchPublisher wide = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
         }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.detachingFlat("c", BATCH_ROWS)), BATCH_ROWS, 500);
-        BatchPlan plan = new BatchPlan(BATCH_ROWS, false, false, 0);
+        BatchPlan plan = new BatchPlan(BATCH_ROWS, false, false);
         // two units of 1,000 rows, keyed at their bases, each keeping 20 of them
         wide.add(plan.plan(0, 0, "a", false, 20), 1000, new BitSet());
         wide.add(plan.plan(1, 0, "a", false, 20), 2000, new BitSet());
@@ -83,7 +83,7 @@ class BatchPublisherTest {
         }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.detachingFlat("c", BATCH_ROWS)), BATCH_ROWS, 50);
         // each unit closes its batch, so that the consumer's next batch is the first unit's and
         // need lies short of the look-ahead's end
-        BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false, 0);
+        BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false);
         three.add(plan.plan(0, 0, "a", false, 20), 1000, new BitSet());
         three.add(plan.plan(1, 0, "a", false, 20), 2000, new BitSet());
         three.add(plan.plan(2, 0, "a", false, 20), 3000, new BitSet());
@@ -97,7 +97,7 @@ class BatchPublisherTest {
     /// with repetition closes the batch only as it places the record after it.
     @Test
     void needReachesOneRowPastAClosedBatch() {
-        BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false, 0);
+        BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false);
         publisher.add(plan.plan(0, 0, "a", false, 20), 1000, new BitSet());
         publisher.add(plan.plan(1, 0, "a", false, 20), 1020, new BitSet());
 
@@ -110,7 +110,7 @@ class BatchPublisherTest {
     void aContinuingRowGroupStartsItsBatchesAfterTheOneItContinues() throws Exception {
         BatchExchange<FlatBatch> exchange = BatchExchange.detachingFlat("c", BATCH_ROWS);
         BatchPublisher one = publisher(List.of(exchange));
-        BatchPlan plan = new BatchPlan(BATCH_ROWS, false, false, 0);
+        BatchPlan plan = new BatchPlan(BATCH_ROWS, false, false);
         // 20 rows open the first batch; 80 of the next row group's 150 close it, 70 start the next
         one.add(plan.plan(0, 0, "a", false, 20), 0, new BitSet());
         one.add(plan.plan(1, 0, "a", false, 150), 20, new BitSet());
@@ -136,7 +136,7 @@ class BatchPublisherTest {
         BatchExchange<FlatBatch> payload = BatchExchange.detachingFlat("p", BATCH_ROWS);
         BatchExchange<FlatBatch> filterOnly = BatchExchange.detachingFlat("f", BATCH_ROWS);
         BatchPublisher two = publisher(List.of(payload, filterOnly));
-        BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false, 0);
+        BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false);
         BitSet skipped = new BitSet();
         skipped.set(1);
         // three batches the filter-only column skips, then two it reads
@@ -177,7 +177,7 @@ class BatchPublisherTest {
         BatchPublisher two = publisher(List.of(payload, filterOnly));
         BitSet skipped = new BitSet();
         skipped.set(1);
-        two.add(new BatchPlan(BATCH_ROWS, false, false, 0).plan(0, 0, "a", false, 5 * BATCH_ROWS), 0, skipped);
+        two.add(new BatchPlan(BATCH_ROWS, false, false).plan(0, 0, "a", false, 5 * BATCH_ROWS), 0, skipped);
 
         List<TestCell> payloadCells = new ArrayList<>();
         for (int b = 0; b < 5; b++) {

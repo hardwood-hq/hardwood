@@ -32,7 +32,7 @@ public final class FlatBatch {
     public int[] definitionLevels;
     public int recordCount;
     /// The rows [#values] was allocated for, at least [#recordCount]. A batch ended early,
-    /// at a file or by a row cap, can hold far fewer rows than its arrays have room for, and
+    /// at a file or by a row limit, can hold far fewer rows than its arrays have room for, and
     /// a detaching exchange limits its ready queue by this so that the limit bounds memory.
     public int capacity;
     public String fileName;

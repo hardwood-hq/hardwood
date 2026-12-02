@@ -40,7 +40,6 @@ import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.reader.footer.FileFooter;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader.FooterRead;
-import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.plan.BatchSizing;
 import dev.hardwood.internal.reader.plan.FileMetadataCache;
 import dev.hardwood.internal.reader.row.FlatRowReader;
@@ -911,8 +910,9 @@ public class ParquetFileReader implements Closeable {
             if (!filtered) {
                 return new ReadBounds(head, skip, Long.MAX_VALUE, 0, Long.MAX_VALUE);
             }
-            return new ReadBounds(BatchPlan.raiseCap(head, skip), 0, Long.MAX_VALUE, skip,
-                    head == 0 ? Long.MAX_VALUE : head);
+            // `0`, no limit, stays so, and a sum past `Long.MAX_VALUE` limits nothing either
+            long cap = head == 0 ? 0 : head > Long.MAX_VALUE - skip ? Long.MAX_VALUE : head + skip;
+            return new ReadBounds(cap, 0, Long.MAX_VALUE, skip, head == 0 ? Long.MAX_VALUE : head);
         }
     }
 

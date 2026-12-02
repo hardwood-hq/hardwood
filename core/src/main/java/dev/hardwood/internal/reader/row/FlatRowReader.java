@@ -193,7 +193,7 @@ public final class FlatRowReader implements FileAwareRowReader {
     private int pendingRowIndex = -1;
     /// Cap on the number of *matching* rows yielded (SQL LIMIT over the filtered
     /// relation). [#UNLIMITED] means no cap. Enforced on both filtering
-    /// paths; without a filter the batch plan already capped scanned == matched rows.
+    /// paths; without a filter the read already ends at it, where scanned == matched rows.
     private final long maxMatchedRows;
     /// Count of matching rows yielded so far, counting a run the plain cursor serves in
     /// whole as soon as [#nextSlow] hands it over.
@@ -289,11 +289,10 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// @param projection the exposed and decoded columns
     /// @param context the hardwood context
     /// @param filter resolved predicate, or `null` for no filtering
-    /// @param maxRows maximum rows (0 = unlimited). Without a filter this caps scanned
-    ///                rows through the read's batch plan. With a filter it caps *matching*
-    ///                rows (SQL LIMIT): the plan holds it over the row groups statistics
-    ///                prove match in full, and the reader counts matches from the first
-    ///                row group they do not.
+    /// @param maxRows maximum rows (0 = unlimited). Without a filter the read ends at it.
+    ///                With a filter it caps *matching* rows (SQL LIMIT): the batch plan holds it
+    ///                over the row groups statistics prove match in full, and the reader
+    ///                counts matches from the first unproven row group that keeps rows.
     /// @param batchSize the read's batch capacity
     /// @param budgetRows the rows of the read's batch byte budget, which bound its read-ahead
     ///                   ([BatchSizing#readAheadBudgetRows])
@@ -313,8 +312,8 @@ public final class FlatRowReader implements FileAwareRowReader {
         // A row-level filter changes what `maxRows` counts: under SQL LIMIT semantics
         // the cap is on *matching* rows, not scanned rows. The batch plan still takes it —
         // it holds it only while statistics prove every row it reaches matches, and
-        // drops it at the first row group that is not proven, from where the batch-matcher
-        // reader counts matches instead.
+        // drops it at the first row group that is not proven and keeps rows, from where
+        // the reader counts matches instead.
         //
         // Nothing here asks a question about the read as a whole, so nothing here plans
         // beyond the first file: statistics reach both filtering paths per row group,
@@ -340,7 +339,7 @@ public final class FlatRowReader implements FileAwareRowReader {
                 ? RecordFilterCompiler.compile(filter, schema, predicateView::indexOf)
                 : null;
         // Filtering happens in the reader on both paths, so the reader caps matched
-        // rows. Without a filter the batch plan already capped scanned == matched rows.
+        // rows. Without a filter the read already ends at the limit, where scanned == matched rows.
         long readerMatchLimit = filter != null ? maxRows : UNLIMITED;
         // The tally spans both filtered paths: the batch matchers feed it whole batches,
         // the record matcher single records, and either way the reader marks the file
@@ -348,8 +347,7 @@ public final class FlatRowReader implements FileAwareRowReader {
         RecordFilterTally tally = filter != null ? new RecordFilterTally() : null;
 
         // Every column closes its batches where the read's batch plan does, so the columns
-        // stay row-aligned. Under a filter the cap counts matching rows: the plan holds it
-        // only while statistics prove every row of the row groups it reaches matches.
+        // stay row-aligned.
         @SuppressWarnings("unchecked")
         BatchExchange<FlatBatch>[] buffers = new BatchExchange[projectedColumnCount];
         ColumnBatchMatcher[] columnFilters = new ColumnBatchMatcher[projectedColumnCount];

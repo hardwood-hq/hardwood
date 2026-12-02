@@ -162,10 +162,10 @@ Where every batch of a read closes is decided once for the read, by its `BatchPl
 | The next row group comes from another file | always |
 | The next row group's always-match flag differs from the batch's | filtered reads only ([RECORD_FILTERING.md](RECORD_FILTERING.md#homogeneous-batches)) |
 | Its row group ends | reads whose decoded columns include a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` leaf (`BatchPlan.endsBatchesAtRowGroupBoundaries`), so a batch draws on one column chunk's dictionary: for the column readers' dictionary ids ([COLUMN_READER.md](COLUMN_READER.md#dictionary-ids)) and the row readers' shared strings ([VALUE_DECODE.md](VALUE_DECODE.md)) |
-| The row cap is reached | reads with a cap ([row limits](#row-limits)) |
+| The read ends in the row group, at its row limit or its physical window's end, or at a filtered read's matching-row cap | reads with any of them ([row limits](#row-limits)) |
 | End of stream | always; the partial batch is published |
 
-**The plan.** Every input to these rules is known before a page is decoded, counts rows, and is the same for every column: the capacity ([batch sizing](#batch-sizing)), the units' files and always-match flags, the row cap, and each row group's kept rows, which are the rows of its `RowRanges` when page masks apply and all its rows otherwise. Masks apply to every decoded column of a row group or to none ([FETCH_PLANNING.md](FETCH_PLANNING.md#the-mask-capability-gate)), so every column keeps the same rows. A row group that keeps no row (its row ranges are empty, or its bloom filters or dictionaries drop it) takes no part: it closes no batch and leaves the row cap in place.
+**The plan.** Every input to these rules is known before a page is decoded, counts rows, and is the same for every column: the capacity ([batch sizing](#batch-sizing)), the units' files and always-match flags, a filtered read's matching-row cap, each row group's kept rows and the kept rows before the read ends in it, which are the rows of its `RowRanges` when page masks apply and all its rows otherwise. Masks apply to every decoded column of a row group or to none ([FETCH_PLANNING.md](FETCH_PLANNING.md#the-mask-capability-gate)), so every column keeps the same rows. A row group that keeps no row (its row ranges are empty, or its bloom filters or dictionaries drop it) takes no part: it closes no batch and leaves the matching-row cap in place.
 
 The plan is extended a row group at a time, as its unit is batched, in unit order ([units and files](#units-and-files)), so a row group's batches depend only on the row groups before it. Each row group is added exactly once, so every column reads the same batches, and `BatchPlan` fails the read on a row group added out of order.
 
@@ -276,7 +276,7 @@ any state before PLANNED: a step, or a fetch it waits for, fails → FAILED
 | Question | Answered |
 |---|---|
 | Does statistics prove every row matches? | Per row group: the unit's always-match flag → batch plan → the unit's `RowGroupBatches` → cell → `FlatBatch.filterAlwaysMatches` |
-| Where do batches close, and does the row cap still hold under a filter? | Per row group, by the batch plan, as the unit is batched ([When a batch closes](#when-a-batch-closes), [row limits](#row-limits)) |
+| Where do batches close, and where does the read end? | Per row group, by the batch plan, as the unit is batched ([When a batch closes](#when-a-batch-closes), [row limits](#row-limits)) |
 | Batch-matcher or per-row filter evaluation? | From the predicate's shape alone (`BatchFilterCompiler.tryCompile`) |
 | Batch size | From the first file ([batch sizing](#batch-sizing)) |
 | Does the read have any work? | Found by the read itself: a read that lists no unit, or whose Bloom filters or dictionaries drop every unit, ends its columns at once and returns no row |
@@ -297,24 +297,24 @@ Within a file, a batch continues from one row group into the next, except where 
 
 ### Filter flags
 
-The always-match decision travels from the unit to the column in the row group's batches (`RowGroupBatches`), and the placement stamps it on each cell it opens beside the file name. A filter-only column in an always-match row group is not read: it holds none of the unit's ranges, places nothing, and its placement seals the cell the plan closes before the row group and ends where the row cap ends it in the row group. The consumer-side rules are in [RECORD_FILTERING.md](RECORD_FILTERING.md#filter-only-column-skip).
+The always-match decision travels from the unit to the column in the row group's batches (`RowGroupBatches`), and the placement stamps it on each cell it opens beside the file name. A filter-only column in an always-match row group is not read: it holds none of the unit's ranges, places nothing, and its placement seals the cell the plan closes before the row group and ends where the read ends in the row group. The consumer-side rules are in [RECORD_FILTERING.md](RECORD_FILTERING.md#filter-only-column-skip).
 
 ## Row limits, failures and close
 
 ### Row limits
 
-`maxRows` (from `head(n)`, and `n + head` for a filtered `skip(n)`, see [ROW_READER.md](ROW_READER.md)) reaches the read and the batch plan of a row reader or a column read. For an unfiltered `skip`, the batch plan's cap also counts the residue the reader drops, where the read returns it. It is enforced at four levels:
+Two controls end a read: `maxRows` (from `head(n)`, and `n + head` for a filtered `skip(n)`, see [ROW_READER.md](ROW_READER.md)), and the end of a physical window (a column read's `rowRange`). The listing turns both into one end per unit, `UnitListing.limit`: the rows of the row group the read reaches, the residue of a skip included where the read returns it. Under a filter, `maxRows` counts matching rows, and the batch plan also holds it as a matching-row cap, since only it knows which units keep rows:
 
 | Level | Where | Unfiltered read | Filtered read |
 |---|---|---|---|
-| Listing | the planner's row budget (`RowGroupPlanner`) | Stops listing row groups and files once the budget is covered, so every fetch the read starts is needed | Counts the rows of row groups statistics prove to match and stops listing once they cover the budget; the first row group statistics leave undecided lifts it for the rest of the read |
-| Pages | the unit's share of the budget ([FETCH_PLANNING.md](FETCH_PLANNING.md#row-limits)) | Truncates the last unit's pages where their rows are known from the OffsetIndex; a scan stops once its column's placement has placed its last row | As unfiltered while the listing budget holds; no truncation once it is lifted |
-| Batch plan | `BatchPlan` | Ends the last batch at the cap; every column publishes it and finishes | Holds the cap while every row group with kept rows is an always-match one; drops it for the rest of the read at the first undecided one |
-| Reader | Match counting | — | Counts matches against the cap |
+| Listing | the planner's row budget and window (`RowGroupPlanner`) | Stops listing row groups and files once the budget or the window is covered, so every fetch the read starts is needed; the unit the read ends in takes what is left as its limit | The window as unfiltered. The budget counts the rows of row groups statistics prove to match, every row of which is returned; the first row group statistics leave undecided that the listing lists lifts it for the rest of the read |
+| Pages | the unit's limit ([FETCH_PLANNING.md](FETCH_PLANNING.md#row-limits)) | Truncates the pages from the limit on where their rows are known from the OffsetIndex, and masks the rows from the limit on where the row group takes a mask; a scan stops once its column's placement has placed its last row | As unfiltered for the units the budget or window limits |
+| Batch plan | `BatchPlan` | Ends the read after the unit's kept rows before its limit; every column publishes the last batch and finishes | As unfiltered, and holds the matching-row cap while every unit that keeps rows is an always-match one, ending the read where the cap is reached; drops the cap for the rest of the read at the first undecided unit that keeps rows |
+| Reader | Match counting | — | Counts matches against `maxRows` |
 
-A column whose placement reaches the cap takes no further page; once every column's has, the read plans nothing more. A page is the smallest decode unit: a page that straddles the cap is decoded and filled up to the cap.
+A column whose placement reaches the read's end takes no further page; once every column's has, the read plans nothing more. Where the row group takes no mask, a page that straddles the end is decoded and filled up to it.
 
-The end of a physical window (a column read's `rowRange`) bounds the read with or without a filter. The listing stops at the row group the end lies in, whose row limit is the end, so its pages are truncated as for a cap; the batch plan ends the read after that row group's kept rows before the end, which every column publishes and finishes on as at the cap.
+The listing lifts the budget at the first undecided row group it lists, before its Bloom filters, dictionaries and page index are read. Where those then empty the row group, it keeps no rows and the batch plan's cap still holds, so the read still ends at the cap in the proven row groups after it; the units past that end are listed but never batched, and none of their data is fetched.
 
 Tests: `BatchPlanTest`, `ColumnPlacerTest`, `AlwaysMatchingRowGroupTest`, `MultiFilePlanningTest`, `S3SelectiveReadJfrIT` (s3).
 

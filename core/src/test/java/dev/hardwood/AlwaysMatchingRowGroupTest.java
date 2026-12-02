@@ -9,10 +9,15 @@ package dev.hardwood;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.internal.io.CountingInputFile;
+import dev.hardwood.metadata.ColumnChunk;
+import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
@@ -108,6 +113,38 @@ class AlwaysMatchingRowGroupTest {
         // Every matching row, so the cap never binds — the handoff still has to yield
         // exactly the 249 rows below the threshold.
         assertHeadUnderPartlyProvenFilter(500, 249);
+    }
+
+    /// Statistics leave row group 0 undecided for `k == 50`, and its dictionary then empties it;
+    /// row groups 1 to 6 are proven to match. The emptied row group keeps no row, so the cap still
+    /// holds and ends the read in row group 1: no data of a later row group is fetched.
+    @Test
+    void aRowGroupItsDictionaryEmptiesLeavesTheCapHeld() throws Exception {
+        CountingInputFile file = new CountingInputFile(InputFile.of(
+                Paths.get("src/test/resources/filtered_head_after_pruned_row_group.parquet")));
+        List<Long> values = new ArrayList<>();
+        List<RowGroup> rowGroups;
+        try (ParquetFileReader reader = ParquetFileReader.open(file);
+             RowReader rows = reader.buildRowReader()
+                     .filter(FilterPredicate.eq("k", 50L))
+                     .head(10)
+                     .build()) {
+            rowGroups = reader.getFileMetaData().rowGroups();
+            while (rows.hasNext()) {
+                rows.next();
+                values.add(rows.getLong("v"));
+            }
+        }
+        assertThat(values).containsExactlyElementsOf(LongStream.range(10_000, 10_010).boxed().toList());
+        for (int rg = 2; rg < rowGroups.size(); rg++) {
+            for (ColumnChunk chunk : rowGroups.get(rg).columns()) {
+                long start = chunk.chunkStartOffset();
+                long end = start + chunk.metaData().totalCompressedSize();
+                assertThat(file.reads())
+                        .as("reads of row group %d, past the one the cap ends the read in", rg)
+                        .noneMatch(read -> read.offset() < end && read.end() > start);
+            }
+        }
     }
 
     /// Reads `head(head)` under `lt(id, 250)` and asserts it yields ids `1..expectedRows`.
