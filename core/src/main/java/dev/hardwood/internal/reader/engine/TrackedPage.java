@@ -19,7 +19,7 @@ import dev.hardwood.internal.reader.plan.NeededPage;
 /// A page of a batched unit, from the start of its tracking until it is decoded: the page, the ranges its bytes
 /// lie in, its chunk's dictionary (`null` for a chunk without one), and, once [CellWriter] has
 /// given them, its decoder and task and whether it is ready
-/// to be placed. A dictionary page (`data` false) produces its chunk's dictionary's values. Used
+/// to be placed. A dictionary page ([NeededPage#isDictionary]) produces its chunk's dictionary's values. Used
 /// under the read's lock.
 final class TrackedPage {
 
@@ -29,7 +29,6 @@ final class TrackedPage {
     private final NeededPage page;
     private final List<RangeFetch> ranges;
     private final ChunkDictionary dictionary;
-    private final boolean data;
     /// the rows a page its inline statistics drop stands for, as nulls without bytes; `0` for a
     /// page read from its bytes
     private int placeholder;
@@ -45,14 +44,13 @@ final class TrackedPage {
     private boolean done;
 
     TrackedPage(Unit.Batched unit, int column, long key, NeededPage page, List<RangeFetch> ranges,
-                ChunkDictionary dictionary, boolean data) {
+                ChunkDictionary dictionary) {
         this.unit = unit;
         this.column = column;
         this.key = key;
         this.page = page;
         this.ranges = ranges;
         this.dictionary = dictionary;
-        this.data = data;
     }
 
     Unit.Batched unit() {
@@ -93,7 +91,7 @@ final class TrackedPage {
 
     /// Whether it is a data page; a dictionary page produces its chunk's dictionary's values.
     boolean data() {
-        return data;
+        return !page.isDictionary();
     }
 
     /// The rows it stands for as nulls, read from no bytes; `0` for a page read from its bytes.
