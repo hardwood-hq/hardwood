@@ -293,7 +293,7 @@ final class ColumnScan implements Closeable {
     private static void compactFlatBatchInPlace(FlatBatch batch, int[] kept, int count) {
         Object values = batch.values;
         if (values instanceof BinaryBatchValues binary) {
-            batch.values = LeafCompaction.compactBinary(binary, kept, count);
+            batch.values = binary.compact(kept, count);
         }
         else {
             compactPrimitiveInPlace(values, kept, count);

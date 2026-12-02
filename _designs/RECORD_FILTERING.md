@@ -144,7 +144,7 @@ A filtered `ColumnReaders` is a grouped read over `decoded()` plus a per-batch *
 
 Both backends produce the same selection representation, so compaction does not depend on the backend.
 
-**Flat compaction.** `ColumnScan` gathers a fixed-width value array in place (the selection is strictly ascending with `kept[j] >= j`, so no slot is overwritten before it is read), compacts the validity bitmap, and rebuilds a variable-length leaf through `LeafCompaction.compactBinary`, which carries a dictionary-encoded leaf's dictionary and entry indices through.
+**Flat compaction.** `ColumnScan` gathers a fixed-width value array in place (the selection is strictly ascending with `kept[j] >= j`, so no slot is overwritten before it is read), compacts the validity bitmap, and rebuilds a variable-length leaf through `BinaryBatchValues.compact`, which carries a dictionary-encoded leaf's dictionary and entry indices through.
 
 **Nested compaction.** A nested batch is compacted on its raw `(definitionLevels, repetitionLevels, values)` triplet, before the real-items view exists: each selected top-level record is the contiguous level run starting at its record offset, and compaction copies those runs. `ColumnReader` then derives layer offsets, validity and the real-items leaf from the compacted triplet, through the same code an unfiltered read uses, so no layer bookkeeping is recomputed by hand. The filtered column path therefore runs nested columns in `REAL_VIEW_KEEP_LEVELS` mode. A fixed-size-list batch has no level arrays and stays fixed-width, since selection keeps whole records.
 
