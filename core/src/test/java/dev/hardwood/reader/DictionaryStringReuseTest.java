@@ -415,7 +415,7 @@ class DictionaryStringReuseTest {
     }
 
     /// The compacted nested path interns too: reading the `tags` list compacts the
-    /// leaf (`compactBinary`), which carries the chunk dictionary through — so
+    /// leaf (`BinaryBatchValues.compact`), which carries the chunk dictionary through — so
     /// `getStrings()` returns the exact values in leaf order *and* reuses one
     /// interned instance per distinct value. `dict_nested_repeats.parquet` leaf 1
     /// is the `tags` `list<string>` element.
@@ -448,7 +448,7 @@ class DictionaryStringReuseTest {
     }
 
     /// The compacted flat path interns too: a filter drops rows and compacts the
-    /// leaf (`compactBinary`), which carries the chunk dictionary through.
+    /// leaf (`BinaryBatchValues.compact`), which carries the chunk dictionary through.
     /// `dictionary_uncompressed.parquet` is `id` + dictionary `category`
     /// `[A, B, A, C, B]`; `id < 4` keeps `[A, B, A]`, so the two kept "A"s are one
     /// interned instance.

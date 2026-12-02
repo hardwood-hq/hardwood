@@ -18,7 +18,7 @@ public final class LeafCompaction {
 
     /// Returns a fresh array holding `raw[map[i]]` for each real-leaf index `i`.
     /// The result is sized to `map.length`; the caller owns it outright, except
-    /// that a varlength leaf shares `raw`'s bytes (see [#compactBinary]).
+    /// that a varlength leaf shares `raw`'s bytes (see [BinaryBatchValues#compact]).
     public static Object compact(Object raw, int[] map) {
         int n = map.length;
         return switch (raw) {
@@ -57,19 +57,8 @@ public final class LeafCompaction {
                 }
                 yield out;
             }
-            case BinaryBatchValues bbv -> compactBinary(bbv, map, n);
+            case BinaryBatchValues bbv -> bbv.compact(map, n);
             default -> throw new IllegalStateException("Unexpected leaf array type: " + raw.getClass());
         };
-    }
-
-    /// Compacts a varlength leaf to the records at `map[0..count)`. `map` may be
-    /// an oversized reusable buffer (flat in-place path) or an exact gather index
-    /// (nested path); only its `[0, count)` prefix is read. Only the views are
-    /// gathered: the result shares `raw`'s buffers (see [BinaryBatchValues#compact]). A dictionary-encoded leaf carries its chunk
-    /// dictionary and gathered entry indices through, so `getStrings()` still reuses
-    /// the interned instances and the column reader's dictionary ids describe the
-    /// compacted values.
-    public static BinaryBatchValues compactBinary(BinaryBatchValues raw, int[] map, int count) {
-        return raw.compact(map, count);
     }
 }

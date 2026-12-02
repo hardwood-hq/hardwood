@@ -457,7 +457,7 @@ public final class BinaryBatchValues {
     ///
     /// @throws IllegalStateException for a batch that keeps its chunks ([#keepChunks]), whose
     ///         next fill writes them again
-    BinaryBatchValues compact(int[] map, int count) {
+    public BinaryBatchValues compact(int[] map, int count) {
         if (keepsChunks) {
             throw new IllegalStateException("A batch that keeps its chunks for its next fill cannot be compacted");
         }
