@@ -16,6 +16,7 @@ import dev.hardwood.internal.predicate.BoundsReadability;
 import dev.hardwood.internal.predicate.LogContext;
 import dev.hardwood.internal.predicate.PageDropPredicates;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
+import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.PageFormatProbe;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.fetch.FileRange;
@@ -354,11 +355,7 @@ final class HeaderScanner {
             PageHeader header = parsed.header();
             found.add(new Found(parsed, position, length));
             position += length;
-            values -= switch (header.type()) {
-                case DATA_PAGE -> header.dataPageHeader().numValues();
-                case DATA_PAGE_V2 -> header.dataPageHeaderV2().numValues();
-                default -> 0;
-            };
+            values -= DataPage.valuesOf(header);
         }
         return new Step(found, position, null);
     }
@@ -381,8 +378,7 @@ final class HeaderScanner {
                 }
             }
             else if (type == PageType.DATA_PAGE || type == PageType.DATA_PAGE_V2) {
-                int values = type == PageType.DATA_PAGE ? f.header().dataPageHeader().numValues()
-                        : f.header().dataPageHeaderV2().numValues();
+                int values = DataPage.valuesOf(f.header());
                 // a page past the last row the column needs is passed, not placed, and its values
                 // still count toward the chunk's
                 if (!needsNoFurtherRow(s)) {
