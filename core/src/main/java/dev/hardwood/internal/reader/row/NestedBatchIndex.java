@@ -153,30 +153,27 @@ final class NestedBatchIndex {
         return columnSchemas[projectedCol].maxRepetitionLevel();
     }
 
-    /// Get the boxed value at the given index (for generic access paths).
+    /// Get the boxed physical value at the given index (for generic access paths).
     /// For byte-array physical types this materialises a fresh `byte[]`
-    /// copy out of [BinaryBatchValues].
+    /// copy out of [BinaryBatchValues], or, for a `FLOAT16` held widened to floats, the two bytes
+    /// it stores.
     Object getValue(int projectedCol, int valueIndex) {
-        Object arr = valueArrays[projectedCol];
-        return switch (arr) {
-            case int[] a -> a[valueIndex];
-            case long[] a -> a[valueIndex];
-            case float[] a -> a[valueIndex];
-            case double[] a -> a[valueIndex];
-            case boolean[] a -> a[valueIndex];
-            case BinaryBatchValues bbv -> bbv.byteArrayAt(valueIndex);
-            default -> throw new IllegalStateException("Unexpected array type: " + arr.getClass());
-        };
+        return LeafDecoder.storedAt(valueArrays[projectedCol], valueIndex, column(projectedCol));
+    }
+
+    /// The schema of `projectedCol`, `null` for an index built without schemas.
+    private ColumnSchema column(int projectedCol) {
+        return columnSchemas != null ? columnSchemas[projectedCol] : null;
     }
 
     /// Get a fresh byte[] copy of value `valueIndex` for a varlength column.
     byte[] getBinary(int projectedCol, int valueIndex) {
-        return ((BinaryBatchValues) valueArrays[projectedCol]).byteArrayAt(valueIndex);
+        return LeafDecoder.bytesAt(valueArrays[projectedCol], valueIndex, column(projectedCol));
     }
 
     /// Tests value `valueIndex` of a varlength column with `test`, without a copy of it.
     boolean testBinary(int projectedCol, int valueIndex, BinaryValueTest test) {
-        return ((BinaryBatchValues) valueArrays[projectedCol]).testAt(valueIndex, test);
+        return LeafDecoder.testBytesAt(valueArrays[projectedCol], valueIndex, column(projectedCol), test);
     }
 
     /// Get a UTF-8 decoded string for value `valueIndex` of a varlength column.
@@ -192,7 +189,7 @@ final class NestedBatchIndex {
             case STRING -> getString(projectedCol, valueIndex);
             case INT96_TIMESTAMP -> LeafDecoder.int96TimestampAt(valueArrays[projectedCol], valueIndex);
             case CONVERT -> convertLeaf(projectedCol, valueIndex, schema);
-            case GROUP, RAW -> LeafDecoder.decode(getValue(projectedCol, valueIndex), schema);
+            case GROUP, RAW -> getValue(projectedCol, valueIndex);
         };
     }
 
@@ -200,10 +197,9 @@ final class NestedBatchIndex {
     /// fails naming the file and the column it was read from.
     private Object convertLeaf(int projectedCol, int valueIndex, SchemaNode schema) {
         try {
-            return valueArrays[projectedCol] instanceof BinaryBatchValues binary
-                    && schema instanceof SchemaNode.PrimitiveNode leaf
-                    ? LeafDecoder.convertAt(binary, valueIndex, leaf.type(), leaf.logicalType())
-                    : LeafDecoder.decode(getValue(projectedCol, valueIndex), schema);
+            // only a leaf is classified CONVERT
+            return LeafDecoder.convertAt(valueArrays[projectedCol], valueIndex,
+                    ((SchemaNode.PrimitiveNode) schema).column());
         }
         catch (RuntimeException e) {
             String column = columnSchemas != null ? columnSchemas[projectedCol].fieldPath().toString() : null;

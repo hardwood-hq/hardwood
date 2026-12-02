@@ -89,7 +89,7 @@ class SpeculativeErrorTest {
         }
         List<NestedLevelComputer.Layers> flat = new ArrayList<>();
         flat.add(null);
-        return read.start(ProjectedSchema.create(schema, ROW), flat, NestedIndexMode.ALL_ITEMS, false, 10, 1,
+        return read.start(ProjectedSchema.create(schema, ROW), flat, NestedIndexMode.ALL_ITEMS, false, false, 10, 1,
                 List.of(exchange), null);
     }
 

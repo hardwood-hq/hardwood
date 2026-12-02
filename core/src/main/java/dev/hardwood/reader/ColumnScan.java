@@ -112,8 +112,8 @@ final class ColumnScan implements Closeable {
         }
         CompiledBatchFilter compiled = filter == null ? null : SelectionEngine.compile(schema, decoded, filter);
         ReadEngine engine = compiled == null
-                ? read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, batchSize, budgetRows)
-                : read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, batchSize, budgetRows,
+                ? read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, false, batchSize, budgetRows)
+                : read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, false, batchSize, budgetRows,
                         exchanges(schema, decoded, nestedLayers, compiled, batchSize), compiled.columnMatchers());
         List<BatchExchange<?>> exchanges = engine.exchanges();
         ColumnCursor[] cursors = new ColumnCursor[exchanges.size()];

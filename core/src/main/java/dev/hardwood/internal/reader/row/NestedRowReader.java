@@ -214,7 +214,7 @@ public final class NestedRowReader implements FileAwareRowReader {
                     read.referenceFileName()));
         }
         ReadEngine engine = read.start(decoded, columnLayers, NestedIndexMode.ALL_ITEMS, fixedListFastPathEnabled,
-                batchSize, budgetRows, new ArrayList<>(Arrays.asList(buffers)), null);
+                true, batchSize, budgetRows, new ArrayList<>(Arrays.asList(buffers)), null);
         // a build that fails once the read has started, its first batch's included, closes the read
         try {
             NestedRowReader reader = new NestedRowReader(buffers, schema, projection.payload(), dataView,

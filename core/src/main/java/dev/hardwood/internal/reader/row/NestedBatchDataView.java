@@ -221,12 +221,11 @@ public final class NestedBatchDataView {
         if (batchIndex.isElementNull(projCol, valueIdx)) {
             throw new NullPointerException(prefix() + "Column '" + name + "' is null");
         }
-        if (p.schema().type() == PhysicalType.FLOAT) {
-            return ((float[]) batchIndex.valueArrays[projCol])[valueIdx];
+        if (p.schema().type() != PhysicalType.FLOAT) {
+            LogicalAccessorKind.requireFloat16(batchIndex.fileName, p.schema());
         }
-        LogicalAccessorKind.requireFloat16(batchIndex.fileName, p.schema());
         try {
-            return LeafDecoder.float16At(batchIndex.valueArrays[projCol], valueIdx);
+            return LeafDecoder.floatAt(batchIndex.valueArrays[projCol], valueIdx);
         }
         catch (RuntimeException e) {
             throw ExceptionContext.addFileContext(currentFileName, e);
@@ -280,12 +279,11 @@ public final class NestedBatchDataView {
             throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
         }
         TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitiveByIndex(projectedIndex);
-        if (p.schema().type() == PhysicalType.FLOAT) {
-            return ((float[]) fieldValueArrays[projectedIndex])[valueIdx];
+        if (p.schema().type() != PhysicalType.FLOAT) {
+            LogicalAccessorKind.requireFloat16(batchIndex.fileName, p.schema());
         }
-        LogicalAccessorKind.requireFloat16(batchIndex.fileName, p.schema());
         try {
-            return LeafDecoder.float16At(fieldValueArrays[projectedIndex], valueIdx);
+            return LeafDecoder.floatAt(fieldValueArrays[projectedIndex], valueIdx);
         }
         catch (RuntimeException e) {
             throw ExceptionContext.addFileContext(currentFileName, e);
@@ -375,7 +373,12 @@ public final class NestedBatchDataView {
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
             return null;
         }
-        return ((BinaryBatchValues) fieldValueArrays[projectedIndex]).byteArrayAt(valueIdx);
+        Object values = fieldValueArrays[projectedIndex];
+        if (values instanceof BinaryBatchValues binary) {
+            return binary.byteArrayAt(valueIdx);
+        }
+        // a FLOAT16 held as floats, or a column that holds no bytes
+        return LeafDecoder.bytesAt(values, valueIdx, lookupPrimitiveByIndex(projectedIndex).schema().column());
     }
 
     /// Tests the value of the binary field at `projectedIndex`; see
@@ -386,7 +389,13 @@ public final class NestedBatchDataView {
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
             throw new IllegalStateException("Field '" + lookupPrimitiveByIndex(projectedIndex).schema().name() + "' is null");
         }
-        return ((BinaryBatchValues) fieldValueArrays[projectedIndex]).testAt(valueIdx, test);
+        Object values = fieldValueArrays[projectedIndex];
+        if (values instanceof BinaryBatchValues binary) {
+            return binary.testAt(valueIdx, test);
+        }
+        // a FLOAT16 held as floats, or a column that holds no bytes
+        return LeafDecoder.testBytesAt(values, valueIdx, lookupPrimitiveByIndex(projectedIndex).schema().column(),
+                test);
     }
 
     public LocalDate getDate(int projectedIndex) {

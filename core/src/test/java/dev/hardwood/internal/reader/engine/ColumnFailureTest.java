@@ -158,7 +158,7 @@ class ColumnFailureTest {
                         : BatchExchange.detachingFlat(name, BATCH_SIZE));
                 layers.add(throughLevels ? allLayers[column] : null);
             }
-            ReadEngine engine = prepared.start(decoded, layers, NestedIndexMode.ALL_ITEMS, false, BATCH_SIZE,
+            ReadEngine engine = prepared.start(decoded, layers, NestedIndexMode.ALL_ITEMS, false, false, BATCH_SIZE,
                     BATCH_SIZE, exchanges, null);
             return new Read(context, engine, exchanges);
         }

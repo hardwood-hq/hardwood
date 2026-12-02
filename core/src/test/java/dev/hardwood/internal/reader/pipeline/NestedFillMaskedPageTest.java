@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.TestDecodeBuffers;
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.NestedBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
@@ -166,7 +167,7 @@ class NestedFillMaskedPageTest {
     private record Column(ColumnSchema schema, NestedLevelComputer.Layers layers) {
 
         NestedBatch fill(NestedCell cell) {
-            return NestedFill.fill(cell, BatchExchange.detachingNested(schema.name(), 16), schema, layers,
+            return NestedFill.fill(cell, BatchExchange.detachingNested(schema.name(), 16), schema, BatchValueForm.of(schema), layers,
                     NestedIndexMode.ALL_ITEMS, new BinaryBatchValues.ViewDemand(), TestDecodeBuffers.create());
         }
     }

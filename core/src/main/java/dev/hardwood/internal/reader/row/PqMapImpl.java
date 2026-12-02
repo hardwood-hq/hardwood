@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.internal.variant.PqVariantImpl;
@@ -270,12 +271,30 @@ final class PqMapImpl implements PqMap {
         Objects.requireNonNull(key, "key");
         requireBinaryKey("bytes");
         int keyProjCol = mapDesc.keyProjCol();
+        if (batch.valueArrays[keyProjCol] instanceof float[] floats) {
+            return indexOfFloat16Key(keyProjCol, floats, key);
+        }
         BinaryBatchValues keys = (BinaryBatchValues) batch.valueArrays[keyProjCol];
         for (int i = end - 1; i >= start; i--) {
             if (batch.isElementNull(keyProjCol, i)) {
                 continue;
             }
             if (keys.equalsAt(i, key)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /// The index of the last entry whose `FLOAT16` key, held widened to floats, stores `key`, or
+    /// `-1`. Widening is exact and one-to-one, so the stored bytes match where the floats' bits do.
+    private int indexOfFloat16Key(int keyProjCol, float[] keys, byte[] key) {
+        if (key.length != Short.BYTES) {
+            return -1;
+        }
+        int bits = Float.floatToRawIntBits(LogicalTypeConverter.float16At(key, 0));
+        for (int i = end - 1; i >= start; i--) {
+            if (!batch.isElementNull(keyProjCol, i) && Float.floatToRawIntBits(keys[i]) == bits) {
                 return i;
             }
         }
@@ -683,11 +702,10 @@ final class PqMapImpl implements PqMap {
             SchemaNode.PrimitiveNode primitive = requirePrimitiveValue();
             if (primitive.type() != PhysicalType.FLOAT) {
                 // Ruling out FLOAT first lets the shared guard name a value that is
-                // neither, rather than leaving it to the cast below.
+                // neither, rather than leaving it to the read below.
                 LogicalAccessorKind.requireFloat16(batch.fileName, primitive);
-                return LeafDecoder.float16At(batch.valueArrays[valueProjCol], valueIdx);
             }
-            return ((float[]) batch.valueArrays[valueProjCol])[valueIdx];
+            return LeafDecoder.floatAt(batch.valueArrays[valueProjCol], valueIdx);
         }
 
         @Override

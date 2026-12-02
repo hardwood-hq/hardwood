@@ -15,6 +15,7 @@ import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.encoding.EncodedValues;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.metadata.CompressionCodec;
@@ -361,7 +362,7 @@ class PageValuesValidationTest {
         byte[] body = DataPages.concat(EncodedValues.deltaInts(new int[]{ 2_000_000_000 }, 0, 1),
                 EncodedValues.deltaInts(new int[]{ 0 }, 0, 1));
         PageDecoder decoder = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED,
-                new WorkingSet(1, 1024 * 1024).column(0, column));
+                new WorkingSet(1, 1024 * 1024).column(0, column, BatchValueForm.of(column)));
 
         assertThatThrownBy(() -> DataPages.read(decoder, column, DataPages.page(Encoding.DELTA_BYTE_ARRAY, 1, body),
                 null))
@@ -503,7 +504,7 @@ class PageValuesValidationTest {
     void nullPlaceholderIsChargedBeforeItsLevelsAreAllocated() {
         ColumnSchema column = DataPages.optional(PhysicalType.INT64, null);
         PageDecoder decoder = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED,
-                new WorkingSet(1, 1024 * 1024).column(0, column));
+                new WorkingSet(1, 1024 * 1024).column(0, column, BatchValueForm.of(column)));
 
         // A placeholder of the most values a page may declare, from a page its statistics dropped
         assertThatThrownBy(() -> decoder.nulls(Integer.MAX_VALUE - 9, new PageDecoder.LevelScratch(), false))

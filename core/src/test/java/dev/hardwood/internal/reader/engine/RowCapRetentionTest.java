@@ -69,7 +69,7 @@ class RowCapRetentionTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2);
              ReadEngine engine = ReadEngines.prepared(List.of(file), context, ColumnProjection.all(),
                      FilterPredicate.gtEq("v", 0L), 10).start(ProjectedSchema.create(SCHEMA, ColumnProjection.all()),
-                     layers, NestedIndexMode.ALL_ITEMS, false, BATCH_SIZE, BATCH_SIZE, List.of(exchange), null)) {
+                     layers, NestedIndexMode.ALL_ITEMS, false, false, BATCH_SIZE, BATCH_SIZE, List.of(exchange), null)) {
             long rows = 0;
             Object batch;
             while ((batch = exchange.poll()) != null && ((FlatBatch) batch).recordCount > 0) {

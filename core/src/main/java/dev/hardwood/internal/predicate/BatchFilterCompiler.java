@@ -65,6 +65,7 @@ import dev.hardwood.internal.predicate.matcher.longs.UnsignedLongLtEqBatchMatche
 import dev.hardwood.internal.predicate.matcher.nulls.IsNotNullBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.nulls.IsNullBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.nulls.NoRowBatchMatcher;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.schema.FileSchema;
 
 /// Compiles an eligible [ResolvedPredicate] into a [CompiledBatchFilter]:
@@ -87,7 +88,8 @@ import dev.hardwood.schema.FileSchema;
 /// caller falls back to the row reader's record-level matcher.
 ///
 /// A binary leaf only ever names a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96`
-/// column, each of which reaches the batch as a
+/// column, each of which, but for a `FLOAT16` column a read holds as floats (not eligible), reaches
+/// the batch as a
 /// [dev.hardwood.internal.reader.batch.BinaryBatchValues] holding the stored bytes. That is
 /// what lets every such leaf compile and the matchers cast `batch.values` to it
 /// unchecked; the order its [ByteColumnOrder] names is then the only thing
@@ -102,14 +104,18 @@ public final class BatchFilterCompiler {
     ///        batch whose validity is clear wherever the leaf or a group above it is absent, as on
     ///        [dev.hardwood.internal.reader.row.FlatRowReader]. Without it only top-level leaves
     ///        are eligible.
+    /// @param widensFloat16 whether the read holds a `FLOAT16` column's values as floats
+    ///        ([dev.hardwood.internal.reader.batch.BatchValueForm]). A byte literal on such a column
+    ///        is then not eligible: its matchers test stored bytes, which the batch does not hold.
     public static CompiledBatchFilter tryCompile(ResolvedPredicate predicate, FileSchema schema,
-            IntUnaryOperator topLevelFieldIndex, boolean structLeaves) {
+            IntUnaryOperator topLevelFieldIndex, boolean structLeaves, boolean widensFloat16) {
+        Target target = new Target(structLeaves, widensFloat16);
         // Shared scratch array — threaded through every recursive `compile` call
         // and populated in-place as subtrees commit their per-column matchers.
         // Not a "result" of any subtree; it lives here, so its lifetime is one
         // tryCompile invocation.
         ColumnBatchMatcher[] matchers = new ColumnBatchMatcher[schema.getColumnCount()];
-        Result r = compile(predicate, schema, topLevelFieldIndex, structLeaves, matchers);
+        Result r = compile(predicate, schema, topLevelFieldIndex, target, matchers);
         if (r == null) {
             return null;
         }
@@ -148,20 +154,22 @@ public final class BatchFilterCompiler {
     }
 
     private static Result compile(ResolvedPredicate p, FileSchema schema, IntUnaryOperator projection,
-            boolean structLeaves, ColumnBatchMatcher[] matchers) {
+            Target target, ColumnBatchMatcher[] matchers) {
         if (p instanceof ResolvedPredicate.And(List<ResolvedPredicate> children)) {
-            return compileCompound(children, false, schema, projection, structLeaves, matchers);
+            return compileCompound(children, false, schema, projection, target, matchers);
         }
         if (p instanceof ResolvedPredicate.Or(List<ResolvedPredicate> children)) {
-            return compileCompound(children, true, schema, projection, structLeaves, matchers);
+            return compileCompound(children, true, schema, projection, target, matchers);
         }
-        return compileLeaf(p, schema, projection, structLeaves);
+        return compileLeaf(p, schema, projection, target);
     }
 
     private static Result compileLeaf(ResolvedPredicate leaf, FileSchema schema, IntUnaryOperator projection,
-                                      boolean structLeaves) {
+                                      Target target) {
         int fileIdx = leafColumnIndex(leaf);
-        if (fileIdx == -1 || !(structLeaves || isTopLevel(schema, fileIdx)) || !isSupported(leaf)) {
+        if (fileIdx == -1 || !(target.structLeaves() || isTopLevel(schema, fileIdx)) || !isSupported(leaf)
+                || target.widensFloat16() && isBinaryLeaf(leaf)
+                        && BatchValueForm.isFloat16(schema.getColumn(fileIdx))) {
             return null;
         }
         int projected = projection.applyAsInt(fileIdx);
@@ -199,10 +207,10 @@ public final class BatchFilterCompiler {
     }
 
     private static Result compileCompound(List<ResolvedPredicate> children, boolean isOr,
-            FileSchema schema, IntUnaryOperator projection, boolean structLeaves, ColumnBatchMatcher[] matchers) {
+            FileSchema schema, IntUnaryOperator projection, Target target, ColumnBatchMatcher[] matchers) {
         int n = children.size();
         if (n == 1) {
-            return compile(children.getFirst(), schema, projection, structLeaves, matchers);
+            return compile(children.getFirst(), schema, projection, target, matchers);
         }
         // Compile each child and track whether every child so far is single-column
         // on the same column. `sharedColumnIndex` ends >= 0 iff that holds for all
@@ -210,7 +218,7 @@ public final class BatchFilterCompiler {
         Result[] childResults = new Result[n];
         int sharedColumnIndex = -1;
         for (int i = 0; i < n; i++) {
-            Result cr = compile(children.get(i), schema, projection, structLeaves, matchers);
+            Result cr = compile(children.get(i), schema, projection, target, matchers);
             if (cr == null) {
                 return null;
             }
@@ -299,6 +307,16 @@ public final class BatchFilterCompiler {
 
     private static boolean isTopLevel(FileSchema schema, int columnIndex) {
         return schema.getColumn(columnIndex).fieldPath().elements().size() == 1;
+    }
+
+    /// The read a filter is compiled for: whether it reads the leaves below non-repeated structs as
+    /// flat batches, and whether it holds a `FLOAT16` column's values as floats.
+    private record Target(boolean structLeaves, boolean widensFloat16) {
+    }
+
+    /// Whether `leaf` tests a column's stored bytes.
+    private static boolean isBinaryLeaf(ResolvedPredicate leaf) {
+        return leaf instanceof ResolvedPredicate.BinaryPredicate || leaf instanceof ResolvedPredicate.BinaryInPredicate;
     }
 
     /// Whether this compiler has a batch matcher for the leaf.

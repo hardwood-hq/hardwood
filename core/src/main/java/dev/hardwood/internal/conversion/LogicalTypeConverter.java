@@ -43,6 +43,11 @@ public final class LogicalTypeConverter {
     private static final VarHandle INT_LE = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle LONG_BE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+    private static final int FLOAT_EXPONENT = 0x7F80_0000;
+    private static final int FLOAT16_EXPONENT = 0x7C00;
+    private static final int FLOAT16_SIGNIFICAND = 0x03FF;
+    /// The bits a half's significand moves up by to the top of a float's.
+    private static final int FLOAT16_SIGNIFICAND_SHIFT = 13;
 
     /// Whether a column is the legacy `INT96` timestamp: an `INT96` with no annotation, whose
     /// twelve bytes are nanoseconds of the day and a Julian day. Every reader of such a column
@@ -351,8 +356,32 @@ public final class LogicalTypeConverter {
     /// The single-precision value of the two little-endian bytes of a `FLOAT16` at `offset`, for a
     /// caller that has established the payload's width and words its own refusal of another.
     public static float float16At(byte[] bytes, int offset) {
-        return Float.float16ToFloat((short) SHORT_LE.get(bytes, offset));
+        return float16ToFloat((short) SHORT_LE.get(bytes, offset));
     }
+
+    /// The single-precision value of the `FLOAT16` bits `bits`. A `NaN` keeps its sign and its
+    /// payload, at the top of the float's significand, signalling or quiet, so that
+    /// [#float16Bits] gives back `bits`. [Float#float16ToFloat] leaves a signalling `NaN`'s quiet
+    /// bit to the platform, whose conversion instruction sets it.
+    public static float float16ToFloat(short bits) {
+        if ((bits & FLOAT16_EXPONENT) == FLOAT16_EXPONENT && (bits & FLOAT16_SIGNIFICAND) != 0) {
+            return Float.intBitsToFloat((bits & 0x8000) << 16 | FLOAT_EXPONENT
+                    | (bits & FLOAT16_SIGNIFICAND) << FLOAT16_SIGNIFICAND_SHIFT);
+        }
+        return Float.float16ToFloat(bits);
+    }
+
+    /// The `FLOAT16` bits of `value`, a float a half widened to ([#float16ToFloat]): the half's
+    /// own bits, a `NaN`'s payload included.
+    public static short float16Bits(float value) {
+        int bits = Float.floatToRawIntBits(value);
+        if ((bits & FLOAT_EXPONENT) == FLOAT_EXPONENT && (bits & 0x007F_FFFF) != 0) {
+            return (short) (bits >>> 16 & 0x8000 | FLOAT16_EXPONENT
+                    | bits >>> FLOAT16_SIGNIFICAND_SHIFT & FLOAT16_SIGNIFICAND);
+        }
+        return Float.floatToFloat16(value);
+    }
+
 
     /// Convert a legacy INT96 timestamp (12 bytes, little-endian: 8 bytes nanos-of-day,
     /// 4 bytes Julian day) to an [Instant]. Used by Apache Spark and Hive.

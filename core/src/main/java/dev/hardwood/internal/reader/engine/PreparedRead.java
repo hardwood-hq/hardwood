@@ -160,12 +160,15 @@ public final class PreparedRead {
     /// @param layers the layers of each decoded column decoded through levels, `null` for a flat
     ///        one, in decoded order
     /// @param indexMode what the batches of a column decoded through levels carry for their reader
+    /// @param widensFloat16 whether the read decodes a `FLOAT16` column into floats
+    ///        ([dev.hardwood.internal.reader.batch.BatchValueForm])
     /// @throws IllegalStateException if the read has started already
     /// @throws IOException if the first file cannot be read as its row groups are listed
     public ReadEngine start(ProjectedSchema decoded, List<NestedLevelComputer.Layers> layers,
-                            NestedIndexMode indexMode, boolean fixedListFastPathEnabled, int batchSize,
-                            long budgetRows) throws IOException {
-        return start(decoded, layers, indexMode, fixedListFastPathEnabled, batchSize, budgetRows, null, null);
+                            NestedIndexMode indexMode, boolean fixedListFastPathEnabled, boolean widensFloat16,
+                            int batchSize, long budgetRows) throws IOException {
+        return start(decoded, layers, indexMode, fixedListFastPathEnabled, widensFloat16, batchSize, budgetRows,
+                null, null);
     }
 
     /// Starts the read's decoded columns, and the reader tracks its engine until it closes.
@@ -173,6 +176,8 @@ public final class PreparedRead {
     /// @param layers the layers of each decoded column decoded through levels, `null` for a flat
     ///        one, in decoded order
     /// @param indexMode what the batches of a column decoded through levels carry for their reader
+    /// @param widensFloat16 whether the read decodes a `FLOAT16` column into floats
+    ///        ([dev.hardwood.internal.reader.batch.BatchValueForm])
     /// @param budgetRows the rows of the read's batch byte budget, which bound its look-ahead
     /// @param exchanges the exchange each decoded column publishes into, in decoded order: a flat
     ///        column's of [FlatBatch], one decoded through levels of
@@ -182,14 +187,15 @@ public final class PreparedRead {
     /// @throws IllegalStateException if the read has started already
     /// @throws IOException if the first file cannot be read as its row groups are listed
     public ReadEngine start(ProjectedSchema decoded, List<NestedLevelComputer.Layers> layers,
-                            NestedIndexMode indexMode, boolean fixedListFastPathEnabled, int batchSize,
-                            long budgetRows, List<BatchExchange<?>> exchanges, ColumnBatchMatcher[] filters)
+                            NestedIndexMode indexMode, boolean fixedListFastPathEnabled, boolean widensFloat16,
+                            int batchSize, long budgetRows, List<BatchExchange<?>> exchanges,
+                            ColumnBatchMatcher[] filters)
             throws IOException {
         if (started) {
             throw new IllegalStateException("The read has started already");
         }
         started = true;
-        ReadEngine engine = new ReadEngine(this, decoded, layers, indexMode, fixedListFastPathEnabled, batchSize,
+        ReadEngine engine = new ReadEngine(this, decoded, layers, indexMode, fixedListFastPathEnabled, widensFloat16, batchSize,
                 budgetRows, exchanges, filters, () -> tracking.closed(this));
         tracking.started(this, engine);
         return engine;

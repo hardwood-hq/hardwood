@@ -22,6 +22,7 @@ import dev.hardwood.internal.predicate.DictionaryBinaryBatchMatcher;
 import dev.hardwood.internal.predicate.PageDropPredicates;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
@@ -86,7 +87,8 @@ public final class ReadEngine implements Closeable {
     /// Starts `read`'s decoded columns; see [PreparedRead#start]. Closes what it started where its
     /// first file's listing fails, before the failure propagates.
     ReadEngine(PreparedRead read, ProjectedSchema decoded, List<NestedLevelComputer.Layers> layers,
-               NestedIndexMode indexMode, boolean fixedListFastPathEnabled, int batchSize, long budgetRows,
+               NestedIndexMode indexMode, boolean fixedListFastPathEnabled, boolean widensFloat16, int batchSize,
+               long budgetRows,
                List<BatchExchange<?>> exchanges, ColumnBatchMatcher[] filters, Runnable closeListener)
             throws IOException {
         this.closeListener = closeListener;
@@ -98,10 +100,12 @@ public final class ReadEngine implements Closeable {
         ReadQueue readQueue = context.hasPool() ? null : new ReadQueue(context);
         int n = decoded.getProjectedColumnCount();
         ColumnSchema[] schemas = new ColumnSchema[n];
+        BatchValueForm[] forms = new BatchValueForm[n];
         boolean[] filterOnly = new boolean[n];
         List<BatchExchange<?>> started = new ArrayList<>(n);
         for (int c = 0; c < n; c++) {
             schemas[c] = schema.getColumn(decoded.toOriginalIndex(c));
+            forms[c] = BatchValueForm.of(schemas[c], widensFloat16);
             filterOnly[c] = read.projection().isFilterOnly(c);
             String name = schemas[c].name();
             started.add(exchanges != null ? exchanges.get(c) : layers.get(c) != null
@@ -113,7 +117,7 @@ public final class ReadEngine implements Closeable {
         JobScheduler scheduler = driver.scheduler();
         RangeFetcher fetcher = new RangeFetcher(scheduler);
         publisher = new BatchPublisher(fetcher, readFailure, started, batchSize, CAP_BUDGETS * budgetRows);
-        ColumnContext columns = new ColumnContext(schemas, layers, new WorkingSet(outcomeTables(filters, n)),
+        ColumnContext columns = new ColumnContext(schemas, forms, layers, new WorkingSet(outcomeTables(filters, n)),
                 read.files().footersSupplied());
         cells = new CellWriter(scheduler, publisher, readFailure, columns, started, indexMode, fixedListFastPathEnabled,
                 batchSize, context.decompressorFactory(), filters);
@@ -122,7 +126,7 @@ public final class ReadEngine implements Closeable {
         HeaderScanner scanner = new HeaderScanner(scheduler, fetcher, tracker, cells, columns, readFailure,
                 read.pruning().prunesByMetadata() ? PageDropPredicates.byColumn(filter) : Map.of());
         planner = new RowGroupPlanner(scheduler, fetcher, publisher, readFailure, tracker, scanner, columns,
-                new BatchPlan(batchSize, BatchPlan.endsBatchesAtRowGroupBoundaries(decoded.getProjectedColumns()),
+                new BatchPlan(batchSize, BatchPlan.endsBatchesAtRowGroupBoundaries(forms),
                         filter != null, limit == 0 ? 0 : limit + read.leadingRows()), schemas, filterOnly,
                 read.pruning(), limit > 0 ? limit : Long.MAX_VALUE, filter != null, read.skip(), read.maskedRows());
         footers = new FooterReader(read.files(), scheduler, planner, readFailure, read.compatibility(), filter,

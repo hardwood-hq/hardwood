@@ -247,6 +247,22 @@ class LogicalTypeConverterTest {
         return bytes;
     }
 
+    /// Every half widens to the float it stands for, a `NaN` with its sign and payload at the top of
+    /// the float's significand, and narrows back to its own bits.
+    @Test
+    void float16WidensAndNarrowsEveryBitPatternExactly() {
+        for (int b = 0; b <= 0xFFFF; b++) {
+            short half = (short) b;
+            float widened = LogicalTypeConverter.float16ToFloat(half);
+            boolean nan = (b & 0x7C00) == 0x7C00 && (b & 0x03FF) != 0;
+            int expected = nan
+                    ? (b & 0x8000) << 16 | 0x7F80_0000 | (b & 0x03FF) << 13
+                    : Float.floatToRawIntBits(Float.float16ToFloat(half));
+            assertThat(Float.floatToRawIntBits(widened)).as("half %04x", b).isEqualTo(expected);
+            assertThat(LogicalTypeConverter.float16Bits(widened)).as("half %04x", b).isEqualTo(half);
+        }
+    }
+
     private static byte[] hex(String hex) {
         return HexFormat.of().parseHex(hex);
     }

@@ -104,6 +104,25 @@ public final class VariableWidthDecoder implements BinaryDecoder {
     public static VariableWidthDecoder deltaByteArray(int width, int[] definitionLevels, int maxDefinitionLevel,
                                                       int numValues, int nonNull, byte[] data, int offset, int limit,
                                                       PageDecoder.LevelScratch scratch, LongConsumer chargeValues) {
+        byte[] values = reconstructDeltaByteArray(width, nonNull, data, offset, limit, scratch, chargeValues);
+        // the reconstruction left the values' lengths there
+        int[] lengths = scratch.lengths(nonNull);
+        int[] bytePrefix = prefixOf(definitionLevels, maxDefinitionLevel, numValues, lengths, scratch);
+        return new VariableWidthDecoder(values, 0, lengths, bytePrefix);
+    }
+
+    /// Reconstructs the `nonNull` `DELTA_BYTE_ARRAY` values from `offset` in `data` one after
+    /// another into `scratch`'s value buffer, which it returns, and leaves each value's length in
+    /// `scratch`'s lengths.
+    ///
+    /// @param width the width of a `FIXED_LEN_BYTE_ARRAY` column's values, which every value must
+    ///        have; `0` for a `BYTE_ARRAY` column
+    /// @param chargeValues told the bytes the values take once reconstructed, before they are
+    ///        allocated
+    ///
+    /// @throws ParquetReadException if the value section is malformed
+    static byte[] reconstructDeltaByteArray(int width, int nonNull, byte[] data, int offset, int limit,
+                                            PageDecoder.LevelScratch scratch, LongConsumer chargeValues) {
         int[] prefixLengths = scratch.prefixLengths(nonNull);
         int[] suffixLengths = scratch.lengths(nonNull);
         // Both lengths' headers are there even when no value is
@@ -128,8 +147,7 @@ public final class VariableWidthDecoder implements BinaryDecoder {
             pos += prefixLength + suffixLength;
             suffixLengths[i] = prefixLength + suffixLength;
         }
-        int[] bytePrefix = prefixOf(definitionLevels, maxDefinitionLevel, numValues, suffixLengths, scratch);
-        return new VariableWidthDecoder(values, 0, suffixLengths, bytePrefix);
+        return values;
     }
 
     /// Checks a `DELTA_BYTE_ARRAY` page's lengths before its values are charged and allocated:

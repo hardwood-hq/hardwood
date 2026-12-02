@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLongArray;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.metadata.Encoding;
+import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 
@@ -101,13 +102,13 @@ public final class WorkingSet {
     /// outside a read: the metadata tools and the dictionaries a filter parses to prune row
     /// groups.
     public static Column standalone(ColumnSchema schema) {
-        return new WorkingSet(1).column(0, schema);
+        return new WorkingSet(1).column(0, schema, BatchValueForm.of(schema));
     }
 
-    /// The handle through which the decoded column at `index` charges its dictionaries and
-    /// pages.
-    public Column column(int index, ColumnSchema schema) {
-        return new Column(this, index, schema);
+    /// The handle through which the decoded column at `index`, whose values and dictionary entries
+    /// take `form`, charges its dictionaries and pages.
+    public Column column(int index, ColumnSchema schema, BatchValueForm form) {
+        return new Column(this, index, schema, form);
     }
 
     /// Tells the column at `index` that its pages now come from a row group the read's batch plan
@@ -173,11 +174,16 @@ public final class WorkingSet {
         /// the form the column's values and dictionary entries take
         private final BatchValueForm form;
 
-        private Column(WorkingSet set, int index, ColumnSchema schema) {
+        private Column(WorkingSet set, int index, ColumnSchema schema, BatchValueForm form) {
             this.set = set;
             this.index = index;
             this.schema = schema;
-            this.form = BatchValueForm.of(schema);
+            this.form = form;
+        }
+
+        /// The form the column's values and dictionary entries take.
+        public BatchValueForm form() {
+            return form;
         }
 
         /// The most bytes a page may store for the read to hold it ([#requireStorable]).
@@ -206,16 +212,20 @@ public final class WorkingSet {
         }
 
         /// Charges a dictionary page before it is decompressed and parsed: the entries the column
-        /// holds, as many bytes as the page plus an offset per entry for a binary column, and the
-        /// filter's outcome table per entry ([#outcomeBytes]), beside
-        /// those of the other chunks its batch holds, and the page's decompressed bytes, which the
-        /// parsing task holds.
+        /// holds, as many bytes as the page plus, for a binary column, an offset per entry and the
+        /// filter's outcome table per entry ([#outcomeBytes]), or, for fixed-length bytes widened
+        /// into a primitive form, the page's bytes scaled to the form's width; beside those of the
+        /// other chunks its batch holds, and the page's decompressed bytes, which the parsing task
+        /// holds.
         ///
         /// @throws ParquetReadException if the read's working set would exceed its limit
         public void dictionary(int numValues, int uncompressedSize) {
             long entries = uncompressedSize;
             if (form.isBinary()) {
                 entries += Integer.BYTES * (numValues + 1L) + outcomeBytes(numValues);
+            }
+            else if (schema.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY) {
+                entries = entries / schema.typeLength() * form.bytesPerValue();
             }
             set.charge(set.dictionaries, index, set.heldDictionaries[index].add(entries), uncompressedSize,
                     entries + uncompressedSize, "Dictionary page");
@@ -251,14 +261,14 @@ public final class WorkingSet {
 
         /// Charges a data page as [#page(int, int, long, Encoding, boolean)] does, with
         /// `valueBytes` of values its decode reconstructs beyond its own bytes, as
-        /// `DELTA_BYTE_ARRAY` does: held by the task, or the column that keeps the page, and copied
-        /// into the batches.
+        /// `DELTA_BYTE_ARRAY` does: held by the task, or the column that keeps the page, and, for a
+        /// binary column, copied into the batches.
         ///
         /// @throws ParquetReadException if the read's working set would exceed its limit
         public void page(int numValues, int uncompressedSize, long decodedBytes, Encoding encoding, boolean kept,
                          long valueBytes) {
-            long batches = batches(numValues, uncompressedSize, kept) + valueBytes;
-            long buffers = pageBuffers(schema, numValues, decodedBytes, encoding) + valueBytes;
+            long batches = batches(numValues, uncompressedSize, kept) + (form.isBinary() ? valueBytes : 0);
+            long buffers = pageBuffers(schema, form, numValues, decodedBytes, encoding) + valueBytes;
             if (kept) {
                 set.charge(set.pages, index, batches + buffers, 0, batches + buffers, "Data page");
             }
@@ -271,7 +281,8 @@ public final class WorkingSet {
         /// keeps it, as [#page(int, int, long, Encoding, boolean)] charges it with every byte of the
         /// page decompressed: its batches with their levels and offsets, and its buffers.
         public long keptPage(int numValues, int uncompressedSize, Encoding encoding) {
-            return batches(numValues, uncompressedSize, true) + pageBuffers(schema, numValues, uncompressedSize, encoding);
+            return batches(numValues, uncompressedSize, true)
+                    + pageBuffers(schema, form, numValues, uncompressedSize, encoding);
         }
 
         /// Charges the open batch of a column that keeps its pages' bytes and levels, which holds
@@ -299,23 +310,25 @@ public final class WorkingSet {
             return batches;
         }
 
-        /// The buffers the task decoding a data page of `schema`'s column takes: the `decodedBytes`
-        /// it decompresses or copies the page into, an `int` per value for each level array, and
-        /// the `int`s per value its encoding decodes through ([#scratchInts]).
-        public static long pageBuffers(ColumnSchema schema, int numValues, long decodedBytes, Encoding encoding) {
+        /// The buffers the task decoding a data page of `schema`'s column, into values of `form`,
+        /// takes: the `decodedBytes` it decompresses or copies the page into, an `int` per value for
+        /// each level array, and the `int`s per value its encoding decodes through ([#scratchInts]).
+        public static long pageBuffers(ColumnSchema schema, BatchValueForm form, int numValues, long decodedBytes,
+                                       Encoding encoding) {
             int intArrays = (schema.maxDefinitionLevel() > 0 ? 1 : 0) + (schema.maxRepetitionLevel() > 0 ? 1 : 0)
-                    + scratchInts(BatchValueForm.of(schema), encoding);
+                    + scratchInts(form, encoding);
             return decodedBytes + (long) numValues * Integer.BYTES * intArrays;
         }
 
         /// The `int` arrays of one entry per value a page's values decode through: a binary page's
         /// offsets, with the lengths of `DELTA_LENGTH_BYTE_ARRAY` and the prefix and suffix lengths
-        /// of `DELTA_BYTE_ARRAY`; none for numeric values read in place, nor for ids (a
-        /// dictionary's, `RLE` booleans), which a fill decodes a chunk at a time.
+        /// of `DELTA_BYTE_ARRAY`, which a `FLOAT16` decoded into floats reconstructs through without
+        /// offsets; none for numeric values read in place, nor for ids (a dictionary's, `RLE`
+        /// booleans), which a fill decodes a chunk at a time.
         static int scratchInts(BatchValueForm form, Encoding encoding) {
             return switch (encoding) {
                 case DELTA_LENGTH_BYTE_ARRAY -> 2;
-                case DELTA_BYTE_ARRAY -> 3;
+                case DELTA_BYTE_ARRAY -> form.isBinary() ? 3 : 2;
                 case PLAIN, BYTE_STREAM_SPLIT -> form.isBinary() ? 1 : 0;
                 case PLAIN_DICTIONARY, RLE_DICTIONARY, RLE, DELTA_BINARY_PACKED, ALP, BIT_PACKED, UNKNOWN -> 0;
             };

@@ -27,6 +27,7 @@ import dev.hardwood.internal.predicate.matcher.longs.LongGtBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.longs.LongInBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.nulls.IsNullBatchMatcher;
 import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.SchemaElement;
@@ -172,7 +173,7 @@ class BatchFilterCompilerTest {
 
     private static ColumnBatchMatcher[] compileMatchers(ResolvedPredicate predicate, FileSchema schema,
             IntUnaryOperator projection) {
-        CompiledBatchFilter compiled = BatchFilterCompiler.tryCompile(predicate, schema, projection, false);
+        CompiledBatchFilter compiled = BatchFilterCompiler.tryCompile(predicate, schema, projection, false, false);
         return compiled == null ? null : compiled.columnMatchers();
     }
 
@@ -357,6 +358,23 @@ class BatchFilterCompilerTest {
         assertInstanceOf(BinaryBatchMatcher.class, in[0]);
     }
 
+    /// A row read holds a `FLOAT16` column widened to floats, which a stored-bytes matcher cannot
+    /// test; a column read keeps the bytes, which it can.
+    @Test
+    void storedBytesLeafOnFloat16Column_isEligibleOnlyWhereTheReadKeepsTheBytes() {
+        FileSchema schema = schema(SchemaElements.fixedLengthPrimitive("half", 2, RepetitionType.OPTIONAL,
+                LogicalType.float16()));
+        byte[] stored = new byte[]{ 0x00, 0x3C };
+        ResolvedPredicate eq = new ResolvedPredicate.BinaryPredicate(0, Operator.EQ, stored, Comparison.STORED_BYTES);
+        ResolvedPredicate in = new ResolvedPredicate.BinaryInPredicate(0, new byte[][]{ stored },
+                Comparison.STORED_BYTES);
+
+        assertNull(BatchFilterCompiler.tryCompile(eq, schema, IntUnaryOperator.identity(), true, true));
+        assertNull(BatchFilterCompiler.tryCompile(in, schema, IntUnaryOperator.identity(), true, true));
+        assertNotNull(BatchFilterCompiler.tryCompile(eq, schema, IntUnaryOperator.identity(), false, false));
+        assertNotNull(BatchFilterCompiler.tryCompile(in, schema, IntUnaryOperator.identity(), false, false));
+    }
+
     @Nested
     class IneligibleShapes {
 
@@ -387,7 +405,7 @@ class BatchFilterCompilerTest {
             ResolvedPredicate predicate = new ResolvedPredicate.And(List.of(
                     new ResolvedPredicate.LongPredicate(0, Operator.GT, 5L),
                     new ResolvedPredicate.Float16Predicate(1, Operator.EQ, 1.5f)));
-            assertNull(BatchFilterCompiler.tryCompile(predicate, schema, IntUnaryOperator.identity(), false));
+            assertNull(BatchFilterCompiler.tryCompile(predicate, schema, IntUnaryOperator.identity(), false, false));
         }
 
         @Test
@@ -399,7 +417,7 @@ class BatchFilterCompilerTest {
             SchemaElement id = SchemaElements.primitive("id", PhysicalType.INT64, RepetitionType.OPTIONAL);
             FileSchema schema = FileSchema.fromSchemaElements(List.of(root, nest, id));
             ResolvedPredicate predicate = new ResolvedPredicate.LongPredicate(0, Operator.GT, 5L);
-            assertNull(BatchFilterCompiler.tryCompile(predicate, schema, IntUnaryOperator.identity(), false));
+            assertNull(BatchFilterCompiler.tryCompile(predicate, schema, IntUnaryOperator.identity(), false, false));
         }
 
         @Test
@@ -407,7 +425,7 @@ class BatchFilterCompilerTest {
             FileSchema schema = nestedId(RepetitionType.OPTIONAL);
             ResolvedPredicate predicate = new ResolvedPredicate.LongPredicate(0, Operator.GT, 5L);
             CompiledBatchFilter compiled = BatchFilterCompiler.tryCompile(
-                    predicate, schema, IntUnaryOperator.identity(), true);
+                    predicate, schema, IntUnaryOperator.identity(), true, true);
             assertNotNull(compiled);
             assertInstanceOf(LongGtBatchMatcher.class, compiled.columnMatchers()[0]);
         }
@@ -418,13 +436,13 @@ class BatchFilterCompilerTest {
             // the leaf's validity cannot tell a null `nest` from a null `id` in a present one.
             FileSchema optional = nestedId(RepetitionType.OPTIONAL);
             assertNull(BatchFilterCompiler.tryCompile(new ResolvedPredicate.IsNullPredicate(0, 1, 2), optional,
-                    IntUnaryOperator.identity(), true));
+                    IntUnaryOperator.identity(), true, true));
             assertNull(BatchFilterCompiler.tryCompile(new ResolvedPredicate.IsNotNullPredicate(0, 1, 2), optional,
-                    IntUnaryOperator.identity(), true));
+                    IntUnaryOperator.identity(), true, true));
             // A required `nest` is never null, though its optional leaf is.
             FileSchema required = nestedId(RepetitionType.REQUIRED);
             assertNull(BatchFilterCompiler.tryCompile(new ResolvedPredicate.IsNullPredicate(0, 0, 1), required,
-                    IntUnaryOperator.identity(), true));
+                    IntUnaryOperator.identity(), true, true));
         }
 
         /// root -> nest (group of `nestRepetition`) -> id (optional INT64).
@@ -439,7 +457,7 @@ class BatchFilterCompilerTest {
         void topLevelFieldIndex_returnsMinusOne_returnsNull() {
             FileSchema schema = schema(leaf("id", PhysicalType.INT64));
             ResolvedPredicate predicate = new ResolvedPredicate.LongPredicate(0, Operator.GT, 5L);
-            assertNull(BatchFilterCompiler.tryCompile(predicate, schema, col -> -1, false));
+            assertNull(BatchFilterCompiler.tryCompile(predicate, schema, col -> -1, false, false));
         }
 
     }
@@ -471,7 +489,7 @@ class BatchFilterCompilerTest {
                 new ResolvedPredicate.LongPredicate(0, Operator.GT, 5L)
         ));
         CompiledBatchFilter result = BatchFilterCompiler.tryCompile(
-                predicate, schema, IntUnaryOperator.identity(), false);
+                predicate, schema, IntUnaryOperator.identity(), false, false);
         assertNotNull(result);
         assertEquals(1, result.columnMatchers().length);
         assertInstanceOf(OrBatchMatcher.class, result.columnMatchers()[0]);
@@ -486,7 +504,7 @@ class BatchFilterCompilerTest {
                 new ResolvedPredicate.DoublePredicate(1, Operator.LT, 500.0)
         ));
         CompiledBatchFilter result = BatchFilterCompiler.tryCompile(
-                predicate, schema, IntUnaryOperator.identity(), false);
+                predicate, schema, IntUnaryOperator.identity(), false, false);
         assertNotNull(result);
         assertInstanceOf(LongBatchMatcher.class, result.columnMatchers()[0]);
         assertInstanceOf(DoubleBatchMatcher.class, result.columnMatchers()[1]);
@@ -507,7 +525,7 @@ class BatchFilterCompilerTest {
                 ))
         ));
         CompiledBatchFilter result = BatchFilterCompiler.tryCompile(
-                predicate, schema, IntUnaryOperator.identity(), false);
+                predicate, schema, IntUnaryOperator.identity(), false, false);
         assertNotNull(result);
         assertInstanceOf(LongBatchMatcher.class, result.columnMatchers()[0]);
         assertInstanceOf(OrBatchMatcher.class, result.columnMatchers()[1]);
@@ -527,7 +545,7 @@ class BatchFilterCompilerTest {
                         new ResolvedPredicate.DoublePredicate(1, Operator.LT, 0.0)))
         ));
         CompiledBatchFilter result = BatchFilterCompiler.tryCompile(
-                predicate, schema, IntUnaryOperator.identity(), false);
+                predicate, schema, IntUnaryOperator.identity(), false, false);
         assertNotNull(result);
         assertInstanceOf(MergePlan.Or.class, result.mergePlan());
     }
@@ -544,7 +562,7 @@ class BatchFilterCompilerTest {
                         new ResolvedPredicate.LongPredicate(0, Operator.GT, 5L)))
         ));
         CompiledBatchFilter result = BatchFilterCompiler.tryCompile(
-                predicate, schema, IntUnaryOperator.identity(), false);
+                predicate, schema, IntUnaryOperator.identity(), false, false);
         assertNotNull(result);
         assertInstanceOf(OrBatchMatcher.class, result.columnMatchers()[0]);
         assertInstanceOf(MergePlan.Column.class, result.mergePlan());
@@ -564,6 +582,6 @@ class BatchFilterCompilerTest {
                         new ResolvedPredicate.LongPredicate(0, Operator.LT, 0L),
                         new ResolvedPredicate.DoublePredicate(1, Operator.LT, 0.0)))
         ));
-        assertNull(BatchFilterCompiler.tryCompile(predicate, schema, IntUnaryOperator.identity(), false));
+        assertNull(BatchFilterCompiler.tryCompile(predicate, schema, IntUnaryOperator.identity(), false, false));
     }
 }

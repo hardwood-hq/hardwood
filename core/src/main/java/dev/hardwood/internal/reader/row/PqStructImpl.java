@@ -387,11 +387,10 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         if (batch.isElementNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
-        if (child.schema().type() == PhysicalType.FLOAT) {
-            return ((float[]) batch.valueArrays[projCol])[idx];
+        if (child.schema().type() != PhysicalType.FLOAT) {
+            LogicalAccessorKind.requireFloat16(batch.fileName, child.schema());
         }
-        LogicalAccessorKind.requireFloat16(batch.fileName, child.schema());
-        return LeafDecoder.float16At(batch.valueArrays[projCol], idx);
+        return LeafDecoder.floatAt(batch.valueArrays[projCol], idx);
     }
 
     private double readDouble(TopLevelFieldMap.FieldDesc.Primitive child) {
