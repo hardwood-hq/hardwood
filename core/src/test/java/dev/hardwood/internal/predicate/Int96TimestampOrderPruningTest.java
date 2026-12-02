@@ -150,11 +150,11 @@ class Int96TimestampOrderPruningTest {
         RowRanges typeDefined = PageFilterEvaluator.evaluatePages(days, tenRowPages, 30, leaf, logContext,
                 BoundsReadability.of(SCHEMA, List.of(ColumnOrder.TYPE_DEFINED_ORDER), ordinal -> false));
 
-        assertThat(chronological.overlapsPage(0, 9)).isFalse();
-        assertThat(chronological.overlapsPage(10, 19)).isTrue();
-        assertThat(chronological.overlapsPage(20, 29)).isFalse();
-        assertThat(typeDefined.overlapsPage(0, 9)).isTrue();
-        assertThat(typeDefined.overlapsPage(20, 29)).isTrue();
+        assertThat(chronological.maskForPage(0, 9)).isNull();
+        assertThat(chronological.maskForPage(10, 19)).isNotNull();
+        assertThat(chronological.maskForPage(20, 29)).isNull();
+        assertThat(typeDefined.maskForPage(0, 9)).isNotNull();
+        assertThat(typeDefined.maskForPage(20, 29)).isNotNull();
     }
 
     @Test

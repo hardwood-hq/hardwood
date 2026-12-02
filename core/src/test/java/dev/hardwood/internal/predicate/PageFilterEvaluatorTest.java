@@ -55,6 +55,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PageFilterEvaluatorTest {
@@ -81,9 +83,9 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(INT_COLUMN_INDEX, THREE_PAGE_OFFSET_INDEX, THREE_PAGE_ROW_COUNT,
                 new ResolvedPredicate.IntPredicate(0, op, value));
 
-        assertEquals(page0Kept, ranges.overlapsPage(0, 30),  "page 0 (rows 0-30)");
-        assertEquals(page1Kept, ranges.overlapsPage(30, 60), "page 1 (rows 30-60)");
-        assertEquals(page2Kept, ranges.overlapsPage(60, 90), "page 2 (rows 60-90)");
+        assertEquals(page0Kept, ranges.maskForPage(0, 30) != null,  "page 0 (rows 0-30)");
+        assertEquals(page1Kept, ranges.maskForPage(30, 60) != null, "page 1 (rows 30-60)");
+        assertEquals(page2Kept, ranges.maskForPage(60, 90) != null, "page 2 (rows 60-90)");
     }
 
     /// Provides (operator, value, page0Kept, page1Kept, page2Kept) for the three-page int layout.
@@ -131,10 +133,10 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(index, offsetIndex(10, 10, 10, 10), 40,
                 new ResolvedPredicate.IntPredicate(0, Operator.EQ, 9));
 
-        assertThat(ranges.overlapsPage(0, 10)).isTrue();
-        assertThat(ranges.overlapsPage(10, 20)).isTrue();
-        assertThat(ranges.overlapsPage(20, 30)).isFalse();
-        assertThat(ranges.overlapsPage(30, 40)).isFalse();
+        assertThat(ranges.maskForPage(0, 10)).isNotNull();
+        assertThat(ranges.maskForPage(10, 20)).isNotNull();
+        assertThat(ranges.maskForPage(20, 30)).isNull();
+        assertThat(ranges.maskForPage(30, 40)).isNull();
     }
 
     @Test
@@ -147,10 +149,10 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(index, offsetIndex(10, 10, 10, 10), 40,
                 new ResolvedPredicate.IntPredicate(0, Operator.GT_EQ, 21));
 
-        assertThat(ranges.overlapsPage(0, 10)).isTrue();
-        assertThat(ranges.overlapsPage(10, 20)).isTrue();
-        assertThat(ranges.overlapsPage(20, 30)).isFalse();
-        assertThat(ranges.overlapsPage(30, 40)).isFalse();
+        assertThat(ranges.maskForPage(0, 10)).isNotNull();
+        assertThat(ranges.maskForPage(10, 20)).isNotNull();
+        assertThat(ranges.maskForPage(20, 30)).isNull();
+        assertThat(ranges.maskForPage(30, 40)).isNull();
     }
 
     @Test
@@ -163,10 +165,10 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(index, offsetIndex(10, 10, 10, 10), 40,
                 new ResolvedPredicate.IntPredicate(0, Operator.LT, 15));
 
-        assertThat(ranges.overlapsPage(0, 10)).isTrue();
-        assertThat(ranges.overlapsPage(10, 20)).isTrue();
-        assertThat(ranges.overlapsPage(20, 30)).isFalse();
-        assertThat(ranges.overlapsPage(30, 40)).isFalse();
+        assertThat(ranges.maskForPage(0, 10)).isNotNull();
+        assertThat(ranges.maskForPage(10, 20)).isNotNull();
+        assertThat(ranges.maskForPage(20, 30)).isNull();
+        assertThat(ranges.maskForPage(30, 40)).isNull();
     }
 
     @Test
@@ -179,9 +181,9 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(index, offsetIndex(10, 10, 10), 30,
                 new ResolvedPredicate.IntPredicate(0, Operator.NOT_EQ, 5));
 
-        assertThat(ranges.overlapsPage(0, 10)).isTrue();
-        assertThat(ranges.overlapsPage(10, 20)).isFalse();
-        assertThat(ranges.overlapsPage(20, 30)).isTrue();
+        assertThat(ranges.maskForPage(0, 10)).isNotNull();
+        assertThat(ranges.maskForPage(10, 20)).isNull();
+        assertThat(ranges.maskForPage(20, 30)).isNotNull();
     }
 
     @Test
@@ -203,7 +205,7 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(index, offsetIndex(rowsPerPage), pageCount,
                 new ResolvedPredicate.IntPredicate(0, Operator.EQ, 7_005));
 
-        assertThat(ranges.overlapsPage(700, 701)).isTrue();
+        assertThat(ranges.maskForPage(700, 701)).isNotNull();
         assertThat(ranges.rowCount(pageCount)).isEqualTo(1);
         assertThat(reads[0]).isLessThan(100);
     }
@@ -220,9 +222,9 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(index, THREE_PAGE_OFFSET_INDEX, THREE_PAGE_ROW_COUNT,
                 new ResolvedPredicate.IntPredicate(0, Operator.GT, 0));
 
-        assertThat(ranges.overlapsPage(0, 30)).isTrue();
-        assertThat(ranges.overlapsPage(30, 60)).isFalse();
-        assertThat(ranges.overlapsPage(60, 90)).isTrue();
+        assertThat(ranges.maskForPage(0, 30)).isNotNull();
+        assertThat(ranges.maskForPage(30, 60)).isNull();
+        assertThat(ranges.maskForPage(60, 90)).isNotNull();
     }
 
     @Test
@@ -238,8 +240,8 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(index, offsetIndex(10, 10, 10, 10, 10, 10, 10), 70,
                 new ResolvedPredicate.IntPredicate(0, Operator.EQ, 5));
 
-        assertThat(ranges.overlapsPage(0, 10)).isTrue();
-        assertThat(ranges.overlapsPage(10, 70)).isFalse();
+        assertThat(ranges.maskForPage(0, 10)).isNotNull();
+        assertThat(ranges.maskForPage(10, 70)).isNull();
     }
 
     @Test
@@ -252,9 +254,9 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(index, THREE_PAGE_OFFSET_INDEX, THREE_PAGE_ROW_COUNT,
                 new ResolvedPredicate.IntPredicate(0, Operator.EQ, 12));
 
-        assertThat(ranges.overlapsPage(0, 30)).isFalse();
-        assertThat(ranges.overlapsPage(30, 60)).isTrue();
-        assertThat(ranges.overlapsPage(60, 90)).isFalse();
+        assertThat(ranges.maskForPage(0, 30)).isNull();
+        assertThat(ranges.maskForPage(30, 60)).isNotNull();
+        assertThat(ranges.maskForPage(60, 90)).isNull();
     }
 
     @Test
@@ -272,9 +274,9 @@ class PageFilterEvaluatorTest {
                 THREE_PAGE_ROW_COUNT, new ResolvedPredicate.IntPredicate(0, Operator.EQ, 15), UNNAMED,
                 unreadable);
 
-        assertThat(ranges.overlapsPage(0, 30)).isTrue();
-        assertThat(ranges.overlapsPage(30, 60)).isTrue();
-        assertThat(ranges.overlapsPage(60, 90)).isTrue();
+        assertThat(ranges.maskForPage(0, 30)).isNotNull();
+        assertThat(ranges.maskForPage(30, 60)).isNotNull();
+        assertThat(ranges.maskForPage(60, 90)).isNotNull();
     }
 
     // Ascending page bounds that overlap, touch and repeat: page `i` holds `[min[i], max[i]]`, as
@@ -391,7 +393,7 @@ class PageFilterEvaluatorTest {
     private static List<Integer> keptPages(RowRanges ranges, int pageCount) {
         List<Integer> kept = new ArrayList<>();
         for (int page = 0; page < pageCount; page++) {
-            if (ranges.overlapsPage(page, page + 1)) {
+            if (ranges.maskForPage(page, page + 1) != null) {
                 kept.add(page);
             }
         }
@@ -435,7 +437,7 @@ class PageFilterEvaluatorTest {
                 new ResolvedPredicate.IntPredicate(0, Operator.GT, 0));
 
         assertEquals(1, ranges.intervalCount());
-        assertTrue(ranges.overlapsPage(0, 90));
+        assertNotNull(ranges.maskForPage(0, 90));
     }
 
     @Test
@@ -459,9 +461,9 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(nullPageColumnIndex, THREE_PAGE_OFFSET_INDEX, THREE_PAGE_ROW_COUNT,
                 new ResolvedPredicate.IntPredicate(0, Operator.GT, 0));
 
-        assertTrue(ranges.overlapsPage(0, 30));
-        assertFalse(ranges.overlapsPage(30, 60));
-        assertTrue(ranges.overlapsPage(60, 90));
+        assertNotNull(ranges.maskForPage(0, 30));
+        assertNull(ranges.maskForPage(30, 60));
+        assertNotNull(ranges.maskForPage(60, 90));
     }
 
     // Long Filtering Tests
@@ -479,8 +481,8 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(LONG_COLUMN_INDEX, TWO_PAGE_OFFSET_INDEX, TWO_PAGE_ROW_COUNT,
                 new ResolvedPredicate.LongPredicate(0, op, value));
 
-        assertEquals(page0Kept, ranges.overlapsPage(0, 50),  "page 0 (rows 0-50)");
-        assertEquals(page1Kept, ranges.overlapsPage(50, 100), "page 1 (rows 50-100)");
+        assertEquals(page0Kept, ranges.maskForPage(0, 50) != null,  "page 0 (rows 0-50)");
+        assertEquals(page1Kept, ranges.maskForPage(50, 100) != null, "page 1 (rows 50-100)");
     }
 
     static Stream<Arguments> testLongPageFiltering() {
@@ -513,8 +515,8 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(FLOAT_COLUMN_INDEX, TWO_PAGE_OFFSET_INDEX, TWO_PAGE_ROW_COUNT,
                 new ResolvedPredicate.FloatPredicate(0, op, value));
 
-        assertEquals(page0Kept, ranges.overlapsPage(0, 50),  "page 0 (rows 0-50)");
-        assertEquals(page1Kept, ranges.overlapsPage(50, 100), "page 1 (rows 50-100)");
+        assertEquals(page0Kept, ranges.maskForPage(0, 50) != null,  "page 0 (rows 0-50)");
+        assertEquals(page1Kept, ranges.maskForPage(50, 100) != null, "page 1 (rows 50-100)");
     }
 
     static Stream<Arguments> testFloatPageFiltering() {
@@ -561,8 +563,8 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(columnIndex, TWO_PAGE_OFFSET_INDEX, TWO_PAGE_ROW_COUNT,
                 new ResolvedPredicate.FloatPredicate(0, op, value));
 
-        assertThat(ranges.overlapsPage(0, 50)).isEqualTo(page0Kept);
-        assertThat(ranges.overlapsPage(50, 100)).isEqualTo(page1Kept);
+        assertThat(ranges.maskForPage(0, 50) != null).isEqualTo(page0Kept);
+        assertThat(ranges.maskForPage(50, 100) != null).isEqualTo(page1Kept);
     }
 
     /// A null-only page is null on every row, so a positive `nan_counts` entry beside the flag
@@ -576,8 +578,8 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(columnIndex, TWO_PAGE_OFFSET_INDEX, TWO_PAGE_ROW_COUNT,
                 new ResolvedPredicate.FloatPredicate(0, Operator.GT, 1.0f));
 
-        assertThat(ranges.overlapsPage(0, 50)).isFalse();
-        assertThat(ranges.overlapsPage(50, 100)).isTrue();
+        assertThat(ranges.maskForPage(0, 50)).isNull();
+        assertThat(ranges.maskForPage(50, 100)).isNotNull();
     }
 
     static Stream<Arguments> allNaNPageIsDecidedByWhetherANaNRowMatches() {
@@ -601,8 +603,8 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(DOUBLE_COLUMN_INDEX, TWO_PAGE_OFFSET_INDEX, TWO_PAGE_ROW_COUNT,
                 new ResolvedPredicate.DoublePredicate(0, op, value));
 
-        assertEquals(page0Kept, ranges.overlapsPage(0, 50),  "page 0 (rows 0-50)");
-        assertEquals(page1Kept, ranges.overlapsPage(50, 100), "page 1 (rows 50-100)");
+        assertEquals(page0Kept, ranges.maskForPage(0, 50) != null,  "page 0 (rows 0-50)");
+        assertEquals(page1Kept, ranges.maskForPage(50, 100) != null, "page 1 (rows 50-100)");
     }
 
     static Stream<Arguments> testDoublePageFiltering() {
@@ -635,10 +637,10 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(index, offsetIndex(10, 10, 10, 10), 40,
                 new ResolvedPredicate.DoublePredicate(0, Operator.GT, 100.0));
 
-        assertThat(ranges.overlapsPage(0, 10)).isTrue();
-        assertThat(ranges.overlapsPage(10, 20)).isFalse();
-        assertThat(ranges.overlapsPage(20, 30)).isTrue();
-        assertThat(ranges.overlapsPage(30, 40)).isFalse();
+        assertThat(ranges.maskForPage(0, 10)).isNotNull();
+        assertThat(ranges.maskForPage(10, 20)).isNull();
+        assertThat(ranges.maskForPage(20, 30)).isNotNull();
+        assertThat(ranges.maskForPage(30, 40)).isNull();
     }
 
     // Boolean Filtering Tests
@@ -654,8 +656,8 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(BOOLEAN_COLUMN_INDEX, TWO_PAGE_OFFSET_INDEX, TWO_PAGE_ROW_COUNT,
                 new ResolvedPredicate.BooleanPredicate(0, op, value));
 
-        assertEquals(page0Kept, ranges.overlapsPage(0, 50),  "page 0 (rows 0-50)");
-        assertEquals(page1Kept, ranges.overlapsPage(50, 100), "page 1 (rows 50-100)");
+        assertEquals(page0Kept, ranges.maskForPage(0, 50) != null,  "page 0 (rows 0-50)");
+        assertEquals(page1Kept, ranges.maskForPage(50, 100) != null, "page 1 (rows 50-100)");
     }
 
     static Stream<Arguments> testBooleanPageFiltering() {
@@ -678,8 +680,8 @@ class PageFilterEvaluatorTest {
         RowRanges ranges = evaluatePages(index, TWO_PAGE_OFFSET_INDEX, TWO_PAGE_ROW_COUNT,
                 new ResolvedPredicate.BooleanPredicate(0, Operator.EQ, true));
 
-        assertThat(ranges.overlapsPage(0, 50)).isFalse();
-        assertThat(ranges.overlapsPage(50, 100)).isTrue();
+        assertThat(ranges.maskForPage(0, 50)).isNull();
+        assertThat(ranges.maskForPage(50, 100)).isNotNull();
     }
 
     // Binary Filtering Tests
@@ -697,8 +699,8 @@ class PageFilterEvaluatorTest {
                 new ResolvedPredicate.BinaryPredicate(0, op, searchValue,
                         ResolvedPredicate.BinaryPredicate.Comparison.BYTE_STRING));
 
-        assertEquals(page0Kept, ranges.overlapsPage(0, 50),  "page 0 (rows 0-50)");
-        assertEquals(page1Kept, ranges.overlapsPage(50, 100), "page 1 (rows 50-100)");
+        assertEquals(page0Kept, ranges.maskForPage(0, 50) != null,  "page 0 (rows 0-50)");
+        assertEquals(page1Kept, ranges.maskForPage(50, 100) != null, "page 1 (rows 50-100)");
     }
 
     static Stream<Arguments> testBinaryPageFiltering() {
@@ -754,8 +756,8 @@ class PageFilterEvaluatorTest {
         assertTrue(orResult.intervalCount() >= lt1000.intervalCount());
         assertTrue(orResult.intervalCount() >= gtEq9000.intervalCount());
         // Start and end of the row group should overlap
-        assertTrue(orResult.overlapsPage(0, 1));
-        assertTrue(orResult.overlapsPage(9999, 10000));
+        assertNotNull(orResult.maskForPage(0, 1));
+        assertNotNull(orResult.maskForPage(9999, 10000));
     }
 
     @Test
@@ -790,7 +792,7 @@ class PageFilterEvaluatorTest {
 
         RowRanges ranges = computeMatchingRows(filter);
 
-        assertTrue(ranges.overlapsPage(0, 10000));
+        assertNotNull(ranges.maskForPage(0, 10000));
     }
 
     private RowRanges computeMatchingRows(FilterPredicate filter) throws IOException {
@@ -883,18 +885,18 @@ class PageFilterEvaluatorTest {
     void testIntInPageFiltering() {
         RowRanges ranges = evaluatePages(INT_COLUMN_INDEX, THREE_PAGE_OFFSET_INDEX, THREE_PAGE_ROW_COUNT,
                 new ResolvedPredicate.IntInPredicate(0, new int[]{ 5, 15 }));
-        assertTrue(ranges.overlapsPage(0, 30));
-        assertTrue(ranges.overlapsPage(30, 60));
-        assertFalse(ranges.overlapsPage(60, 90));
+        assertNotNull(ranges.maskForPage(0, 30));
+        assertNotNull(ranges.maskForPage(30, 60));
+        assertNull(ranges.maskForPage(60, 90));
     }
 
     @Test
     void testIntInPageFilteringAllOutside() {
         RowRanges ranges = evaluatePages(INT_COLUMN_INDEX, THREE_PAGE_OFFSET_INDEX, THREE_PAGE_ROW_COUNT,
                 new ResolvedPredicate.IntInPredicate(0, new int[]{ 50, 60 }));
-        assertFalse(ranges.overlapsPage(0, 30));
-        assertFalse(ranges.overlapsPage(30, 60));
-        assertFalse(ranges.overlapsPage(60, 90));
+        assertNull(ranges.maskForPage(0, 30));
+        assertNull(ranges.maskForPage(30, 60));
+        assertNull(ranges.maskForPage(60, 90));
     }
 
     @Test
@@ -904,9 +906,9 @@ class PageFilterEvaluatorTest {
 
         RowRanges ranges = evaluatePages(longIdx, oi, 90,
                 new ResolvedPredicate.LongInPredicate(0, new long[]{ 150, 350 }));
-        assertTrue(ranges.overlapsPage(0, 30));
-        assertFalse(ranges.overlapsPage(30, 60));
-        assertTrue(ranges.overlapsPage(60, 90));
+        assertNotNull(ranges.maskForPage(0, 30));
+        assertNull(ranges.maskForPage(30, 60));
+        assertNotNull(ranges.maskForPage(60, 90));
     }
 
     @Test
@@ -920,8 +922,8 @@ class PageFilterEvaluatorTest {
                 new ResolvedPredicate.BinaryInPredicate(0,
                         new byte[][]{ "banana".getBytes(StandardCharsets.UTF_8), "zebra".getBytes(StandardCharsets.UTF_8) },
                         ResolvedPredicate.BinaryPredicate.Comparison.BYTE_STRING));
-        assertTrue(ranges.overlapsPage(0, 30));
-        assertFalse(ranges.overlapsPage(30, 60));
+        assertNotNull(ranges.maskForPage(0, 30));
+        assertNull(ranges.maskForPage(30, 60));
     }
 
     @Test
@@ -931,9 +933,9 @@ class PageFilterEvaluatorTest {
 
         RowRanges ranges = evaluatePages(doubleIdx, oi, 90,
                 new ResolvedPredicate.DoubleInPredicate(0, new double[]{ 150.0, 350.0 }));
-        assertTrue(ranges.overlapsPage(0, 30));
-        assertFalse(ranges.overlapsPage(30, 60));
-        assertTrue(ranges.overlapsPage(60, 90));
+        assertNotNull(ranges.maskForPage(0, 30));
+        assertNull(ranges.maskForPage(30, 60));
+        assertNotNull(ranges.maskForPage(60, 90));
     }
 
     @Test
@@ -944,14 +946,14 @@ class PageFilterEvaluatorTest {
 
         RowRanges ranges = evaluatePages(floatIdx, oi, 90,
                 new ResolvedPredicate.FloatInPredicate(0, new float[]{ 150.0f, 350.0f }));
-        assertTrue(ranges.overlapsPage(0, 30));
-        assertFalse(ranges.overlapsPage(30, 60));
-        assertTrue(ranges.overlapsPage(60, 90));
+        assertNotNull(ranges.maskForPage(0, 30));
+        assertNull(ranges.maskForPage(30, 60));
+        assertNotNull(ranges.maskForPage(60, 90));
 
         // NaN probe keeps every page.
         RowRanges nanRanges = evaluatePages(floatIdx, oi, 90,
                 new ResolvedPredicate.FloatInPredicate(0, new float[]{ 150.0f, Float.NaN }));
-        assertTrue(nanRanges.overlapsPage(0, 90));
+        assertNotNull(nanRanges.maskForPage(0, 90));
     }
 
     @Test
@@ -982,9 +984,9 @@ class PageFilterEvaluatorTest {
                     0, new float[]{ 150.0f, 350.0f });
             RowRanges ranges = PageFilterEvaluator.computeMatchingRows(in, rowGroup, buffers,
                     new LogContext("float-in.parquet", 0), BoundsReadability.ALL);
-            assertTrue(ranges.overlapsPage(0, 30));
-            assertFalse(ranges.overlapsPage(30, 60));
-            assertTrue(ranges.overlapsPage(60, 90));
+            assertNotNull(ranges.maskForPage(0, 30));
+            assertNull(ranges.maskForPage(30, 60));
+            assertNotNull(ranges.maskForPage(60, 90));
         }
     }
 
@@ -1092,8 +1094,8 @@ class PageFilterEvaluatorTest {
                     new ResolvedPredicate.IntPredicate(0, Operator.EQ, 15), rowGroup, buffers,
                     new LogContext("orders.parquet", 4), BoundsReadability.ALL);
 
-            assertTrue(ranges.overlapsPage(0, 29), "the page holding the probe must be kept");
-            assertTrue(ranges.overlapsPage(30, 59),
+            assertTrue(ranges.maskForPage(0, 29) != null, "the page holding the probe must be kept");
+            assertTrue(ranges.maskForPage(30, 59) != null,
                     "read as an interval, min = 30 with max = 11 excludes 15 and would drop the page");
             assertThat(warnings.messages()).containsExactly(
                     "[orders.parquet: row group 4, column 'order.price', page 1] Ignoring the "
@@ -1155,15 +1157,15 @@ class PageFilterEvaluatorTest {
                     new ResolvedPredicate.IsNullPredicate(0, 2, 3), rowGroup, buffers,
                     new LogContext("histogram.parquet", 0), BoundsReadability.ALL);
 
-            assertTrue(isNull.overlapsPage(0, 30), "the page whose group is absent must be kept");
-            assertFalse(isNull.overlapsPage(30, 60), "the page whose group is always present must be dropped");
+            assertTrue(isNull.maskForPage(0, 30) != null, "the page whose group is absent must be kept");
+            assertFalse(isNull.maskForPage(30, 60) != null, "the page whose group is always present must be dropped");
 
             RowRanges isNotNull = PageFilterEvaluator.computeMatchingRows(
                     new ResolvedPredicate.IsNotNullPredicate(0, 2, 3), rowGroup, buffers,
                     new LogContext("histogram.parquet", 0), BoundsReadability.ALL);
 
-            assertFalse(isNotNull.overlapsPage(0, 30), "the page whose group is always absent must be dropped");
-            assertTrue(isNotNull.overlapsPage(30, 60), "the page whose group is present must be kept");
+            assertFalse(isNotNull.maskForPage(0, 30) != null, "the page whose group is always absent must be dropped");
+            assertTrue(isNotNull.maskForPage(30, 60) != null, "the page whose group is present must be kept");
         }
     }
 
@@ -1220,11 +1222,11 @@ class PageFilterEvaluatorTest {
                             buffers,
                             new LogContext("no-histogram.parquet", 0), BoundsReadability.ALL);
 
-            assertTrue(isNullRanges.overlapsPage(0, 30));
-            assertTrue(isNullRanges.overlapsPage(30, 60));
+            assertNotNull(isNullRanges.maskForPage(0, 30));
+            assertNotNull(isNullRanges.maskForPage(30, 60));
 
-            assertTrue(isNotNullRanges.overlapsPage(0, 30));
-            assertTrue(isNotNullRanges.overlapsPage(30, 60));
+            assertNotNull(isNotNullRanges.maskForPage(0, 30));
+            assertNotNull(isNotNullRanges.maskForPage(30, 60));
         }
     }
 
@@ -1276,8 +1278,8 @@ class PageFilterEvaluatorTest {
                             buffers,
                             new LogContext("bad-histogram.parquet", 0), BoundsReadability.ALL);
 
-            assertTrue(ranges.overlapsPage(0, 30));
-            assertTrue(ranges.overlapsPage(30, 60));
+            assertNotNull(ranges.maskForPage(0, 30));
+            assertNotNull(ranges.maskForPage(30, 60));
         }
     }
 
@@ -1299,10 +1301,10 @@ class PageFilterEvaluatorTest {
         RowRanges isNull = evaluatePages(listIndex, oi, 60, new ResolvedPredicate.IsNullPredicate(0, 1, 3));
         RowRanges isNotNull = evaluatePages(listIndex, oi, 60, new ResolvedPredicate.IsNotNullPredicate(0, 1, 3));
 
-        assertTrue(isNull.overlapsPage(0, 30));
-        assertTrue(isNull.overlapsPage(30, 60));
-        assertTrue(isNotNull.overlapsPage(0, 30));
-        assertTrue(isNotNull.overlapsPage(30, 60));
+        assertNotNull(isNull.maskForPage(0, 30));
+        assertNotNull(isNull.maskForPage(30, 60));
+        assertNotNull(isNotNull.maskForPage(0, 30));
+        assertNotNull(isNotNull.maskForPage(30, 60));
     }
 
     /// Decides `leaf` page by page over the two indexes, as the evaluator does once it has read

@@ -16,6 +16,7 @@ import dev.hardwood.metadata.PageLocation;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,11 +25,10 @@ class RowRangesTest {
 
     @Test
     void testAllMatchesEverything() {
-        RowRanges ranges = RowRanges.all(1000);
+        RowRanges ranges = RowRanges.ALL;
         assertTrue(ranges.isAll());
-        assertEquals(1, ranges.intervalCount());
-        assertTrue(ranges.overlapsPage(0, 500));
-        assertTrue(ranges.overlapsPage(999, 1000));
+        assertNotNull(ranges.maskForPage(0, 500));
+        assertNotNull(ranges.maskForPage(999, 1000));
     }
 
     /// The rows a set keeps of a row group: every row for the all-rows sentinel, the sum of
@@ -56,7 +56,7 @@ class RowRangesTest {
         RowRanges ranges = RowRanges.fromPages(pages, new boolean[]{ true, true, true }, 150);
 
         assertEquals(1, ranges.intervalCount());
-        assertTrue(ranges.overlapsPage(0, 150));
+        assertNotNull(ranges.maskForPage(0, 150));
     }
 
     @Test
@@ -69,7 +69,7 @@ class RowRangesTest {
         RowRanges ranges = RowRanges.fromPages(pages, new boolean[]{ false, false, false }, 150);
 
         assertEquals(0, ranges.intervalCount());
-        assertFalse(ranges.overlapsPage(0, 150));
+        assertNull(ranges.maskForPage(0, 150));
     }
 
     @Test
@@ -83,9 +83,9 @@ class RowRangesTest {
         RowRanges ranges = RowRanges.fromPages(pages, new boolean[]{ true, false, false }, 150);
 
         assertEquals(1, ranges.intervalCount());
-        assertTrue(ranges.overlapsPage(0, 50));
-        assertFalse(ranges.overlapsPage(50, 100));
-        assertFalse(ranges.overlapsPage(100, 150));
+        assertNotNull(ranges.maskForPage(0, 50));
+        assertNull(ranges.maskForPage(50, 100));
+        assertNull(ranges.maskForPage(100, 150));
     }
 
     @Test
@@ -98,9 +98,9 @@ class RowRangesTest {
         RowRanges ranges = RowRanges.fromPages(pages, new boolean[]{ false, false, true }, 150);
 
         assertEquals(1, ranges.intervalCount());
-        assertFalse(ranges.overlapsPage(0, 50));
-        assertFalse(ranges.overlapsPage(50, 100));
-        assertTrue(ranges.overlapsPage(100, 150));
+        assertNull(ranges.maskForPage(0, 50));
+        assertNull(ranges.maskForPage(50, 100));
+        assertNotNull(ranges.maskForPage(100, 150));
     }
 
     @Test
@@ -114,9 +114,9 @@ class RowRangesTest {
         RowRanges ranges = RowRanges.fromPages(pages, new boolean[]{ true, false, true }, 150);
 
         assertEquals(2, ranges.intervalCount());
-        assertTrue(ranges.overlapsPage(0, 50));
-        assertFalse(ranges.overlapsPage(50, 100));
-        assertTrue(ranges.overlapsPage(100, 150));
+        assertNotNull(ranges.maskForPage(0, 50));
+        assertNull(ranges.maskForPage(50, 100));
+        assertNotNull(ranges.maskForPage(100, 150));
     }
 
     @Test
@@ -130,8 +130,8 @@ class RowRangesTest {
         RowRanges ranges = RowRanges.fromPages(pages, new boolean[]{ true, true, false }, 150);
 
         assertEquals(1, ranges.intervalCount());
-        assertTrue(ranges.overlapsPage(0, 100));
-        assertFalse(ranges.overlapsPage(100, 150));
+        assertNotNull(ranges.maskForPage(0, 100));
+        assertNull(ranges.maskForPage(100, 150));
     }
 
     @Test
@@ -145,13 +145,13 @@ class RowRangesTest {
         RowRanges ranges = RowRanges.fromPages(pages, new boolean[]{ false, true, false }, 50);
 
         // Page [5, 15) partially overlaps [10, 30)
-        assertTrue(ranges.overlapsPage(5, 15));
+        assertNotNull(ranges.maskForPage(5, 15));
         // Page [25, 35) partially overlaps [10, 30)
-        assertTrue(ranges.overlapsPage(25, 35));
+        assertNotNull(ranges.maskForPage(25, 35));
         // Page [30, 40) does not overlap [10, 30) — boundary is exclusive
-        assertFalse(ranges.overlapsPage(30, 40));
+        assertNull(ranges.maskForPage(30, 40));
         // Page [0, 10) does not overlap [10, 30) — boundary is exclusive
-        assertFalse(ranges.overlapsPage(0, 10));
+        assertNull(ranges.maskForPage(0, 10));
     }
 
     @Test
@@ -161,17 +161,17 @@ class RowRangesTest {
                 new PageLocation(100, 100, 50));
 
         RowRanges a = RowRanges.fromPages(pages, new boolean[]{ true, false }, 100);
-        RowRanges all = RowRanges.all(100);
+        RowRanges all = RowRanges.ALL;
 
         // intersect with all should return the original
         RowRanges result = a.intersect(all);
-        assertTrue(result.overlapsPage(0, 50));
-        assertFalse(result.overlapsPage(50, 100));
+        assertNotNull(result.maskForPage(0, 50));
+        assertNull(result.maskForPage(50, 100));
 
         // symmetry
         result = all.intersect(a);
-        assertTrue(result.overlapsPage(0, 50));
-        assertFalse(result.overlapsPage(50, 100));
+        assertNotNull(result.maskForPage(0, 50));
+        assertNull(result.maskForPage(50, 100));
     }
 
     @Test
@@ -191,9 +191,9 @@ class RowRangesTest {
 
         RowRanges result = a.intersect(b);
         assertEquals(1, result.intervalCount());
-        assertFalse(result.overlapsPage(0, 40));
-        assertTrue(result.overlapsPage(40, 60));
-        assertFalse(result.overlapsPage(60, 100));
+        assertNull(result.maskForPage(0, 40));
+        assertNotNull(result.maskForPage(40, 60));
+        assertNull(result.maskForPage(60, 100));
     }
 
     @Test
@@ -218,13 +218,6 @@ class RowRangesTest {
     @Test
     void testEndRowOnAllSentinelReturnsLongMaxValue() {
         assertEquals(Long.MAX_VALUE, RowRanges.ALL.endRow());
-    }
-
-    @Test
-    void testEndRowOnAllForRowGroupReturnsRowGroupCount() {
-        // `all(N)` matches every row but knows where the last row sits — return
-        // that, not the row-count-less sentinel value reserved for ALL.
-        assertEquals(1000L, RowRanges.all(1000).endRow());
     }
 
     @Test
@@ -262,7 +255,6 @@ class RowRangesTest {
     @Test
     void testAllRowsIsNotEmpty() {
         assertFalse(RowRanges.ALL.isEmpty());
-        assertFalse(RowRanges.all(100).isEmpty());
     }
 
     @Test
@@ -285,12 +277,12 @@ class RowRangesTest {
 
         RowRanges result = a.intersect(b);
         assertEquals(3, result.intervalCount());
-        assertTrue(result.overlapsPage(0, 10));
-        assertFalse(result.overlapsPage(10, 20));
-        assertTrue(result.overlapsPage(20, 30));
-        assertFalse(result.overlapsPage(30, 40));
-        assertTrue(result.overlapsPage(40, 50));
-        assertFalse(result.overlapsPage(50, 60));
+        assertNotNull(result.maskForPage(0, 10));
+        assertNull(result.maskForPage(10, 20));
+        assertNotNull(result.maskForPage(20, 30));
+        assertNull(result.maskForPage(30, 40));
+        assertNotNull(result.maskForPage(40, 50));
+        assertNull(result.maskForPage(50, 60));
     }
 
     @Test
@@ -299,7 +291,7 @@ class RowRangesTest {
                 new PageLocation(0, 100, 0),
                 new PageLocation(100, 100, 50));
         RowRanges a = RowRanges.fromPages(pages, new boolean[]{ true, false }, 100);
-        RowRanges all = RowRanges.all(100);
+        RowRanges all = RowRanges.ALL;
 
         RowRanges result = a.union(all);
         assertTrue(result.isAll());
@@ -324,9 +316,9 @@ class RowRangesTest {
 
         RowRanges result = a.union(b);
         assertEquals(2, result.intervalCount());
-        assertTrue(result.overlapsPage(0, 30));
-        assertFalse(result.overlapsPage(30, 60));
-        assertTrue(result.overlapsPage(60, 100));
+        assertNotNull(result.maskForPage(0, 30));
+        assertNull(result.maskForPage(30, 60));
+        assertNotNull(result.maskForPage(60, 100));
     }
 
     @Test
@@ -344,7 +336,7 @@ class RowRangesTest {
 
         RowRanges result = a.union(b);
         assertEquals(1, result.intervalCount());
-        assertTrue(result.overlapsPage(0, 100));
+        assertNotNull(result.maskForPage(0, 100));
     }
 
     @Test
@@ -359,7 +351,7 @@ class RowRangesTest {
 
         RowRanges result = a.union(b);
         assertEquals(1, result.intervalCount());
-        assertTrue(result.overlapsPage(0, 100));
+        assertNotNull(result.maskForPage(0, 100));
     }
 
     @Test
@@ -384,13 +376,13 @@ class RowRangesTest {
 
         RowRanges result = a.union(empty);
         assertEquals(1, result.intervalCount());
-        assertTrue(result.overlapsPage(0, 50));
-        assertFalse(result.overlapsPage(50, 100));
+        assertNotNull(result.maskForPage(0, 50));
+        assertNull(result.maskForPage(50, 100));
 
         // Symmetry
         result = empty.union(a);
         assertEquals(1, result.intervalCount());
-        assertTrue(result.overlapsPage(0, 50));
+        assertNotNull(result.maskForPage(0, 50));
     }
 
     @Test

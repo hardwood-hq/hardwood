@@ -74,13 +74,13 @@ class Int96TimestampOrderTest {
     void theColumnIndexDecidesAPageByInstant() throws IOException {
         assertThat(matchingRows(FilterPredicate.eq("ts", BEFORE_THE_MINIMUM), true).isEmpty()).isTrue();
         assertThat(matchingRows(FilterPredicate.gt("ts", NEXT_DAY), true).isEmpty()).isTrue();
-        assertThat(matchingRows(FilterPredicate.eq("ts", BETWEEN), true).overlapsPage(0, 4)).isTrue();
+        assertThat(matchingRows(FilterPredicate.eq("ts", BETWEEN), true).maskForPage(0, 4)).isNotNull();
     }
 
     /// Without the order the file declares, the same bounds decide nothing.
     @Test
     void theBoundsAreReadOnlyUnderTheDeclaredOrder() throws IOException {
-        assertThat(matchingRows(FilterPredicate.eq("ts", BEFORE_THE_MINIMUM), false).overlapsPage(0, 4)).isTrue();
+        assertThat(matchingRows(FilterPredicate.eq("ts", BEFORE_THE_MINIMUM), false).maskForPage(0, 4)).isNotNull();
     }
 
     @Test

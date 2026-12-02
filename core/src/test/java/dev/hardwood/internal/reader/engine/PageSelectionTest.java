@@ -94,7 +94,7 @@ class PageSelectionTest {
             // the last page may hold no row, starting where the row group ends
             long rows = Math.max(1, firstRows[pageCount - 1] + random.nextInt(4));
             List<PageLocation> pages = pages(firstRows);
-            RowRanges ranges = trial % 50 == 0 ? RowRanges.all(rows) : RowRanges.NONE;
+            RowRanges ranges = trial % 50 == 0 ? RowRanges.ALL : RowRanges.NONE;
             for (int r = ranges.isAll() ? 0 : random.nextInt(7); r > 0; r--) {
                 long start = random.nextLong(rows);
                 ranges = ranges.union(RowRanges.range(start, start + 1 + random.nextLong(rows - start)));
