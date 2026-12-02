@@ -73,7 +73,7 @@ class ByteArrayEncodingsTest {
         List<byte[]> values = strings("skip", "me", "take", "these", "two");
         Packed packed = Packed.of(values);
 
-        byte[] encoded = DeltaLengthByteArrayEncoder.encode(packed.data, packed.offsets, 2, 2);
+        byte[] encoded = EncodedValues.deltaLengthByteArrays(packed.data, packed.offsets, 2, 2);
 
         assertThat(decodeDeltaLength(encoded, 2)).containsExactly(
                 "take".getBytes(StandardCharsets.UTF_8), "these".getBytes(StandardCharsets.UTF_8));
@@ -185,7 +185,7 @@ class ByteArrayEncodingsTest {
         List<byte[]> values = strings("prefix-a", "prefix-b", "prefix-c", "prefix-d");
         Packed packed = Packed.of(values);
 
-        byte[] encoded = DeltaByteArrayEncoder.encode(packed.data, packed.offsets, 2, 2);
+        byte[] encoded = EncodedValues.deltaByteArrays(packed.data, packed.offsets, 2, 2);
 
         assertThat(decodeDeltaByteArray(encoded, 2)).containsExactly(
                 "prefix-c".getBytes(StandardCharsets.UTF_8), "prefix-d".getBytes(StandardCharsets.UTF_8));
@@ -203,12 +203,12 @@ class ByteArrayEncodingsTest {
 
     private static byte[] encodeDeltaLength(List<byte[]> values) {
         Packed packed = Packed.of(values);
-        return DeltaLengthByteArrayEncoder.encode(packed.data, packed.offsets, 0, values.size());
+        return EncodedValues.deltaLengthByteArrays(packed.data, packed.offsets, 0, values.size());
     }
 
     private static byte[] encodeDeltaByteArray(List<byte[]> values) {
         Packed packed = Packed.of(values);
-        return DeltaByteArrayEncoder.encode(packed.data, packed.offsets, 0, values.size());
+        return EncodedValues.deltaByteArrays(packed.data, packed.offsets, 0, values.size());
     }
 
     private static List<byte[]> decodeDeltaLength(byte[] encoded, int count) throws IOException {

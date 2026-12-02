@@ -54,9 +54,8 @@ direction you are adding. Paths are relative to `core/src/main/java/dev/hardwood
 |---|---|---|
 | `writer/ColumnEncoding.java` | Add the policy | What a caller can name in `WriterConfig` |
 | `internal/writer/EncodingSupport.java` | Add it to `supports`, naming its legal physical types | The pairs the writer accepts, rejected at writer creation rather than at flush |
-| `internal/encoding/<Name>Encoder.java` | Implement the inverse of the decoder | Produces one page's value section |
-| `internal/writer/<Type>ChunkValues.java` | Add the case to `encode`, in each type that may carry it | Each physical type encodes from its own value store |
-| `internal/writer/ColumnChunkBuffer.java` | Map the policy in `valueEncoding` | Names the encoding in the page header and `ColumnMetaData.encodings` |
+| `internal/encoding/<Name>Encoder.java` | Implement `ValueEncoder`, the inverse of the decoder, for each physical type that may carry it | Produces one page's value section and names the encoding in the page header and `ColumnMetaData.encodings` |
+| `internal/writer/ColumnChunkBuffer.java` | Map the policy to the encoder in `valueEncoder` | Makes the column's encoder |
 | `WriterEncodingPolicyTest`, `CoverageDomain`, `WriterInteropTest`, `WriterCodecInteropTest` | Restate the policy in each switch, and add it to the interop axes | Sweeps it over every legal type, the coverage domain, and the parquet-java interop axes, alone and under each codec |
 
 Both paths are guarded by exhaustive switches, so the compiler names most of the rows above; the

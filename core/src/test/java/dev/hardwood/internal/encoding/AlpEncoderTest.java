@@ -249,21 +249,24 @@ class AlpEncoderTest {
     }
 
     private static byte[] encodeDoubles(AlpEncoder encoder, double[] values) {
-        int length = encoder.encodeDoubles(values, 0, values.length,
-                AlpEncoder.presetDoubles(values, 0, values.length));
-        return Arrays.copyOf(encoder.buffer(), length);
+        encoder.prepareDoubles(values, values.length);
+        ByteArrayBuilder out = new ByteArrayBuilder();
+        encoder.encodeDoubles(values, 0, values.length, out);
+        return EncodedValues.bytes(out);
     }
 
     private static byte[] encodeFloats(AlpEncoder encoder, float[] values) {
-        int length = encoder.encodeFloats(values, 0, values.length,
-                AlpEncoder.presetFloats(values, 0, values.length));
-        return Arrays.copyOf(encoder.buffer(), length);
+        encoder.prepareFloats(values, values.length);
+        ByteArrayBuilder out = new ByteArrayBuilder();
+        encoder.encodeFloats(values, 0, values.length, out);
+        return EncodedValues.bytes(out);
     }
 
     private static void assertWithinBound(byte[] page, int count, int valueWidth) {
+        AlpEncoder encoder = new AlpEncoder(valueWidth);
         assertThat((long) page.length * Byte.SIZE)
                 .as("page bits against the bound for %d values", count)
-                .isLessThanOrEqualTo(AlpEncoder.pageOverheadBits(valueWidth) + count * AlpEncoder.maxValueBits(valueWidth));
+                .isLessThanOrEqualTo(encoder.pageOverheadBits() + count * encoder.maxValueBits(valueWidth * Byte.SIZE));
     }
 
     private static byte[] assertRoundTrip(double[] values) {

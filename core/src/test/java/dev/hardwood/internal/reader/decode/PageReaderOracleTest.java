@@ -12,7 +12,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
@@ -24,12 +23,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import dev.hardwood.internal.TestDecodeBuffers;
 import dev.hardwood.internal.compression.CompressorFactory;
 import dev.hardwood.internal.compression.DecompressorFactory;
-import dev.hardwood.internal.encoding.AlpEncoder;
-import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
-import dev.hardwood.internal.encoding.DeltaBinaryPackedEncoder;
-import dev.hardwood.internal.encoding.DeltaByteArrayEncoder;
-import dev.hardwood.internal.encoding.DeltaLengthByteArrayEncoder;
-import dev.hardwood.internal.encoding.PlainEncoder;
+import dev.hardwood.internal.encoding.EncodedValues;
 import dev.hardwood.internal.encoding.RleBitPackingHybridEncoder;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.thrift.PageHeaderWriter;
@@ -242,30 +236,20 @@ class PageReaderOracleTest {
                         bits);
             }
             case DELTA_BINARY_PACKED -> type == PhysicalType.INT32
-                    ? DeltaBinaryPackedEncoder.encodeInts(ints(nonNull), 0, nonNull)
-                    : DeltaBinaryPackedEncoder.encodeLongs(longs(nonNull), 0, nonNull);
-            case BYTE_STREAM_SPLIT -> ByteStreamSplitEncoder.encode(distinctBytes(type, nonNull), 0, nonNull,
+                    ? EncodedValues.deltaInts(ints(nonNull), 0, nonNull)
+                    : EncodedValues.deltaLongs(longs(nonNull), 0, nonNull);
+            case BYTE_STREAM_SPLIT -> EncodedValues.byteStreamSplit(distinctBytes(type, nonNull), 0, nonNull,
                     width(type));
-            case ALP -> {
-                AlpEncoder encoder = new AlpEncoder(type == PhysicalType.DOUBLE ? Double.BYTES : Float.BYTES);
-                int length;
-                if (type == PhysicalType.DOUBLE) {
-                    double[] values = doubles(nonNull);
-                    length = encoder.encodeDoubles(values, 0, nonNull, AlpEncoder.presetDoubles(values, 0, nonNull));
-                }
-                else {
-                    float[] values = floats(nonNull);
-                    length = encoder.encodeFloats(values, 0, nonNull, AlpEncoder.presetFloats(values, 0, nonNull));
-                }
-                yield Arrays.copyOf(encoder.buffer(), length);
-            }
+            case ALP -> type == PhysicalType.DOUBLE
+                    ? EncodedValues.alpDoubles(doubles(nonNull), nonNull)
+                    : EncodedValues.alpFloats(floats(nonNull), nonNull);
             case DELTA_LENGTH_BYTE_ARRAY -> {
                 Packed packed = packed(type, nonNull);
-                yield DeltaLengthByteArrayEncoder.encode(packed.bytes, packed.offsets, 0, nonNull);
+                yield EncodedValues.deltaLengthByteArrays(packed.bytes, packed.offsets, 0, nonNull);
             }
             case DELTA_BYTE_ARRAY -> {
                 Packed packed = packed(type, nonNull);
-                yield DeltaByteArrayEncoder.encode(packed.bytes, packed.offsets, 0, nonNull);
+                yield EncodedValues.deltaByteArrays(packed.bytes, packed.offsets, 0, nonNull);
             }
             case RLE_DICTIONARY -> {
                 RleBitPackingHybridEncoder encoder = new RleBitPackingHybridEncoder(3);
@@ -291,15 +275,15 @@ class PageReaderOracleTest {
                 for (int i = 0; i < count; i++) {
                     values[i] = booleanAt(i);
                 }
-                yield PlainEncoder.encodeBooleans(values, 0, count);
+                yield EncodedValues.plainBooleans(values, 0, count);
             }
-            case INT32 -> PlainEncoder.encodeInts(ints(count), 0, count);
-            case INT64 -> PlainEncoder.encodeLongs(longs(count), 0, count);
-            case FLOAT -> PlainEncoder.encodeFloats(floats(count), 0, count);
-            case DOUBLE -> PlainEncoder.encodeDoubles(doubles(count), 0, count);
+            case INT32 -> EncodedValues.plainInts(ints(count), 0, count);
+            case INT64 -> EncodedValues.plainLongs(longs(count), 0, count);
+            case FLOAT -> EncodedValues.plainFloats(floats(count), 0, count);
+            case DOUBLE -> EncodedValues.plainDoubles(doubles(count), 0, count);
             case BYTE_ARRAY -> {
                 Packed packed = packed(type, count);
-                yield PlainEncoder.encodeByteArrays(packed.bytes, packed.offsets, 0, count);
+                yield EncodedValues.plainByteArrays(packed.bytes, packed.offsets, 0, count);
             }
             case FIXED_LEN_BYTE_ARRAY, INT96 -> packed(type, count).bytes;
         };

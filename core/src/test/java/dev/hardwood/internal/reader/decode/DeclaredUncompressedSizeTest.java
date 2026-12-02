@@ -19,7 +19,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.compression.CompressorFactory;
-import dev.hardwood.internal.encoding.PlainEncoder;
+import dev.hardwood.internal.encoding.EncodedValues;
 import dev.hardwood.internal.thrift.PageHeaderWriter;
 import dev.hardwood.internal.thrift.ThriftCompactWriter;
 import dev.hardwood.metadata.ColumnMetaData;
@@ -115,7 +115,7 @@ class DeclaredUncompressedSizeTest {
     @ParameterizedTest
     @EnumSource(value = CompressionCodec.class, names = { "SNAPPY", "LZ4_RAW", "GZIP", "ZSTD" })
     void readsAPageOfZerosCompressedAsFarAsItsCodecGoes(CompressionCodec codec) {
-        byte[] values = PlainEncoder.encodeLongs(new long[ZEROS], 0, ZEROS);
+        byte[] values = EncodedValues.plainLongs(new long[ZEROS], 0, ZEROS);
         byte[] stored = new CompressorFactory().getCompressor(codec).compress(values, 0, values.length);
 
         Object read = DataPages.read(DataPages.decoder(COLUMN, codec), COLUMN, page(ZEROS, stored, values.length),
@@ -127,7 +127,7 @@ class DeclaredUncompressedSizeTest {
     /// `LZ4` pages are read as a raw `LZ4` block first.
     @Test
     void readsAnLz4PageOfZeros() {
-        byte[] values = PlainEncoder.encodeLongs(new long[ZEROS], 0, ZEROS);
+        byte[] values = EncodedValues.plainLongs(new long[ZEROS], 0, ZEROS);
         byte[] stored = new CompressorFactory().getCompressor(CompressionCodec.LZ4_RAW).compress(values, 0,
                 values.length);
 

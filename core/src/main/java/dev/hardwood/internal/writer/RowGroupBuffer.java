@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.compression.Compressor;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.internal.thrift.PageLimit;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnIndex;
@@ -308,7 +309,7 @@ public final class RowGroupBuffer {
     /// A structural cap on a row group, as [#MAX_ROWS] is: [#append] cuts the row group before
     /// the next record could take any chunk's store past it, whatever the byte target says, so a
     /// target larger than a chunk can hold yields more row groups rather than a failed write.
-    public static final int MAX_STORE_CAPACITY = Integer.MAX_VALUE - 8;
+    public static final int MAX_STORE_CAPACITY = ByteArrayBuilder.MAX_CAPACITY;
 
     /// Records a row group may hold, whatever the configured targets say; see [#maxRows(int)].
     public static final int MAX_ROWS = maxRows(MAX_STORE_CAPACITY);

@@ -7,6 +7,8 @@
  */
 package dev.hardwood.internal.encoding;
 
+import dev.hardwood.metadata.Encoding;
+
 /// Encoder for BYTE_STREAM_SPLIT, the layout [ByteStreamSplitDecoder] reads in place.
 ///
 /// A value's K bytes are scattered across K streams, stream `k` holding byte `k` of every value
@@ -18,108 +20,87 @@ package dev.hardwood.internal.encoding;
 /// stream of like-positioned bytes is far more repetitive than the interleaved values are. Its
 /// whole payoff is therefore a property of the compression that follows it, which is why it is
 /// asked for rather than chosen by measurement.
-public final class ByteStreamSplitEncoder {
+///
+/// Holds no state, so one instance serves every column.
+public final class ByteStreamSplitEncoder implements ValueEncoder {
+
+    public static final ByteStreamSplitEncoder INSTANCE = new ByteStreamSplitEncoder();
 
     private ByteStreamSplitEncoder() {
     }
 
-    /// Splits `count` fixed-width values held end to end in `data` starting at `from`.
-    ///
-    /// @param data the little-endian value bytes, `byteWidth` per value
-    /// @param from index of the first byte to encode
-    /// @param count how many values to encode
-    /// @param byteWidth the type's byte width
-    /// @return the encoded bytes, `count * byteWidth` of them
-    public static byte[] encode(byte[] data, int from, int count, int byteWidth) {
-        byte[] out = new byte[Math.multiplyExact(count, byteWidth)];
-        encode(data, from, count, byteWidth, out, 0);
-        return out;
+    @Override
+    public Encoding encoding() {
+        return Encoding.BYTE_STREAM_SPLIT;
     }
 
-    /// Splits `count` fixed-width values held end to end in `data` starting at `from` into `dest`
-    /// at `destOffset`, which must have `count * byteWidth` bytes free.
-    ///
-    /// @param data the little-endian value bytes, `byteWidth` per value
-    /// @param from index of the first byte to encode
-    /// @param count how many values to encode
-    /// @param byteWidth the type's byte width
-    /// @param dest the buffer to encode into
-    /// @param destOffset the offset in `dest` at which to start
-    public static void encode(byte[] data, int from, int count, int byteWidth, byte[] dest, int destOffset) {
-        for (int k = 0; k < byteWidth; k++) {
-            int stream = destOffset + k * count;
-            int source = from + k;
-            for (int i = 0; i < count; i++) {
-                dest[stream + i] = data[source];
-                source += byteWidth;
-            }
-        }
-    }
-
-    /// Splits `count` `INT32` values straight from the value store, without the `PLAIN` buffer an
-    /// [#encode(byte[], int, int, int, byte[], int)] would need first. Stream `k` holds byte `k`
-    /// of each value little-endian, which is byte `k` of what `PLAIN` would have written.
-    ///
-    /// @param values the backing array
-    /// @param from the index of the first value to encode
-    /// @param count how many values to encode
-    /// @param dest the buffer to encode into
-    /// @param destOffset the offset in `dest` at which to start
-    public static void splitInts(int[] values, int from, int count, byte[] dest, int destOffset) {
+    /// Stream `k` holds byte `k` of each value little-endian, which is byte `k` of what `PLAIN`
+    /// would have written.
+    @Override
+    public void encodeInts(int[] values, int from, int count, ByteArrayBuilder out) {
+        int at = out.reserve(PlainEncoder.fixedWidthLength(count, Integer.BYTES));
+        byte[] dest = out.array();
         for (int i = 0; i < count; i++) {
             int value = values[from + i];
             for (int k = 0; k < Integer.BYTES; k++) {
-                dest[destOffset + k * count + i] = (byte) (value >>> (Byte.SIZE * k));
+                dest[at + k * count + i] = (byte) (value >>> (Byte.SIZE * k));
             }
         }
     }
 
-    /// Splits `count` `INT64` values straight from the value store.
-    ///
-    /// @param values the backing array
-    /// @param from the index of the first value to encode
-    /// @param count how many values to encode
-    /// @param dest the buffer to encode into
-    /// @param destOffset the offset in `dest` at which to start
-    public static void splitLongs(long[] values, int from, int count, byte[] dest, int destOffset) {
+    @Override
+    public void encodeLongs(long[] values, int from, int count, ByteArrayBuilder out) {
+        int at = out.reserve(PlainEncoder.fixedWidthLength(count, Long.BYTES));
+        byte[] dest = out.array();
         for (int i = 0; i < count; i++) {
             long value = values[from + i];
             for (int k = 0; k < Long.BYTES; k++) {
-                dest[destOffset + k * count + i] = (byte) (value >>> (Byte.SIZE * k));
+                dest[at + k * count + i] = (byte) (value >>> (Byte.SIZE * k));
             }
         }
     }
 
-    /// Splits `count` `FLOAT` values straight from the value store. The bits are taken raw, so a
-    /// `NaN` keeps the payload it was written with rather than a canonical one.
-    ///
-    /// @param values the backing array
-    /// @param from the index of the first value to encode
-    /// @param count how many values to encode
-    /// @param dest the buffer to encode into
-    /// @param destOffset the offset in `dest` at which to start
-    public static void splitFloats(float[] values, int from, int count, byte[] dest, int destOffset) {
+    /// The bits are taken raw, so a `NaN` keeps the payload it was written with rather than a
+    /// canonical one.
+    @Override
+    public void encodeFloats(float[] values, int from, int count, ByteArrayBuilder out) {
+        int at = out.reserve(PlainEncoder.fixedWidthLength(count, Float.BYTES));
+        byte[] dest = out.array();
         for (int i = 0; i < count; i++) {
             int value = Float.floatToRawIntBits(values[from + i]);
             for (int k = 0; k < Float.BYTES; k++) {
-                dest[destOffset + k * count + i] = (byte) (value >>> (Byte.SIZE * k));
+                dest[at + k * count + i] = (byte) (value >>> (Byte.SIZE * k));
             }
         }
     }
 
-    /// Splits `count` `DOUBLE` values straight from the value store, taking the bits raw as
-    /// [#splitFloats] does.
-    ///
-    /// @param values the backing array
-    /// @param from the index of the first value to encode
-    /// @param count how many values to encode
-    /// @param dest the buffer to encode into
-    /// @param destOffset the offset in `dest` at which to start
-    public static void splitDoubles(double[] values, int from, int count, byte[] dest, int destOffset) {
+    /// Takes the bits raw, as [#encodeFloats] does.
+    @Override
+    public void encodeDoubles(double[] values, int from, int count, ByteArrayBuilder out) {
+        int at = out.reserve(PlainEncoder.fixedWidthLength(count, Double.BYTES));
+        byte[] dest = out.array();
         for (int i = 0; i < count; i++) {
             long value = Double.doubleToRawLongBits(values[from + i]);
             for (int k = 0; k < Double.BYTES; k++) {
-                dest[destOffset + k * count + i] = (byte) (value >>> (Byte.SIZE * k));
+                dest[at + k * count + i] = (byte) (value >>> (Byte.SIZE * k));
+            }
+        }
+    }
+
+    /// Every value being `typeLength` bytes and stored end to end, the range is one contiguous
+    /// run from `offsets[from]`, which the streams are read from directly.
+    @Override
+    public void encodeFixedLenByteArrays(byte[] data, int[] offsets, int typeLength, int from, int count,
+                                         ByteArrayBuilder out) {
+        int at = out.reserve(PlainEncoder.fixedWidthLength(count, typeLength));
+        byte[] dest = out.array();
+        int start = offsets[from];
+        for (int k = 0; k < typeLength; k++) {
+            int stream = at + k * count;
+            int source = start + k;
+            for (int i = 0; i < count; i++) {
+                dest[stream + i] = data[source];
+                source += typeLength;
             }
         }
     }

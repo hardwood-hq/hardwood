@@ -76,14 +76,14 @@ class ByteStreamSplitEncoderTest {
         // The format has allowed the integer widths since parquet-format 2.10; they are the same
         // scatter over four and eight streams.
         int[] ints = { 0, 1, -1, Integer.MAX_VALUE, Integer.MIN_VALUE, 123_456 };
-        byte[] intPlain = PlainEncoder.encodeInts(ints, 0, ints.length);
-        byte[] intSplit = ByteStreamSplitEncoder.encode(intPlain, 0, ints.length, Integer.BYTES);
+        byte[] intPlain = EncodedValues.plainInts(ints, 0, ints.length);
+        byte[] intSplit = EncodedValues.byteStreamSplit(intPlain, 0, ints.length, Integer.BYTES);
         int[] readInts = (int[]) split(intSplit, ints.length, PhysicalType.INT32, null);
         assertThat(readInts).containsExactly(ints);
 
         long[] longs = { 0L, 1L, -1L, Long.MAX_VALUE, Long.MIN_VALUE, 987_654_321L };
-        byte[] longPlain = PlainEncoder.encodeLongs(longs, 0, longs.length);
-        byte[] longSplit = ByteStreamSplitEncoder.encode(longPlain, 0, longs.length, Long.BYTES);
+        byte[] longPlain = EncodedValues.plainLongs(longs, 0, longs.length);
+        byte[] longSplit = EncodedValues.byteStreamSplit(longPlain, 0, longs.length, Long.BYTES);
         long[] readLongs = (long[]) split(longSplit, longs.length, PhysicalType.INT64, null);
         assertThat(readLongs).containsExactly(longs);
     }
@@ -99,7 +99,7 @@ class ByteStreamSplitEncoderTest {
             System.arraycopy(values[i], 0, packed, i * width, width);
         }
 
-        byte[] split = ByteStreamSplitEncoder.encode(packed, 0, values.length, width);
+        byte[] split = EncodedValues.byteStreamSplit(packed, 0, values.length, width);
 
         byte[][] read = (byte[][]) split(split, values.length, PhysicalType.FIXED_LEN_BYTE_ARRAY, width);
         assertThat(read).isEqualTo(values);
@@ -110,9 +110,9 @@ class ByteStreamSplitEncoderTest {
         // A page is a range of the chunk's stored bytes, so the starting offset has to be
         // honoured and the values before it left out of the streams.
         double[] all = { -1.0, -2.0, 10.0, 20.0, 30.0, -3.0 };
-        byte[] plain = PlainEncoder.encodeDoubles(all, 0, all.length);
+        byte[] plain = EncodedValues.plainDoubles(all, 0, all.length);
 
-        byte[] split = ByteStreamSplitEncoder.encode(plain, 2 * Double.BYTES, 3, Double.BYTES);
+        byte[] split = EncodedValues.byteStreamSplit(plain, 2 * Double.BYTES, 3, Double.BYTES);
 
         double[] read = (double[]) split(split, 3, PhysicalType.DOUBLE, null);
         assertThat(read).containsExactly(10.0, 20.0, 30.0);
@@ -123,9 +123,9 @@ class ByteStreamSplitEncoderTest {
         // The encoding reorders bytes and removes none, which is why it is worth choosing only
         // alongside a codec: on its own it saves nothing at all.
         double[] values = new double[100];
-        byte[] plain = PlainEncoder.encodeDoubles(values, 0, values.length);
+        byte[] plain = EncodedValues.plainDoubles(values, 0, values.length);
 
-        byte[] split = ByteStreamSplitEncoder.encode(plain, 0, values.length, Double.BYTES);
+        byte[] split = EncodedValues.byteStreamSplit(plain, 0, values.length, Double.BYTES);
 
         assertThat(split.length).isEqualTo(plain.length);
     }
@@ -139,7 +139,7 @@ class ByteStreamSplitEncoderTest {
             packed[i] = (byte) i;
         }
 
-        byte[] split = ByteStreamSplitEncoder.encode(packed, 0, 2, Double.BYTES);
+        byte[] split = EncodedValues.byteStreamSplit(packed, 0, 2, Double.BYTES);
 
         // Value 0 is bytes 0..7, value 1 is bytes 8..15, so stream k is {k, k + 8}.
         for (int k = 0; k < Double.BYTES; k++) {
@@ -149,14 +149,14 @@ class ByteStreamSplitEncoderTest {
     }
 
     private static float[] roundTripFloats(float[] values) throws IOException {
-        byte[] plain = PlainEncoder.encodeFloats(values, 0, values.length);
-        byte[] split = ByteStreamSplitEncoder.encode(plain, 0, values.length, Float.BYTES);
+        byte[] plain = EncodedValues.plainFloats(values, 0, values.length);
+        byte[] split = EncodedValues.byteStreamSplit(plain, 0, values.length, Float.BYTES);
         return (float[]) split(split, values.length, PhysicalType.FLOAT, null);
     }
 
     private static double[] roundTripDoubles(double[] values) throws IOException {
-        byte[] plain = PlainEncoder.encodeDoubles(values, 0, values.length);
-        byte[] split = ByteStreamSplitEncoder.encode(plain, 0, values.length, Double.BYTES);
+        byte[] plain = EncodedValues.plainDoubles(values, 0, values.length);
+        byte[] split = EncodedValues.byteStreamSplit(plain, 0, values.length, Double.BYTES);
         return (double[]) split(split, values.length, PhysicalType.DOUBLE, null);
     }
 
@@ -181,26 +181,22 @@ class ByteStreamSplitEncoderTest {
         double[] doubles = { 0.0, -0.0, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
                 Double.MIN_VALUE, Double.MAX_VALUE, -1.5 };
 
-        assertThat(splitInto(ints.length, Integer.BYTES,
-                (dest, at) -> ByteStreamSplitEncoder.splitInts(ints, 0, ints.length, dest, at)))
-                .isEqualTo(ByteStreamSplitEncoder.encode(
-                        PlainEncoder.encodeInts(ints, 0, ints.length), 0, ints.length, Integer.BYTES));
-        assertThat(splitInto(longs.length, Long.BYTES,
-                (dest, at) -> ByteStreamSplitEncoder.splitLongs(longs, 0, longs.length, dest, at)))
-                .isEqualTo(ByteStreamSplitEncoder.encode(
-                        PlainEncoder.encodeLongs(longs, 0, longs.length), 0, longs.length, Long.BYTES));
-        assertThat(splitInto(floats.length, Float.BYTES,
-                (dest, at) -> ByteStreamSplitEncoder.splitFloats(floats, 0, floats.length, dest, at)))
-                .isEqualTo(ByteStreamSplitEncoder.encode(
-                        PlainEncoder.encodeFloats(floats, 0, floats.length), 0, floats.length, Float.BYTES));
-        assertThat(splitInto(doubles.length, Double.BYTES,
-                (dest, at) -> ByteStreamSplitEncoder.splitDoubles(doubles, 0, doubles.length, dest, at)))
-                .isEqualTo(ByteStreamSplitEncoder.encode(
-                        PlainEncoder.encodeDoubles(doubles, 0, doubles.length), 0, doubles.length, Double.BYTES));
+        assertThat(EncodedValues.byteStreamSplitInts(ints, 0, ints.length))
+                .isEqualTo(EncodedValues.byteStreamSplit(
+                        EncodedValues.plainInts(ints, 0, ints.length), 0, ints.length, Integer.BYTES));
+        assertThat(EncodedValues.byteStreamSplitLongs(longs, 0, longs.length))
+                .isEqualTo(EncodedValues.byteStreamSplit(
+                        EncodedValues.plainLongs(longs, 0, longs.length), 0, longs.length, Long.BYTES));
+        assertThat(EncodedValues.byteStreamSplitFloats(floats, 0, floats.length))
+                .isEqualTo(EncodedValues.byteStreamSplit(
+                        EncodedValues.plainFloats(floats, 0, floats.length), 0, floats.length, Float.BYTES));
+        assertThat(EncodedValues.byteStreamSplitDoubles(doubles, 0, doubles.length))
+                .isEqualTo(EncodedValues.byteStreamSplit(
+                        EncodedValues.plainDoubles(doubles, 0, doubles.length), 0, doubles.length, Double.BYTES));
     }
 
-    /// A sub-range splits the same way wherever in the destination it lands, which is what the
-    /// page path relies on: it writes into a body that already holds this page's level streams.
+    /// A sub-range splits the same way wherever in the body it lands, which is what the page path
+    /// relies on: it appends to a body that already holds this page's level streams.
     @Test
     void splittingHonoursTheDestinationOffsetAndValueRange() {
         long[] values = { 11L, 22L, 33L, 44L, 55L };
@@ -208,26 +204,16 @@ class ByteStreamSplitEncoderTest {
         int count = 3;
         int padding = 7;
 
-        byte[] dest = new byte[padding + count * Long.BYTES];
-        Arrays.fill(dest, (byte) 0xEE);
-        ByteStreamSplitEncoder.splitLongs(values, from, count, dest, padding);
+        ByteArrayBuilder out = new ByteArrayBuilder();
+        out.fill(0xEE, padding);
+        ByteStreamSplitEncoder.INSTANCE.encodeLongs(values, from, count, out);
+        byte[] dest = EncodedValues.bytes(out);
 
-        byte[] expected = ByteStreamSplitEncoder.encode(
-                PlainEncoder.encodeLongs(values, from, count), 0, count, Long.BYTES);
+        byte[] expected = EncodedValues.byteStreamSplit(
+                EncodedValues.plainLongs(values, from, count), 0, count, Long.BYTES);
         assertThat(Arrays.copyOfRange(dest, padding, dest.length)).isEqualTo(expected);
         for (int i = 0; i < padding; i++) {
             assertThat(dest[i]).as("byte %d before the destination offset", i).isEqualTo((byte) 0xEE);
         }
-    }
-
-    @FunctionalInterface
-    private interface Split {
-        void into(byte[] dest, int destOffset);
-    }
-
-    private static byte[] splitInto(int count, int byteWidth, Split split) {
-        byte[] dest = new byte[count * byteWidth];
-        split.into(dest, 0);
-        return dest;
     }
 }

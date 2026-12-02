@@ -13,13 +13,10 @@ import java.util.function.Supplier;
 import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilterBuilder;
 import dev.hardwood.internal.bloomfilter.XxHash64;
 import dev.hardwood.internal.encoding.BinaryDictionary;
-import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
-import dev.hardwood.internal.encoding.DeltaByteArrayEncoder;
-import dev.hardwood.internal.encoding.DeltaLengthByteArrayEncoder;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.internal.encoding.PlainEncoder;
-import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.internal.encoding.ValueEncoder;
 import dev.hardwood.metadata.Statistics;
-import dev.hardwood.writer.ColumnEncoding;
 
 /// [ChunkValues] for binary columns. Serves both `BYTE_ARRAY` (variable length, a 4-byte
 /// length prefix per value) and `FIXED_LEN_BYTE_ARRAY` (a schema-declared fixed width, no
@@ -129,10 +126,13 @@ final class BinaryChunkValues extends ChunkValues {
     }
 
     @Override
-    byte[] encodeDictionaryBody() {
-        return fixedLength()
-                ? PlainEncoder.encodeFixedLenByteArrays(dictionary.values(), 0, dictionary.size(), typeLength)
-                : PlainEncoder.encodeByteArrays(dictionary.values(), 0, dictionary.size());
+    void encodeDictionaryBody(ByteArrayBuilder out) {
+        if (fixedLength()) {
+            PlainEncoder.INSTANCE.encodeFixedLenByteArrays(dictionary.values(), dictionary.size(), typeLength, out);
+        }
+        else {
+            PlainEncoder.INSTANCE.encodeByteArrays(dictionary.values(), dictionary.size(), out);
+        }
     }
 
     @Override
@@ -214,46 +214,13 @@ final class BinaryChunkValues extends ChunkValues {
     }
 
     @Override
-    void encodeInto(ByteArrayBuilder out, ColumnEncoding encoding, int from, int count) {
-        switch (encoding) {
-            case PLAIN -> {
-                int length = fixedLength()
-                        ? PlainEncoder.fixedWidthLength(count, typeLength)
-                        : PlainEncoder.byteArraysLength(plainOffsets, from, count);
-                int at = out.reserve(length);
-                if (fixedLength()) {
-                    PlainEncoder.encodeFixedLenByteArrays(plainData.array(), plainOffsets, from, count,
-                            typeLength, out.array(), at);
-                }
-                else {
-                    PlainEncoder.encodeByteArrays(plainData.array(), plainOffsets, from, count, out.array(), at);
-                }
-            }
-            // The values are stored end to end and every one of them is typeLength bytes, so
-            // the page's range is already the contiguous run the split reads.
-            case BYTE_STREAM_SPLIT -> {
-                int width = requireFixedLength(encoding);
-                int at = out.reserve(PlainEncoder.fixedWidthLength(count, width));
-                ByteStreamSplitEncoder.encode(plainData.array(), plainOffsets[from], count, width,
-                        out.array(), at);
-            }
-            case DELTA_LENGTH_BYTE_ARRAY ->
-                out.writeBytes(DeltaLengthByteArrayEncoder.encode(plainData.array(), plainOffsets, from, count));
-            case DELTA_BYTE_ARRAY ->
-                out.writeBytes(DeltaByteArrayEncoder.encode(plainData.array(), plainOffsets, from, count));
-            default -> throw unsupported(encoding, physicalType());
+    void encodeInto(ByteArrayBuilder out, ValueEncoder encoder, int from, int count) {
+        if (fixedLength()) {
+            encoder.encodeFixedLenByteArrays(plainData.array(), plainOffsets, typeLength, from, count, out);
         }
-    }
-
-    private PhysicalType physicalType() {
-        return fixedLength() ? PhysicalType.FIXED_LEN_BYTE_ARRAY : PhysicalType.BYTE_ARRAY;
-    }
-
-    private int requireFixedLength(ColumnEncoding encoding) {
-        if (!fixedLength()) {
-            throw unsupported(encoding, PhysicalType.BYTE_ARRAY);
+        else {
+            encoder.encodeByteArrays(plainData.array(), plainOffsets, from, count, out);
         }
-        return typeLength;
     }
 
     @Override

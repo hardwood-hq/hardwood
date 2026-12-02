@@ -34,7 +34,7 @@ class DeltaBinaryPackedEncoderTest {
             values[i] = i * 7 - 13;
         }
 
-        assertThat(decodeInts(DeltaBinaryPackedEncoder.encodeInts(values, 0, count), count))
+        assertThat(decodeInts(EncodedValues.deltaInts(values, 0, count), count))
                 .as("%d values", count).containsExactly(values);
     }
 
@@ -45,7 +45,7 @@ class DeltaBinaryPackedEncoderTest {
         int[] values = new int[300];
         Arrays.fill(values, 42);
 
-        byte[] encoded = DeltaBinaryPackedEncoder.encodeInts(values, 0, values.length);
+        byte[] encoded = EncodedValues.deltaInts(values, 0, values.length);
 
         assertThat(decodeInts(encoded, values.length)).containsExactly(values);
         assertThat(encoded.length).as("a constant column packs into the headers alone")
@@ -63,7 +63,7 @@ class DeltaBinaryPackedEncoderTest {
             values[i] = i % 2 == 0 ? Integer.MIN_VALUE : Integer.MAX_VALUE;
         }
 
-        assertThat(decodeInts(DeltaBinaryPackedEncoder.encodeInts(values, 0, values.length), values.length))
+        assertThat(decodeInts(EncodedValues.deltaInts(values, 0, values.length), values.length))
                 .containsExactly(values);
     }
 
@@ -76,7 +76,7 @@ class DeltaBinaryPackedEncoderTest {
             values[i] = 1_000_000 - i * 3;
         }
 
-        assertThat(decodeInts(DeltaBinaryPackedEncoder.encodeInts(values, 0, values.length), values.length))
+        assertThat(decodeInts(EncodedValues.deltaInts(values, 0, values.length), values.length))
                 .containsExactly(values);
     }
 
@@ -95,7 +95,7 @@ class DeltaBinaryPackedEncoderTest {
             values[i] = 500_000 + i * step;
         }
 
-        byte[] encoded = DeltaBinaryPackedEncoder.encodeInts(values, 0, values.length);
+        byte[] encoded = EncodedValues.deltaInts(values, 0, values.length);
 
         assertThat(decodeInts(encoded, values.length)).containsExactly(values);
         assertThat(encoded.length).as("step %d: bytes for %d values", step, values.length)
@@ -114,7 +114,7 @@ class DeltaBinaryPackedEncoderTest {
             value += random.nextInt(16) - 8;
         }
 
-        byte[] encoded = DeltaBinaryPackedEncoder.encodeInts(values, 0, values.length);
+        byte[] encoded = EncodedValues.deltaInts(values, 0, values.length);
 
         assertThat(decodeInts(encoded, values.length)).containsExactly(values);
         assertThat(encoded.length).as("bytes against PLAIN's %d", values.length * Integer.BYTES)
@@ -131,7 +131,7 @@ class DeltaBinaryPackedEncoderTest {
             values[i] = random.nextInt();
         }
 
-        assertThat(decodeInts(DeltaBinaryPackedEncoder.encodeInts(values, 0, values.length), values.length))
+        assertThat(decodeInts(EncodedValues.deltaInts(values, 0, values.length), values.length))
                 .containsExactly(values);
     }
 
@@ -140,7 +140,7 @@ class DeltaBinaryPackedEncoderTest {
         // A page is a range of the chunk's stored values, so the offset has to be honoured.
         int[] values = { 999, 999, 10, 11, 12, 13, 999 };
 
-        assertThat(decodeInts(DeltaBinaryPackedEncoder.encodeInts(values, 2, 4), 4))
+        assertThat(decodeInts(EncodedValues.deltaInts(values, 2, 4), 4))
                 .containsExactly(10, 11, 12, 13);
     }
 
@@ -154,7 +154,7 @@ class DeltaBinaryPackedEncoderTest {
             values[i] = i * 1_000_000_007L - 5;
         }
 
-        assertThat(decodeLongs(DeltaBinaryPackedEncoder.encodeLongs(values, 0, count), count))
+        assertThat(decodeLongs(EncodedValues.deltaLongs(values, 0, count), count))
                 .as("%d values", count).containsExactly(values);
     }
 
@@ -167,7 +167,7 @@ class DeltaBinaryPackedEncoderTest {
             values[i] = i % 2 == 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
         }
 
-        assertThat(decodeLongs(DeltaBinaryPackedEncoder.encodeLongs(values, 0, values.length), values.length))
+        assertThat(decodeLongs(EncodedValues.deltaLongs(values, 0, values.length), values.length))
                 .containsExactly(values);
     }
 
@@ -179,7 +179,7 @@ class DeltaBinaryPackedEncoderTest {
             values[i] = random.nextLong();
         }
 
-        assertThat(decodeLongs(DeltaBinaryPackedEncoder.encodeLongs(values, 0, values.length), values.length))
+        assertThat(decodeLongs(EncodedValues.deltaLongs(values, 0, values.length), values.length))
                 .containsExactly(values);
     }
 
@@ -188,7 +188,7 @@ class DeltaBinaryPackedEncoderTest {
         long[] values = new long[300];
         Arrays.fill(values, Long.MIN_VALUE);
 
-        assertThat(decodeLongs(DeltaBinaryPackedEncoder.encodeLongs(values, 0, values.length), values.length))
+        assertThat(decodeLongs(EncodedValues.deltaLongs(values, 0, values.length), values.length))
                 .containsExactly(values);
     }
 

@@ -19,7 +19,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
+import dev.hardwood.internal.encoding.EncodedValues;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.batch.PlainBytes;
@@ -250,7 +250,7 @@ class PageValuesNullSlotsTest {
 
     private static BinaryPageValues byteStreamSplit(byte[] plain, int present, int[] definition,
                                                     int maxDefinitionLevel) {
-        byte[] split = ByteStreamSplitEncoder.encode(plain, 0, present, WIDTH);
+        byte[] split = EncodedValues.byteStreamSplit(plain, 0, present, WIDTH);
         return DataPages.binarySplit(WIDTH, definition, maxDefinitionLevel, definition.length, NumericPageValues.countNonNull(definition, maxDefinitionLevel, definition.length), split, 0,
                 split.length, new PageDecoder.LevelScratch());
     }

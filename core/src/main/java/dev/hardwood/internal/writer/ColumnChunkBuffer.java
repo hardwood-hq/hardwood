@@ -18,11 +18,17 @@ import java.util.zip.CRC32;
 import dev.hardwood.Validity;
 import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilterBuilder;
 import dev.hardwood.internal.compression.Compressor;
-import dev.hardwood.internal.conversion.FixedWidths;
 import dev.hardwood.internal.encoding.AlpEncoder;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
+import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
+import dev.hardwood.internal.encoding.DeltaBinaryPackedEncoder;
+import dev.hardwood.internal.encoding.DeltaByteArrayEncoder;
+import dev.hardwood.internal.encoding.DeltaLengthByteArrayEncoder;
 import dev.hardwood.internal.encoding.DictionaryEncoder;
 import dev.hardwood.internal.encoding.LevelEncoder;
+import dev.hardwood.internal.encoding.PlainEncoder;
 import dev.hardwood.internal.encoding.RleBitPackingHybridEncoder;
+import dev.hardwood.internal.encoding.ValueEncoder;
 import dev.hardwood.internal.thrift.PageHeaderWriter;
 import dev.hardwood.internal.thrift.PageLimit;
 import dev.hardwood.internal.thrift.ThriftCompactWriter;
@@ -177,6 +183,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     private int pageDefinitionLevelsLength;
 
     private final ChunkValues values;
+    /// Writes the value section of a page of a chunk without a dictionary.
+    private final ValueEncoder valueEncoder;
     private final boolean boundedStatistics; // whether min/max are well defined for this column's order
     private boolean dictionaryAlive; // false once the chunk has given up its dictionary
     /// False once the chunk has thrown away what it was counting distinct values with, after
@@ -299,6 +307,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
                         encoding == ColumnEncoding.AUTO && EncodingSupport.dictionaryCapable(column.type()),
                         this.levelBytesPerEntry));
         this.values = ChunkValues.forColumn(column, encoding, statisticsTruncationLength, startingCapacity);
+        this.valueEncoder = valueEncoder(storedEncoding(), type);
         this.boundedStatistics = StatisticsOrder.supportsBounds(column);
         this.dictionaryAlive = values.dictionaryCapable();
         // A column that cannot intern never writes an index, so it starts with no index store at
@@ -817,8 +826,11 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         // dictionary, or the value itself. Read once for the whole chunk where every value costs
         // the same, which is every column but a variable-width `BYTE_ARRAY` one.
         long indexBits = hasDictionary ? LevelEncoder.bitWidth(dictionarySize - 1) : 0;
-        long uniformValueBits = hasDictionary ? indexBits : storedValueBits();
-        long pageOverheadBits = hasDictionary ? 0 : storedPageOverheadBits();
+        long uniformValueBits = hasDictionary ? indexBits : valueEncoder.maxValueBits(values.uniformValueBits());
+        long pageOverheadBits = hasDictionary ? 0 : valueEncoder.pageOverheadBits();
+        if (!hasDictionary) {
+            values.prepareEncoding(valueEncoder);
+        }
         // A dictionary chunk's values are its indices, one width whatever the values behind them
         // were, so its store's offsets say nothing about what its pages carry.
         int[] valueOffsets = hasDictionary ? null : values.storedValueOffsets();
@@ -862,7 +874,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
                 int rows = records(entryFrom, entries);
                 pages.write(body, new DataPageWriter.Shape(entries, entries - valueCount, rows,
                         pageRepetitionLevelsLength, pageDefinitionLevelsLength,
-                        dictionarySize > 0 ? Encoding.RLE_DICTIONARY : valueEncoding(), firstRow));
+                        dictionarySize > 0 ? Encoding.RLE_DICTIONARY : valueEncoder.encoding(), firstRow));
                 dataPageCount++;
                 firstRow += rows;
                 entryFrom += entries;
@@ -902,7 +914,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
                         ? List.of(
                                 new PageEncodingStats(PageType.DICTIONARY_PAGE, Encoding.PLAIN, 1),
                                 new PageEncodingStats(dataPageType, Encoding.RLE_DICTIONARY, dataPageCount))
-                        : List.of(new PageEncodingStats(dataPageType, valueEncoding(), dataPageCount)),
+                        : List.of(new PageEncodingStats(dataPageType, valueEncoder.encoding(), dataPageCount)),
                 sizes.build());
         return new Flushed(metaData,
                 columnIndex.build(sizes.repetitionLevelHistograms(), sizes.definitionLevelHistograms()),
@@ -1098,7 +1110,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
             body.write(rle.buffer(), 0, encoded);
         }
         else {
-            values.encodeInto(body, storedEncoding(), valueFrom, valueCount);
+            values.encodeInto(body, valueEncoder, valueFrom, valueCount);
         }
     }
 
@@ -1109,30 +1121,20 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         return encoding == ColumnEncoding.AUTO ? ColumnEncoding.PLAIN : encoding;
     }
 
-    /// The bits a page cut charges each stored value of a chunk without a dictionary: its `PLAIN`
-    /// width, which no delta encoding exceeds, or for `ALP` the bound [AlpEncoder] keeps every
-    /// value under, an exception taking more than its `PLAIN` width.
-    private long storedValueBits() {
-        return storedEncoding() == ColumnEncoding.ALP
-                ? AlpEncoder.maxValueBits(FixedWidths.of(type))
-                : values.uniformValueBits();
-    }
-
-    /// The bits a page's value section takes beyond its values under [#storedEncoding]: the page
-    /// and first vector headers for `ALP`, nothing for any other encoding.
-    private long storedPageOverheadBits() {
-        return storedEncoding() == ColumnEncoding.ALP ? AlpEncoder.pageOverheadBits(FixedWidths.of(type)) : 0;
-    }
-
-    /// The metadata [Encoding] naming what [#storedEncoding] produces.
-    private Encoding valueEncoding() {
-        return switch (storedEncoding()) {
-            case PLAIN -> Encoding.PLAIN;
-            case DELTA_BINARY_PACKED -> Encoding.DELTA_BINARY_PACKED;
-            case DELTA_LENGTH_BYTE_ARRAY -> Encoding.DELTA_LENGTH_BYTE_ARRAY;
-            case DELTA_BYTE_ARRAY -> Encoding.DELTA_BYTE_ARRAY;
-            case BYTE_STREAM_SPLIT -> Encoding.BYTE_STREAM_SPLIT;
-            case ALP -> Encoding.ALP;
+    /// The encoder of `encoding`, the [#storedEncoding] of a column of `type`. Configuration
+    /// validation has already refused every pair the type cannot carry, so one reaching here is a
+    /// writer defect rather than a caller's mistake.
+    private static ValueEncoder valueEncoder(ColumnEncoding encoding, PhysicalType type) {
+        if (!EncodingSupport.supports(encoding, type)) {
+            throw new IllegalStateException("Encoding " + encoding + " is not applicable to a " + type + " column");
+        }
+        return switch (encoding) {
+            case PLAIN -> PlainEncoder.INSTANCE;
+            case BYTE_STREAM_SPLIT -> ByteStreamSplitEncoder.INSTANCE;
+            case DELTA_BINARY_PACKED -> new DeltaBinaryPackedEncoder();
+            case DELTA_LENGTH_BYTE_ARRAY -> new DeltaLengthByteArrayEncoder();
+            case DELTA_BYTE_ARRAY -> new DeltaByteArrayEncoder();
+            case ALP -> new AlpEncoder(type == PhysicalType.DOUBLE ? Double.BYTES : Float.BYTES);
             case AUTO -> throw new IllegalStateException("AUTO resolves before it is written");
         };
     }
@@ -1187,20 +1189,23 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// `PLAIN`-encoded in index order and compressed with the chunk's codec. Records the page's
     /// uncompressed size (header plus uncompressed body) for the chunk metadata.
     private byte[] buildDictionaryPage() {
-        byte[] body = values.encodeDictionaryBody();
+        ByteArrayBuilder body = new ByteArrayBuilder();
+        values.encodeDictionaryBody(body);
+        int bodyLength = body.length();
         byte[] stored = codec == CompressionCodec.UNCOMPRESSED
-                ? body
-                : compressor.compress(body, 0, body.length);
+                ? body.array()
+                : compressor.compress(body.array(), 0, bodyLength);
+        int storedLength = codec == CompressionCodec.UNCOMPRESSED ? bodyLength : stored.length;
         CRC32 crc = new CRC32();
-        crc.update(stored);
+        crc.update(stored, 0, storedLength);
         ThriftCompactWriter header = new ThriftCompactWriter();
-        PageHeaderWriter.writeDictionaryPageV1(header, values.dictionarySize(), body.length, stored.length,
+        PageHeaderWriter.writeDictionaryPageV1(header, values.dictionarySize(), bodyLength, storedLength,
                 (int) crc.getValue(), Encoding.PLAIN);
         byte[] headerBytes = header.toByteArray();
-        dictionaryPageUncompressedSize = headerBytes.length + body.length;
+        dictionaryPageUncompressedSize = headerBytes.length + bodyLength;
         ByteArrayOutputStream page = new ByteArrayOutputStream();
         page.writeBytes(headerBytes);
-        page.writeBytes(stored);
+        page.write(stored, 0, storedLength);
         return page.toByteArray();
     }
 
@@ -1221,7 +1226,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
             encodings.add(Encoding.RLE_DICTIONARY);
         }
         else {
-            encodings.add(valueEncoding());
+            encodings.add(valueEncoder.encoding());
         }
         return encodings;
     }

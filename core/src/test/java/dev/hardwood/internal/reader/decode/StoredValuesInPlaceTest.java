@@ -13,7 +13,7 @@ import java.nio.ByteOrder;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.TestDecodeBuffers;
-import dev.hardwood.internal.encoding.PlainEncoder;
+import dev.hardwood.internal.encoding.EncodedValues;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
 import dev.hardwood.metadata.FieldPath;
@@ -36,7 +36,7 @@ class StoredValuesInPlaceTest {
     void readsUncompressedV1ValuesOfAFlatColumnFromTheFetchedPage() {
         ColumnSchema column = DataPages.optional(PhysicalType.FLOAT, null);
         ByteBuffer page = direct(DataPages.page(Encoding.PLAIN, VALUES.length, DataPages.concat(
-                DataPages.levelSection(1, 1, 1, 1, 1), PlainEncoder.encodeFloats(VALUES, 0, VALUES.length))));
+                DataPages.levelSection(1, 1, 1, 1, 1), EncodedValues.plainFloats(VALUES, 0, VALUES.length))));
         NumericPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
                 .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), false).numeric();
 
@@ -53,7 +53,7 @@ class StoredValuesInPlaceTest {
         ByteBuffer page = direct(DataPages.page(Encoding.PLAIN, VALUES.length, DataPages.concat(
                 DataPages.levelSection(column.maxRepetitionLevel(), 0, 1, 1, 1),
                 DataPages.levelSection(present, present, present, present, present),
-                PlainEncoder.encodeFloats(VALUES, 0, VALUES.length))));
+                EncodedValues.plainFloats(VALUES, 0, VALUES.length))));
         PageDecoder.DecodedPage nested = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
                 .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true);
 
@@ -67,7 +67,7 @@ class StoredValuesInPlaceTest {
         FixedSizeList list = new FixedSizeList();
         ByteBuffer page = direct(DataPages.page(Encoding.PLAIN, list.values.length, DataPages.concat(
                 DataPages.levelSection(1, list.repetition), DataPages.levelSection(2, list.definition),
-                PlainEncoder.encodeFloats(list.values, 0, list.values.length))));
+                EncodedValues.plainFloats(list.values, 0, list.values.length))));
         PageDecoder.DecodedPage nested = DataPages.decoder(list.column, CompressionCodec.UNCOMPRESSED)
                 .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true);
         assertThat(nested.fixedListK()).isEqualTo(2);
@@ -86,7 +86,7 @@ class StoredValuesInPlaceTest {
         ByteBuffer page = direct(DataPages.pageV2(Encoding.PLAIN, VALUES.length, 1,
                 DataPages.levels(column.maxRepetitionLevel(), 0, 1, 1, 1),
                 DataPages.levels(present, present, present, present, present),
-                PlainEncoder.encodeFloats(VALUES, 0, VALUES.length), CompressionCodec.SNAPPY, false));
+                EncodedValues.plainFloats(VALUES, 0, VALUES.length), CompressionCodec.SNAPPY, false));
         PageDecoder.DecodedPage nested = DataPages.decoder(column, CompressionCodec.SNAPPY)
                 .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true);
 
@@ -99,7 +99,7 @@ class StoredValuesInPlaceTest {
     void readsV2ValuesFlaggedCompressedInAnUncompressedChunkFromTheFetchedPage() {
         ColumnSchema column = DataPages.optional(PhysicalType.FLOAT, null);
         ByteBuffer page = direct(DataPages.pageV2(Encoding.PLAIN, VALUES.length, VALUES.length, new byte[0],
-                DataPages.levels(1, 1, 1, 1, 1), PlainEncoder.encodeFloats(VALUES, 0, VALUES.length),
+                DataPages.levels(1, 1, 1, 1, 1), EncodedValues.plainFloats(VALUES, 0, VALUES.length),
                 CompressionCodec.UNCOMPRESSED, true));
         NumericPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
                 .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), false).numeric();
@@ -114,7 +114,7 @@ class StoredValuesInPlaceTest {
         ColumnSchema column = DataPages.required(PhysicalType.FLOAT, null);
         // Snappy-compressed values, which a chunk without a codec stores as they are
         ByteBuffer page = DataPages.pageV2(Encoding.PLAIN, VALUES.length, VALUES.length, new byte[0], new byte[0],
-                PlainEncoder.encodeFloats(VALUES, 0, VALUES.length), CompressionCodec.SNAPPY, true);
+                EncodedValues.plainFloats(VALUES, 0, VALUES.length), CompressionCodec.SNAPPY, true);
         PageDecoder decoder = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED);
 
         assertThatThrownBy(() -> decoder.decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), false).numeric())
@@ -127,7 +127,7 @@ class StoredValuesInPlaceTest {
         FixedSizeList list = new FixedSizeList();
         ByteBuffer page = direct(DataPages.pageV2(Encoding.PLAIN, list.values.length, FixedSizeList.LISTS,
                 DataPages.levels(1, list.repetition), DataPages.levels(2, list.definition),
-                PlainEncoder.encodeFloats(list.values, 0, list.values.length), CompressionCodec.SNAPPY, false));
+                EncodedValues.plainFloats(list.values, 0, list.values.length), CompressionCodec.SNAPPY, false));
         PageDecoder.DecodedPage nested = DataPages.decoder(list.column, CompressionCodec.SNAPPY)
                 .decode(DataPage.parse(page, 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), true);
         assertThat(nested.fixedListK()).isEqualTo(2);
@@ -164,7 +164,7 @@ class StoredValuesInPlaceTest {
     void readsUncompressedV1ValuesFromAReadOnlyHeapBufferWhereTheyLie() {
         ColumnSchema column = DataPages.optional(PhysicalType.FLOAT, null);
         ByteBuffer heap = DataPages.page(Encoding.PLAIN, VALUES.length, DataPages.concat(
-                DataPages.levelSection(1, 1, 1, 1, 1), PlainEncoder.encodeFloats(VALUES, 0, VALUES.length)));
+                DataPages.levelSection(1, 1, 1, 1, 1), EncodedValues.plainFloats(VALUES, 0, VALUES.length)));
         NumericPageValues values = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
                 .decode(DataPage.parse(heap.asReadOnlyBuffer(), 0), null, new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), false).numeric();
 

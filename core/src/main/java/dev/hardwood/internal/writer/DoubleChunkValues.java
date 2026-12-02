@@ -11,13 +11,11 @@ import java.util.Arrays;
 
 import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilterBuilder;
 import dev.hardwood.internal.bloomfilter.XxHash64;
-import dev.hardwood.internal.encoding.AlpEncoder;
-import dev.hardwood.internal.encoding.ByteStreamSplitEncoder;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.internal.encoding.LongDictionaryEncoder;
 import dev.hardwood.internal.encoding.PlainEncoder;
-import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.internal.encoding.ValueEncoder;
 import dev.hardwood.metadata.Statistics;
-import dev.hardwood.writer.ColumnEncoding;
 
 /// [ChunkValues] for `DOUBLE` columns. Values intern by their raw IEEE-754 bit pattern through
 /// an `INT64` [LongDictionaryEncoder] — the 8-byte little-endian `PLAIN` layout of a `DOUBLE`
@@ -30,10 +28,6 @@ final class DoubleChunkValues extends ChunkValues {
     private final double[] window;
     private final LongDictionaryEncoder dictionary; // null when dictionary encoding is disabled
     private DoubleStatisticsCollector statistics = new DoubleStatisticsCollector();
-    /// The chunk's ALP preset, searched for on its first ALP page from all of its stored values.
-    private int[] alpPreset;
-    /// Created on the column's first ALP page and kept for the rest, so its buffers are reused.
-    private AlpEncoder alp;
 
     private DoubleColumnSource source;
     private int size;
@@ -105,8 +99,8 @@ final class DoubleChunkValues extends ChunkValues {
     }
 
     @Override
-    byte[] encodeDictionaryBody() {
-        return PlainEncoder.encodeLongs(dictionary.values(), 0, dictionary.size());
+    void encodeDictionaryBody(ByteArrayBuilder out) {
+        PlainEncoder.INSTANCE.encodeLongs(dictionary.values(), 0, dictionary.size(), out);
     }
 
     @Override
@@ -128,7 +122,6 @@ final class DoubleChunkValues extends ChunkValues {
     @Override
     void startChunk() {
         statistics = new DoubleStatisticsCollector();
-        alpPreset = null;
         if (dictionary != null) {
             dictionary.clear();
         }
@@ -180,28 +173,13 @@ final class DoubleChunkValues extends ChunkValues {
     }
 
     @Override
-    void encodeInto(ByteArrayBuilder out, ColumnEncoding encoding, int from, int count) {
-        switch (encoding) {
-            case PLAIN -> {
-                int at = out.reserve(PlainEncoder.fixedWidthLength(count, Double.BYTES));
-                PlainEncoder.encodeDoubles(plain, from, count, out.array(), at);
-            }
-            case BYTE_STREAM_SPLIT -> {
-                int at = out.reserve(PlainEncoder.fixedWidthLength(count, Double.BYTES));
-                ByteStreamSplitEncoder.splitDoubles(plain, from, count, out.array(), at);
-            }
-            case ALP -> {
-                if (alpPreset == null) {
-                    alpPreset = AlpEncoder.presetDoubles(plain, 0, plainCount);
-                }
-                if (alp == null) {
-                    alp = new AlpEncoder(Double.BYTES);
-                }
-                int length = alp.encodeDoubles(plain, from, count, alpPreset);
-                out.write(alp.buffer(), 0, length);
-            }
-            default -> throw unsupported(encoding, PhysicalType.DOUBLE);
-        }
+    void prepareEncoding(ValueEncoder encoder) {
+        encoder.prepareDoubles(plain, plainCount);
+    }
+
+    @Override
+    void encodeInto(ByteArrayBuilder out, ValueEncoder encoder, int from, int count) {
+        encoder.encodeDoubles(plain, from, count, out);
     }
 
     @Override

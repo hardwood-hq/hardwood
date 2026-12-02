@@ -9,6 +9,8 @@ package dev.hardwood.internal.encoding;
 
 import java.util.Arrays;
 
+import dev.hardwood.metadata.Encoding;
+
 /// Encoder for ALP (Adaptive Lossless floating-Point), the inverse of [AlpDecoder].
 ///
 /// A page is split into vectors of [#VECTOR_SIZE] values. Each vector is scaled to integers by an
@@ -20,19 +22,20 @@ import java.util.Arrays;
 /// above the vector's minimum, bit-packed at the width the largest distance needs.
 ///
 /// **Lossless whatever the pair.** The round trip is checked value by value, so the pair decides
-/// only the size of the output. It is chosen in two steps: [#presetDoubles] and [#presetFloats]
+/// only the size of the output. It is chosen in two steps: [#prepareDoubles] and [#prepareFloats]
 /// search every pair on a sample of a column chunk and keep the few that win most often, and each
 /// vector then takes whichever of those is smallest on a sample of its own values. A size is
 /// estimated as the packed bits plus each exception's position and value. A vector that would
 /// pack larger than its values stored as exceptions is stored that way, which bounds every page
 /// at [#pageOverheadBits] plus [#maxValueBits] per value.
 ///
-/// **One instance per column.** An encoder writes each page into a buffer it keeps, which grows
-/// to the largest page it has encoded and is reused for the next, along with its per-vector
-/// scratch arrays; a page costs no allocation once the buffer has grown.
+/// **One instance per column.** An encoder keeps the preset of the chunk it is writing, and
+/// writes each page into a buffer it keeps, which grows to the largest page it has encoded and is
+/// reused for the next, along with its per-vector scratch arrays; a page costs no allocation once
+/// the buffer has grown.
 ///
 /// @see <a href="https://github.com/apache/parquet-format/blob/master/AlpEncoding.md">ALP Encoding</a>
-public final class AlpEncoder {
+public final class AlpEncoder implements ValueEncoder {
 
     /// The format's recommended default, `2^10` values.
     static final int LOG_VECTOR_SIZE = 10;
@@ -53,7 +56,9 @@ public final class AlpEncoder {
     private static final int INITIAL_CAPACITY = 64 << 10;
 
     private final int valueWidth;
-    private byte[] out = new byte[INITIAL_CAPACITY];
+    /// The pairs of the chunk being written, set by [#prepareDoubles] or [#prepareFloats].
+    private int[] preset;
+    private byte[] page = new byte[INITIAL_CAPACITY];
     private int pos;
 
     /// A vector's integers, then the distances above its minimum.
@@ -71,29 +76,42 @@ public final class AlpEncoder {
         this.valueWidth = valueWidth;
     }
 
-    /// The most bits a value takes in an encoded page, for a page cut to charge: an exception's
-    /// value and position, which [#cheaperAsExceptions] keeps every vector within, plus one bit.
-    /// 1024 values' extra bits cover the offset and header of the vector after them, so a page
-    /// is at most [#pageOverheadBits] plus this per value.
-    ///
-    /// @param valueWidth the bytes of a `FLOAT` or `DOUBLE` value
-    public static long maxValueBits(int valueWidth) {
+    @Override
+    public Encoding encoding() {
+        return Encoding.ALP;
+    }
+
+    /// An exception's value and position, which [#cheaperAsExceptions] keeps every vector
+    /// within, plus one bit: 1024 values' extra bits cover the offset and header of the vector
+    /// after them, so a page is at most [#pageOverheadBits] plus this per value.
+    @Override
+    public long maxValueBits(long plainValueBits) {
         return (long) (AlpFormat.POSITION_SIZE + valueWidth) * Byte.SIZE + 1;
     }
 
-    /// The bits of a page beyond [#maxValueBits] per value: its header and its first vector's
-    /// offset and header.
-    ///
-    /// @param valueWidth the bytes of a `FLOAT` or `DOUBLE` value
-    public static long pageOverheadBits(int valueWidth) {
+    /// The page's header and its first vector's offset and header.
+    @Override
+    public long pageOverheadBits() {
         return (long) (AlpFormat.HEADER_SIZE + AlpFormat.OFFSET_SIZE + AlpFormat.vectorHeaderSize(valueWidth))
                 * Byte.SIZE;
+    }
+
+    @Override
+    public void prepareDoubles(double[] values, int count) {
+        requireWidth(Double.BYTES);
+        preset = presetDoubles(values, 0, count);
+    }
+
+    @Override
+    public void prepareFloats(float[] values, int count) {
+        requireWidth(Float.BYTES);
+        preset = presetFloats(values, 0, count);
     }
 
     /// The (exponent, factor) pairs the vectors of `values[from, from + count)` choose among.
     ///
     /// @return up to five pairs, most frequently best first, each as `exponent << 8 | factor`
-    public static int[] presetDoubles(double[] values, int from, int count) {
+    static int[] presetDoubles(double[] values, int from, int count) {
         int numVectors = numVectors(count);
         int sampled = Math.min(PRESET_VECTORS, numVectors);
         int[] wins = new int[combination(AlpFormat.MAX_DOUBLE_EXPONENT + 1, 0)];
@@ -122,7 +140,7 @@ public final class AlpEncoder {
     }
 
     /// The FLOAT form of [#presetDoubles].
-    public static int[] presetFloats(float[] values, int from, int count) {
+    static int[] presetFloats(float[] values, int from, int count) {
         int numVectors = numVectors(count);
         int sampled = Math.min(PRESET_VECTORS, numVectors);
         int[] wins = new int[combination(AlpFormat.MAX_FLOAT_EXPONENT + 1, 0)];
@@ -149,41 +167,41 @@ public final class AlpEncoder {
         return preset(wins);
     }
 
-    /// Encodes `values[from, from + count)` as one ALP page into [#buffer].
-    ///
-    /// @param preset the pairs from [#presetDoubles]
-    /// @return the page's length, the bytes of [#buffer] it occupies from index 0
-    public int encodeDoubles(double[] values, int from, int count, int[] preset) {
+    /// Encodes the values as one ALP page, choosing each vector's pair from the chunk's preset.
+    @Override
+    public void encodeDoubles(double[] values, int from, int count, ByteArrayBuilder out) {
         requireWidth(Double.BYTES);
+        int[] chunkPreset = requirePreset();
         int numVectors = writePageHeader(count);
         for (int vector = 0; vector < numVectors; vector++) {
             int vectorFrom = from + vector * VECTOR_SIZE;
             int vectorCount = Math.min(VECTOR_SIZE, from + count - vectorFrom);
             writeOffset(vector);
-            writeDoubleVector(values, vectorFrom, vectorCount, preset);
+            writeDoubleVector(values, vectorFrom, vectorCount, chunkPreset);
         }
-        return pos;
+        out.write(page, 0, pos);
     }
 
     /// The FLOAT form of [#encodeDoubles].
-    ///
-    /// @param preset the pairs from [#presetFloats]
-    public int encodeFloats(float[] values, int from, int count, int[] preset) {
+    @Override
+    public void encodeFloats(float[] values, int from, int count, ByteArrayBuilder out) {
         requireWidth(Float.BYTES);
+        int[] chunkPreset = requirePreset();
         int numVectors = writePageHeader(count);
         for (int vector = 0; vector < numVectors; vector++) {
             int vectorFrom = from + vector * VECTOR_SIZE;
             int vectorCount = Math.min(VECTOR_SIZE, from + count - vectorFrom);
             writeOffset(vector);
-            writeFloatVector(values, vectorFrom, vectorCount, preset);
+            writeFloatVector(values, vectorFrom, vectorCount, chunkPreset);
         }
-        return pos;
+        out.write(page, 0, pos);
     }
 
-    /// The last page encoded, valid up to the length its encode call returned and until the next
-    /// call. The array may be replaced by a larger one as pages grow, so it is read after the call.
-    public byte[] buffer() {
-        return out;
+    private int[] requirePreset() {
+        if (preset == null) {
+            throw new IllegalStateException("ALP page encoded before its chunk was prepared");
+        }
+        return preset;
     }
 
     private void requireWidth(int width) {
@@ -440,9 +458,9 @@ public final class AlpEncoder {
         int numVectors = numVectors(count);
         pos = 0;
         ensureCapacity(AlpFormat.HEADER_SIZE + numVectors * AlpFormat.OFFSET_SIZE);
-        out[pos++] = 0; // compression mode: ALP
-        out[pos++] = 0; // integer encoding: frame of reference and bit-packing
-        out[pos++] = LOG_VECTOR_SIZE;
+        page[pos++] = 0; // compression mode: ALP
+        page[pos++] = 0; // integer encoding: frame of reference and bit-packing
+        page[pos++] = LOG_VECTOR_SIZE;
         writeLittleEndian(count, Integer.BYTES);
         pos += numVectors * AlpFormat.OFFSET_SIZE;
         return numVectors;
@@ -461,12 +479,12 @@ public final class AlpEncoder {
             int numExceptions) {
         ensureCapacity(AlpFormat.vectorHeaderSize(valueWidth) + BitPacker.packedLength(count, bitWidth)
                 + numExceptions * (AlpFormat.POSITION_SIZE + valueWidth));
-        out[pos++] = (byte) exponent;
-        out[pos++] = (byte) factor;
+        page[pos++] = (byte) exponent;
+        page[pos++] = (byte) factor;
         writeLittleEndian(numExceptions, AlpFormat.POSITION_SIZE);
         writeLittleEndian(frameOfReference, valueWidth);
-        out[pos++] = (byte) bitWidth;
-        pos += BitPacker.pack(deltas, 0, count, bitWidth, out, pos);
+        page[pos++] = (byte) bitWidth;
+        pos += BitPacker.pack(deltas, 0, count, bitWidth, page, pos);
         for (int j = 0; j < numExceptions; j++) {
             writeLittleEndian(exceptionPositions[j], AlpFormat.POSITION_SIZE);
         }
@@ -477,13 +495,13 @@ public final class AlpEncoder {
 
     private void writeLittleEndian(long value, int bytes) {
         for (int i = 0; i < bytes; i++) {
-            out[pos++] = (byte) (value >>> (i * Byte.SIZE));
+            page[pos++] = (byte) (value >>> (i * Byte.SIZE));
         }
     }
 
     private void ensureCapacity(int bytes) {
-        if (out.length - pos < bytes) {
-            out = Arrays.copyOf(out, Math.max(out.length * 2, pos + bytes));
+        if (page.length - pos < bytes) {
+            page = Arrays.copyOf(page, Math.max(page.length * 2, pos + bytes));
         }
     }
 }

@@ -9,6 +9,8 @@ package dev.hardwood.internal.encoding;
 
 import java.util.Arrays;
 
+import dev.hardwood.metadata.Encoding;
+
 /// Encoder for DELTA_BINARY_PACKED, the inverse of [DeltaBinaryPackedDecoder].
 ///
 /// Values are stored as the differences between neighbours: a block records the smallest delta
@@ -34,8 +36,11 @@ import java.util.Arrays;
 /// every negative delta look enormous and drive the bit width to the full type, which encodes
 /// perfectly and costs an order of magnitude more than it needs to.
 ///
+/// An encoder keeps its block scratch from one page to the next, so it serves one column at a
+/// time.
+///
 /// @see <a href="https://github.com/apache/parquet-format/blob/master/Encodings.md">Parquet Encodings</a>
-public final class DeltaBinaryPackedEncoder {
+public final class DeltaBinaryPackedEncoder implements ValueEncoder {
 
     /// Values per block, the reference implementations' choice and a multiple of 128 as the
     /// format requires.
@@ -46,27 +51,25 @@ public final class DeltaBinaryPackedEncoder {
 
     static final int VALUES_PER_MINIBLOCK = BLOCK_SIZE / MINIBLOCK_COUNT;
 
-    private DeltaBinaryPackedEncoder() {
+    /// A block's deltas, then their residues above its minimum.
+    private final long[] deltas = new long[BLOCK_SIZE];
+    private final byte[] varint = new byte[Uleb128.MAX_BYTES];
+
+    @Override
+    public Encoding encoding() {
+        return Encoding.DELTA_BINARY_PACKED;
     }
 
-    /// Encodes `count` `INT32` values starting at `offset`.
-    ///
-    /// @param values the backing array
-    /// @param offset index of the first value
-    /// @param count how many values to encode
-    /// @return the encoded bytes
-    public static byte[] encodeInts(int[] values, int offset, int count) {
-        ByteSink out = new ByteSink(count * Integer.BYTES / 2 + 32);
+    @Override
+    public void encodeInts(int[] values, int from, int count, ByteArrayBuilder out) {
         if (count == 0) {
             writeHeader(out, 0, 0);
-            return out.toByteArray();
+            return;
         }
-        writeHeader(out, count, values[offset]);
-
-        long[] deltas = new long[BLOCK_SIZE];
-        int previous = values[offset];
+        writeHeader(out, count, values[from]);
+        int previous = values[from];
         int remaining = count - 1;
-        int next = offset + 1;
+        int next = from + 1;
         while (remaining > 0) {
             int inBlock = Math.min(BLOCK_SIZE, remaining);
             for (int i = 0; i < inBlock; i++) {
@@ -79,31 +82,22 @@ public final class DeltaBinaryPackedEncoder {
                 deltas[i] = value - previous;
                 previous = value;
             }
-            writeBlock(out, deltas, inBlock);
+            writeBlock(out, inBlock);
             next += inBlock;
             remaining -= inBlock;
         }
-        return out.toByteArray();
     }
 
-    /// Encodes `count` `INT64` values starting at `offset`.
-    ///
-    /// @param values the backing array
-    /// @param offset index of the first value
-    /// @param count how many values to encode
-    /// @return the encoded bytes
-    public static byte[] encodeLongs(long[] values, int offset, int count) {
-        ByteSink out = new ByteSink(count * Long.BYTES / 2 + 32);
+    @Override
+    public void encodeLongs(long[] values, int from, int count, ByteArrayBuilder out) {
         if (count == 0) {
             writeHeader(out, 0, 0);
-            return out.toByteArray();
+            return;
         }
-        writeHeader(out, count, values[offset]);
-
-        long[] deltas = new long[BLOCK_SIZE];
-        long previous = values[offset];
+        writeHeader(out, count, values[from]);
+        long previous = values[from];
         int remaining = count - 1;
-        int next = offset + 1;
+        int next = from + 1;
         while (remaining > 0) {
             int inBlock = Math.min(BLOCK_SIZE, remaining);
             for (int i = 0; i < inBlock; i++) {
@@ -114,28 +108,27 @@ public final class DeltaBinaryPackedEncoder {
                 deltas[i] = value - previous;
                 previous = value;
             }
-            writeBlock(out, deltas, inBlock);
+            writeBlock(out, inBlock);
             next += inBlock;
             remaining -= inBlock;
         }
-        return out.toByteArray();
     }
 
-    private static void writeHeader(ByteSink out, int totalCount, long firstValue) {
-        out.writeUleb128(BLOCK_SIZE);
-        out.writeUleb128(MINIBLOCK_COUNT);
-        out.writeUleb128(totalCount);
-        out.writeZigzag(firstValue);
+    private void writeHeader(ByteArrayBuilder out, int totalCount, long firstValue) {
+        writeUleb128(out, BLOCK_SIZE);
+        writeUleb128(out, MINIBLOCK_COUNT);
+        writeUleb128(out, totalCount);
+        writeZigzag(out, firstValue);
     }
 
-    /// Writes one block: its minimum delta, a bit width per miniblock, then each delta's
-    /// distance above that minimum.
+    /// Writes one block of [#deltas]: its minimum delta, a bit width per miniblock, then each
+    /// delta's distance above that minimum.
     ///
     /// The minimum is the *signed* smallest delta, so a block whose values descend records a
     /// negative minimum and its residues stay small. The residues are then read unsigned, which
     /// is what lets a width of 32 or 64 carry a difference that no signed value of the type
     /// could hold.
-    private static void writeBlock(ByteSink out, long[] deltas, int count) {
+    private void writeBlock(ByteArrayBuilder out, int count) {
         long minDelta = deltas[0];
         for (int i = 1; i < count; i++) {
             if (deltas[i] < minDelta) {
@@ -152,7 +145,7 @@ public final class DeltaBinaryPackedEncoder {
             }
         }
 
-        out.writeZigzag(minDelta);
+        writeZigzag(out, minDelta);
 
         // A miniblock holding no value of this block declares a zero bit width and occupies no
         // bytes; one holding any value is written whole, the decoder taking its length from the
@@ -168,47 +161,16 @@ public final class DeltaBinaryPackedEncoder {
         int padded = usedMiniblocks * VALUES_PER_MINIBLOCK;
         Arrays.fill(residues, count, padded, 0L);
         for (int m = 0; m < usedMiniblocks; m++) {
-            out.pack(residues, m * VALUES_PER_MINIBLOCK, VALUES_PER_MINIBLOCK, width);
+            int at = out.reserve(BitPacker.packedLength(VALUES_PER_MINIBLOCK, width));
+            BitPacker.pack(residues, m * VALUES_PER_MINIBLOCK, VALUES_PER_MINIBLOCK, width, out.array(), at);
         }
     }
 
-    /// A growable byte buffer with the varint and bit-packing writes this encoding needs.
-    private static final class ByteSink {
+    private void writeUleb128(ByteArrayBuilder out, long value) {
+        out.write(varint, 0, Uleb128.write(value, varint, 0));
+    }
 
-        private byte[] buffer;
-        private int length;
-
-        ByteSink(int initialCapacity) {
-            this.buffer = new byte[Math.max(32, initialCapacity)];
-        }
-
-        void write(int b) {
-            ensure(1);
-            buffer[length++] = (byte) b;
-        }
-
-        void writeUleb128(long value) {
-            ensure(Uleb128.MAX_BYTES);
-            length = Uleb128.write(value, buffer, length);
-        }
-
-        void writeZigzag(long value) {
-            writeUleb128((value << 1) ^ (value >> 63));
-        }
-
-        void pack(long[] values, int offset, int count, int bitWidth) {
-            ensure(BitPacker.packedLength(count, bitWidth));
-            length += BitPacker.pack(values, offset, count, bitWidth, buffer, length);
-        }
-
-        private void ensure(int extra) {
-            if (length + extra > buffer.length) {
-                buffer = Arrays.copyOf(buffer, Math.max(length + extra, buffer.length * 2));
-            }
-        }
-
-        byte[] toByteArray() {
-            return Arrays.copyOf(buffer, length);
-        }
+    private void writeZigzag(ByteArrayBuilder out, long value) {
+        writeUleb128(out, (value << 1) ^ (value >> 63));
     }
 }
