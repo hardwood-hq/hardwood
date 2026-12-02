@@ -21,7 +21,6 @@ import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPages;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.metadata.PhysicalType;
@@ -85,8 +84,7 @@ class BinaryFillChunksTest {
 
     /// Places one page of `length` values, page ordinal `index`, into `cell`.
     private static FlatSegment place(FlatCell cell, BatchPlan.RowGroupBatches rowGroup, int index, int length) {
-        PageTask task = new PageTask(new PageInfo(PageRowMask.ALL, length),
-                "f.parquet", 0, index, rowGroup, null, cell.records());
+        PageTask task = new PageTask(PageRowMask.ALL, length, 0, 0, index, rowGroup, null);
         FlatSegment segment = cell.add(task, 0, length);
         task.segments.add(segment);
         return segment;

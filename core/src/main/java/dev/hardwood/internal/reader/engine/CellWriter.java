@@ -28,7 +28,6 @@ import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
-import dev.hardwood.internal.reader.decode.PageInfo;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.reader.pipeline.BatchCell;
 import dev.hardwood.internal.reader.pipeline.BinaryFill;
@@ -200,20 +199,30 @@ final class CellWriter {
         tracked.decoder(placement.decoder());
         if (!columns.nested(column)) {
             Unit.Batched u = placement.unit();
-            tracked.ready(new PageTask(info(column, tracked), u.batches().fileName(), u.listing().rowGroup(),
-                    tracked.page().pageIndex(), u.batches(), tracked.decoder(),
-                    u.batches().readRowsBefore() + tracked.page().location().firstRowIndex()));
+            PageRowMask mask = mask(tracked);
+            tracked.ready(new PageTask(mask, keptRecords(column, tracked, mask), tracked.placeholder(),
+                    u.listing().rowGroup(), tracked.page().pageIndex(), u.batches(), tracked.decoder()));
         }
         placement.add(tracked);
     }
 
-    private PageInfo info(int column, TrackedPage tracked) {
-        if (tracked.placeholder() > 0) {
-            return PageInfo.nullPlaceholder(tracked.placeholder(),
-                    PageInfo.keptRecords(columns.schema(column), PageRowMask.ALL, tracked.placeholder()));
+    /// The records of `tracked` kept: every one of a null placeholder, which stands in for the whole page.
+    private static PageRowMask mask(TrackedPage tracked) {
+        return tracked.placeholder() > 0 ? PageRowMask.ALL : tracked.page().mask();
+    }
+
+    /// The records `tracked`, a page of `column`, contributes after `mask` ([PageTask#records()]):
+    /// those it keeps for a column without repetition, whose records are its values, and
+    /// [PageTask#UNKNOWN_RECORDS] for a column with repetition, which counts its records from its
+    /// repetition levels once decoded.
+    private int keptRecords(int column, TrackedPage tracked, PageRowMask mask) {
+        if (columns.schema(column).maxRepetitionLevel() > 0) {
+            return PageTask.UNKNOWN_RECORDS;
         }
-        return new PageInfo(tracked.page().mask(),
-                PageInfo.keptRecords(columns.schema(column), tracked.page().mask(), tracked.page().rows()));
+        if (!mask.isAll()) {
+            return mask.totalRecords();
+        }
+        return tracked.placeholder() > 0 ? tracked.placeholder() : tracked.page().rows();
     }
 
     /// Whether `column`'s placement has ended: it has placed its last row, or met a failure.
@@ -239,9 +248,9 @@ final class CellWriter {
         long keptBytes = page == null
                 ? workingSet.keptPage(tracked.placeholder(), 0, Encoding.PLAIN)
                 : workingSet.keptPage(page.numValues(), page.header().uncompressedPageSize(), page.encoding());
-        return new NestedPageTask(info(tracked.column(), tracked), u.batches().fileName(), u.listing().rowGroup(),
-                tracked.page().pageIndex(), u.batches(), tracked.decoder(),
-                u.batches().readRowsBefore() + tracked.page().location().firstRowIndex(),
+        PageRowMask mask = mask(tracked);
+        return new NestedPageTask(mask, keptRecords(tracked.column(), tracked, mask), tracked.placeholder(),
+                u.listing().rowGroup(), tracked.page().pageIndex(), u.batches(), tracked.decoder(),
                 levels != null ? levels : new PageDecoder.LevelScratch(), keptBytes);
     }
 
@@ -379,14 +388,13 @@ final class CellWriter {
         PageDecoder.LevelScratch levels = FlatFill.scratch(buffers);
         try {
             boolean binary = columns.form(column).isBinary();
-            PageInfo info = task.info();
             // a page its inline statistics drop decodes as nulls, without bytes
-            PageDecoder.DecodedPage decoded = info.isNullPlaceholder()
-                    ? task.decoder().nulls(info.placeholderNumValues(), levels, false)
+            PageDecoder.DecodedPage decoded = task.isNullPlaceholder()
+                    ? task.decoder().nulls(task.placeholderNumValues(), levels, false)
                     : task.decoder().decode(page.get(), dictionary, levels, buffers, false);
             NumericPageValues fixed = decoded.numeric();
             BinaryPageValues bytes = decoded.binary();
-            checkRows(task.info(), binary ? bytes.size() : fixed.size());
+            checkRows(task, binary ? bytes.size() : fixed.size());
             int maxDefinitionLevel = columns.schema(column).maxDefinitionLevel();
             List<FlatCell> completed = new ArrayList<>(1);
             for (FlatSegment segment : task.segments()) {
@@ -419,11 +427,11 @@ final class CellWriter {
     /// of an unmasked page, and at least the rows up to its mask's last for a masked one.
     ///
     /// @throws ParquetReadException if it does not
-    private static void checkRows(PageInfo info, int values) {
-        PageRowMask mask = info.mask();
-        if (mask.isAll() ? values != info.records() : values < mask.end(mask.intervalCount() - 1)) {
+    private static void checkRows(PageTask task, int values) {
+        PageRowMask mask = task.mask();
+        if (mask.isAll() ? values != task.records() : values < mask.end(mask.intervalCount() - 1)) {
             throw new ParquetReadException("Page holds " + values + " values, but its metadata gives it "
-                    + (mask.isAll() ? info.records() : "at least " + mask.end(mask.intervalCount() - 1)) + " rows");
+                    + (mask.isAll() ? task.records() : "at least " + mask.end(mask.intervalCount() - 1)) + " rows");
         }
     }
 
