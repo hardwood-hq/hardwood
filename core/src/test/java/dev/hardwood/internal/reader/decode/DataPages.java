@@ -99,7 +99,7 @@ public final class DataPages {
                                              int idCount, byte[] data, int offset, int limit,
                                              Dictionary.ByteArrayDictionary dictionary) {
         return BinaryPageValues.of(definitionLevels, maxDefinitionLevel, numValues, idCount,
-                BinaryIdsDecoder.of(idCount, data, offset, limit, dictionary));
+                BinaryIdsDecoder.of(PhysicalType.BYTE_ARRAY, idCount, data, offset, limit, dictionary));
     }
 
     /// A required column `c` of `type`.

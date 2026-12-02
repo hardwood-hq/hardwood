@@ -8,6 +8,7 @@
 package dev.hardwood.internal.reader.decode;
 
 import dev.hardwood.internal.reader.batch.Dictionary;
+import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.reader.ParquetReadException;
 
 /// The dictionary ids of a binary page, one per present value, decoded straight into the batch's
@@ -24,14 +25,18 @@ public final class BinaryIdsDecoder implements BinaryDecoder {
         this.dictionary = dictionary;
     }
 
-    /// The `idCount` ids in the value section `[offset, limit)` of `data`, checked against
-    /// `dictionary` as they are decoded.
+    /// The `idCount` ids in the value section `[offset, limit)` of `data`, a page of a `type`
+    /// column, checked against `dictionary` as they are decoded.
     ///
-    /// @throws ParquetReadException if the section's bit width is missing or above `32`
-    public static BinaryIdsDecoder of(int idCount, byte[] data, int offset, int limit,
-                                      Dictionary.ByteArrayDictionary dictionary) {
+    /// @throws ParquetReadException if `dictionary` holds no byte arrays, or the section's bit
+    ///         width is missing or above `32`
+    public static BinaryIdsDecoder of(PhysicalType type, int idCount, byte[] data, int offset, int limit,
+                                      Dictionary dictionary) {
+        if (!(dictionary instanceof Dictionary.ByteArrayDictionary binary)) {
+            throw new ParquetReadException("A " + type + " page refers to a dictionary of another type");
+        }
         return new BinaryIdsDecoder(DictionaryIndices.ofDictionaryPage(data, offset, limit, idCount,
-                dictionary.size()), dictionary);
+                binary.size()), binary);
     }
 
     @Override
