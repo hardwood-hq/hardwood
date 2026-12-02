@@ -10,7 +10,7 @@ package dev.hardwood.internal.reader.decode;
 import dev.hardwood.internal.encoding.ValueDecoder;
 import dev.hardwood.internal.encoding.simd.SimdOperations;
 import dev.hardwood.internal.encoding.simd.VectorSupport;
-import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 
 /// The values of a data page of a fixed-width numeric or boolean column, read in place by its
 /// fills, and the page's definition levels. The page's present values are read through the
@@ -28,7 +28,8 @@ public final class NumericPageValues {
 
     private static final SimdOperations SIMD = VectorSupport.operations();
 
-    private final PhysicalType type;
+    /// The array the values are written into.
+    private final BatchValueForm form;
     /// The page's values, nulls included.
     private final int numValues;
     /// The page's definition levels, `null` when every value is present.
@@ -43,9 +44,9 @@ public final class NumericPageValues {
     private int row;
     private int nonNull;
 
-    private NumericPageValues(PhysicalType type, int numValues, int[] definitionLevels, int maxDefinitionLevel,
+    private NumericPageValues(BatchValueForm form, int numValues, int[] definitionLevels, int maxDefinitionLevel,
                            int pageNonNull, ValueDecoder decoder) {
-        this.type = type;
+        this.form = form;
         this.numValues = numValues;
         this.definitionLevels = definitionLevels;
         this.maxDefinitionLevel = maxDefinitionLevel;
@@ -53,13 +54,17 @@ public final class NumericPageValues {
         this.decoder = decoder;
     }
 
-    /// The page's values of `type`, `numValues` of them with nulls, `nonNull` without, read through
-    /// `decoder`, the decoder of the page's encoding over its value section.
+    /// The page's values, held in a batch in `form`, `numValues` of them with nulls, `nonNull`
+    /// without, read through `decoder`, the decoder of the page's encoding over its value section.
     ///
     /// @param definitionLevels the page's definition levels, `null` when every value is present
-    public static NumericPageValues of(PhysicalType type, int[] definitionLevels, int maxDefinitionLevel,
+    /// @throws IllegalArgumentException for [BatchValueForm#BINARY], which [BinaryPageValues] reads
+    public static NumericPageValues of(BatchValueForm form, int[] definitionLevels, int maxDefinitionLevel,
                                        int numValues, int nonNull, ValueDecoder decoder) {
-        return new NumericPageValues(type, numValues, definitionLevels, maxDefinitionLevel, nonNull, decoder);
+        if (form.isBinary()) {
+            throw new IllegalArgumentException("Binary values are not read as numbers");
+        }
+        return new NumericPageValues(form, numValues, definitionLevels, maxDefinitionLevel, nonNull, decoder);
     }
 
     /// The non-null values among a page's first `numValues`.
@@ -75,7 +80,7 @@ public final class NumericPageValues {
     /// A reader of the same values with a cursor of its own at the page's first row, so that two
     /// fills can read one page at once.
     public NumericPageValues cursor() {
-        return new NumericPageValues(type, numValues, definitionLevels, maxDefinitionLevel, pageNonNull,
+        return new NumericPageValues(form, numValues, definitionLevels, maxDefinitionLevel, pageNonNull,
                 decoder.copy());
     }
 
@@ -166,13 +171,13 @@ public final class NumericPageValues {
             spreadFlat(out, pageRow, length, destPos, present);
             return;
         }
-        switch (type) {
+        switch (form) {
             case BOOLEAN -> spreadBooleans((boolean[]) out, pageRow, length, destPos, present, slots, slotLevel);
-            case INT32 -> spreadInts((int[]) out, pageRow, length, destPos, present, slots, slotLevel);
-            case INT64 -> spreadLongs((long[]) out, pageRow, length, destPos, present, slots, slotLevel);
+            case INT -> spreadInts((int[]) out, pageRow, length, destPos, present, slots, slotLevel);
+            case LONG -> spreadLongs((long[]) out, pageRow, length, destPos, present, slots, slotLevel);
             case FLOAT -> spreadFloats((float[]) out, pageRow, length, destPos, present, slots, slotLevel);
             case DOUBLE -> spreadDoubles((double[]) out, pageRow, length, destPos, present, slots, slotLevel);
-            default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
+            default -> throw new IllegalStateException("Not held in a primitive array: " + form);
         }
     }
 
@@ -181,13 +186,13 @@ public final class NumericPageValues {
     /// among its rows, and a null's row reads the value it points at to mask it, so each row loads
     /// and stores without a choice of index.
     private void spreadFlat(Object out, int pageRow, int length, int destPos, int present) {
-        switch (type) {
+        switch (form) {
             case BOOLEAN -> spreadFlatBooleans((boolean[]) out, pageRow, length, destPos, present);
-            case INT32 -> spreadFlatInts((int[]) out, pageRow, length, destPos, present);
-            case INT64 -> spreadFlatLongs((long[]) out, pageRow, length, destPos, present);
+            case INT -> spreadFlatInts((int[]) out, pageRow, length, destPos, present);
+            case LONG -> spreadFlatLongs((long[]) out, pageRow, length, destPos, present);
             case FLOAT -> spreadFlatFloats((float[]) out, pageRow, length, destPos, present);
             case DOUBLE -> spreadFlatDoubles((double[]) out, pageRow, length, destPos, present);
-            default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
+            default -> throw new IllegalStateException("Not held in a primitive array: " + form);
         }
     }
 
@@ -398,13 +403,13 @@ public final class NumericPageValues {
 
     /// Writes the next `length` present values, every one present, through the page's decoder.
     private void copyDense(Object out, int destPos, int length) {
-        switch (type) {
+        switch (form) {
             case BOOLEAN -> decoder.readBooleans((boolean[]) out, destPos, length);
-            case INT32 -> decoder.readInts((int[]) out, destPos, length);
-            case INT64 -> decoder.readLongs((long[]) out, destPos, length);
+            case INT -> decoder.readInts((int[]) out, destPos, length);
+            case LONG -> decoder.readLongs((long[]) out, destPos, length);
             case FLOAT -> decoder.readFloats((float[]) out, destPos, length);
             case DOUBLE -> decoder.readDoubles((double[]) out, destPos, length);
-            default -> throw new IllegalStateException("Not a fixed-width numeric type: " + type);
+            default -> throw new IllegalStateException("Not held in a primitive array: " + form);
         }
     }
 }
