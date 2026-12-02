@@ -1,6 +1,6 @@
 # Value decode
 
-Describes how the bytes of one data page become typed Java values: how every reader parses page headers, the page header and decompression hand-off in `PageDecoder`, the value readers and the decoder each encoding drives, dictionary pages and the per-chunk reuse of dictionary strings, the leaf classification (`LeafKind`) both row readers decode through, and the Vector API kernel with its scalar fallback.
+Describes how the bytes of one data page become typed Java values: how every reader parses page headers, the page header and decompression hand-off in `PageDecoder`, the value readers and the decoder each encoding drives, dictionary pages and the per-chunk reuse of dictionary strings, the form a column's values take in a batch (`BatchValueForm`), the leaf classification (`LeafKind`) both row readers decode through, and the Vector API kernel with its scalar fallback.
 
 Related documents:
 
@@ -177,6 +177,12 @@ Every value's bytes are readable whatever its encoding, a dictionary value's thr
 **Lifetime and threading.** The cache lives on the `ByteArrayDictionary`, which lives as long as the pages and batches that reference it: one column chunk's worth of reading. The returned `String`s are immutable, so handing one instance to many rows, and letting callers keep it past `next()`, is safe. The cache is filled on the consumer thread through `stringAt`. A concurrent fill of the same entry could at worst decode it twice and never yields a wrong value, since entries are immutable. Untested.
 
 Tests: `DictionaryParserTest`, `DictionaryCodecFailureTest`, `DictionaryTest`, `DictionaryEndToEndTest`, `NestedDictBatchBoundaryTest`, `ByteArrayDictionaryInternTest`, `DictionaryStringReuseTest`.
+
+## Batch value forms
+
+`BatchValueForm` (`internal.reader.batch`) states the form a column's decoded values take in a batch: a `boolean[]`, `int[]`, `long[]`, `float[]` or `double[]`, or a `BinaryBatchValues`. It is the one place that decides, for a column, which array a batch allocates, what the working set charges per value for its batches and its dictionaries, which fill a decoded page takes, whether the fixed-size-list fast path applies, and whether a read ends its batches at row-group boundaries (only a read with a binary column does, so that a batch draws on one chunk's dictionary). How a page's bytes are read (page and dictionary parsing, the encodings a column admits, statistics) follows the column's physical type. The form follows the physical type alone: `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` and `INT96` are binary, every other type is its own primitive array.
+
+The form is independent of `LeafKind` (below): the form tells how the values are held, the kind how a generic accessor turns a held value into the object it returns.
 
 ## Leaf kinds and nested primitive leaves
 

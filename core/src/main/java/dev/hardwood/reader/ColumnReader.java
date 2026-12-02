@@ -14,13 +14,13 @@ import java.util.Arrays;
 import dev.hardwood.Experimental;
 import dev.hardwood.Validity;
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.LeafCompaction;
 import dev.hardwood.internal.reader.batch.NestedBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.row.LogicalAccessorKind;
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.schema.ColumnSchema;
 
 /// Batch-oriented column reader for reading a single column across all row groups.
@@ -565,14 +565,12 @@ public class ColumnReader implements Closeable {
         cachedBinaryValues = new BinaryValues(window.buffers(), window.bufferIds(), window.starts(), window.ends());
     }
 
-    /// Resolves the dictionary view of the current batch: ids only when every non-null
-    /// value has one.
     private boolean hasBinaryLeaf() {
-        PhysicalType type = column.type();
-        return type == PhysicalType.BYTE_ARRAY || type == PhysicalType.FIXED_LEN_BYTE_ARRAY
-                || type == PhysicalType.INT96;
+        return BatchValueForm.of(column).isBinary();
     }
 
+    /// Resolves the dictionary view of the current batch: ids only when every non-null
+    /// value has one.
     private void ensureDictionary() {
         if (dictionaryResolved) {
             return;

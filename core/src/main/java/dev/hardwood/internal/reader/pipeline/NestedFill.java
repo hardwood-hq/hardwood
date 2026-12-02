@@ -12,6 +12,7 @@ import java.util.List;
 
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.batch.NestedBatch;
@@ -113,7 +114,7 @@ final class NestedFill {
         int slots = realView != null ? realView.valueCount() : values;
         int slotLevel = slots != values ? layers.itemDefThresholds()[layers.count()] : 0;
 
-        Object out = BatchExchange.allocateArray(column, slots);
+        Object out = BatchValueForm.of(column).allocate(slots);
         if (out instanceof BinaryBatchValues binary) {
             fillBinary(segments, slots, binary, viewDemand, slotLevel);
         }

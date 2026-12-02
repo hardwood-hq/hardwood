@@ -11,10 +11,9 @@ import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 
-import dev.hardwood.internal.reader.batch.BinaryBatchValues;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.metadata.Encoding;
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 
@@ -171,11 +170,14 @@ public final class WorkingSet {
         private final WorkingSet set;
         private final int index;
         private final ColumnSchema schema;
+        /// the form the column's values and dictionary entries take
+        private final BatchValueForm form;
 
         private Column(WorkingSet set, int index, ColumnSchema schema) {
             this.set = set;
             this.index = index;
             this.schema = schema;
+            this.form = BatchValueForm.of(schema);
         }
 
         /// The most bytes a page may store for the read to hold it ([#requireStorable]).
@@ -212,7 +214,7 @@ public final class WorkingSet {
         /// @throws ParquetReadException if the read's working set would exceed its limit
         public void dictionary(int numValues, int uncompressedSize) {
             long entries = uncompressedSize;
-            if (!isNumeric(schema.type())) {
+            if (form.isBinary()) {
                 entries += Integer.BYTES * (numValues + 1L) + outcomeBytes(numValues);
             }
             set.charge(set.dictionaries, index, set.heldDictionaries[index].add(entries), uncompressedSize,
@@ -227,7 +229,7 @@ public final class WorkingSet {
             long entries = dictionary instanceof Dictionary.ByteArrayDictionary binary
                     ? binary.byteCount() + Integer.BYTES * ((long) dictionary.size() + binary.chunkCount())
                             + outcomeBytes(dictionary.size())
-                    : (long) dictionary.size() * valueWidth(schema.type());
+                    : (long) dictionary.size() * form.bytesPerValue();
             set.charge(set.dictionaries, index, set.heldDictionaries[index].add(entries), 0, entries, "Dictionary page");
         }
 
@@ -287,8 +289,8 @@ public final class WorkingSet {
         /// The bytes a page's batches hold: a value width per value and, for a binary column, its
         /// bytes; with the levels and offsets each batch keeps where the column keeps the page.
         private long batches(int numValues, int uncompressedSize, boolean kept) {
-            long batches = (long) numValues * valueWidth(schema.type());
-            if (!isNumeric(schema.type())) {
+            long batches = (long) numValues * form.bytesPerValue();
+            if (form.isBinary()) {
                 batches += uncompressedSize;
             }
             if (kept) {
@@ -302,7 +304,7 @@ public final class WorkingSet {
         /// the `int`s per value its encoding decodes through ([#scratchInts]).
         public static long pageBuffers(ColumnSchema schema, int numValues, long decodedBytes, Encoding encoding) {
             int intArrays = (schema.maxDefinitionLevel() > 0 ? 1 : 0) + (schema.maxRepetitionLevel() > 0 ? 1 : 0)
-                    + scratchInts(schema.type(), encoding);
+                    + scratchInts(BatchValueForm.of(schema), encoding);
             return decodedBytes + (long) numValues * Integer.BYTES * intArrays;
         }
 
@@ -310,27 +312,12 @@ public final class WorkingSet {
         /// offsets, with the lengths of `DELTA_LENGTH_BYTE_ARRAY` and the prefix and suffix lengths
         /// of `DELTA_BYTE_ARRAY`; none for numeric values read in place, nor for ids (a
         /// dictionary's, `RLE` booleans), which a fill decodes a chunk at a time.
-        static int scratchInts(PhysicalType type, Encoding encoding) {
+        static int scratchInts(BatchValueForm form, Encoding encoding) {
             return switch (encoding) {
                 case DELTA_LENGTH_BYTE_ARRAY -> 2;
                 case DELTA_BYTE_ARRAY -> 3;
-                case PLAIN, BYTE_STREAM_SPLIT -> isNumeric(type) ? 0 : 1;
+                case PLAIN, BYTE_STREAM_SPLIT -> form.isBinary() ? 1 : 0;
                 case PLAIN_DICTIONARY, RLE_DICTIONARY, RLE, DELTA_BINARY_PACKED, ALP, BIT_PACKED, UNKNOWN -> 0;
-            };
-        }
-
-        private static boolean isNumeric(PhysicalType type) {
-            return !BinaryBatchValues.holds(type);
-        }
-
-        /// The bytes a batch holds per value: the value's own for a numeric column; for a binary
-        /// one its view (start, end and buffer) and its dictionary id.
-        private static int valueWidth(PhysicalType type) {
-            return switch (type) {
-                case BOOLEAN -> 1;
-                case INT32, FLOAT -> Integer.BYTES;
-                case INT64, DOUBLE -> Long.BYTES;
-                case BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY, INT96 -> 4 * Integer.BYTES;
             };
         }
     }

@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.schema.ColumnSchema;
@@ -132,7 +133,7 @@ public final class FlatCell implements BatchCell<FlatBatch> {
                 if (!allocated) {
                     FlatBatch taken = exchange.newBatch();
                     if (taken.values == null || taken.capacity < capacity) {
-                        taken.values = BatchExchange.allocateArray(column, capacity);
+                        taken.values = BatchValueForm.of(column).allocate(capacity);
                         taken.capacity = capacity;
                     }
                     if (taken.definitionLevels != null && taken.definitionLevels.length < capacity) {

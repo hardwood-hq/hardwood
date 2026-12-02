@@ -31,6 +31,7 @@ import dev.hardwood.internal.predicate.RecordFilterCompiler;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.RowMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
@@ -361,7 +362,7 @@ public final class FlatRowReader implements FileAwareRowReader {
             BatchExchange<FlatBatch> buffer = BatchExchange.recyclingEveryHolder(
                     columnSchema.name(), () -> {
                         FlatBatch b = new FlatBatch();
-                        b.values = BatchExchange.allocateArray(columnSchema, batchSize);
+                        b.values = BatchValueForm.of(columnSchema).allocate(batchSize);
                         if (b.values instanceof BinaryBatchValues binary) {
                             binary.keepChunks();
                         }
