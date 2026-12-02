@@ -65,9 +65,8 @@ public final class ChunkPages {
                         column, metaData, context);
             }
             else if (header.type() == PageType.DATA_PAGE || header.type() == PageType.DATA_PAGE_V2) {
-                int values = header.type() == PageType.DATA_PAGE ? header.dataPageHeader().numValues()
-                        : header.dataPageHeaderV2().numValues();
-                pages.add(new Page(new DataPage(header, headerSize, page), column, metaData, dictionary, values));
+                pages.add(new Page(new DataPage(header, headerSize, page), column, metaData, dictionary,
+                        DataPage.valuesOf(header)));
             }
             position += pageSize;
         }

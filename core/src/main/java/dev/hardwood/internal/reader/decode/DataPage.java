@@ -62,12 +62,35 @@ public record DataPage(PageHeader header, int headerSize, ByteBuffer bytes) {
     public static long taskBytes(PageHeader header, ColumnSchema schema, BatchValueForm form) {
         return switch (header.type()) {
             case DICTIONARY_PAGE -> header.uncompressedPageSize();
-            case DATA_PAGE -> WorkingSet.Column.pageBuffers(schema, form, header.dataPageHeader().numValues(),
-                    header.uncompressedPageSize(), header.dataPageHeader().encoding());
-            case DATA_PAGE_V2 -> WorkingSet.Column.pageBuffers(schema, form, header.dataPageHeaderV2().numValues(),
-                    header.uncompressedPageSize(), header.dataPageHeaderV2().encoding());
+            case DATA_PAGE, DATA_PAGE_V2 -> WorkingSet.Column.pageBuffers(schema, form, valuesOf(header),
+                    header.uncompressedPageSize(), encoding(header));
             default -> 0;
         };
+    }
+
+    /// The values the page `header` heads declares: a data page's values, `0` for a page of
+    /// another type.
+    public static int valuesOf(PageHeader header) {
+        return switch (header.type()) {
+            case DATA_PAGE -> header.dataPageHeader().numValues();
+            case DATA_PAGE_V2 -> header.dataPageHeaderV2().numValues();
+            default -> 0;
+        };
+    }
+
+    /// The encoding of the values of the data page `header` heads.
+    ///
+    /// @throws IllegalStateException for a page that is not a data page
+    private static Encoding encoding(PageHeader header) {
+        return switch (header.type()) {
+            case DATA_PAGE -> header.dataPageHeader().encoding();
+            case DATA_PAGE_V2 -> header.dataPageHeaderV2().encoding();
+            default -> throw notDataPage(header);
+        };
+    }
+
+    private static IllegalStateException notDataPage(PageHeader header) {
+        return new IllegalStateException("A " + header.type() + " page is not a data page");
     }
 
     /// The values a data page's header declares.
@@ -75,9 +98,8 @@ public record DataPage(PageHeader header, int headerSize, ByteBuffer bytes) {
     /// @throws IllegalStateException for a page that is not a data page
     public int numValues() {
         return switch (header.type()) {
-            case DATA_PAGE -> header.dataPageHeader().numValues();
-            case DATA_PAGE_V2 -> header.dataPageHeaderV2().numValues();
-            default -> throw notDataPage();
+            case DATA_PAGE, DATA_PAGE_V2 -> valuesOf(header);
+            default -> throw notDataPage(header);
         };
     }
 
@@ -85,15 +107,7 @@ public record DataPage(PageHeader header, int headerSize, ByteBuffer bytes) {
     ///
     /// @throws IllegalStateException for a page that is not a data page
     public Encoding encoding() {
-        return switch (header.type()) {
-            case DATA_PAGE -> header.dataPageHeader().encoding();
-            case DATA_PAGE_V2 -> header.dataPageHeaderV2().encoding();
-            default -> throw notDataPage();
-        };
-    }
-
-    private IllegalStateException notDataPage() {
-        return new IllegalStateException("A " + header.type() + " page is not a data page");
+        return encoding(header);
     }
 
     /// The page's body as stored, after its header.
