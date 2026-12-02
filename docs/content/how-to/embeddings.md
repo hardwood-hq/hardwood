@@ -31,7 +31,7 @@ FileSchema schema = FileSchema.builder("document")
 
 The element is always `REQUIRED`: a vector is either absent as a whole (the group is `OPTIONAL`) or holds `n` values. The element types the format admits are listed in [FINITE_VECTOR groups](../reference/accessors.md#finite_vector-groups).
 
-## Writing Row by Row
+## Writing
 
 `addFloats` appends a whole `float[]` as the vector's elements:
 
@@ -58,25 +58,7 @@ if (result instanceof RowWriteResult.Rejected rejected) {
 }
 ```
 
-## Writing Column by Column
-
-The columnar writer takes a batch's vectors back to back in one `float[]`, `768` values per row. `vector(...)` sets the column without offsets:
-
-```java
-// three rows: a vector, an absent vector, a vector
-long[] ids = { 1, 2, 3 };
-Validity absent = Validity.ofNulls(new boolean[] { false, true, false });
-float[] elements = new float[3 * 768];   // row r at [r * 768, (r + 1) * 768); row 1's values are not written
-
-writer.columnWriter().writeBatch(batch -> batch
-        .longs("id", ids)
-        .vector("embedding", absent)
-        .floats("embedding.list.element", elements));
-```
-
-An absent vector keeps its `768` values in the array. They are not written, but they are checked like the others, so leave them zero. A batch with a NaN or an infinity among the elements, or an element count that is not a multiple of `768`, is rejected as a whole. Without nulls, `vector("embedding")` takes no `Validity`. The rules are in [Logical types and row setters](../reference/writer.md#logical-types-and-row-setters).
-
-## Reading Row by Row
+## Reading
 
 `getList(...).floats().toArray()` copies a vector into a `float[]` without boxing:
 
@@ -95,27 +77,7 @@ try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(Path.of("doc
 
 The schema node carries the declared length, so a reader can size its buffers before the first row: `((LogicalType.FiniteVectorType) node.logicalType()).numElements()`.
 
-## Reading Column by Column
-
-A column reader on the element returns a batch's vectors concatenated, with one offset per row. Vector `r` occupies `[offsets[r], offsets[r + 1])`:
-
-```java
-try (ColumnReader column = reader.columnReader("embedding.list.element")) {
-    while (column.nextBatch()) {
-        float[] values = column.getFloats();
-        int[] offsets = column.getLayerOffsets(0);
-        Validity absent = column.getLayerValidity(0);
-        for (int r = 0; r < column.getRecordCount(); r++) {
-            if (absent.isNull(r)) {
-                continue;
-            }
-            score(values, offsets[r]);   // the vector is values[offsets[r] .. offsets[r] + 768)
-        }
-    }
-}
-```
-
-A page whose vectors are all present is decoded without per-row levels.
+For the columnar APIs, which write and read a vector column as a list, see [Column-Oriented Writing](write-column-by-column.md#nested-columns) and [Column-Oriented Reading](column-reader.md#simple-list).
 
 ## Half-Precision Vectors
 
