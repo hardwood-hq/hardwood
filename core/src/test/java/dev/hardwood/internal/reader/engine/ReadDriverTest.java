@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -263,6 +264,7 @@ class ReadDriverTest {
     /// to the continuations' bound, before a task another read queued on the pool meanwhile; then
     /// that task, then the read's next job. One thread, so the order is the pool's.
     @Test
+    @Tag("pool")
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aThreadOfThePoolRunsTheJobsItsJobStartsUpToTheBoundBeforeOtherTasks() throws InterruptedException {
         try (HardwoodContextImpl pool = HardwoodContextImpl.create(1)) {
