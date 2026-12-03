@@ -117,12 +117,9 @@ public final class BatchPlan {
         }
         nextWorkItem++;
         boolean flag = filtered && alwaysMatches;
-        if (ended) {
-            // after the row cap ended the read; no column reaches it
-            return new RowGroupBatches(-1, null, false, false, 0, 0, 0, 0, 0, false, plannedRows, base, 0);
-        }
-        if (keptRows == 0) {
-            return new RowGroupBatches(workItemIndex, fileName, flag, false, 0, 0, capacity, 0, 0, false,
+        // a row group past the row cap that ended the read takes no row, as one whose filter keeps none
+        if (ended || keptRows == 0) {
+            return new RowGroupBatches(fileName, flag, false, 0, 0, capacity, 0, 0, false,
                     plannedRows, base, 0);
         }
         if (filtered && !alwaysMatches) {
@@ -162,7 +159,7 @@ public final class BatchPlan {
         openAlwaysMatches = flag;
         long rowsBefore = plannedRows;
         plannedRows += rows;
-        return new RowGroupBatches(workItemIndex, fileName, flag, closesOpenBatch, keptRows,
+        return new RowGroupBatches(fileName, flag, closesOpenBatch, keptRows,
                 firstRows, capacity, segmentCount, lastOpen ? -lastRows : lastRows, endsRead, rowsBefore, base,
                 continuedRows);
     }
@@ -172,7 +169,6 @@ public final class BatchPlan {
     /// that batch first, and every later segment starts a batch. Every segment closes its batch at
     /// its end, except a last segment [#lastOpen()] leaves open for the next row group.
     ///
-    /// @param workItemIndex the row group's position in the work list
     /// @param fileName the file every batch holding rows of the row group is attributed to
     /// @param alwaysMatches the always-match flag of every batch holding rows of the row group
     /// @param closesOpenBatch whether the batch the previous row group left open closes before
@@ -189,7 +185,7 @@ public final class BatchPlan {
     /// @param base the key of the row group's first row: the rows of the row groups listed before it
     /// @param continuedRows rows the batch the first segment continues holds from earlier row
     ///        groups, `0` when the first segment starts a batch
-    public record RowGroupBatches(int workItemIndex, String fileName, boolean alwaysMatches,
+    public record RowGroupBatches(String fileName, boolean alwaysMatches,
                            boolean closesOpenBatch, long keptRows, int firstRows, int capacity,
                            int segmentCount, int signedLastRows, boolean endsRead, long readRowsBefore,
                            long base, int continuedRows) {

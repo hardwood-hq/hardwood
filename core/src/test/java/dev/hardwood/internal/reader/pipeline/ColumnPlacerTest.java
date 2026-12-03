@@ -368,18 +368,6 @@ class ColumnPlacerTest {
     }
 
     @Test
-    void aRowGroupPastTheRowCapFails() {
-        BatchPlan plan = new BatchPlan(4, false, false, 2);
-        plan.plan(0, 0, FILE_A, false, 2, 0);
-        BatchPlan.RowGroupBatches past = plan.plan(1, 0, FILE_A, false, 2, 0);
-        ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
-
-        assertThatThrownBy(() -> placer.place(nestedPage(past), decodedPage(0), true))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Batch plan mismatch: the column reached a row group past the row cap that ended the read");
-    }
-
-    @Test
     void aFailureInsideAWorkItemAbandonsThePartialBatch() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
         BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 6, 0);
@@ -410,7 +398,7 @@ class ColumnPlacerTest {
 
     /// A page of a column with repetition, placed through its decoded page, at `pageIndex` of its chunk.
     private PageTask nestedPage(BatchPlan.RowGroupBatches batches, int pageIndex) {
-        return new PageTask(planned(pageIndex, 0), 0, true, batches.workItemIndex(), batches, null);
+        return new PageTask(planned(pageIndex, 0), 0, true, 0, batches, null);
     }
 
     /// A decoded page of a column with repetition whose levels are `repetitionLevels`.
@@ -425,7 +413,7 @@ class ColumnPlacerTest {
     }
 
     private static PageTask task(BatchPlan.RowGroupBatches batches, int records) {
-        return new PageTask(planned(0, records), 0, false, batches.workItemIndex(), batches, null);
+        return new PageTask(planned(0, records), 0, false, 0, batches, null);
     }
 
     /// An unmasked page at `pageIndex` of its chunk spanning `rows` rows.

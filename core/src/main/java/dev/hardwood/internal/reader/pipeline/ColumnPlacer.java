@@ -337,13 +337,8 @@ public final class ColumnPlacer<C> {
     /// from the row group it leaves, seals a batch the plan closes at that row group's end or before
     /// the new row group, and takes the new row group's batches.
     private boolean enterRowGroup(BatchPlan.RowGroupBatches batches) {
-        // A batch of a column with repetition that the row cap ends waits for its last record to
-        // complete, which the first page past the cap shows.
         if (!finishRowGroup()) {
             return false;
-        }
-        if (batches.workItemIndex() < 0) {
-            throw new IllegalStateException("Batch plan mismatch: the column reached a row group past the row cap that ended the read");
         }
         if (batches.capacity() != batchCapacity) {
             throw new IllegalStateException("Batch plan mismatch: the plan's batch capacity is "
