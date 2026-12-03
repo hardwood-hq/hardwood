@@ -79,6 +79,7 @@ public class PageDecoder {
             valueBytes = retained(valueBytes);
             keptDefinitionLevels = retained(keptDefinitionLevels);
             keptRepetitionLevels = retained(keptRepetitionLevels);
+            keptRecordStarts = retained(keptRecordStarts);
         }
 
         private static int[] retained(int[] buffer) {
@@ -129,7 +130,7 @@ public class PageDecoder {
 
         private int[] recordStarts;
 
-        public int[] recordStarts(int size) {
+        int[] recordStarts(int size) {
             if (recordStarts == null || recordStarts.length < size) {
                 recordStarts = new int[size];
             }
@@ -142,6 +143,7 @@ public class PageDecoder {
         private byte[] valueBytes;
         private int[] keptDefinitionLevels;
         private int[] keptRepetitionLevels;
+        private int[] keptRecordStarts;
 
         /// The definition levels of a masked page's kept values.
         int[] keptDefinitionLevels(int size) {
@@ -157,6 +159,14 @@ public class PageDecoder {
                 keptRepetitionLevels = new int[size];
             }
             return keptRepetitionLevels;
+        }
+
+        /// The record starts of a masked page's kept values.
+        int[] keptRecordStarts(int size) {
+            if (keptRecordStarts == null || keptRecordStarts.length < size) {
+                keptRecordStarts = new int[size];
+            }
+            return keptRecordStarts;
         }
 
         /// The lengths of a page's delta-encoded binary values.
@@ -193,18 +203,158 @@ public class PageDecoder {
         }
     }
 
-    /// A decoded data page: its levels, and the reader of its values, which a fill reads straight
-    /// from the page's decompressed bytes, or from the fetched page for values stored uncompressed
-    /// ([#readsStoredValues]).
+    /// A decoded data page: its levels, the reader of its values, which a fill reads straight from
+    /// the page's decompressed bytes, or from the fetched page for values stored uncompressed
+    /// ([#readsStoredValues]), and its records.
     ///
-    /// @param definitionLevels `null` when every value is present
-    /// @param repetitionLevels `null` for a column without repetition
-    /// @param numeric the values of a fixed-width numeric or boolean column, `null` for a binary one
-    /// @param binary the values of a binary column, `null` for a numeric one
-    /// @param runs where a masked page's kept values lie in the page, its levels and size those of
-    ///        the kept values only; `null` for an unmasked page
-    public record DecodedPage(int size, int[] definitionLevels, int[] repetitionLevels, int fixedListK,
-                              NumericPageValues numeric, BinaryPageValues binary, KeptRuns runs) {
+    /// A page's records follow from its levels alone: one per value without repetition, one per
+    /// `k` values on a fixed-size-list page, one per repetition level of `0` otherwise. The values
+    /// before the first record start, its leading values, continue the record the previous page
+    /// ends with; only a `V1` page with repetition can have any.
+    ///
+    /// A page trimmed to the records its mask keeps ([PageTrimmer]) holds the kept values only: its
+    /// size, levels and records are theirs, and [#runs()] says where they lie in the page, whose
+    /// value readers still read every value.
+    public static final class DecodedPage {
+
+        private final int size;
+        private final int[] definitionLevels;
+        private final int[] repetitionLevels;
+        private final int fixedListK;
+        private final NumericPageValues numeric;
+        private final BinaryPageValues binary;
+        private final KeptRuns runs;
+        private final int records;
+        private final int leadingValues;
+        /// Where each record starts, for a page whose repetition levels give its records; `null`
+        /// where the starts are arithmetic.
+        private final int[] recordStarts;
+
+        /// A page whose record starts, where its repetition levels give them, are written into
+        /// an array of its own.
+        public DecodedPage(int size, int[] definitionLevels, int[] repetitionLevels, int fixedListK,
+                           NumericPageValues numeric, BinaryPageValues binary, KeptRuns runs) {
+            this(size, definitionLevels, repetitionLevels, fixedListK, numeric, binary, runs, null);
+        }
+
+        /// @param definitionLevels `null` when every value is present
+        /// @param repetitionLevels `null` for a column without repetition
+        /// @param numeric the values of a fixed-width numeric or boolean column, `null` for a binary one
+        /// @param binary the values of a binary column, `null` for a numeric one
+        /// @param runs where a trimmed page's kept values lie in the page; `null` for a page as decoded
+        /// @param starts where the record starts are written where the repetition levels give them,
+        ///        at least `size` long; `null` for an array of the page's own
+        DecodedPage(int size, int[] definitionLevels, int[] repetitionLevels, int fixedListK,
+                    NumericPageValues numeric, BinaryPageValues binary, KeptRuns runs, int[] starts) {
+            this.size = size;
+            this.definitionLevels = definitionLevels;
+            this.repetitionLevels = repetitionLevels;
+            this.fixedListK = fixedListK;
+            this.numeric = numeric;
+            this.binary = binary;
+            this.runs = runs;
+            if (fixedListK > 0 || repetitionLevels == null) {
+                this.records = fixedListK > 0 ? size / fixedListK : size;
+                this.leadingValues = 0;
+                this.recordStarts = null;
+            }
+            else {
+                int[] recordStarts = starts != null ? starts : new int[size];
+                int count = 0;
+                // Every position stores, and only a record's first moves the count on, so that the
+                // loop does not branch on the levels
+                for (int i = 0; i < size; i++) {
+                    recordStarts[count] = i;
+                    count += (repetitionLevels[i] - 1) >>> 31;
+                }
+                this.records = count;
+                this.leadingValues = count > 0 ? recordStarts[0] : size;
+                this.recordStarts = recordStarts;
+            }
+        }
+
+        /// The page's values, a position for each null or empty parent included.
+        public int size() {
+            return size;
+        }
+
+        public int[] definitionLevels() {
+            return definitionLevels;
+        }
+
+        public int[] repetitionLevels() {
+            return repetitionLevels;
+        }
+
+        /// The values of each record of a fixed-size-list page, `0` for any other page.
+        public int fixedListK() {
+            return fixedListK;
+        }
+
+        public NumericPageValues numeric() {
+            return numeric;
+        }
+
+        public BinaryPageValues binary() {
+            return binary;
+        }
+
+        /// Where a trimmed page's kept values lie in the page; `null` for a page as decoded.
+        public KeptRuns runs() {
+            return runs;
+        }
+
+        /// The records starting on the page.
+        public int records() {
+            return records;
+        }
+
+        /// The values before the first record start, which continue the previous page's last record.
+        public int leadingValues() {
+            return leadingValues;
+        }
+
+        /// The page's first repetition level, which is not `0` where it has [#leadingValues()].
+        public int firstRepetitionLevel() {
+            return repetitionLevels == null || size == 0 ? 0 : repetitionLevels[0];
+        }
+
+        /// Where record `i` starts, in values; [#size()] for `i == records()`.
+        public int recordStart(int i) {
+            if (i == records) {
+                return size;
+            }
+            if (recordStarts != null) {
+                return recordStarts[i];
+            }
+            return fixedListK > 0 ? i * fixedListK : i;
+        }
+
+        /// Whether the page keeps its last record: it is not trimmed, or its mask keeps that record.
+        /// Values continuing a record the mask drops belong to no record the column holds.
+        public boolean keepsLastRecord() {
+            return runs == null || runs.keepsLastValue();
+        }
+
+        /// The bytes of the plain binary values `[from, to)`; `0` for a page of any other values.
+        public int bytes(int from, int to) {
+            if (binary == null) {
+                return 0;
+            }
+            return runs == null ? binary.bytes(from, to) : runs.bytes(binary, from, to);
+        }
+
+        /// Fails unless the page holds `metadataRecords` records, where its metadata gives them.
+        ///
+        /// @param metadataRecords the records its header or offset index gives, or a negative
+        ///        number where they give none
+        /// @throws ParquetReadException if the page's records disagree with its metadata
+        public void requireRecords(int metadataRecords) {
+            if (metadataRecords >= 0 && records != metadataRecords) {
+                throw new ParquetReadException("Invalid column chunk: page holds " + records
+                        + " records but its header or offset index gives " + metadataRecords);
+            }
+        }
     }
 
     private final ColumnMetaData columnMetaData;
@@ -269,7 +419,8 @@ public class PageDecoder {
                 : null;
         page.commit(column);
         return new DecodedPage(page.numValues, page.definitionLevels, page.repetitionLevels,
-                page.fixedListK, numeric, binary, null);
+                page.fixedListK, numeric, binary, null,
+                recordStarts(scratch, page.repetitionLevels, page.fixedListK, page.numValues));
     }
 
     /// A null placeholder page, every value null: all-zero definition (and repetition) levels in
@@ -299,10 +450,17 @@ public class PageDecoder {
                 ? BinaryPageValues.of(definitionLevels, maxDefLevel, numValues, 0,
                         decoders.plainBinaryDecoder(definitionLevels, numValues, 0, NO_BYTES, 0, 0, scratch))
                 : null;
-        return new DecodedPage(numValues, definitionLevels, repetitionLevels, 0, numeric, binary, null);
+        return new DecodedPage(numValues, definitionLevels, repetitionLevels, 0, numeric, binary, null,
+                recordStarts(scratch, repetitionLevels, 0, numValues));
     }
 
     private static final byte[] NO_BYTES = new byte[0];
+
+    /// `scratch`'s buffer for the record starts of a page of `size` values, where its repetition
+    /// levels give them; `null` where they are arithmetic.
+    private static int[] recordStarts(LevelScratch scratch, int[] repetitionLevels, int fixedListK, int size) {
+        return repetitionLevels != null && fixedListK == 0 ? scratch.recordStarts(size) : null;
+    }
 
     /// A data page as read before its values' reader is built: its values `[valuesOffset,
     /// limit)` of `data`, or `storedValues`, its decoded levels, and the decode event that spans it.

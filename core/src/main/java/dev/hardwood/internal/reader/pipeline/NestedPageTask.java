@@ -21,7 +21,7 @@ import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.select.PageRowMask;
 
 /// A page of a column decoded through levels: its job decompresses it into scratch of its own (or
-/// leaves values stored uncompressed in the fetched page), decodes its levels and measures it, and
+/// leaves values stored uncompressed in the fetched page), decodes its levels and counts its records, and
 /// the page keeps the scratch until every cell it is placed into is filled.
 ///
 /// The page's segments are filled by the jobs of their cells, each reading the page's values
@@ -37,13 +37,9 @@ public final class NestedPageTask extends PageTask {
     /// Segments placed from the page whose cells are not filled yet; the page's scratch goes back
     /// to its column's pool once its placement has ended and the count is back at zero.
     final AtomicInteger unfilledSegments = new AtomicInteger();
-    /// The decoded page: its levels, kept to its mask's records, and the reader of its values in
-    /// its scratch's bytes or the fetched page; written by its task before it is measured.
+    /// The decoded page: its levels and records, kept to its mask's records, and the reader of its
+    /// values in its scratch's bytes or the fetched page; written by its task.
     PageDecoder.DecodedPage decoded;
-    /// The page's measure; written by its task before [#measured] is set.
-    PageMeasure measure;
-    /// Guarded by the column lock: whether the page is measured, so that it can be placed.
-    boolean measured;
     /// Guarded by the page: the cursor of the last fill done, which no fill reads from until one
     /// takes it, `null` where none is parked or another fill took it.
     private BinaryPageValues parkedBinary;
@@ -63,22 +59,26 @@ public final class NestedPageTask extends PageTask {
         return keptBytes;
     }
 
-    public PageMeasure measure() {
-        return measure;
+    /// The decoded page, once its task has decoded it.
+    public PageDecoder.DecodedPage decoded() {
+        return decoded;
     }
 
     /// Decodes the page, `page` with `dictionary` (`null` for a null placeholder, and for a chunk
     /// without a dictionary respectively), its levels into its scratch and its values left in its
-    /// decompressed bytes, trims it to its mask and measures it; the page is then ready to be placed.
-    public void decodeAndMeasure(DataPage page, Dictionary dictionary, DecodeBuffers buffers) {
+    /// decompressed bytes, and trims it to its mask; the page is then ready to be placed.
+    ///
+    /// @throws dev.hardwood.reader.ParquetReadException if the page's records disagree with its
+    ///         metadata
+    public void decode(DataPage page, Dictionary dictionary, DecodeBuffers buffers) {
         PageDecoder.DecodedPage decodedPage = isNullPlaceholder()
                 ? decoder.nulls(placeholderNumValues, scratch, true)
                 : decoder.decode(page, dictionary, scratch, buffers, true);
         if (!mask.isAll()) {
             decodedPage = PageTrimmer.trim(decodedPage, mask, scratch);
         }
+        decodedPage.requireRecords(records);
         decoded = decodedPage;
-        measure = PageMeasure.of(decodedPage, records, scratch);
     }
 
     /// A cursor over the page's binary values for a fill that reads from page row `row` on: the
@@ -125,7 +125,6 @@ public final class NestedPageTask extends PageTask {
             parkedNumeric = null;
         }
         decoded = null;
-        measure = null;
         scratch.trim();
         pool.offer(scratch);
     }

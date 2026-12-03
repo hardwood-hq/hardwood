@@ -195,14 +195,12 @@ class NestedFillMaskedPageTest {
         return page(decoded, mask, new PageDecoder.LevelScratch());
     }
 
-    /// A measured page, trimmed to the records of `mask` unless it is `null`.
+    /// A decoded page, trimmed to the records of `mask` unless it is `null`.
     private static NestedPageTask page(PageDecoder.DecodedPage decoded, int[] mask,
                                        PageDecoder.LevelScratch scratch) {
         NestedPageTask page = new NestedPageTask(PageRowMask.ALL, PageTask.UNKNOWN_RECORDS, 0, 0, 0, null, null,
                 scratch, 0);
         page.decoded = mask == null ? decoded : PageTrimmer.trim(decoded, PageRowMask.of(mask), scratch);
-        page.measure = PageMeasure.of(page.decoded, PageTask.UNKNOWN_RECORDS, scratch);
-        page.measured = true;
         return page;
     }
 
@@ -214,7 +212,7 @@ class NestedFillMaskedPageTest {
 
     /// Adds the page's kept records `[recordStart, recordEnd)` to `cell`.
     private static void add(NestedCell cell, NestedPageTask page, int recordStart, int recordEnd) {
-        cell.add(page, recordStart, recordEnd, page.measure.recordStart(recordStart), page.measure.recordStart(recordEnd),
+        cell.add(page, recordStart, recordEnd, page.decoded.recordStart(recordStart), page.decoded.recordStart(recordEnd),
                 0);
     }
 

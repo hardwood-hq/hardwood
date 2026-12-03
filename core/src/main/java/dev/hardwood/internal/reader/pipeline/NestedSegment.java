@@ -7,7 +7,7 @@
  */
 package dev.hardwood.internal.reader.pipeline;
 
-/// The part of one measured page that goes into one [NestedCell]: a range of the page's records,
+/// The part of one decoded page that goes into one [NestedCell]: a range of the page's records,
 /// the range of its values those records hold, and where both land in the cell.
 ///
 /// A page splits into one segment per batch it touches, in page order. A segment of no records
