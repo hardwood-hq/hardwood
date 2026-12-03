@@ -33,8 +33,8 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void stalledConsumerEmitsBatchWaitEventForItsColumn() throws Exception {
-        BatchExchange exchange = BatchExchange.detaching("price", FlatBatch::new, batch -> 1, 1);
-        AtomicReference<DecodedBatch> polled = new AtomicReference<>();
+        BatchExchange exchange = BatchExchange.detaching("price", FlatColumnBatch::new, batch -> 1, 1);
+        AtomicReference<DecodedColumnBatch> polled = new AtomicReference<>();
         Thread consumer = Thread.ofPlatform().start(() -> {
             try {
                 polled.set(exchange.poll());
@@ -51,7 +51,7 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
             assertThat(System.nanoTime() - deadline).as("the consumer waits for a batch").isNegative();
             Thread.sleep(1);
         }
-        FlatBatch published = new FlatBatch();
+        FlatColumnBatch published = new FlatColumnBatch();
         exchange.tryPublish(published);
         consumer.join();
         assertThat(polled.get()).isSameAs(published);
@@ -69,8 +69,8 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void consumerServedWithoutWaitingEmitsNoEvent() throws Exception {
-        BatchExchange exchange = BatchExchange.detaching("price", FlatBatch::new, batch -> 1, 1);
-        FlatBatch published = new FlatBatch();
+        BatchExchange exchange = BatchExchange.detaching("price", FlatColumnBatch::new, batch -> 1, 1);
+        FlatColumnBatch published = new FlatColumnBatch();
         exchange.tryPublish(published);
 
         assertThat(exchange.poll()).isSameAs(published);
@@ -83,7 +83,7 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void drainedFinishedExchangeEmitsNoEvent() throws Exception {
-        BatchExchange exchange = BatchExchange.detaching("price", FlatBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.detaching("price", FlatColumnBatch::new, batch -> 1, 1);
         exchange.finish();
 
         assertThat(exchange.poll()).isNull();

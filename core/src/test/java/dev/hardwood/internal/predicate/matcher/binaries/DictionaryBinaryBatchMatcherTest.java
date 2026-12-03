@@ -33,7 +33,7 @@ import dev.hardwood.internal.predicate.DictionaryBinaryBatchMatcher;
 import dev.hardwood.internal.predicate.ResolvedPredicate.BinaryPredicate.Comparison;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.Dictionary;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.metadata.PhysicalType;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,7 +57,7 @@ class DictionaryBinaryBatchMatcherTest {
         assertThat(delegate.callsFor("match")).isEqualTo(1);
         assertThat(delegate.callsFor("never")).isZero();
 
-        FlatBatch secondBatch = binaryBatch(
+        FlatColumnBatch secondBatch = binaryBatch(
                 dictionary, new int[]{2, 0, 1}, null,
                 utf8("c"), utf8("a"), utf8("match"));
         assertThat(run(matcher, secondBatch)).containsExactly(1L << 2);
@@ -127,7 +127,7 @@ class DictionaryBinaryBatchMatcherTest {
                 new BinaryEqBatchMatcher(utf8("b"), Comparison.BYTE_STRING));
         BinaryBatchMatcher less = new DictionaryBinaryBatchMatcher(
                 new BinaryLtBatchMatcher(utf8("b"), Comparison.BYTE_STRING));
-        FlatBatch batch = binaryBatch(dictionary, new int[]{0, 1, 2}, null, utf8("a"), utf8("b"), utf8("c"));
+        FlatColumnBatch batch = binaryBatch(dictionary, new int[]{0, 1, 2}, null, utf8("a"), utf8("b"), utf8("c"));
 
         for (int i = 0; i < 2; i++) {
             assertThat(run(equal, batch)).containsExactly(0b010L);
@@ -151,7 +151,7 @@ class DictionaryBinaryBatchMatcherTest {
         // batches of each, and the outcome every batch must have, from the delegate over the
         // batch's plain bytes.
         Random random = new Random(42);
-        List<FlatBatch> batches = new ArrayList<>();
+        List<FlatColumnBatch> batches = new ArrayList<>();
         List<long[]> expected = new ArrayList<>();
         for (int d = 0; d < 3; d++) {
             byte[][] entryValues = new byte[entries][];
@@ -220,7 +220,7 @@ class DictionaryBinaryBatchMatcherTest {
     void delegatesAPlainBatchToTheOptimizedWholeBatchOperation() {
         CountingMatcher delegate = new CountingMatcher();
         DictionaryBinaryBatchMatcher matcher = new DictionaryBinaryBatchMatcher(delegate);
-        FlatBatch batch = binaryBatch(
+        FlatColumnBatch batch = binaryBatch(
                 null, null, null, utf8("a"), utf8("match"), utf8("c"));
 
         assertThat(run(matcher, batch)).containsExactly(0b010L);
@@ -234,7 +234,7 @@ class DictionaryBinaryBatchMatcherTest {
             String description, BinaryBatchMatcher delegate, long expected) throws Exception {
         Dictionary.ByteArrayDictionary dictionary =
                 dictionary(utf8("a"), utf8("b"), utf8("c"));
-        FlatBatch batch = binaryBatch(
+        FlatColumnBatch batch = binaryBatch(
                 dictionary, new int[]{0, 1, 2}, null,
                 utf8("a"), utf8("b"), utf8("c"));
 
@@ -251,8 +251,8 @@ class DictionaryBinaryBatchMatcherTest {
         for (int i = 0; i < indices.length; i++) {
             indices[i] = i;
         }
-        FlatBatch packed = binaryBatch(null, null, null, values);
-        FlatBatch dictionaryBacked =
+        FlatColumnBatch packed = binaryBatch(null, null, null, values);
+        FlatColumnBatch dictionaryBacked =
                 binaryBatch(dictionary(values), indices, null, values);
 
         long[] expected = run(delegate, packed);
@@ -380,7 +380,7 @@ class DictionaryBinaryBatchMatcherTest {
                 new BinaryInBatchMatcher(members, comparison), values));
     }
 
-    private static long[] run(BinaryBatchMatcher matcher, FlatBatch batch) {
+    private static long[] run(BinaryBatchMatcher matcher, FlatColumnBatch batch) {
         long[] out = new long[(batch.recordCount + 63) >>> 6];
         matcher.test(batch, out);
         int tail = batch.recordCount & 63;
@@ -390,7 +390,7 @@ class DictionaryBinaryBatchMatcherTest {
         return out;
     }
 
-    private static FlatBatch binaryBatch(
+    private static FlatColumnBatch binaryBatch(
             Dictionary.ByteArrayDictionary dictionary, int[] dictionaryIndices,
             long[] validity, byte[]... values) {
         int[] offsets = new int[values.length + 1];
@@ -407,7 +407,7 @@ class DictionaryBinaryBatchMatcherTest {
         binaryValues.dictionary = dictionary;
         binaryValues.dictIndices = dictionaryIndices;
 
-        FlatBatch batch = new FlatBatch();
+        FlatColumnBatch batch = new FlatColumnBatch();
         batch.values = binaryValues;
         batch.validity = validity;
         batch.recordCount = values.length;
@@ -443,7 +443,7 @@ class DictionaryBinaryBatchMatcherTest {
         private int valueCalls;
 
         @Override
-        public void test(FlatBatch batch, long[] outWords) {
+        public void test(FlatColumnBatch batch, long[] outWords) {
             batchCalls++;
             outWords[0] = 0b010L;
         }

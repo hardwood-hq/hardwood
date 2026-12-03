@@ -25,8 +25,8 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.predicate.ColumnBatchMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.FlatBatch;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
@@ -109,10 +109,10 @@ class DictionaryNullViewsTest {
     @Test
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void aFlatBatchWithNullsHasNoViewArrays() throws Exception {
-        List<FlatBatch> batches = readFlat();
+        List<FlatColumnBatch> batches = readFlat();
 
         List<String> values = new ArrayList<>();
-        for (FlatBatch batch : batches) {
+        for (FlatColumnBatch batch : batches) {
             BinaryBatchValues binary = (BinaryBatchValues) batch.values;
             assertThat(binary.dictionary).isNotNull();
             assertThat(binary.viewArraysAllocated()).isFalse();
@@ -131,10 +131,10 @@ class DictionaryNullViewsTest {
     @Test
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void aNestedBatchWithNullsHasNoViewArrays() throws Exception {
-        List<NestedBatch> batches = readNested();
+        List<NestedColumnBatch> batches = readNested();
 
         List<String> values = new ArrayList<>();
-        for (NestedBatch batch : batches) {
+        for (NestedColumnBatch batch : batches) {
             BinaryBatchValues binary = (BinaryBatchValues) batch.values;
             assertThat(binary.dictionary).isNotNull();
             assertThat(binary.viewArraysAllocated()).isFalse();
@@ -175,16 +175,16 @@ class DictionaryNullViewsTest {
         return accessed;
     }
 
-    private static List<FlatBatch> readFlat() throws Exception {
+    private static List<FlatColumnBatch> readFlat() throws Exception {
         FileSchema schema = schema();
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
             InputFile inputFile = InputFile.of(file);
             inputFile.open();
             BatchExchange exchange = BatchExchange.detaching(schema.getColumn(0).name(), () -> {
-                FlatBatch b = new FlatBatch();
+                FlatColumnBatch b = new FlatColumnBatch();
                 b.matches = new long[1];
                 return b;
-            }, batch -> ((FlatBatch) batch).capacity, BATCH);
+            }, batch -> ((FlatColumnBatch) batch).capacity, BATCH);
             ProjectedSchema decoded = ProjectedSchema.create(schema, ColumnProjection.columns("s"));
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             flat.add(null);
@@ -192,9 +192,9 @@ class DictionaryNullViewsTest {
                     null, 0);
             try (ReadEngine engine = prepared.start(decoded, flat, NestedIndexMode.ALL_ITEMS, false, false, BATCH, BATCH,
                     List.of(exchange), new ColumnBatchMatcher[]{ null })) {
-                List<FlatBatch> batches = new ArrayList<>();
-                FlatBatch batch;
-                while ((batch = (FlatBatch) exchange.poll()) != null) {
+                List<FlatColumnBatch> batches = new ArrayList<>();
+                FlatColumnBatch batch;
+                while ((batch = (FlatColumnBatch) exchange.poll()) != null) {
                     batches.add(batch);
                 }
                 exchange.checkError();
@@ -203,7 +203,7 @@ class DictionaryNullViewsTest {
         }
     }
 
-    private static List<NestedBatch> readNested() throws Exception {
+    private static List<NestedColumnBatch> readNested() throws Exception {
         FileSchema schema = schema();
         ColumnSchema column = schema.getColumn(1);
         NestedLevelComputer.Layers layers = NestedLevelComputer.computeLayers(schema)[1];
@@ -216,9 +216,9 @@ class DictionaryNullViewsTest {
                     ignored -> ReadProjection.of(decoded), null, 0);
             try (ReadEngine engine = prepared.start(decoded, List.of(layers), NestedIndexMode.ALL_ITEMS, true, false, BATCH,
                     BATCH, List.of(exchange), null)) {
-                List<NestedBatch> batches = new ArrayList<>();
-                NestedBatch batch;
-                while ((batch = (NestedBatch) exchange.poll()) != null && batch.recordCount > 0) {
+                List<NestedColumnBatch> batches = new ArrayList<>();
+                NestedColumnBatch batch;
+                while ((batch = (NestedColumnBatch) exchange.poll()) != null && batch.recordCount > 0) {
                     batches.add(batch);
                 }
                 exchange.checkError();

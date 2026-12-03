@@ -25,7 +25,7 @@ import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
@@ -44,7 +44,7 @@ import dev.hardwood.schema.FileSchema;
 
 /// Row reader for nested schemas.
 ///
-/// Consumes [NestedBatch] objects with nested fields (definition levels,
+/// Consumes [NestedColumnBatch] objects with nested fields (definition levels,
 /// repetition levels, record offsets) and delegates typed accessors to
 /// [NestedBatchDataView]. Index structures are computed as each column's cell completes
 /// ([dev.hardwood.internal.reader.pipeline.NestedFill]), before it is published.
@@ -60,7 +60,7 @@ public final class NestedRowReader implements FileAwareRowReader {
     /// The payload columns' schemas and current batches: the leading
     /// [ReadProjection#payloadColumnCount()] of the decoded ones.
     private final ColumnSchema[] payloadSchemas;
-    private final NestedBatch[] payloadBatches;
+    private final NestedColumnBatch[] payloadBatches;
 
     /// File name from the current batch — used for exception enrichment
     private String currentFileName;
@@ -87,7 +87,7 @@ public final class NestedRowReader implements FileAwareRowReader {
         this.dataView = dataView;
         int payloadCount = payload.getProjectedColumnCount();
         this.payloadSchemas = new ColumnSchema[payloadCount];
-        this.payloadBatches = new NestedBatch[payloadCount];
+        this.payloadBatches = new NestedColumnBatch[payloadCount];
         for (int i = 0; i < payloadCount; i++) {
             payloadSchemas[i] = fileSchema.getColumn(payload.toOriginalIndex(i));
         }
@@ -160,13 +160,13 @@ public final class NestedRowReader implements FileAwareRowReader {
         //
         // Nothing here asks a question about the read as a whole, so nothing here plans
         // beyond the first file: statistics reach the scan per row group, on
-        // NestedBatch.filterAlwaysMatches (see #1107).
+        // NestedColumnBatch.filterAlwaysMatches (see #1107).
         BatchExchange[] buffers = new BatchExchange[projectedColumnCount];
         List<NestedLevelComputer.Layers> columnLayers = new ArrayList<>(projectedColumnCount);
         for (int i = 0; i < projectedColumnCount; i++) {
             int originalIndex = decoded.toOriginalIndex(i);
             // A batch's arrays are allocated for it when it is filled, so a holder comes without any.
-            buffers[i] = BatchExchange.recycling(schema.getColumn(originalIndex).name(), NestedBatch::new);
+            buffers[i] = BatchExchange.recycling(schema.getColumn(originalIndex).name(), NestedColumnBatch::new);
             columnLayers.add(NestedLevelComputer.layersOf(layers, schema.getColumn(originalIndex),
                     read.referenceFileName()));
         }

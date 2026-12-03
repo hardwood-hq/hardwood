@@ -7,7 +7,7 @@
  */
 package dev.hardwood.internal.reader.pipeline;
 
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 
@@ -28,7 +28,7 @@ final class NestedIndex {
     /// @param definitionLevels the batch's definition levels for `[0, valueCount)`; `null` for a
     ///        fixed-width batch
     /// @param repetitionLevels the batch's repetition levels likewise
-    static void compute(NestedBatch batch, int[] definitionLevels, int[] repetitionLevels, int maxDefinitionLevel,
+    static void compute(NestedColumnBatch batch, int[] definitionLevels, int[] repetitionLevels, int maxDefinitionLevel,
                         NestedLevelComputer.Layers layers, NestedIndexMode mode) {
         if (mode == NestedIndexMode.REAL_VIEW) {
             batch.elementValidity = null;

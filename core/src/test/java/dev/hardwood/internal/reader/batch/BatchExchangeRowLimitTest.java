@@ -76,26 +76,26 @@ class BatchExchangeRowLimitTest {
         assertThat(exchange.tryPublish(nestedBatch(2))).isFalse();
     }
 
-    private static FlatBatch flatBatch(int records, int capacity) {
-        FlatBatch batch = new FlatBatch();
+    private static FlatColumnBatch flatBatch(int records, int capacity) {
+        FlatColumnBatch batch = new FlatColumnBatch();
         batch.recordCount = records;
         batch.capacity = capacity;
         return batch;
     }
 
-    private static NestedBatch nestedBatch(int records) {
-        NestedBatch batch = new NestedBatch();
+    private static NestedColumnBatch nestedBatch(int records) {
+        NestedColumnBatch batch = new NestedColumnBatch();
         batch.recordCount = records;
         return batch;
     }
 
     private static BatchExchange exchange() {
-        return BatchExchange.detaching("c", FlatBatch::new, batch -> batch.recordCount, CAPACITY);
+        return BatchExchange.detaching("c", FlatColumnBatch::new, batch -> batch.recordCount, CAPACITY);
     }
 
     /// A batch counted by its records alone.
-    private static FlatBatch batch(int records) {
-        FlatBatch batch = new FlatBatch();
+    private static FlatColumnBatch batch(int records) {
+        FlatColumnBatch batch = new FlatColumnBatch();
         batch.recordCount = records;
         return batch;
     }

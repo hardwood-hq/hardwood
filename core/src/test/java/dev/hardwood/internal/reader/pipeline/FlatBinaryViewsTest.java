@@ -24,7 +24,7 @@ import dev.hardwood.internal.predicate.ResolvedPredicate.BinaryPredicate.Compari
 import dev.hardwood.internal.predicate.matcher.binaries.BinaryEqBatchMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
@@ -105,10 +105,10 @@ class FlatBinaryViewsTest {
             inputFile.open();
             BatchExchange exchange = BatchExchange.detaching(
                     schema.getColumn(0).name(), () -> {
-                        FlatBatch b = new FlatBatch();
+                        FlatColumnBatch b = new FlatColumnBatch();
                         b.matches = new long[1];
                         return b;
-                    }, batch -> ((FlatBatch) batch).capacity, 10);
+                    }, batch -> ((FlatColumnBatch) batch).capacity, 10);
             ProjectedSchema decoded = ProjectedSchema.create(schema, ColumnProjection.all());
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             flat.add(null);
@@ -116,8 +116,8 @@ class FlatBinaryViewsTest {
             try (ReadEngine engine = prepared.start(decoded, flat, NestedIndexMode.ALL_ITEMS, false, false, 10, 10,
                     List.of(exchange), new ColumnBatchMatcher[]{ filter })) {
                 List<BinaryBatchValues> batches = new ArrayList<>();
-                FlatBatch batch;
-                while ((batch = (FlatBatch) exchange.poll()) != null) {
+                FlatColumnBatch batch;
+                while ((batch = (FlatColumnBatch) exchange.poll()) != null) {
                     BinaryBatchValues values = (BinaryBatchValues) batch.values;
                     if (readViews && batches.isEmpty()) {
                         values.window(batch.recordCount);

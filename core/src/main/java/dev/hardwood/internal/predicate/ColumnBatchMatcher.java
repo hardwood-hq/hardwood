@@ -7,9 +7,9 @@
  */
 package dev.hardwood.internal.predicate;
 
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 
-/// Per-column predicate fragment evaluated against a just-filled [FlatBatch], by the
+/// Per-column predicate fragment evaluated against a just-filled [FlatColumnBatch], by the
 /// job that completes a flat column's batch.
 ///
 /// Implementations write a per-batch matches mask into the caller-provided
@@ -23,10 +23,10 @@ import dev.hardwood.internal.reader.batch.FlatBatch;
 ///
 /// The jobs completing a column's batches call its matcher at once, so a matcher keeps no
 /// mutable state of its own: what it reuses between calls lives in the batch
-/// ([FlatBatch#matchScratch(int, int)]) or in the batch's dictionary.
+/// ([FlatColumnBatch#matchScratch(int, int)]) or in the batch's dictionary.
 public sealed interface ColumnBatchMatcher
         permits LongBatchMatcher, DoubleBatchMatcher, IntBatchMatcher, FloatBatchMatcher,
         BooleanBatchMatcher, BinaryBatchMatcher, NullBatchMatcher, AndBatchMatcher, OrBatchMatcher {
 
-    void test(FlatBatch batch, long[] outWords);
+    void test(FlatColumnBatch batch, long[] outWords);
 }

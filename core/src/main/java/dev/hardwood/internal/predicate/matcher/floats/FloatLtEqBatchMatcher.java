@@ -8,7 +8,7 @@
 package dev.hardwood.internal.predicate.matcher.floats;
 
 import dev.hardwood.internal.predicate.FloatBatchMatcher;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 
 public final class FloatLtEqBatchMatcher implements FloatBatchMatcher {
 
@@ -19,7 +19,7 @@ public final class FloatLtEqBatchMatcher implements FloatBatchMatcher {
     }
 
     @Override
-    public void test(FlatBatch batch, long[] outWords) {
+    public void test(FlatColumnBatch batch, long[] outWords) {
         float[] vals = (float[]) batch.values;
         int n = batch.recordCount;
         float lit = literal;

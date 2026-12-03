@@ -26,7 +26,7 @@ import dev.hardwood.internal.predicate.matcher.ints.IntInBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.longs.LongGtBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.longs.LongInBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.nulls.IsNullBatchMatcher;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
@@ -93,7 +93,7 @@ class BatchFilterCompilerTest {
                 new ResolvedPredicate.UnsignedIntPredicate(0, Operator.GT, 7),
                 schema(leaf("v", PhysicalType.INT32)), IntUnaryOperator.identity())[0];
 
-        FlatBatch batch = new FlatBatch();
+        FlatColumnBatch batch = new FlatColumnBatch();
         batch.values = new int[] { 0, fourBillion, 7, 8 };
         batch.recordCount = 4;
         long[] out = new long[1];
@@ -141,7 +141,7 @@ class BatchFilterCompilerTest {
                     start.await();
                     Random random = new Random(seed);
                     long[] values = new long[rows];
-                    FlatBatch batch = new FlatBatch();
+                    FlatColumnBatch batch = new FlatColumnBatch();
                     batch.values = values;
                     batch.recordCount = rows;
                     long[] out = new long[(rows + 63) >>> 6];

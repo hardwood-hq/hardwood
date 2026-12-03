@@ -8,7 +8,7 @@
 package dev.hardwood.internal.predicate.matcher.ints;
 
 import dev.hardwood.internal.predicate.IntBatchMatcher;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 
 public final class IntLtBatchMatcher implements IntBatchMatcher {
 
@@ -19,7 +19,7 @@ public final class IntLtBatchMatcher implements IntBatchMatcher {
     }
 
     @Override
-    public void test(FlatBatch batch, long[] outWords) {
+    public void test(FlatColumnBatch batch, long[] outWords) {
         int[] vals = (int[]) batch.values;
         int n = batch.recordCount;
         int lit = literal;

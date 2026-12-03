@@ -23,7 +23,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.batch.BatchExchange;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.plan.ReadEngines;
@@ -105,7 +105,7 @@ class SpeculativeErrorTest {
     }
 
     private static int takeBatch(BatchExchange exchange) throws Exception {
-        FlatBatch batch = (FlatBatch) exchange.poll();
+        FlatColumnBatch batch = (FlatColumnBatch) exchange.poll();
         if (batch == null) {
             exchange.checkError();
             return 0;

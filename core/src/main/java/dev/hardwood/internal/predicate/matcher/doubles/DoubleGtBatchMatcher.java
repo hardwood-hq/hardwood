@@ -8,7 +8,7 @@
 package dev.hardwood.internal.predicate.matcher.doubles;
 
 import dev.hardwood.internal.predicate.DoubleBatchMatcher;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 
 public final class DoubleGtBatchMatcher implements DoubleBatchMatcher {
 
@@ -19,7 +19,7 @@ public final class DoubleGtBatchMatcher implements DoubleBatchMatcher {
     }
 
     @Override
-    public void test(FlatBatch batch, long[] outWords) {
+    public void test(FlatColumnBatch batch, long[] outWords) {
         double[] vals = (double[]) batch.values;
         int n = batch.recordCount;
         double lit = literal;

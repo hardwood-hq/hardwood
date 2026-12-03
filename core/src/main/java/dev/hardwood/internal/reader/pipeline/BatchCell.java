@@ -7,17 +7,17 @@
  */
 package dev.hardwood.internal.reader.pipeline;
 
-import dev.hardwood.internal.reader.batch.DecodedBatch;
-import dev.hardwood.internal.reader.batch.FlatBatch;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 
 /// A column's batch under construction: the work of one decoded column for one batch of the batch
-/// plan, as its publish order sees it. A [FlatCell] fills a flat column's [FlatBatch], a
-/// [NestedCell] a [NestedBatch] of a column decoded through levels. The cell ends at publish; the
+/// plan, as its publish order sees it. A [FlatCell] fills a flat column's [FlatColumnBatch], a
+/// [NestedCell] a [NestedColumnBatch] of a column decoded through levels. The cell ends at publish; the
 /// column's batch it filled goes on to the consumer.
 ///
 /// @param <B> the type of the column's batch
-public interface BatchCell<B extends DecodedBatch> {
+public interface BatchCell<B extends DecodedColumnBatch> {
 
     /// The read's row of the batch's first record.
     long firstRow();
