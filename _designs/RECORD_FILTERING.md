@@ -104,7 +104,7 @@ Tests: `BatchFilterCompilerTest`, `FlatStructRowReaderTest`.
 
 A matcher writes bit `i` of a per-batch `long[]` when row `i` **definitely** satisfies its leaf; a null row's bit is clear. Under SQL three-valued logic a row is returned exactly when the predicate is definitely true, and "definitely true" composes word-wise: `def(A AND B) = def(A) & def(B)` and `def(A OR B) = def(A) | def(B)`. Unknown behaves as false in both, and the only case where that could matter, `NOT unknown`, never occurs because negation is lowered to leaves before compilation. No null tracking beyond the bitmaps is needed.
 
-**Stale bits.** Bitmaps are sized to the batch capacity and reused across batches. A matcher and `MergePlanEvaluator` write only the words covering `[0, recordCount)`, and bits past `recordCount` may hold values from an earlier, longer batch. Every consumer bounds its reads by the record count: `FlatRowReader`'s bit scan and run walk stop at the batch size, and the `BitmapWords` helpers that count a selection's matches and collect its positions take the bound they read up to (`countSetBits`, `collectSetBits`). A new consumer of these bitmaps must do the same. Tested for `FlatRowReader`'s run walk only (`BatchMatcherRowReaderTest`).
+**Stale bits.** Bitmaps are sized to the batch capacity and reused across batches. A matcher and `MergePlanEvaluator` write only the words covering `[0, recordCount)`, and bits past `recordCount` may hold values from an earlier, longer batch. Every consumer bounds its reads by the record count: `FlatRowReader`'s bit scan and run walk stop at the end of the scan's selection, and the `BitmapWords` helpers that count a selection's matches and collect its positions take the bound they read up to (`countSetBits`, `collectSetBits`). A new consumer of these bitmaps must do the same. Tested for `FlatRowReader`'s run walk only (`BatchMatcherRowReaderTest`).
 
 **Binary leaves.** Byte-array matchers compare each value's slice of the batch's `BinaryBatchValues` in place, in the `ByteColumnOrder` that `BinaryComparator.order` gives for the leaf's `Comparison`, the order the writer collected the column's bounds in. Every binary leaf is eligible but one on a `FLOAT16` column of a row read, which holds the column as floats ([VALUE_DECODE.md](VALUE_DECODE.md#batch-value-forms)): the switch has no `default` and every `Comparison` names an order with a slice comparison, so a new `Comparison` is answered there and nothing falls back for want of a comparison.
 
@@ -123,7 +123,7 @@ Tests: `BatchMatcherOracleTest`.
 
 ### Merge
 
-`BatchMatchMerger` (`internal.reader.row`) combines the per-column bitmaps into one survivor bitmap per batch, once per batch, for `FlatRowReader` and `SelectionEngine` alike. Each flat column with a fragment runs it into the batch's own `matches` array as the batch's cell completes, before publishing the batch to the exchange, so the handoff makes the bitmap visible to the consumer; the merger reads those arrays and runs no matcher itself.
+`BatchMatchMerger` (`internal.reader.row`) combines the per-column bitmaps into one survivor bitmap per batch, once per batch, for `SelectionEngine`. Each flat column with a fragment runs it into the batch's own `matches` array as the batch's cell completes, before publishing the batch to the exchange, so the handoff makes the bitmap visible to the consumer; the merger reads those arrays and runs no matcher itself.
 
 A plan that is a single `MergePlan.Column` yields that column's bitmap directly; any other plan goes through `MergePlanEvaluator` into a combined buffer. The merger dereferences only the columns its plan references (`referencedColumns()`), so a caller that stages the batch array need keep only those entries current.
 
@@ -131,18 +131,20 @@ A plan that is a single `MergePlan.Column` yields that column's bitmap directly;
 
 Tests: `BatchMatcherOracleTest`, `PredicatePathAgreementTest`.
 
-## Column readers
+## Selection
 
-A filtered `ColumnReaders` is a grouped read over `decoded()` plus a per-batch **selection**; a single `ColumnReader` with a filter is a one-column group (`ParquetFileReader.buildSingleColumnReader`). `ColumnScan` owns one `ColumnCursor` per decoded column over one shared `ReadEngine`, which keeps all columns row-aligned regardless of each column's page-skip capability.
+`FlatRowReader` and the column readers consume a filtered read through `ColumnScan` (`internal.reader.row`): a filtered `ColumnReaders` is a grouped read over `decoded()` plus a per-batch **selection**, a single `ColumnReader` with a filter is a one-column group (`ParquetFileReader.buildSingleColumnReader`), and a `FlatRowReader` serves its rows from the scan's selection. `ColumnScan` owns one `ColumnCursor` per decoded column over one shared `ReadEngine`, which keeps all columns row-aligned regardless of each column's page-skip capability. `NestedRowReader` evaluates its filter itself, a record at a time.
 
-**Selection, once per batch.** On each advance `ColumnScan` polls the cursors, checks lockstep (every column produced a batch of the same record count, or `IllegalStateException`), and asks `SelectionEngine.computeSelection` for the matching records: the set bits of a bitmap below the batch's record count, and their number. It returns `-1` when every record matches, and compaction is skipped. The selection is computed from the pre-compaction batches and applied to every payload cursor before the next advance; a payload column that is also a predicate column is read before it is compacted. A batch whose selection is empty is passed over within the same advance, so the caller never sees a batch of no records.
+**Selection, once per batch.** On each advance `ColumnScan` polls the cursors, checks lockstep (every column produced a batch of the same record count, or `IllegalStateException`), and asks `SelectionEngine.computeSelection` for the matching records: the set bits of a bitmap below the batch's record count, and their number. It returns `-1` when every record matches. The scan then trims the selection to its drop and limit ([Row selection over the filtered relation](#row-selection-over-the-filtered-relation)), which leaves the selected records of one range of the batch. The selection is computed from the batches as the read published them; a payload column that is also a predicate column is read before it is compacted. A batch whose selection is empty is passed over within the same advance, so the caller never sees a batch of no records.
+
+**Two consumers of one selection.** A column reader's scan compacts every payload cursor's batch to the selection before the next advance: the batches are detached, and the readers keep them. `FlatRowReader`'s scan leaves the batches as published and hands the reader the selection, a bitmap or none for every row, and its range; the reader serves the selected rows from the recycled batches ([ROW_READER.md](ROW_READER.md#iterating-batches-and-file-boundaries)), and the scan hands the batches back to their exchanges at its next advance. The selection is a bitmap because the row reader walks it a run of selected rows at a time, which costs work per run and per word, where a list of positions costs work per selected row; compaction collects the positions of the set bits word by word.
 
 `SelectionEngine` has one of two backends, fixed before the read starts:
 
-- `BatchFilterCompiler.tryCompile` accepts the predicate: a `BatchMatchMerger` over the bitmaps the predicate columns' fragments wrote. `ColumnScan` compiles the filter before it starts the read and hands each fragment to its column, whose exchange gives every batch a `matches` array, so the fragments run on the jobs that complete the cells. Only top-level leaves are accepted: a column reader decodes a leaf below a struct through its levels, into a batch with no `matches` array.
-- Otherwise: the `RowMatcher` compiled against a `PredicateView` over the cursors' batches, evaluated per record. Nested predicate columns arrive without element validity on this path, and the view derives it from the definition levels.
+- `BatchFilterCompiler.tryCompile` accepts the predicate: a `BatchMatchMerger` over the bitmaps the predicate columns' fragments wrote. The reader compiles the filter before it starts the read and hands each fragment to its column, whose exchange gives every batch a `matches` array, so the fragments run on the jobs that complete the cells. A column reader accepts top-level leaves only, since it decodes a leaf below a struct through its levels, into a batch with no `matches` array; the flat row reader accepts every leaf ([Eligibility](#eligibility)).
+- Otherwise: the `RowMatcher` compiled against a `PredicateView` over the cursors' batches, evaluated for every record of the batch, setting a bit per match. Nested predicate columns of a column read arrive without element validity on this path, and the view derives it from the definition levels.
 
-Both backends produce the same selection representation, a bitmap, so compaction does not depend on the backend: the batch matchers' merged bitmap, or one the record matcher sets as it evaluates. Compaction collects the positions of the set bits word by word.
+Both backends produce the same selection representation, so its consumers do not depend on the backend.
 
 **Flat compaction.** `ColumnScan` gathers a fixed-width value array in place (the selection is strictly ascending with `kept[j] >= j`, so no slot is overwritten before it is read), compacts the validity bitmap, and rebuilds a variable-length leaf through `BinaryBatchValues.compact`, which carries a dictionary-encoded leaf's dictionary and entry indices through.
 
@@ -165,10 +167,9 @@ A column reads the flag of its own batch; a reader reads it from the first paylo
 | Consumer | Proven batch |
 |---|---|
 | A flat column with a fragment | Writes the all-ones mask instead of running the fragment |
-| `FlatRowReader`, no cap | Clears the active matcher and merger; the batch takes the plain cursor and is tallied whole |
-| `FlatRowReader` with `head(N)` | Batch matchers: use an all-ones survivor bitmap without merging. Per-row: counts every row as a match without calling the matcher |
-| `NestedRowReader` | As `FlatRowReader`'s per-row path |
-| `SelectionEngine` | Returns `-1` before either backend runs |
+| `SelectionEngine` | Returns `-1` before either backend runs; the scan tallies the batch whole and counts every row against its limit, and `FlatRowReader` serves the batch with the plain cursor |
+| `NestedRowReader`, no cap | Clears the active matcher; the batch takes the plain cursor and is tallied whole |
+| `NestedRowReader` with `head(N)` | Counts every row as a match without calling the matcher |
 
 The predicate view is not refreshed for a proven batch.
 
@@ -186,7 +187,7 @@ A filter-only column serves only the predicate, and the predicate needs it only 
 
 The planner leaves a column out of a row group (`PagePlanner.skips`) exactly when the row group carries `filterAlwaysMatches` and the column is filter-only. The column holds none of the row group's ranges, takes no part in coalescing its needed ranges, and has no page in it: its placement takes the row group's batches from the plan and places nothing. A proven row group never shares a batch with an undecided one, so the plan closes the column's undecided batch in progress before the marker's row group, where the payload columns close theirs, and the column stays aligned across a proven row group placed between undecided ones; a batch the plan continues from a skipped row group into a read one fails the read. No page of the column is scanned, so it emits no `RowGroupScanned` event for the row group.
 
-**Planning and polling must agree.** Every consumer takes a step through `ColumnCursor.advance`, which takes the step's payload batches first and a batch from each filter-only column only when the step is not proven; otherwise the lockstep checks cover every column. The skip condition in `skipsColumn` is exactly this poll condition. If a filter-only column were read in a proven row group, it would publish batches no consumer takes, and the next undecided step would take them in place of its own. Nothing else, such as a page mask narrowing the payload columns in a proven row group or a row cap, may enter the skip decision, since the skipped column assembles no rows; a page mask changes how many rows the plan places in the payload columns' batches, which the skipped column holds none of. A `ColumnScan` filter-only cursor keeps its previous batch through a proven step, and nothing reads it. At the end of the stream every exchange is checked for errors, so a failure on a filter-only column surfaces. Untested.
+**Planning and polling must agree.** Every consumer takes a step through `ColumnCursor.advance`, which takes the step's payload batches first and a batch from each filter-only column only when the step is not proven; otherwise the lockstep checks cover every column. The skip condition in `skipsColumn` is exactly this poll condition. If a filter-only column were read in a proven row group, it would publish batches no consumer takes, and the next undecided step would take them in place of its own. Nothing else, such as a page mask narrowing the payload columns in a proven row group or a row cap, may enter the skip decision, since the skipped column assembles no rows; a page mask changes how many rows the plan places in the payload columns' batches, which the skipped column holds none of. Through a proven step a filter-only cursor keeps its previous batch in a column reader's scan, and none in a row reader's, whose scan has recycled it; nothing reads it either way. At the end of the stream every exchange is checked for errors, so a failure on a filter-only column surfaces. Untested.
 
 A filter-only column keeps its exchange for the whole read, since the decode set is fixed before the first row group is planned.
 
@@ -194,7 +195,7 @@ Tests: `FilterOnlyColumnSkipTest`.
 
 ### The row cap
 
-With a filter, `head(N)` caps matching rows. The batch plan holds the cap while every row group with kept rows is a proven one, where assembled rows and matching rows are the same rows, and drops it for the rest of the read at the first undecided row group; from there the reader counts matches. Where the cap falls inside a proven row group, the plan ends the read there: every payload column publishes its last batch and ends its stream, and a filter-only column, which has no page in the row group, ends its stream too.
+With a filter, `head(N)` caps matching rows. The batch plan holds the cap while every row group with kept rows is a proven one, where assembled rows and matching rows are the same rows, and drops it for the rest of the read at the first undecided row group; from there the scan's limit, or `NestedRowReader`, counts matches. Where the cap falls inside a proven row group, the plan ends the read there: every payload column publishes its last batch and ends its stream, and a filter-only column, which has no page in the row group, ends its stream too.
 
 Tests: `AlwaysMatchingRowGroupTest`, `BatchPlanTest`, `FilterOnlyColumnSkipTest`, `PredicatePushDownTest`.
 

@@ -106,15 +106,15 @@ final class FlatStructs {
     /// struct field into `validity` at its position, [FlatRowReader#ALL_PRESENT] for a struct no
     /// row leaves null.
     ///
-    /// @param batches the current batch of each decoded column, the payload's first
+    /// @param scan the scan whose current batches these are, the payload's columns first
     /// @param records the rows of the batches
-    void load(FlatBatch[] batches, int records, String fileName, long[][] validity) {
+    void load(ColumnScan scan, int records, String fileName, long[][] validity) {
         int columnCount = columnSchemas.length;
         Object[] values = new Object[columnCount];
         long[][] columnValidity = new long[columnCount][];
         int[][] levels = new int[columnCount][];
         for (int column = 0; column < columnCount; column++) {
-            FlatBatch columnBatch = batches[column];
+            FlatBatch columnBatch = scan.cursor(column).flatBatch();
             values[column] = columnBatch.values;
             columnValidity[column] = columnBatch.validity;
             levels[column] = keepsLevels[column] ? columnBatch.definitionLevels : null;
@@ -134,10 +134,10 @@ final class FlatStructs {
     /// holders going back to their exchanges, so that no later fill writes into arrays a held
     /// struct reads. The validity bitmap is the batch's own already.
     ///
-    /// @param batches the current batch of each decoded column, the payload's first
-    void detach(FlatBatch[] batches) {
+    /// @param scan the scan whose current batches these are, the payload's columns first
+    void detach(ColumnScan scan) {
         for (int column = 0; column < belowStruct.length; column++) {
-            FlatBatch columnBatch = batches[column];
+            FlatBatch columnBatch = scan.cursor(column).flatBatch();
             if (belowStruct[column] && columnBatch != null) {
                 columnBatch.values = null;
                 if (columnBatch.definitionLevels != null) {
