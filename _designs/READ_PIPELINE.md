@@ -45,7 +45,7 @@ The parts pass items between them, each holding the state of one thing the read 
 | `TrackedPage` | a page of a batched unit until it is decoded: its ranges, its chunk's dictionary, and its task once placed |
 | `ChunkDictionary` | a column chunk's dictionary: its values, the output of its dictionary page's decode |
 | `Batch` | one batch of the batch plan, across every decoded column and holding no values: each column's cell for it, and the ranges it holds until every column has published it |
-| `FlatCell`, `NestedCell` | a column's batch under construction: one column's work for one `Batch`, the segments of the pages placed into it, and the column's batch it fills (a `FlatBatch` or a `NestedBatch`), which outlives the cell once published |
+| `FlatCell`, `NestedCell` | a column's batch under construction: one column's work for one `Batch`, the segments of the pages placed into it, and the column's batch it fills (a `DecodedBatch`: a `FlatBatch` or a `NestedBatch`), which outlives the cell once published |
 | `Charge` | the bytes something the read holds was charged and its readers; the scheduler takes it back once the last reader is done |
 | `ReadFailure` | the read's failure: the first row the failed work served, the column it was met in, and whether it has settled; every part that can fail reports to it |
 | `BatchExchange` | per decoded column, the bounded hand-off of the column's published batches to the consumer |

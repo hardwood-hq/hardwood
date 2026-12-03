@@ -162,8 +162,8 @@ in a nested shape.
 Two constraints come with it, both named by #732 and neither designed away here:
 
 - **The reader holds two batch types.** `FlatBatch` and `NestedBatch` are
-  separate classes so `FlatBatch` stays a leaf type for the JIT, so the reader dispatches
-  addressing per column rather than over one uniform batch.
+  separate subclasses of `DecodedBatch` so `FlatBatch` stays a leaf type for the JIT, so the
+  reader dispatches addressing per column rather than over one uniform batch.
 - **The fully-flat path must not regress.** Finding 1 puts part of today's gap in
   accessor indirection, so the flat case survives as a performance specialization of one
   model rather than as a second implementation of the accessor contract.
@@ -316,8 +316,9 @@ and this plan is deleted.
 
 ## Not in scope
 
-`FlatBatch` and `NestedBatch` stay separate classes: `FlatBatch` is a leaf type so
-the JIT keeps its field accesses monomorphic on the flat hot path. Aligning the names of
+`FlatBatch` and `NestedBatch` stay separate classes, neither extending the other: `FlatBatch`
+is a leaf type so the JIT keeps its field accesses monomorphic on the flat hot path. Their
+shared supertype `DecodedBatch` holds only fields, which are not dispatched. Aligning the names of
 the fields that mean the same thing (`FlatBatch.validity` and `NestedBatch.elementValidity`,
 same polarity) costs nothing and is worth doing.
 

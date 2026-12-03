@@ -202,7 +202,7 @@ final class ColumnScan implements Closeable {
     /// Takes the next decoded batch of every cursor, which the first cursor has advanced to, and
     /// returns its record count after the filter.
     private int step() throws IOException {
-        int decodedCount = cursors[0].recordCount();
+        int decodedCount = cursors[0].batch().recordCount;
         for (int i = 1; i < payloadCount; i++) {
             checkLockstep(cursors[i], decodedCount);
         }
@@ -210,7 +210,7 @@ final class ColumnScan implements Closeable {
         // advances only for the steps the selection evaluates. In a proven step it keeps an
         // earlier step's batch, which nothing reads: the selection answers the step from the
         // first cursor, a payload column's.
-        if (!cursors[0].filterAlwaysMatches()) {
+        if (!cursors[0].batch().filterAlwaysMatches) {
             for (int i = payloadCount; i < cursors.length; i++) {
                 checkLockstep(cursors[i], decodedCount);
             }
@@ -240,7 +240,7 @@ final class ColumnScan implements Closeable {
                             + cursors[0].column().name()
                             + "' — readers from the same projection must advance in lockstep");
         }
-        int count = cursor.recordCount();
+        int count = cursor.batch().recordCount;
         if (count != expectedCount) {
             throw new IllegalStateException(
                     "ColumnReader batch sizes diverged: column '"
@@ -266,7 +266,7 @@ final class ColumnScan implements Closeable {
             }
         }
         int selected = matchCount < 0 ? decodedCount : matchCount;
-        tally.switchFile(cursors[0].fileName());
+        tally.switchFile(cursors[0].batch().fileName);
         tally.recordBatch(decodedCount, selected);
         return selected;
     }
