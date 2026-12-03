@@ -169,7 +169,7 @@ final class CellWriter {
         this.last = new PageTask[n];
         for (int c = 0; c < n; c++) {
             String path = columns.schema(c).fieldPath().toString();
-            placers.add(columns.nested(c) ? new ColumnPlacer<>(new NestedSink(c), batchCapacity, path)
+            placers.add(columns.throughLevels(c) ? new ColumnPlacer<>(new NestedSink(c), batchCapacity, path)
                     : new ColumnPlacer<>(new Sink(c), batchCapacity, path));
             placements.add(new ArrayDeque<>());
             scratch.add(new ArrayBlockingQueue<>(SCRATCH_POOL));
@@ -195,10 +195,10 @@ final class CellWriter {
                     fixedListFastPathEnabled, columns.workingSet(column)));
         }
         tracked.decoder(placement.decoder());
-        if (!columns.nested(column)) {
+        if (!columns.throughLevels(column)) {
             Unit.Batched u = placement.unit();
             tracked.ready(new PageTask(tracked.page(), tracked.placeholder(),
-                    columns.schema(column).maxRepetitionLevel() > 0, u.listing().rowGroup(), u.batches(),
+                    columns.repeated(column), u.listing().rowGroup(), u.batches(),
                     tracked.decoder()));
         }
         placement.add(tracked);
@@ -228,7 +228,7 @@ final class CellWriter {
                 ? workingSet.keptPage(tracked.placeholder(), 0, Encoding.PLAIN)
                 : workingSet.keptPage(page.numValues(), page.header().uncompressedPageSize(), page.encoding());
         return new NestedPageTask(tracked.page(), tracked.placeholder(),
-                columns.schema(tracked.column()).maxRepetitionLevel() > 0, u.listing().rowGroup(), u.batches(),
+                columns.repeated(tracked.column()), u.listing().rowGroup(), u.batches(),
                 tracked.decoder(), levels != null ? levels : new PageDecoder.LevelScratch(), keptBytes);
     }
 
@@ -263,7 +263,7 @@ final class CellWriter {
         PageTask task = tracked.task();
         try {
             if (task instanceof NestedPageTask n) {
-                placers.get(column).place(n, n.decoded(), columns.schema(column).maxRepetitionLevel() > 0);
+                placers.get(column).place(n, n.decoded(), columns.repeated(column));
             }
             else {
                 placers.get(column).place(task);
