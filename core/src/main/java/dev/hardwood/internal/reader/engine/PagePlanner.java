@@ -36,10 +36,10 @@ import dev.hardwood.schema.ColumnSchema;
 import jdk.jfr.Event;
 
 /// Plans a unit's pages and ranges on its plan job, once its page index has arrived: each decoded
-/// column's pages and dictionary page from its OffsetIndex, kept by the rows the ColumnIndex
-/// leaves its filter and by the row limit, and the ranges they are fetched in, coalesced. Also
-/// gives the planner a unit's checked chunk extents, on its pruning job, and the columns a unit
-/// skips. Holds no state of the read.
+/// column's pages and dictionary page from its OffsetIndex, kept by the rows it reads (its
+/// listing's rows, which the ColumnIndex narrows to those its filter can match), and the ranges
+/// they are fetched in, coalesced. Also gives the planner a unit's checked chunk extents, on its
+/// pruning job, and the columns a unit skips. Holds no state of the read.
 final class PagePlanner {
 
     private final ColumnSchema[] schemas;
@@ -48,17 +48,13 @@ final class PagePlanner {
     /// per decoded column, whether only the filter reads it
     private final boolean[] filterOnly;
     private final RowGroupPruning pruning;
-    /// the leading rows of the first unit a tail read masks
-    private final long maskedRows;
     private final int maxSpan = CoalescingPolicy.maxSpanBytes();
 
-    PagePlanner(ColumnSchema[] schemas, BatchValueForm[] forms, boolean[] filterOnly, RowGroupPruning pruning,
-                long maskedRows) {
+    PagePlanner(ColumnSchema[] schemas, BatchValueForm[] forms, boolean[] filterOnly, RowGroupPruning pruning) {
         this.forms = forms;
         this.schemas = schemas;
         this.filterOnly = filterOnly;
         this.pruning = pruning;
-        this.maskedRows = maskedRows;
     }
 
     /// Whether only the filter reads `column`.
@@ -101,9 +97,10 @@ final class PagePlanner {
                 ? matching : RowRanges.ALL;
     }
 
-    /// Plans each decoded column's pages and dictionary page from its OffsetIndex, kept by the
-    /// rows its filter matches, and the unit's ranges: its chunks' extents, or under page
-    /// filtering the pages kept, adding to `events` what page filtering reports; on a job.
+    /// Plans the rows the unit reads, each decoded column's pages and dictionary page from its
+    /// OffsetIndex, kept by those rows, and the unit's ranges: its chunks' extents, or where it
+    /// reads fewer than all its rows the pages kept, adding to `events` what page filtering
+    /// reports; on a job.
     @SuppressWarnings("unchecked")
     UnitPlan plan(Unit.AwaitingIndex p, List<RangeFetch> index, List<Event> events)
             throws IOException {
@@ -114,15 +111,13 @@ final class PagePlanner {
         RowRanges matching = matching(p, indexes);
         // whether a predicate narrowed the pages, which is what a page filter event reports
         boolean pageFiltered = !matching.isAll();
-        if (u.index() == 0 && maskedRows > 0 && matching.isAll()) {
-            matching = RowRanges.range(maskedRows, u.metaData().numRows());
-        }
+        RowRanges rows = matching.intersect(u.rows());
         int n = schemas.length;
         List<NeededPage>[] pages = new List[n];
         DictionaryPlan[] dictionaries = new DictionaryPlan[n];
         List<CoalescingPolicy.Need> needs = new ArrayList<>();
-        // pages are read alone where a filter or the row limit leaves some of them out
-        boolean pageRanges = !matching.isAll() || u.limit() < u.metaData().numRows();
+        // pages are read alone where the unit reads fewer than all its rows
+        boolean pageRanges = !rows.isAll();
         CoalescingPolicy.Extent[] extents = new CoalescingPolicy.Extent[n];
         String[] names = new String[n];
         for (int c = 0; c < n; c++) {
@@ -145,15 +140,12 @@ final class PagePlanner {
             }
             if (chunk.offsetIndexOffset() == null) {
                 // scanned once its unit is batched ([HeaderScanner]), unless no row of it is kept
-                pages[c] = matching.isEmpty() ? List.of() : null;
+                pages[c] = rows.isEmpty() ? List.of() : null;
                 continue;
             }
             try {
                 List<PageLocation> all = indexes.offsetIndex(ordinal).pageLocations();
-                pages[c] = indexes.neededPages(ordinal, matching);
-                if (u.limit() < u.metaData().numRows()) {
-                    pages[c] = pages[c].stream().filter(page -> page.location().firstRowIndex() < u.limit()).toList();
-                }
+                pages[c] = indexes.neededPages(ordinal, rows);
                 if (pageFiltered) {
                     events.add(pageFilterEvent(u, schemas[c].name(), all.size(), pages[c].size()));
                 }
@@ -187,17 +179,17 @@ final class PagePlanner {
                 continue;
             }
             long end = extent.end();
-            if (pages[extent.column()] == null && u.limit() < u.metaData().numRows()) {
-                // a chunk a scan reads under a row limit: its first part, the scan fetching the rest
-                // as it reaches it
+            if (pages[extent.column()] == null && rows.endRow() < u.metaData().numRows()) {
+                // a chunk a scan reads where the unit's rows end before its own: its first part,
+                // the scan fetching the rest as it reaches it
                 end = Math.min(end, extent.start() + CoalescingPolicy.computeChunkSize(
-                        Math.toIntExact(end - extent.start()), u.metaData().numRows(), u.limit(), maxSpan));
+                        Math.toIntExact(end - extent.start()), u.metaData().numRows(), rows.endRow(), maxSpan));
             }
             for (long piece = extent.start(); piece < end; piece += maxSpan) {
                 needs.add(new CoalescingPolicy.Need(extent.column(), piece, Math.min(end, piece + maxSpan)));
             }
         }
-        return new UnitPlan(matching, pages, dictionaries,
+        return new UnitPlan(rows, pages, dictionaries,
                 CoalescingPolicy.coalesce(needs, names, u.rowGroup(), maxSpan, HeldBytes.heldFrom(u.file())));
     }
 

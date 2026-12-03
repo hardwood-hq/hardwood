@@ -104,7 +104,7 @@ public final class BatchPlan {
     /// @param fileIndex the index of the row group's file in the read
     /// @param fileName the name of the row group's file
     /// @param alwaysMatches whether statistics proved every row of the row group matches the filter
-    /// @param keptRows the rows of the row group its page masks keep, all of them when none apply
+    /// @param keptRows the rows the row group's unit reads: those of its listing its filter keeps
     /// @param base the key of the row group's first row: the rows of the row groups listed before it
     public synchronized RowGroupBatches plan(int workItemIndex, int fileIndex, String fileName,
                                       boolean alwaysMatches, long keptRows, long base) {
@@ -173,7 +173,7 @@ public final class BatchPlan {
     /// @param alwaysMatches the always-match flag of every batch holding rows of the row group
     /// @param closesOpenBatch whether the batch the previous row group left open closes before
     ///        this row group's first row
-    /// @param keptRows the rows of the row group its page masks keep
+    /// @param keptRows the rows the row group's unit reads
     /// @param firstRows rows of the first segment
     /// @param capacity rows of every segment between the first and the last
     /// @param segmentCount number of segments, `0` when the row group contributes no row

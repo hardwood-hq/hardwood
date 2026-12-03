@@ -76,6 +76,34 @@ class ReadRequestsTest {
         assertThat(data.getFirst().length()).isLessThanOrEqualTo(maxSpan);
     }
 
+    /// A read whose page filter keeps rows ending early in its row group fetches the first part of
+    /// a chunk without an OffsetIndex, sized from the last row the filter keeps, as a row limit's.
+    @Test
+    void aPageFilterEndingEarlyReadsTheFirstPartOfAChunkWithoutAnOffsetIndex() throws Exception {
+        int rows = 600_000;
+        int maxSpan = 1024 * 1024;
+        System.setProperty(CoalescingPolicy.MAX_SPAN_BYTES_PROPERTY, String.valueOf(maxSpan));
+        // column `f`, whose ColumnIndex keeps its first page of 10,000 rows, and column `a`
+        // without a page index
+        byte[] bytes = FooterRewriter.rewrite(write(rows, rows, "f", "a"), metaData -> new FileMetaData(
+                metaData.version(), metaData.schema(), metaData.numRows(), metaData.rowGroups().stream()
+                        .map(rowGroup -> {
+                            ColumnChunk a = rowGroup.columns().get(1);
+                            return new RowGroup(List.of(rowGroup.columns().get(0),
+                                    new ColumnChunk(a.metaData(), null, null, null, null, a.filePath())),
+                                    rowGroup.totalByteSize(), rowGroup.numRows());
+                        }).toList(),
+                metaData.keyValueMetadata(), metaData.createdBy(), metaData.columnOrders()));
+        ColumnChunk chunk = chunks(bytes)[1];
+
+        List<CountingInputFile.Read> data = dataReads(bytes, chunk, b -> b.filter(FilterPredicate.lt("f", 1_000L)),
+                1_000);
+
+        assertThat(data).hasSize(1);
+        assertThat(data.getFirst().offset()).isEqualTo(chunk.chunkStartOffset());
+        assertThat(data.getFirst().length()).isLessThanOrEqualTo(maxSpan);
+    }
+
     /// A row-limited read whose estimate passes S plans its chunk's first part as pieces of at most
     /// S, each starting where the one before ends, up to the end of the chunk where the estimate
     /// passes it.
@@ -228,17 +256,25 @@ class ReadRequestsTest {
     /// The reads of `chunk`'s bytes a read of the first `limit` rows of `bytes` makes, by offset.
     private static List<CountingInputFile.Read> dataReads(byte[] bytes, ColumnChunk chunk, long limit)
             throws Exception {
+        return dataReads(bytes, chunk, b -> b.head(limit), limit);
+    }
+
+    /// The reads of `chunk`'s bytes, in offset order, by a read of `bytes` that `setUp` sets up and
+    /// that returns `rows` rows.
+    private static List<CountingInputFile.Read> dataReads(byte[] bytes, ColumnChunk chunk,
+                                                          UnaryOperator<ParquetFileReader.RowReaderBuilder> setUp, long rows)
+            throws Exception {
         CountingInputFile file = new CountingInputFile(ByteBuffer.wrap(bytes));
         file.open();
         long read = 0;
         try (ParquetFileReader reader = ParquetFileReader.open(file);
-                RowReader rows = reader.buildRowReader().head(limit).build()) {
-            while (rows.hasNext()) {
-                rows.next();
+                RowReader rowReader = setUp.apply(reader.buildRowReader()).build()) {
+            while (rowReader.hasNext()) {
+                rowReader.next();
                 read++;
             }
         }
-        assertThat(read).isEqualTo(limit);
+        assertThat(read).isEqualTo(rows);
         long start = chunk.chunkStartOffset();
         long end = start + chunk.metaData().totalCompressedSize();
         return file.reads().stream().filter(r -> r.offset() >= start && r.offset() < end)

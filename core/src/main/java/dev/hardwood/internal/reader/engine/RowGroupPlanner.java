@@ -129,7 +129,7 @@ final class RowGroupPlanner {
         this.keptEstimate = new KeptRowsEstimate(batchPlan.capacity());
         this.filteredRead = filteredRead;
         this.landing = landing;
-        this.pages = new PagePlanner(schemas, columns.forms(), filterOnly, pruning, landing.maskedRows());
+        this.pages = new PagePlanner(schemas, columns.forms(), filterOnly, pruning);
         this.pruning = pruning;
         this.scheduler = scheduler;
         this.publisher = publisher;
@@ -171,16 +171,19 @@ final class RowGroupPlanner {
                     || fileIndex == landing.file() && position < landing.rowGroup()) {
                 continue;
             }
-            long leading = fileIndex == landing.file() && position == landing.rowGroup() ? landing.leading() : 0;
+            boolean landed = fileIndex == landing.file() && position == landing.rowGroup();
+            long leading = landed ? landing.leading() : 0;
+            // the leading rows of a skip the plan cannot mask are read, and the reader drops them
+            long first = landed ? landing.maskedRows() : 0;
+            long end = leading + Math.min(rg.numRows() - leading, budget);
             ColumnChunk[] chunks = new ColumnChunk[schemas.length];
             for (int c = 0; c < schemas.length; c++) {
                 chunks[c] = rg.columns().get(ordinals.fileOrdinal(schemas[c].columnIndex()));
             }
-            // the leading rows of a physical skip are read and the reader drops them
             UnitListing u = new UnitListing(file, fileIndex, fileSchema, ordinals, rg, kept.fileRowGroupIndex(),
                     from + listings.size(), key, kept.alwaysMatches(), kept.leafDecisions(), kept.bloomFilterColumns(),
-                    chunks, leading + Math.min(rg.numRows() - leading, budget));
-            budget -= u.limit() - leading;
+                    chunks, first == 0 && end == rg.numRows() ? RowRanges.ALL : RowRanges.range(first, end));
+            budget -= end - leading;
             key += rg.numRows();
             listings.add(u);
             members.add(member(u, kept));
@@ -429,7 +432,7 @@ final class RowGroupPlanner {
     }
 
     /// The key `rows` kept rows past the batched units end at, the units not batched counted in
-    /// unit order: a planned unit by the rows its filter keeps, one not yet planned by the rows it
+    /// unit order: a planned unit by the rows it reads, one not yet planned by the rows it
     /// is taken to keep ([KeptRowsEstimate]), and past the units listed every row.
     long keyPastBatched(long rows) {
         return keptEstimate.keyPast(nextBatched, units.size(), i -> units.get(i).listing().base(),
@@ -568,7 +571,7 @@ final class RowGroupPlanner {
         }
         // a unit of which the batches read no row (dropped, or past the read's row limit) reads no page
         Unit.Batched p = new Unit.Batched(u, batches.segmentCount() == 0
-                ? UnitPlan.empty(schemas.length, planned.plan().matching()) : planned.plan(), batches, planned.events());
+                ? UnitPlan.empty(schemas.length, planned.plan().rows()) : planned.plan(), batches, planned.events());
         set(p);
         if (batches.endsRead()) {
             // the row cap ends the read in it: no further file is listed

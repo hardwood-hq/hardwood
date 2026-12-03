@@ -37,8 +37,8 @@ public class RowRanges {
     ///
     /// Unlike [#ALL], the result is *not* the all-rows sentinel — `isAll()`
     /// returns `false` and per-page mask computation will discard rows outside
-    /// the interval. Used by the tail-read fast path to express the "skip the
-    /// leading `start` rows of this row group" range.
+    /// the interval. Used for the rows a read takes of a row group: from the
+    /// residue a skip masks to the last row its row limit reaches.
     public static RowRanges range(long start, long end) {
         if (start < 0 || start >= end) {
             throw new IllegalArgumentException("range must satisfy 0 <= start < end, got ["

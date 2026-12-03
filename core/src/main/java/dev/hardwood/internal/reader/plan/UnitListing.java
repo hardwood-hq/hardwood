@@ -14,13 +14,14 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.predicate.RowGroupFilterEvaluator;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
+import dev.hardwood.internal.reader.select.RowRanges;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.schema.FileSchema;
 
 /// A row group of a read, as the listing of its file decided it: its file and its position in
 /// the read and in the file, the key of its first row, what statistics decided of it, each decoded
-/// column's chunk and the rows the read's row limit reaches in it.
+/// column's chunk and the rows the read takes of it before its filter.
 ///
 /// @param index its position among the read's units
 /// @param rowGroup its index in its file, which pruning makes differ from its position
@@ -31,12 +32,13 @@ import dev.hardwood.schema.FileSchema;
 /// @param bloomFilterColumns the file ordinals of the columns whose Bloom filter a leaf would
 ///        consult
 /// @param chunks per decoded column, its chunk in the file; not written once listed
-/// @param limit the rows of the row group the read's row limit reaches, its leading skipped rows
-///        included; all of them without a limit
+/// @param rows the rows of the row group the read takes before its filter: from the first its
+///        skip's mask leaves to the last its row limit reaches, leading skipped rows the plan
+///        cannot mask included; [RowRanges#ALL] where that is every row
 public record UnitListing(InputFile file, int fileIndex, FileSchema fileSchema, FileColumnOrdinals columnOrdinals,
                    RowGroup metaData, int rowGroup, int index, long base, boolean alwaysMatches,
                    RowGroupFilterEvaluator.LeafDecisions leafDecisions, BitSet bloomFilterColumns,
-                   ColumnChunk[] chunks, long limit) {
+                   ColumnChunk[] chunks, RowRanges rows) {
 
     /// Fails unless each of [#chunks] stores its data in the file being read. It precedes every
     /// read the row group drives, whose offsets would address the other file for such a chunk; a
