@@ -23,6 +23,7 @@ import com.sun.management.ThreadMXBean;
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.MappedInputFile;
+import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.decode.ChunkPages;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageReads;
@@ -255,8 +256,9 @@ public class PageDecodeAllocationProfileTest {
                 totalUncompressed);
     }
 
-    /// The bytes the page's values take in the array they were written to: `numValues` elements
-    /// of a primitive array, or a plain binary page's value bytes, which the array may exceed.
+    /// The bytes the page's values take in the arrays they were written to: `numValues` elements
+    /// of a primitive array, or the chunks a plain binary page's value bytes were copied into,
+    /// which the bytes may not fill.
     private int estimatePageDataSize(Object values, int numValues) {
         return switch (values) {
             case long[] a -> numValues * 8;
@@ -264,9 +266,17 @@ public class PageDecodeAllocationProfileTest {
             case int[] a -> numValues * 4;
             case float[] a -> numValues * 4;
             case boolean[] a -> numValues; // 1 byte per boolean in array
-            case byte[] a -> a.length;
+            case BinaryBatchValues b -> chunkBytes(b);
             default -> throw new IllegalArgumentException("Unexpected values: " + values.getClass());
         };
+    }
+
+    private static int chunkBytes(BinaryBatchValues values) {
+        int bytes = 0;
+        for (int i = 0; i < values.bufferCount(); i++) {
+            bytes = Math.addExact(bytes, values.buffers()[i].length);
+        }
+        return bytes;
     }
 
     record PageProfile(
