@@ -97,6 +97,11 @@ sealed interface Unit {
     /// Planned: `plan` gives the rows its filter keeps, each column's pages and dictionary page,
     /// and its ranges; `events` is what its pruning reports once the read reaches it.
     record Planned(UnitListing listing, UnitPlan plan, List<Event> events) implements Unit {
+
+        /// The rows its filter keeps.
+        long keptRows() {
+            return plan.matching().rowCount(listing.metaData().numRows());
+        }
     }
 
     /// Batched: its batches are taken from the batch plan; its ranges are fetched and its pages handed to its
