@@ -81,15 +81,36 @@ public final class KeptRuns {
 
     /// The plain bytes of kept positions `[from, to)`.
     public int bytes(BinaryPageValues values, int from, int to) {
-        int bytes = 0;
-        int kept = from;
-        while (kept < to) {
-            int run = runOf(kept);
-            int n = Math.min(to - kept, remaining(run, kept));
-            int page = pagePosition(run, kept);
-            bytes += values.bytes(page, page + n);
-            kept += n;
+        return walk(this, from, to, 0, (page, bytes, length) -> bytes + values.bytes(page, page + length));
+    }
+
+    /// Writes one run of a walk: `length` values from page position `page` on, at `at`, a
+    /// position the walk carries from run to run.
+    @FunctionalInterface
+    public interface Run {
+
+        /// @return where the next run writes: `at` moved on by what this run wrote
+        int write(int page, int at, int length);
+    }
+
+    /// Walks kept positions `[from, to)` of a page in page order, as runs of consecutive page
+    /// positions: through `runs` for a trimmed page, as one run for a page as decoded (`runs` is
+    /// `null`). Each run writes at the position the run before it returned, the first at `at`.
+    ///
+    /// @return the position the last run returned, `at` where the range is empty
+    public static int walk(KeptRuns runs, int from, int to, int at, Run run) {
+        if (from >= to) {
+            return at;
         }
-        return bytes;
+        if (runs == null) {
+            return run.write(from, at, to - from);
+        }
+        int kept = from;
+        for (int r = runs.runOf(from); kept < to; r++) {
+            int length = Math.min(to - kept, runs.remaining(r, kept));
+            at = run.write(runs.pagePosition(r, kept), at, length);
+            kept += length;
+        }
+        return at;
     }
 }

@@ -25,6 +25,7 @@ import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPage;
+import dev.hardwood.internal.reader.decode.KeptRuns;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.memory.WorkingSet;
@@ -41,7 +42,6 @@ import dev.hardwood.internal.reader.pipeline.SegmentFillException;
 import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.Encoding;
-import dev.hardwood.reader.ParquetReadException;
 
 /// Writes each column's pages into the cells of a read's batch plan: places them, decodes and fills
 /// them, and completes each cell into the column's batch it took from its exchange. Pages are placed
@@ -387,25 +387,22 @@ final class CellWriter {
         PageDecoder.LevelScratch levels = FlatFill.scratch(buffers);
         try {
             boolean binary = columns.form(column).isBinary();
-            // a page its inline statistics drop decodes as nulls, without bytes
-            PageDecoder.DecodedPage decoded = task.isNullPlaceholder()
-                    ? task.decoder().nulls(task.placeholderNumValues(), levels, false)
-                    : task.decoder().decode(page.get(), dictionary, levels, buffers, false);
+            PageDecoder.DecodedPage decoded = task.decode(page, dictionary, levels, buffers, false);
             NumericPageValues fixed = decoded.numeric();
             BinaryPageValues bytes = decoded.binary();
-            checkRows(task, binary ? bytes.size() : fixed.size());
+            KeptRuns runs = decoded.runs();
             int maxDefinitionLevel = columns.schema(column).maxDefinitionLevel();
             List<FlatCell> completed = new ArrayList<>(1);
             for (FlatSegment segment : task.segments()) {
                 FlatCell cell = segment.cell();
                 FlatBatch batch = cell.allocate(exchanges.get(column), columns.form(column));
                 if (binary) {
-                    BinaryFill.fill(segment, bytes, (BinaryBatchValues) batch.values, maxDefinitionLevel);
+                    BinaryFill.fill(segment, runs, bytes, (BinaryBatchValues) batch.values, maxDefinitionLevel);
                 }
                 else {
-                    FlatFill.fill(segment, fixed, batch.values, maxDefinitionLevel);
+                    FlatFill.fill(segment, runs, fixed, batch.values, maxDefinitionLevel);
                 }
-                FlatFill.copyDefinitionLevels(segment, binary ? bytes.definitionLevels() : fixed.definitionLevels(),
+                FlatFill.copyDefinitionLevels(segment, runs, binary ? bytes.definitionLevels() : fixed.definitionLevels(),
                         batch.definitionLevels, maxDefinitionLevel);
                 if (cell.pending().decrementAndGet() == 0) {
                     complete(column, cell);
@@ -419,18 +416,6 @@ final class CellWriter {
         }
         finally {
             levels.trim();
-        }
-    }
-
-    /// Checks that a decoded page holds the rows its placement took from its metadata: every row
-    /// of an unmasked page, and at least the rows up to its mask's last for a masked one.
-    ///
-    /// @throws ParquetReadException if it does not
-    private static void checkRows(PageTask task, int values) {
-        PageRowMask mask = task.mask();
-        if (mask.isAll() ? values != task.records() : values < mask.end(mask.intervalCount() - 1)) {
-            throw new ParquetReadException("Page holds " + values + " values, but its metadata gives it "
-                    + (mask.isAll() ? task.records() : "at least " + mask.end(mask.intervalCount() - 1)) + " rows");
         }
     }
 

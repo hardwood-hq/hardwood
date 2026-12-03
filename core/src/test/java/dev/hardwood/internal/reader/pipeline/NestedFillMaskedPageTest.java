@@ -200,7 +200,7 @@ class NestedFillMaskedPageTest {
                                        PageDecoder.LevelScratch scratch) {
         NestedPageTask page = new NestedPageTask(PageRowMask.ALL, PageTask.UNKNOWN_RECORDS, 0, 0, 0, null, null,
                 scratch, 0);
-        page.decoded = mask == null ? decoded : PageTrimmer.trim(decoded, PageRowMask.of(mask), scratch);
+        page.decoded = mask == null ? decoded : PageTrimmer.trim(decoded, PageRowMask.of(mask), scratch, true);
         return page;
     }
 

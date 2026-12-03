@@ -211,6 +211,16 @@ class PageTrimmerTest {
                 .hasMessage("Invalid column chunk: page row mask selects records up to 3 but the page holds 2 records");
     }
 
+    /// A page without repetition levels, such as a flat column's, holds a record per value.
+    @Test
+    void testRejectsMaskPastLastValueOfPageWithoutRepetition() {
+        PageDecoder.DecodedPage page = intPage(new int[]{ 7, 8, 9 }, new int[]{ 1, 1, 1 }, null, 1, 0);
+
+        assertThatThrownBy(() -> trim(page, 1, 4))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Invalid column chunk: page row mask selects records up to 4 but the page holds 3 records");
+    }
+
     @Test
     void testRejectsPageStartingMidRecord() {
         PageDecoder.DecodedPage page = intPage(new int[]{ 1, 2, 3 }, null, new int[]{ 1, 0, 1 }, 3, 0);
@@ -222,13 +232,13 @@ class PageTrimmerTest {
 
     @Test
     void testRejectsAllMask() {
-        assertThatThrownBy(() -> PageTrimmer.trim(fourRecords(), PageRowMask.ALL, new PageDecoder.LevelScratch()))
+        assertThatThrownBy(() -> PageTrimmer.trim(fourRecords(), PageRowMask.ALL, new PageDecoder.LevelScratch(), true))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("PageRowMask.ALL keeps the page as is; nothing to trim");
     }
 
     private static PageDecoder.DecodedPage trim(PageDecoder.DecodedPage page, int... intervals) {
-        return PageTrimmer.trim(page, PageRowMask.of(intervals), new PageDecoder.LevelScratch());
+        return PageTrimmer.trim(page, PageRowMask.of(intervals), new PageDecoder.LevelScratch(), true);
     }
 
     /// `PLAIN` byte-array values, each behind its 4-byte length.

@@ -11,11 +11,12 @@ import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.reader.ParquetReadException;
 
 /// Trims a decoded page to the records its [PageRowMask] keeps, so the page reaches its
-/// placement and fill unmasked. A nested column trims every masked page on its page's job
-/// ([dev.hardwood.internal.reader.pipeline.NestedPageTask#decode]), and then keeps every
-/// value it is given. Flat columns are not trimmed: their fills copy each kept interval.
+/// placement and fill unmasked. Every masked page is trimmed as its job decodes it
+/// ([dev.hardwood.internal.reader.pipeline.PageTask#decode]); its column then keeps every value it
+/// is given.
 ///
-/// The trimmed page carries the kept values' levels, copied into the page's scratch, and where
+/// The trimmed page carries the kept values' levels, copied into the page's scratch (no
+/// definition levels for a flat page, whose fill reads them from the page itself), and where
 /// the kept values lie in the page ([KeptRuns]); its values stay where they are, for the fill to
 /// read through the runs. A record the mask keeps runs from its start to the next record's
 /// ([PageDecoder.DecodedPage#recordStart]).
@@ -31,11 +32,14 @@ public final class PageTrimmer {
     /// keeps: their levels, copied into `scratch`'s kept-level arrays, and where they lie in the
     /// page ([KeptRuns]). The page's own levels and values stay as they are, for its fill.
     ///
+    /// @param keepsDefinitionLevels whether the view carries the kept values' definition levels; a
+    ///        flat page's fill reads them from the page's own values through the runs, and needs
+    ///        no copy, so its view has none
     /// @throws IllegalArgumentException if `mask` is [PageRowMask#ALL]
     /// @throws ParquetReadException if the page begins inside a record, or the mask selects
     ///         records past the last one the page holds
     public static PageDecoder.DecodedPage trim(PageDecoder.DecodedPage page, PageRowMask mask,
-                                              PageDecoder.LevelScratch scratch) {
+                                              PageDecoder.LevelScratch scratch, boolean keepsDefinitionLevels) {
         if (mask.isAll()) {
             throw new IllegalArgumentException("PageRowMask.ALL keeps the page as is; nothing to trim");
         }
@@ -61,8 +65,8 @@ public final class PageTrimmer {
         }
         KeptRuns runs = KeptRuns.of(starts, lengths, count, page.size());
         int kept = runs.total();
-        int[] definitionLevels = keep(page.definitionLevels(), starts, lengths, count, kept,
-                page.definitionLevels() == null ? null : scratch.keptDefinitionLevels(kept));
+        int[] definitionLevels = !keepsDefinitionLevels ? null : keep(page.definitionLevels(), starts, lengths,
+                count, kept, page.definitionLevels() == null ? null : scratch.keptDefinitionLevels(kept));
         int[] repetitionLevels = keep(page.repetitionLevels(), starts, lengths, count, kept,
                 page.repetitionLevels() == null ? null : scratch.keptRepetitionLevels(kept));
         return new PageDecoder.DecodedPage(kept, definitionLevels, repetitionLevels, page.fixedListK(),
