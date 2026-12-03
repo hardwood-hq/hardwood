@@ -154,8 +154,8 @@ public class ColumnReaders implements Closeable {
     ///         checksum fails, values that do not decode under the encoding declared for
     ///         them. In a multi-file read this covers a later file that is not Parquet at
     ///         all, or whose schema cannot be reconciled with the first file's
-    /// @throws IllegalStateException if the readers report mismatched record counts, or the
-    ///         group was closed
+    /// @throws IllegalStateException if the readers report mismatched record counts, the
+    ///         group was closed, or an earlier call failed and left the read unable to go on
     public boolean nextBatch() throws IOException {
         boolean advanced = scan.advance();
         for (ColumnReader reader : readers) {

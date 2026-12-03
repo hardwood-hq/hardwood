@@ -20,6 +20,7 @@ import dev.hardwood.internal.predicate.CompiledBatchFilter;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
+import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.LeafCompaction;
 import dev.hardwood.internal.reader.batch.NestedBatch;
@@ -118,8 +119,7 @@ final class ColumnScan implements Closeable {
         List<BatchExchange<?>> exchanges = engine.exchanges();
         ColumnCursor[] cursors = new ColumnCursor[exchanges.size()];
         for (int i = 0; i < cursors.length; i++) {
-            cursors[i] = ColumnCursor.of(schema.getColumn(decoded.toOriginalIndex(i)), exchanges.get(i),
-                    nestedLayers.get(i) != null);
+            cursors[i] = ColumnCursor.of(exchanges.get(i), nestedLayers.get(i) != null);
         }
         SelectionEngine selection = filter == null
                 ? null
@@ -175,11 +175,12 @@ final class ColumnScan implements Closeable {
         return recordCount;
     }
 
-    /// Advances every cursor to its next batch, checks that they agree, and, for a filtered
-    /// read, compacts the payload cursors to the matching records. A filter-only cursor is
-    /// advanced only when statistics did not prove the step's batch. A batch the filter keeps
-    /// no record of is passed over and the cursors advance again, so a batch the scan holds is
-    /// never empty.
+    /// Advances the cursors to their next step ([ColumnCursor#advance(ColumnCursor\[\], int)]) and,
+    /// for a filtered read, compacts the payload cursors to the matching records. A filter-only
+    /// cursor is not advanced in a step statistics proved; it keeps an earlier step's batch, which
+    /// nothing reads: the selection answers the step from the first cursor, a payload column's.
+    /// A batch the filter keeps no record of is passed over and the cursors advance again, so a
+    /// batch the scan holds is never empty.
     ///
     /// @return `false` once the input is exhausted
     /// @throws IllegalStateException if the scan is closed, or the cursors did not advance
@@ -189,65 +190,17 @@ final class ColumnScan implements Closeable {
         hasBatch = false;
         recordCount = 0;
         while (recordCount == 0) {
-            if (cursors.length == 0 || !cursors[0].advance()) {
-                drainAfterEnd();
+            if (cursors.length == 0) {
                 return false;
             }
-            recordCount = step();
+            int decodedCount = ColumnCursor.advance(cursors, payloadCount);
+            if (decodedCount < 0) {
+                return false;
+            }
+            recordCount = engine == null ? decodedCount : select(decodedCount);
         }
         hasBatch = true;
         return true;
-    }
-
-    /// Takes the next decoded batch of every cursor, which the first cursor has advanced to, and
-    /// returns its record count after the filter.
-    private int step() throws IOException {
-        int decodedCount = cursors[0].batch().recordCount;
-        for (int i = 1; i < payloadCount; i++) {
-            checkLockstep(cursors[i], decodedCount);
-        }
-        // A filter-only column is not read in a row group statistics proved, so its cursor
-        // advances only for the steps the selection evaluates. In a proven step it keeps an
-        // earlier step's batch, which nothing reads: the selection answers the step from the
-        // first cursor, a payload column's.
-        if (!cursors[0].batch().filterAlwaysMatches) {
-            for (int i = payloadCount; i < cursors.length; i++) {
-                checkLockstep(cursors[i], decodedCount);
-            }
-        }
-        return engine == null ? decodedCount : select(decodedCount);
-    }
-
-    /// Drains the remaining cursors so the shared read finalizes cleanly, checking
-    /// that none of them still produces a batch.
-    private void drainAfterEnd() throws IOException {
-        for (int i = 1; i < cursors.length; i++) {
-            if (cursors[i].advance()) {
-                throw new IllegalStateException(
-                        "ColumnReader '" + cursors[i].column().name()
-                                + "' produced a batch after peer column '"
-                                + cursors[0].column().name()
-                                + "' was exhausted — readers from the same projection must advance in lockstep");
-            }
-        }
-    }
-
-    private void checkLockstep(ColumnCursor cursor, int expectedCount) throws IOException {
-        if (!cursor.advance()) {
-            throw new IllegalStateException(
-                    "ColumnReader '" + cursor.column().name()
-                            + "' exhausted before peer column '"
-                            + cursors[0].column().name()
-                            + "' — readers from the same projection must advance in lockstep");
-        }
-        int count = cursor.batch().recordCount;
-        if (count != expectedCount) {
-            throw new IllegalStateException(
-                    "ColumnReader batch sizes diverged: column '"
-                            + cursors[0].column().name() + "' has " + expectedCount
-                            + " records, column '" + cursor.column().name()
-                            + "' has " + count);
-        }
     }
 
     /// Computes the selection from the decoded (pre-compaction) batches, then
