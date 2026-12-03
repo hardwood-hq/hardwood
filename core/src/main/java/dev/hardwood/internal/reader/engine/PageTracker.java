@@ -130,8 +130,8 @@ final class PageTracker {
                 ChunkDictionary dictionary = new ChunkDictionary();
                 slices.dictionaries()[c] = dictionary;
                 lowerKeys(ranges, keys, keyColumns, c, firstKey, start, length);
-                TrackedPage dictionaryPage = new TrackedPage(u, c, firstKey, page, overlapping(ranges, start, length),
-                        dictionary);
+                TrackedPage dictionaryPage = new TrackedPage(u, c, firstKey, page,
+                        RangeFetch.overlapping(ranges, start, start + length), dictionary);
                 addDictionaryPage(dictionaryPage);
             }
             reportPagesLocated(u.listing().file().name(), u.listing().rowGroup(), columns.schema(c), needed.size(),
@@ -213,7 +213,8 @@ final class PageTracker {
             for (; i < last && u.key(needed.get(i).location().firstRowIndex()) < end; i++) {
                 NeededPage page = needed.get(i);
                 slice.add(new TrackedPage(u, c, u.key(page.location().firstRowIndex()), page,
-                        overlapping(slices.ranges(), page.location().offset(), page.location().compressedPageSize()),
+                        RangeFetch.overlapping(slices.ranges(), page.location().offset(),
+                                page.location().offset() + page.location().compressedPageSize()),
                         slices.dictionaries()[c]));
             }
             for (TrackedPage tracked : slice) {
@@ -248,7 +249,7 @@ final class PageTracker {
             long start = u.listing().chunks()[c].chunkStartOffset();
             long length = u.listing().chunks()[c].metaData().totalCompressedSize();
             long into = Math.max(0, r.range().start() - start);
-            if (u.plan().pages()[c] == null && r.range().start() < start + length && r.range().end() > start) {
+            if (u.plan().pages()[c] == null && r.range().overlaps(start, start + length)) {
                 key = Math.min(key, u.key((long) (rows * (double) into / length)));
             }
         }
@@ -315,17 +316,6 @@ final class PageTracker {
         }
     }
 
-    /// Those of `ranges` that hold part of `[offset, offset + length)`.
-    private static List<RangeFetch> overlapping(List<RangeFetch> ranges, long offset, int length) {
-        List<RangeFetch> found = new ArrayList<>(2);
-        for (RangeFetch r : ranges) {
-            if (r.range().start() < offset + length && r.range().end() > offset) {
-                found.add(r);
-            }
-        }
-        return found;
-    }
-
     /// Each of `ranges` that holds part of `[offset, offset + length)`, a page of `column` serving
     /// row `key`, has the page as one more reader until it is done; its entry in `keys` is lowered
     /// to `key`, recording the column in `keyColumns`. Columns come in ascending order, so of two
@@ -334,7 +324,7 @@ final class PageTracker {
                                   long offset, int length) {
         for (int i = 0; i < ranges.size(); i++) {
             RangeFetch r = ranges.get(i);
-            if (r.range().start() < offset + length && r.range().end() > offset) {
+            if (r.range().overlaps(offset, offset + length)) {
                 r.addReader();
                 if (key < keys[i]) {
                     keys[i] = key;
