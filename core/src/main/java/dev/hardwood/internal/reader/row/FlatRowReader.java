@@ -217,7 +217,7 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// [dev.hardwood.reader.ParquetFileReader] tracking it.
     private final ReadEngine engine;
 
-    private FlatRowReader(BatchExchange<FlatBatch>[] exchanges,
+    private FlatRowReader(BatchExchange[] exchanges,
                          FileSchema fileSchema, ProjectedSchema payload, FlatStructs structs,
                          BatchMatchMerger matchMerger, long maxMatchedRows,
                          RowMatcher recordMatcher, PredicateView predicateView, RecordFilterTally tally,
@@ -355,8 +355,7 @@ public final class FlatRowReader implements FileAwareRowReader {
         // Every column closes its batches where the read's batch plan does, so the columns
         // stay row-aligned. Under a filter the cap counts matching rows: the plan holds it
         // only while statistics prove every row of the row groups it reaches matches.
-        @SuppressWarnings("unchecked")
-        BatchExchange<FlatBatch>[] buffers = new BatchExchange[projectedColumnCount];
+        BatchExchange[] buffers = new BatchExchange[projectedColumnCount];
         ColumnBatchMatcher[] columnFilters = new ColumnBatchMatcher[projectedColumnCount];
 
         for (int i = 0; i < projectedColumnCount; i++) {
@@ -369,7 +368,7 @@ public final class FlatRowReader implements FileAwareRowReader {
                     batchMatchers && i < columnBatchMatchers.length && columnBatchMatchers[i] != null;
             // A leaf whose definition levels tell whether a struct above it is null keeps them.
             final boolean keepsLevels = structs != null && structs.keepsLevels(i);
-            BatchExchange<FlatBatch> buffer = BatchExchange.recyclingEveryHolder(
+            BatchExchange buffer = BatchExchange.recyclingEveryHolder(
                     columnSchema.name(), () -> {
                         FlatBatch b = new FlatBatch();
                         b.values = BatchValueForm.of(columnSchema, true).allocate(batchSize);

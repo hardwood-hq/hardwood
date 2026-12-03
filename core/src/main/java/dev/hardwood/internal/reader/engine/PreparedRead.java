@@ -188,7 +188,7 @@ public final class PreparedRead {
     /// @throws IOException if the first file cannot be read as its row groups are listed
     public ReadEngine start(ProjectedSchema decoded, List<NestedLevelComputer.Layers> layers,
                             NestedIndexMode indexMode, boolean fixedListFastPathEnabled, boolean widensFloat16,
-                            int batchSize, long budgetRows, List<BatchExchange<?>> exchanges,
+                            int batchSize, long budgetRows, List<BatchExchange> exchanges,
                             ColumnBatchMatcher[] filters)
             throws IOException {
         if (started) {

@@ -109,7 +109,7 @@ public final class NestedRowReader implements FileAwareRowReader {
     /// parent's, waits until that close has completed.
     private final CloseClaim closeClaim = new CloseClaim();
 
-    NestedRowReader(BatchExchange<NestedBatch>[] exchanges,
+    NestedRowReader(BatchExchange[] exchanges,
                     FileSchema fileSchema, ProjectedSchema payload, NestedBatchDataView dataView,
                     long maxMatchedRows, RowMatcher recordMatcher, PredicateView predicateView,
                     RecordFilterTally tally, ReadEngine engine) {
@@ -208,8 +208,7 @@ public final class NestedRowReader implements FileAwareRowReader {
         // Nothing here asks a question about the read as a whole, so nothing here plans
         // beyond the first file: statistics reach the reader per row group, on
         // NestedBatch.filterAlwaysMatches (see #1107).
-        @SuppressWarnings("unchecked")
-        BatchExchange<NestedBatch>[] buffers = new BatchExchange[projectedColumnCount];
+        BatchExchange[] buffers = new BatchExchange[projectedColumnCount];
         List<NestedLevelComputer.Layers> columnLayers = new ArrayList<>(projectedColumnCount);
         for (int i = 0; i < projectedColumnCount; i++) {
             int originalIndex = decoded.toOriginalIndex(i);

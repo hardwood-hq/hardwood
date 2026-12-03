@@ -60,7 +60,7 @@ class PageFailureRetentionTest {
         InputFile file = new FetchedFile(InputFile.of(ByteBuffer.wrap(RleExpansionFile.buildWide(1, 1,
                 DICTIONARY_BYTES, PAGE_VALUES, true))));
         file.open();
-        BatchExchange<?> exchange = BatchExchange.detachingFlat("c0", PAGE_VALUES);
+        BatchExchange exchange = BatchExchange.detachingFlat("c0", PAGE_VALUES);
         List<NestedLevelComputer.Layers> layers = new ArrayList<>();
         layers.add(null);
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2)) {

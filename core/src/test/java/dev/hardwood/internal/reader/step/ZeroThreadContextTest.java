@@ -40,7 +40,6 @@ import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.reader.batch.BatchExchange;
-import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ColumnReader;
@@ -555,7 +554,7 @@ class ZeroThreadContextTest {
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aPollNothingCanServeRaisesTheFailureOfItsCheck() throws Exception {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
-            BatchExchange<FlatBatch> exchange = BatchExchange.detachingFlat("c", 10);
+            BatchExchange exchange = BatchExchange.detachingFlat("c", 10);
             exchange.setQueue(new ReadQueue(context));
             exchange.setProgressCheck(waiting -> {
                 if (waiting.getAsBoolean()) {
@@ -575,7 +574,7 @@ class ZeroThreadContextTest {
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aPollWhoseCheckFindsProgressAsksAgain() throws Exception {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
-            BatchExchange<FlatBatch> exchange = BatchExchange.detachingFlat("c", 10);
+            BatchExchange exchange = BatchExchange.detachingFlat("c", 10);
             exchange.setQueue(new ReadQueue(context));
             int[] checks = { 0 };
             exchange.setProgressCheck(waiting -> {

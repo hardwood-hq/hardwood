@@ -116,7 +116,7 @@ final class ColumnScan implements Closeable {
                 ? read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, false, batchSize, budgetRows)
                 : read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, false, batchSize, budgetRows,
                         exchanges(schema, decoded, nestedLayers, compiled, batchSize), compiled.columnMatchers());
-        List<BatchExchange<?>> exchanges = engine.exchanges();
+        List<BatchExchange> exchanges = engine.exchanges();
         ColumnCursor[] cursors = new ColumnCursor[exchanges.size()];
         for (int i = 0; i < cursors.length; i++) {
             cursors[i] = ColumnCursor.of(exchanges.get(i), nestedLayers.get(i) != null);
@@ -133,11 +133,11 @@ final class ColumnScan implements Closeable {
     ///
     /// @throws IllegalStateException if a matcher is compiled for a column decoded through
     ///         levels, whose batches carry no `matches` array
-    private static List<BatchExchange<?>> exchanges(FileSchema schema, ProjectedSchema decoded,
+    private static List<BatchExchange> exchanges(FileSchema schema, ProjectedSchema decoded,
                                                     List<NestedLevelComputer.Layers> nestedLayers,
                                                     CompiledBatchFilter compiled, int batchSize) {
         ColumnBatchMatcher[] matchers = compiled.columnMatchers();
-        List<BatchExchange<?>> exchanges = new ArrayList<>(nestedLayers.size());
+        List<BatchExchange> exchanges = new ArrayList<>(nestedLayers.size());
         for (int c = 0; c < nestedLayers.size(); c++) {
             String name = schema.getColumn(decoded.toOriginalIndex(c)).name();
             boolean matched = c < matchers.length && matchers[c] != null;

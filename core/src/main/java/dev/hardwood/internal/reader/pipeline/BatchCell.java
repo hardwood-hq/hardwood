@@ -7,6 +7,7 @@
  */
 package dev.hardwood.internal.reader.pipeline;
 
+import dev.hardwood.internal.reader.batch.DecodedBatch;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.NestedBatch;
 
@@ -16,7 +17,7 @@ import dev.hardwood.internal.reader.batch.NestedBatch;
 /// column's batch it filled goes on to the consumer.
 ///
 /// @param <B> the type of the column's batch
-public interface BatchCell<B> {
+public interface BatchCell<B extends DecodedBatch> {
 
     /// The read's row of the batch's first record.
     long firstRow();

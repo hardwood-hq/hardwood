@@ -81,7 +81,7 @@ public final class ReadEngine implements Closeable {
     private final CellWriter cells;
     private final ReadFailure readFailure = new ReadFailure();
     /// each decoded column's exchange, in decoded order
-    private final List<BatchExchange<?>> exchanges;
+    private final List<BatchExchange> exchanges;
     private final Runnable closeListener;
 
     /// Starts `read`'s decoded columns; see [PreparedRead#start]. Closes what it started where its
@@ -89,7 +89,7 @@ public final class ReadEngine implements Closeable {
     ReadEngine(PreparedRead read, ProjectedSchema decoded, List<NestedLevelComputer.Layers> layers,
                NestedIndexMode indexMode, boolean fixedListFastPathEnabled, boolean widensFloat16, int batchSize,
                long budgetRows,
-               List<BatchExchange<?>> exchanges, ColumnBatchMatcher[] filters, Runnable closeListener)
+               List<BatchExchange> exchanges, ColumnBatchMatcher[] filters, Runnable closeListener)
             throws IOException {
         this.closeListener = closeListener;
         HardwoodContextImpl context = read.context();
@@ -102,7 +102,7 @@ public final class ReadEngine implements Closeable {
         ColumnSchema[] schemas = new ColumnSchema[n];
         BatchValueForm[] forms = new BatchValueForm[n];
         boolean[] filterOnly = new boolean[n];
-        List<BatchExchange<?>> started = new ArrayList<>(n);
+        List<BatchExchange> started = new ArrayList<>(n);
         for (int c = 0; c < n; c++) {
             schemas[c] = schema.getColumn(decoded.toOriginalIndex(c));
             forms[c] = BatchValueForm.of(schemas[c], widensFloat16);
@@ -176,7 +176,7 @@ public final class ReadEngine implements Closeable {
     }
 
     /// Each decoded column's exchange, in decoded order.
-    public List<BatchExchange<?>> exchanges() {
+    public List<BatchExchange> exchanges() {
         return exchanges;
     }
 

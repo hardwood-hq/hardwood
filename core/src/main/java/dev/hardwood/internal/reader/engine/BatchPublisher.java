@@ -144,7 +144,7 @@ final class BatchPublisher {
     }
 
     private final RangeFetcher fetcher;
-    private final List<BatchExchange<?>> exchanges;
+    private final List<BatchExchange> exchanges;
     private final int batchRows;
     /// the rows a decode may start past the first row some column has not published
     private final long capRows;
@@ -168,7 +168,7 @@ final class BatchPublisher {
     private int atConsumerNext;
     private final ReadFailure readFailure;
 
-    BatchPublisher(RangeFetcher fetcher, ReadFailure readFailure, List<BatchExchange<?>> exchanges, int batchRows,
+    BatchPublisher(RangeFetcher fetcher, ReadFailure readFailure, List<BatchExchange> exchanges, int batchRows,
                long capRows) {
         this.fetcher = fetcher;
         this.readFailure = readFailure;
@@ -373,7 +373,7 @@ final class BatchPublisher {
     }
 
     private void publish(int c, long batchedTo, boolean allBatched) {
-        BatchExchange<Object> exchange = cast(exchanges.get(c));
+        BatchExchange exchange = exchanges.get(c);
         for (long i = published[c]; ; i = advance(c)) {
             if (i < planned && !made(i) && skipsUnitOf(i, c) && !readFailure.settled()) {
                 // the columns that read the unit make its batches
@@ -451,11 +451,6 @@ final class BatchPublisher {
             spans.subList(0, firstSpan).clear();
             firstSpan = 0;
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static BatchExchange<Object> cast(BatchExchange<?> exchange) {
-        return (BatchExchange<Object>) exchange;
     }
 
     /// Where the consumer stands: its need, the work [JobScheduler] guarantees progress to, reaches
@@ -558,7 +553,7 @@ final class BatchPublisher {
     /// Stops every exchange not ended, as the read closes: a consumer waiting for a batch finds the
     /// stream stopped.
     void stop() {
-        for (BatchExchange<?> exchange : exchanges) {
+        for (BatchExchange exchange : exchanges) {
             if (!exchange.isFinished()) {
                 exchange.stop();
             }

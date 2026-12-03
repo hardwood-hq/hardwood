@@ -22,7 +22,6 @@ import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.batch.FlatBatch;
-import dev.hardwood.internal.reader.batch.NestedBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPage;
@@ -135,7 +134,7 @@ final class CellWriter {
     private final BatchPublisher publisher;
     private final ReadFailure readFailure;
     private final ColumnContext columns;
-    private final List<BatchExchange<?>> exchanges;
+    private final List<BatchExchange> exchanges;
     private final NestedIndexMode indexMode;
     private final boolean fixedListFastPathEnabled;
     private final DecompressorFactory decompressors;
@@ -155,7 +154,7 @@ final class CellWriter {
     private int endScanned;
 
     CellWriter(JobScheduler scheduler, BatchPublisher publisher, ReadFailure readFailure, ColumnContext columns,
-               List<BatchExchange<?>> exchanges, NestedIndexMode indexMode, boolean fixedListFastPathEnabled, int batchCapacity,
+               List<BatchExchange> exchanges, NestedIndexMode indexMode, boolean fixedListFastPathEnabled, int batchCapacity,
                DecompressorFactory decompressors, ColumnBatchMatcher[] filters) {
         this.scheduler = scheduler;
         this.filters = filters;
@@ -399,7 +398,7 @@ final class CellWriter {
             List<FlatCell> completed = new ArrayList<>(1);
             for (FlatSegment segment : task.segments()) {
                 FlatCell cell = segment.cell();
-                FlatBatch batch = cell.allocate(exchange(column), columns.form(column));
+                FlatBatch batch = cell.allocate(exchanges.get(column), columns.form(column));
                 if (binary) {
                     BinaryFill.fill(segment, bytes, (BinaryBatchValues) batch.values, maxDefinitionLevel);
                 }
@@ -447,14 +446,9 @@ final class CellWriter {
         filter.test(batch, batch.matches);
     }
 
-    @SuppressWarnings("unchecked")
-    private BatchExchange<FlatBatch> exchange(int column) {
-        return (BatchExchange<FlatBatch>) exchanges.get(column);
-    }
-
     /// Completes the column's batch of a flat cell once its last fill and its seal are both done.
     private void complete(int column, FlatCell cell) {
-        FlatBatch batch = cell.allocate(exchange(column), columns.form(column));
+        FlatBatch batch = cell.allocate(exchanges.get(column), columns.form(column));
         int records = cell.records();
         batch.recordCount = records;
         FlatFill.backfillValidity(cell);
@@ -473,11 +467,10 @@ final class CellWriter {
     }
 
     /// Fills a sealed cell of a column decoded through levels, on a job keyed at its batch.
-    @SuppressWarnings("unchecked")
     private void fill(int column, NestedCell cell) {
         long key = publisher.of(column, cell).key();
         scheduler.add(new JobScheduler.Job<Void>(key, 0, JobScheduler.Kind.CPU, null, buffers -> {
-            cell.fill((BatchExchange<NestedBatch>) exchanges.get(column), columns.schema(column), columns.form(column),
+            cell.fill(exchanges.get(column), columns.schema(column), columns.form(column),
                     columns.layers(column),
                     indexMode, views[column], buffers, scratch.get(column));
             return null;
