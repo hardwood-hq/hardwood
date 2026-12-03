@@ -69,8 +69,10 @@ final class ColumnContext {
         return forms[column];
     }
 
-    /// Whether `column` is decoded through levels.
-    boolean nested(int column) {
+    /// Whether `column` is decoded through levels, into batches of its levels placed after its
+    /// pages decode. A column without repetition can be, such as a struct's leaf in a column read;
+    /// whether its values are its rows is [#repeated]'s to say.
+    boolean throughLevels(int column) {
         return layers.get(column) != null;
     }
 
