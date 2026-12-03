@@ -385,8 +385,9 @@ public class ColumnReader implements Closeable {
         if (cachedBinaries != null) {
             return cachedBinaries;
         }
-        ensureRealBinary();
-        BinaryValues values = cachedBinaryValues;
+        // copied from the batch value by value, which takes no window and so raises no demand
+        // for one in the column's later batches
+        BinaryBatchValues values = realLeafBinary();
         int n = getValueCount();
         Validity validity = getLeafValidity();
         byte[][] result = new byte[n][];
@@ -395,7 +396,7 @@ public class ColumnReader implements Closeable {
                 result[i] = null;
                 continue;
             }
-            result[i] = values.getBinary(i);
+            result[i] = values.byteArrayAt(i);
         }
         cachedBinaries = result;
         return result;
