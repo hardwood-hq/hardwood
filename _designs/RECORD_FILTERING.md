@@ -203,7 +203,7 @@ The **surviving relation** is the rows of the row groups kept by the `RowGroupPr
 
 - **`byteRange`** keeps a row group when its midpoint (first chunk's start plus half the row group's compressed size) falls in `[start, end)`, so disjoint ranges partition a file's row groups. A row group with a chunk stored in another file has no midpoint in this one, and the read fails with `UnsupportedOperationException`. `ParquetFileReader` applies it before the engine, so statistics are asked only of the kept row groups.
 - **`head(n)`** with a filter is the matching-row cap above.
-- **`skip(n)`** without a filter is a physical seek to the row group the offset lands in (see [ROW_READER.md](ROW_READER.md#skip)). With a filter, row-group statistics bound values and not match counts, so there is no seek: the reader is built over the whole kept relation with a matching-row cap of `n + head` (none without `head`) and discards the first `n` matches. The column readers take both alike, their scan discarding the matches and stopping at `head` ([COLUMN_READER.md](COLUMN_READER.md#row-selection)).
+- **`skip(n)`** without a filter is a physical seek to the row group the offset lands in (see [ROW_READER.md](ROW_READER.md#skip)). With a filter, row-group statistics bound values and not match counts, so there is no seek: the read covers the whole kept relation with a matching-row cap of `n + head` (none without `head`), and the reader's scan drops the first `n` matches and returns at most `head`. The row and column readers take both alike, through the scan ([COLUMN_READER.md](COLUMN_READER.md#row-selection)).
 - **`byteRange` with `skip`/`head`** counts within the kept row groups, so a resume point in a filtered split read is a `(byteRange, logical offset)` pair.
 
 `build()` rejects these combinations, with `IllegalArgumentException` unless noted:
@@ -215,7 +215,7 @@ The **surviving relation** is the rows of the row groups kept by the `RowGroupPr
 | `tail` + `head`, `tail` + `skip` | Mutually exclusive controls |
 | `RowGroupPredicate` on a reader over several files, on the row reader and `ColumnReaders` (`UnsupportedOperationException`) | A byte range names positions in one file |
 
-The column readers take a `FilterPredicate` and a `RowGroupPredicate` but no row-count controls.
+The column readers take a `FilterPredicate`, a `RowGroupPredicate`, `head` and `skip`, and no `tail`.
 
 Tests: `RowGroupFilterTest`, `PredicatePushDownTest`, `BuilderCombinationTest`.
 

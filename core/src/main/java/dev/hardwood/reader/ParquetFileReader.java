@@ -667,23 +667,23 @@ public class ParquetFileReader implements Closeable {
 
         PreparedRead read = prepare(filteredRowGroups, readProjection, resolved, metadataFilteringEnabled,
                 bounds.limit(), bounds.skip());
-        // The reader counts matching rows against the limit itself, so it drops the leading matches
-        // the offset covers. The rows before a physical skip that the read cannot mask out are
-        // returned too, counted against its limit, and dropped here as well.
-        RowReader reader = createRowReader(read, schema, readProjection, resolved, bounds.limit(), filteredRowGroups);
-        return discardLeadingRows(reader, read.leadingRows() + bounds.offset());
+        // The reader's scan drops the rows before a physical skip that the read cannot mask out,
+        // which the read returns and counts against its limit, and the leading matches a filtered
+        // read's offset covers.
+        return createRowReader(read, schema, readProjection, resolved, read.leadingRows() + bounds.offset(),
+                bounds.consumerLimit(), filteredRowGroups);
     }
 
     /// How a read takes `head` and `skip`, as [RowReaderBuilder] and the column builders take them.
     /// Without a filter they are a row limit and a physical skip. With one they count matching rows
     /// (SQL `LIMIT` and `OFFSET`): row-group statistics bound values, not match counts, so there is
-    /// no seek; the read is capped at `skip + head` matching rows, and its consumer drops the first
+    /// no seek; the read is capped at `skip + head` matching rows, and its scan drops the first
     /// `skip` of them.
     ///
     /// @param limit the read's row limit, `0` for none; under a filter it counts matching rows
     /// @param skip the read's physical skip, `0` for none
-    /// @param offset the matching rows the consumer drops before the first it returns
-    /// @param consumerLimit the rows after the offset the consumer returns at most,
+    /// @param offset the matching rows the scan drops before the first it returns
+    /// @param consumerLimit the rows after the offset the scan returns at most,
     ///        `Long.MAX_VALUE` for no limit
     private record RowBounds(long limit, long skip, long offset, long consumerLimit) {
 
@@ -692,34 +692,6 @@ public class ParquetFileReader implements Closeable {
                 return new RowBounds(head, skip, 0, Long.MAX_VALUE);
             }
             return new RowBounds(BatchPlan.raiseCap(head, skip), 0, skip, head == 0 ? Long.MAX_VALUE : head);
-        }
-    }
-
-    /// Advances `reader` past its first `count` rows via `next()` and returns it,
-    /// positioned at the first row the caller should see. Used to apply both the
-    /// physical within-row-group residue (no-filter `skip`) and the logical `OFFSET`
-    /// (filtered `skip`). Stops early if the reader is exhausted before `count`. If
-    /// iteration fails, the partially built reader is closed before the error
-    /// propagates, so its pipeline never leaks.
-    private static RowReader discardLeadingRows(RowReader reader, long count)
-            throws IOException {
-        try {
-            for (long i = 0; i < count; i++) {
-                if (!reader.hasNext()) {
-                    break;
-                }
-                reader.next();
-            }
-            return reader;
-        }
-        catch (RuntimeException | IOException | Error e) {
-            try {
-                reader.close();
-            }
-            catch (RuntimeException | IOException | Error closeException) {
-                Failures.addSuppressed(e, closeException);
-            }
-            throw e;
         }
     }
 
@@ -744,8 +716,8 @@ public class ParquetFileReader implements Closeable {
         ProjectedSchema projectedSchema = ProjectedSchema.create(schema, ColumnRequests.of(projection),
                 containerGroups.get());
         PreparedRead read = prepare(subset, ReadProjection.of(projectedSchema), null, true, 0, skip);
-        RowReader reader = createRowReader(read, schema, ReadProjection.of(projectedSchema), null, 0, subset);
-        return discardLeadingRows(reader, read.leadingRows());
+        return createRowReader(read, schema, ReadProjection.of(projectedSchema), null, read.leadingRows(),
+                Long.MAX_VALUE, subset);
     }
 
     /// Resolves a user-facing predicate against the reference schema, or returns `null`
@@ -781,20 +753,22 @@ public class ParquetFileReader implements Closeable {
     /// @param schema file schema
     /// @param projection the exposed and decoded columns
     /// @param filter resolved predicate, or `null` for no filtering
-    /// @param maxRows maximum rows (0 = unlimited)
+    /// @param drop the rows after the filter the reader drops before the first it returns
+    /// @param limit the rows after the drop the reader returns at most, `Long.MAX_VALUE` for no
+    ///        limit
     /// @param rowGroups first-file row groups, from which [#resolveBatchSize] derives the list
     ///        fan-out and the bound on the rows the read can produce
     private RowReader createRowReader(PreparedRead read, FileSchema schema, ReadProjection projection,
-                                      ResolvedPredicate filter, long maxRows, List<RowGroup> rowGroups)
+                                      ResolvedPredicate filter, long drop, long limit, List<RowGroup> rowGroups)
             throws IOException {
         // Both readers size their batches through the one funnel the column readers use, so a
         // projection sizes the same whichever reader reads it.
         int batchSize = resolveBatchSize(AUTO_BATCH_SIZE, projection.decoded(), rowGroups);
         long budgetRows = readAheadBudgetRows(projection.decoded(), rowGroups);
         RowReader reader = isFlatProjection(schema, projection.decoded(), filter)
-                ? FlatRowReader.create(read, schema, projection, context, filter, maxRows, batchSize, budgetRows)
+                ? FlatRowReader.create(read, schema, projection, context, filter, drop, limit, batchSize, budgetRows)
                 : NestedRowReader.create(read, schema, layers.get(), projection, context, fixedListFastPathEnabled,
-                        filter, maxRows, batchSize, budgetRows);
+                        filter, drop, limit, batchSize, budgetRows);
         return trackedChild(read, reader);
     }
 
