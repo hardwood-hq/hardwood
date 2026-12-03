@@ -237,7 +237,7 @@ public final class ColumnPlacer<C> {
         if (batches == null) {
             return 0;
         }
-        return batches.readRowsBefore() + rowsPlaced;
+        return batches.readRow(rowsPlaced);
     }
 
     /// The key of the column's next record: its row group's base and the records placed in it,
@@ -248,7 +248,7 @@ public final class ColumnPlacer<C> {
         if (batches == null) {
             return 0;
         }
-        return batches.base() + rowsPlaced;
+        return batches.key(rowsPlaced);
     }
 
     /// Places `records` records of a column without repetition, where record `r` is value `r`: such

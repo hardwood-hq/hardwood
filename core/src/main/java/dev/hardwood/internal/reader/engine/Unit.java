@@ -104,9 +104,9 @@ sealed interface Unit {
     record Batched(UnitListing listing, UnitPlan plan, BatchPlan.RowGroupBatches batches, List<Event> events)
             implements Unit {
 
-        /// The key of the unit's row `row`: its base and the rows its filter keeps before it.
+        /// The key of the unit's row `row`: the key of the rows its filter keeps before it.
         long key(long row) {
-            return listing.base() + plan.matching().rowCount(row);
+            return batches.key(plan.matching().rowCount(row));
         }
     }
 

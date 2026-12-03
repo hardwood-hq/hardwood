@@ -90,8 +90,7 @@ final class ColumnContext {
     <T> T chargeDictionary(int column, Unit.Batched u, Supplier<T> charge) {
         BatchPlan.RowGroupBatches batches = u.batches();
         synchronized (dictionaryCharges[column]) {
-            workingSet.enter(column, batches.readRowsBefore() - batches.continuedRows(),
-                    batches.readRowsBefore() + batches.plannedRows());
+            workingSet.enter(column, batches.batchStartRow(), batches.readRow(batches.plannedRows()));
             return charge.get();
         }
     }
