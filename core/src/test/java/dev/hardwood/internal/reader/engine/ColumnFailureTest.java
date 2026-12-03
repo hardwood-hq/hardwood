@@ -113,10 +113,11 @@ class ColumnFailureTest {
     }
 
     /// Row group 2 declares 50 rows, and column `a`'s chunk there is row group 1's, of 100: the
-    /// placement of its page fails, for a flat column as its walk's result is applied, for one
-    /// decoded through levels as its decode is.
+    /// placement of its page fails as its decode is applied. A flat column's walk finds the
+    /// surplus before any placement
+    /// ([#aFlatChunkDeclaringValuesPastItsRowGroupEndsTheReadAtItsRowGroup]).
     @ParameterizedTest(name = "decoded through levels: {0}, threads: {1}")
-    @CsvSource({ "false, 0", "false, 4", "true, 0", "true, 4" })
+    @CsvSource({ "true, 0", "true, 4" })
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void aPlacementFailureEndsTheReadAtItsRow(boolean throughLevels, int threads) throws Exception {
         assertReadEndsAt(withOverlongChunk(file(250), false), threads, throughLevels, null, ROWS_OVERLONG,
@@ -140,7 +141,7 @@ class ColumnFailureTest {
     /// row group 0 by its page index: the read's rows run behind the rows of the file from row
     /// group 1 on, and the failure ends the read at the batch holding it.
     @ParameterizedTest(name = "decoded through levels: {0}, threads: {1}")
-    // a flat column's walk passes the pages past its row group's rows without placing them (#2069)
+    // a flat column's walk finds the surplus before any placement
     @CsvSource({ "true, 0", "true, 4" })
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void aPlacementFailureAfterAPageFilteredRowGroupEndsTheReadAtItsRow(boolean throughLevels, int threads)
@@ -149,6 +150,25 @@ class ColumnFailureTest {
                 KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP, ROWS_FILTERED,
                 "[<memory>: row group 2, column 'a', page 5] Invalid column chunk: the column holds more than the "
                         + "50 rows the read takes from its row group");
+    }
+
+    /// Row groups of 100, 100 and 50 rows, in one page per chunk or in pages of 10, the last one's
+    /// chunk of column `a` replaced by row group 1's, read flat: the chunk declares 100 values for
+    /// its row group's 50 rows, and its scan fails as it starts, unfiltered, filtered to `a >= 50`,
+    /// or capped inside the row group, where its walk would pass the pages past the last row the
+    /// read needs unchecked.
+    @ParameterizedTest(name = "paged: {0}, filtered: {1}, row cap: {2}, threads: {3}")
+    @CsvSource({ "false, false, 0, 0, 192", "false, false, 0, 4, 192",
+            "true, false, 0, 0, 192", "true, false, 0, 4, 192", "true, true, 0, 0, 146", "true, true, 0, 4, 146",
+            "true, false, 220, 0, 192", "true, false, 220, 4, 192" })
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void aFlatChunkDeclaringValuesPastItsRowGroupEndsTheReadAtItsRowGroup(boolean paged, boolean filtered,
+                                                                           long maxRows, int threads, long rows)
+            throws Exception {
+        assertReadEndsAt(InputFile.of(withOverlongChunk(paged ? pagedFile(250) : file(250), filtered)), threads, false,
+                filtered ? KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP : null, maxRows, rows,
+                "[<memory>: row group 2, column 'a', page 0] Invalid column chunk: the column declares 100 values "
+                        + "for its row group's 50 rows");
     }
 
     /// As [#aShortfallAtTheReadsEndEndsTheReadAtItsLastPage], with a filter that keeps the last 50
@@ -183,7 +203,7 @@ class ColumnFailureTest {
         System.setProperty(CoalescingPolicy.MAX_SPAN_BYTES_PROPERTY, Long.toString(file.end() - file.start()));
         try {
             Throwable failure = assertReadEndsAt(file, threads, throughLevels,
-                    filtered ? KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP : null, rows,
+                    filtered ? KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP : null, 0, rows,
                     "[<memory>] Failed to fetch data at offset " + file.start() + " (length "
                             + (file.end() - file.start()) + ")");
             assertThat(failure.getSuppressed()).isEmpty();
@@ -197,14 +217,16 @@ class ColumnFailureTest {
     /// failure, `message`.
     private static void assertReadEndsAt(ByteBuffer file, int threads, boolean throughLevels, FilterPredicate filter,
                                          long rows, String message) throws Exception {
-        assertReadEndsAt(InputFile.of(file), threads, throughLevels, filter, rows, message);
+        assertReadEndsAt(InputFile.of(file), threads, throughLevels, filter, 0, rows, message);
     }
 
-    /// Reads `file` in lockstep, filtered by `filter` where it is not `null`: `rows` rows, then the
-    /// failure, `message`, which it returns.
+    /// Reads `file` in lockstep, filtered by `filter` where it is not `null` and capped at
+    /// `maxRows` rows where that is positive: `rows` rows, then the failure, `message`, which it
+    /// returns.
     private static Throwable assertReadEndsAt(InputFile file, int threads, boolean throughLevels,
-                                              FilterPredicate filter, long rows, String message) throws Exception {
-        try (Read read = Read.start(file, threads, throughLevels, filter)) {
+                                              FilterPredicate filter, long maxRows, long rows, String message)
+            throws Exception {
+        try (Read read = Read.start(file, threads, throughLevels, filter, maxRows)) {
             AtomicLong taken = new AtomicLong();
             Throwable failure = catchThrowable(() -> drainInLockstep(read.exchanges(), taken));
             assertThat(failure).hasMessage(message);
@@ -218,12 +240,12 @@ class ColumnFailureTest {
             implements AutoCloseable {
 
         /// Starts a read of `file`, its columns flat or decoded through levels, filtered by `filter`
-        /// where it is not `null`.
-        static Read start(InputFile file, int threads, boolean throughLevels, FilterPredicate filter)
+        /// where it is not `null`, and capped at `maxRows` rows where that is positive.
+        static Read start(InputFile file, int threads, boolean throughLevels, FilterPredicate filter, long maxRows)
                 throws Exception {
             HardwoodContextImpl context = HardwoodContextImpl.create(threads);
             PreparedRead prepared = ReadEngines.prepared(List.of(file), context,
-                    ColumnProjection.all(), filter, 0);
+                    ColumnProjection.all(), filter, maxRows);
             ProjectedSchema decoded = ProjectedSchema.create(SCHEMA, ColumnProjection.all());
             NestedLevelComputer.Layers[] allLayers = NestedLevelComputer.computeLayers(SCHEMA);
             List<BatchExchange> exchanges = new ArrayList<>();

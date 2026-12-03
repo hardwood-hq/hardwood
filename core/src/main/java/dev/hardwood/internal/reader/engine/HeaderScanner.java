@@ -271,7 +271,24 @@ final class HeaderScanner {
         for (RangeFetch r : overlapping) {
             r.addReader();
         }
+        ParquetReadException surplus = valuesPastItsRowGroup(s);
+        if (surplus != null) {
+            failed(s, surplus);
+            return;
+        }
         next(s);
+    }
+
+    /// The failure of a scan of a flat column, its rows its values, whose chunk declares more values
+    /// than its row group holds rows: rows the row group does not hold, a file's fault, which the
+    /// walk would pass unchecked past the last row the read needs. `null` where it declares no more.
+    private ParquetReadException valuesPastItsRowGroup(Scan s) {
+        long rows = s.unit().listing().metaData().numRows();
+        if (columns.nested(s.column()) || s.values() <= rows) {
+            return null;
+        }
+        return new ParquetReadException("Invalid column chunk: the column declares " + s.values()
+                + " values for its row group's " + rows + " rows");
     }
 
     /// Scans on where the bytes at the scan's position have arrived; where no byte past those it
