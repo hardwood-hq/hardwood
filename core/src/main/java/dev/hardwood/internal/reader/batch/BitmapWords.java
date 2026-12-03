@@ -110,4 +110,39 @@ public final class BitmapWords {
         }
         return count;
     }
+
+    /// The position of the first set bit of `words` in `[from, limit)`, or `-1` where there is
+    /// none.
+    public static int nextSetBit(long[] words, int from, int limit) {
+        if (from >= limit) {
+            return -1;
+        }
+        int wordIndex = from >>> 6;
+        int lastWord = (limit - 1) >>> 6;
+        long word = words[wordIndex] & (-1L << from);
+        while (word == 0L) {
+            if (++wordIndex > lastWord) {
+                return -1;
+            }
+            word = words[wordIndex];
+        }
+        int bit = (wordIndex << 6) + Long.numberOfTrailingZeros(word);
+        return bit < limit ? bit : -1;
+    }
+
+    /// The end of the run of set bits of `words` that starts at the set bit `from`: the position
+    /// of the first clear bit after it, or `limit` where every bit of `[from, limit)` is set.
+    public static int runEnd(long[] words, int from, int limit) {
+        int wordIndex = from >>> 6;
+        int lastWord = (limit - 1) >>> 6;
+        // the bits below `from` count as set, so that only a clear bit at or past it ends the run
+        long clear = ~(words[wordIndex] | ~(-1L << from));
+        while (clear == 0L) {
+            if (++wordIndex > lastWord) {
+                return limit;
+            }
+            clear = ~words[wordIndex];
+        }
+        return Math.min((wordIndex << 6) + Long.numberOfTrailingZeros(clear), limit);
+    }
 }

@@ -29,6 +29,7 @@ import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
+import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
@@ -337,10 +338,10 @@ public final class FlatRowReader implements FileAwareRowReader {
                 if (pendingRowIndex >= 0) {
                     return true;
                 }
-                int next = nextSetBit(selectionWords, rowIndex + 1, selectionTo);
+                int next = BitmapWords.nextSetBit(selectionWords, rowIndex + 1, selectionTo);
                 if (next >= 0) {
                     pendingRowIndex = next;
-                    pendingRunEnd = scanRunEnd(selectionWords, next, selectionTo);
+                    pendingRunEnd = BitmapWords.runEnd(selectionWords, next, selectionTo);
                     return true;
                 }
             }
@@ -378,66 +379,6 @@ public final class FlatRowReader implements FileAwareRowReader {
         rowIndex = pendingRowIndex;
         plainLimit = pendingRunEnd;
         pendingRowIndex = -1;
-    }
-
-    /// Finds the **exclusive** end of the run of consecutive 1-bits in `words`
-    /// starting at `from`, bounded above by `limit`. Returns the index of the
-    /// first 0-bit at or after `from`, or `limit` if every bit in `[from, limit)`
-    /// is set.
-    ///
-    /// Caller must have already established that bit `from` is set; [#hasNextSlow]
-    /// uses it to find the run [#nextSlow] hands to the plain cursor.
-    private static int scanRunEnd(long[] words, int from, int limit) {
-        int wordIdx = from >>> 6;
-        int endWord = (limit - 1) >>> 6;
-        int bitInWord = from & 63;
-        // Force the bits below `from` to 1 so they don't show up as the "next zero" — they're irrelevant.
-        long lowMask = ~(~0L << bitInWord);
-        long word = words[wordIdx] | lowMask;
-        long zeros = ~word;
-
-        if (zeros != 0L) {
-            int bit = (wordIdx << 6) + Long.numberOfTrailingZeros(zeros);
-            return Math.min(bit, limit);
-        }
-
-        while (++wordIdx <= endWord) {
-            word = words[wordIdx];
-            if (word != ~0L) {
-                int bit = (wordIdx << 6) + Long.numberOfTrailingZeros(~word);
-                return Math.min(bit, limit);
-            }
-        }
-        return limit;
-    }
-
-    /// Finds the next set bit in `words` at or above `from`, bounded above by `limit` (exclusive).
-    /// Returns `-1` if no such bit exists. Used by the filtered iteration path so
-    /// `hasNext()`/`next()` stay monomorphic without a wrapping reader.
-    private static int nextSetBit(long[] words, int from, int limit) {
-        if (from >= limit) return -1;
-
-        // Word range that could contain bits in [from, limit)
-        int startWord = from >>> 6;
-        int endWord = (limit - 1) >>> 6;
-        int wordIdx = startWord;
-
-        // Mask first word to ignore bits before `from`
-        long word = words[wordIdx] & (~0L << (from & 63));
-
-        while (true) {
-            if (word != 0L) {
-                // Convert (word index + bit position) to get global bit index (row index)
-                int bit = (wordIdx << 6) + Long.numberOfTrailingZeros(word);
-                return bit < limit ? bit : -1;
-            }
-
-            if (++wordIdx > endWord) {
-                return -1;
-            }
-
-            word = words[wordIdx];
-        }
     }
 
     // ==================== Null Check ====================

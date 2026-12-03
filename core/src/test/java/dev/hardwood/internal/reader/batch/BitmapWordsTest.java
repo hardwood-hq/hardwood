@@ -74,4 +74,24 @@ class BitmapWordsTest {
 
         assertThat(BitmapWords.collectSetBits(bitmap(), 101, 101, positions)).isZero();
     }
+
+    @Test
+    void findsTheNextSetBitBelowTheLimit() {
+        assertThat(BitmapWords.nextSetBit(bitmap(), 0, 140)).isZero();
+        assertThat(BitmapWords.nextSetBit(bitmap(), 1, 140)).isEqualTo(5);
+        assertThat(BitmapWords.nextSetBit(bitmap(), 6, 140)).isEqualTo(63);
+        assertThat(BitmapWords.nextSetBit(bitmap(), 65, 140)).isEqualTo(100);
+        assertThat(BitmapWords.nextSetBit(bitmap(), 131, 140)).isEqualTo(-1);
+        assertThat(BitmapWords.nextSetBit(bitmap(), 101, 130)).isEqualTo(-1);
+        assertThat(BitmapWords.nextSetBit(bitmap(), 140, 140)).isEqualTo(-1);
+    }
+
+    @Test
+    void endsARunAtTheFirstClearBitOrTheLimit() {
+        assertThat(BitmapWords.runEnd(bitmap(), 0, 140)).isEqualTo(1);
+        // a run across a word boundary
+        assertThat(BitmapWords.runEnd(bitmap(), 63, 140)).isEqualTo(65);
+        assertThat(BitmapWords.runEnd(bitmap(), 140, 256)).isEqualTo(256);
+        assertThat(BitmapWords.runEnd(bitmap(), 140, 200)).isEqualTo(200);
+    }
 }

@@ -41,9 +41,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Parquet file via the public API with a batch-eligible predicate and asserts
 /// the surviving rows match what the predicate semantically demands. Exercises
 /// `BatchMatchMerger` (compound merge and single-column
-/// alias), the `nextSetBit` / `scanRunEnd` helpers, and the `combinedWords`
-/// lifecycle across `loadNextBatch` — none of which the in-memory
-/// `BatchMatcherOracleTest` touches, since it merges the bitmaps itself.
+/// alias) and the reader's walk of the scan's selection a run at a time
+/// (`BitmapWords.nextSetBit` / `runEnd`) across batches — neither of which the
+/// in-memory `BatchMatcherOracleTest` touches, since it merges the bitmaps itself.
 class BatchMatcherRowReaderTest {
 
     /// 3 row groups × 5 rows. Columns: id (INT32, 1..15), price (FLOAT64, sorted
@@ -67,8 +67,8 @@ class BatchMatcherRowReaderTest {
 
     @Test
     void singleColumnBatchEligible_aliasesBatchMatches_returnsExpectedRows() throws Exception {
-        // Single-leaf batch-eligible — exercises the `combinedWords` aliasing branch
-        // in BatchMatchMerger where there is no merge to do.
+        // Single-leaf batch-eligible — exercises the aliasing branch in BatchMatchMerger,
+        // where there is no merge to do and the selection is the column's own bitmap.
         FilterPredicate filter = FilterPredicate.gt("id", 10);
 
         List<Integer> expected = idsMatching(row -> row.id > 10);
@@ -94,8 +94,8 @@ class BatchMatcherRowReaderTest {
 
     @Test
     void emptyResultBatch_advancesToNextBatch_returnsEmpty() throws Exception {
-        // id > 1000 matches nothing — every batch produces an all-zero combinedWords,
-        // hitting the anyBit == 0L early-exit and the nextSetBit return-(-1) path.
+        // id > 1000 matches nothing — every batch selects no row, and the scan passes it
+        // over without the reader seeing it.
         FilterPredicate filter = FilterPredicate.and(
                 FilterPredicate.gt("id", 1000),
                 FilterPredicate.lt("price", Double.MAX_VALUE));
@@ -107,8 +107,8 @@ class BatchMatcherRowReaderTest {
 
     @Test
     void matchAllPredicate_batchMatcherPath_returnsAllRows() throws Exception {
-        // Match-all serves every batch as one run through the plain cursor — exercises
-        // scanRunEnd plus the dense iteration loop.
+        // Match-all serves every batch whole through the plain cursor: the selection
+        // answers that every record matches.
         FilterPredicate filter = FilterPredicate.and(
                 FilterPredicate.gtEq("id", 0),
                 FilterPredicate.lt("price", Double.MAX_VALUE));
