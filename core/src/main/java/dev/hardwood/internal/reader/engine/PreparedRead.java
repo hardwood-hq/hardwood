@@ -55,22 +55,19 @@ public final class PreparedRead {
     private final ResolvedPredicate filter;
     /// the read's row limit, `0` for none: under a filter it counts matching rows
     private final long limit;
-    private final long skip;
     private final RowGroupPruning pruning;
     private final SchemaCompatibility compatibility;
     private final FileColumnOrdinals firstOrdinals;
     /// the first file's row groups its statistics keep
     private final RowGroupPruning.FilteredRowGroups firstKept;
-    /// the rows of the row group the skip lands in that precede it, and whether that row group's
-    /// plan masks them out; where it cannot, the reader drops them ([#leadingRows])
-    private final long leading;
-    private final boolean masked;
+    /// where the skip lands
+    private final SkipLanding landing;
     private boolean started;
 
     private PreparedRead(FileMetadataCache files, HardwoodContextImpl context, Tracking tracking, FileSchema schema,
-                         InputFile file, ReadProjection projection, ResolvedPredicate filter, long limit, long skip,
+                         InputFile file, ReadProjection projection, ResolvedPredicate filter, long limit,
                          RowGroupPruning pruning, SchemaCompatibility compatibility, FileColumnOrdinals firstOrdinals,
-                         RowGroupPruning.FilteredRowGroups firstKept, long leading, boolean masked) {
+                         RowGroupPruning.FilteredRowGroups firstKept, SkipLanding landing) {
         this.files = files;
         this.context = context;
         this.tracking = tracking;
@@ -79,13 +76,11 @@ public final class PreparedRead {
         this.projection = projection;
         this.filter = filter;
         this.limit = limit;
-        this.skip = skip;
         this.pruning = pruning;
         this.compatibility = compatibility;
         this.firstOrdinals = firstOrdinals;
         this.firstKept = firstKept;
-        this.leading = leading;
-        this.masked = masked;
+        this.landing = landing;
     }
 
     /// Prepares a read over the files of `files`.
@@ -116,21 +111,28 @@ public final class PreparedRead {
         FileColumnOrdinals firstOrdinals = FileColumnOrdinals.identity(schema.getColumnCount(), filter,
                 firstFile.boundsReadability());
         RowGroupPruning.FilteredRowGroups firstKept = pruning.filterRowGroups(first, file, firstOrdinals);
-        // the row group the skip lands in, past the row groups it drops whole, and the rows of it
-        // before the skip's end, reading the footers of the files it reaches on the caller's thread
+        return new PreparedRead(files, context, tracking, schema, file, projection, filter, limit, pruning,
+                compatibility, firstOrdinals, firstKept, land(files, schema, first, projection.decoded(), skip));
+    }
+
+    /// Where `skip` lands: the row group holding the first row it leaves, past the row groups it
+    /// drops whole, reading the footers of the files it reaches on the caller's thread; past every
+    /// file where it leaves no row.
+    private static SkipLanding land(FileMetadataCache files, FileSchema schema, List<RowGroup> first,
+                                    ProjectedSchema decoded, long skip) throws IOException {
         long left = skip;
-        for (int i = 0; i < files.inputFiles().size() && left > 0; i++) {
-            for (RowGroup rg : i == 0 ? first : files.getFileMetaData(i).rowGroups()) {
+        int file = 0;
+        for (; file < files.inputFiles().size() && left > 0; file++) {
+            List<RowGroup> rowGroups = file == 0 ? first : files.getFileMetaData(file).rowGroups();
+            for (int rowGroup = 0; rowGroup < rowGroups.size(); rowGroup++) {
+                RowGroup rg = rowGroups.get(rowGroup);
                 if (left < rg.numRows()) {
-                    boolean masked = i == 0 && takesMask(schema, projection.decoded(), rg);
-                    return new PreparedRead(files, context, tracking, schema, file, projection, filter, limit, skip,
-                            pruning, compatibility, firstOrdinals, firstKept, left, masked);
+                    return new SkipLanding(file, rowGroup, left, file == 0 && takesMask(schema, decoded, rg));
                 }
                 left -= rg.numRows();
             }
         }
-        return new PreparedRead(files, context, tracking, schema, file, projection, filter, limit, skip, pruning,
-                compatibility, firstOrdinals, firstKept, 0, false);
+        return new SkipLanding(file, 0, 0, false);
     }
 
     /// Whether the plan of `rg`, a row group of the first file, can mask out the rows before the
@@ -149,7 +151,7 @@ public final class PreparedRead {
     /// skip lands in that precede it, where its plan cannot mask them out; `0` otherwise. The read
     /// returns them, and counts them against its limit.
     public long leadingRows() {
-        return masked ? 0 : leading;
+        return landing.masked() ? 0 : landing.leading();
     }
 
     public String referenceFileName() {
@@ -231,8 +233,8 @@ public final class PreparedRead {
         return limit;
     }
 
-    long skip() {
-        return skip;
+    SkipLanding landing() {
+        return landing;
     }
 
     RowGroupPruning pruning() {
@@ -251,8 +253,20 @@ public final class PreparedRead {
         return firstKept;
     }
 
-    /// The rows before the skip's end the first row group's plan masks out, `0` where it masks none.
-    long maskedRows() {
-        return masked ? leading : 0;
+    /// Where a read's skip lands: the row group holding the first row the skip leaves, the rows of
+    /// it before that row, and whether that row group's plan masks them out; where it cannot, the
+    /// reader drops them ([#leadingRows]). A read without a skip lands at the first row group of
+    /// the first file, with no leading rows.
+    ///
+    /// @param file the index of the row group's file in the read
+    /// @param rowGroup the row group's index among its file's row groups the read lists
+    /// @param leading the rows of the row group before the skip's end
+    /// @param masked whether the row group's plan masks out `leading`
+    record SkipLanding(int file, int rowGroup, long leading, boolean masked) {
+
+        /// The rows the row group's plan masks out before the skip's end, `0` where it masks none.
+        long maskedRows() {
+            return masked ? leading : 0;
+        }
     }
 }

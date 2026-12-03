@@ -114,22 +114,22 @@ final class RowGroupPlanner {
     private final RowGroupPruning pruning;
     /// plans a unit's pages and ranges once its page index has arrived
     private final PagePlanner pages;
-    /// the rows the read's row limit leaves to list, and the leading rows its physical skip still
-    /// drops. Under a filter the budget counts
-    /// the rows of row groups statistics prove to match, every row of which is returned, and the
-    /// first one they leave undecided lifts it, as the batch plan's cap
+    /// the rows the read's row limit leaves to list. Under a filter the budget counts the rows of
+    /// row groups statistics prove to match, every row of which is returned, and the first one
+    /// they leave undecided lifts it, as the batch plan's cap
     private long budget;
     private final boolean filteredRead;
-    private long skip;
+    /// where the read's skip lands: the units before it are not listed
+    private final PreparedRead.SkipLanding landing;
 
     RowGroupPlanner(JobScheduler scheduler, RangeFetcher fetcher, BatchPublisher publisher, ReadFailure readFailure,
                     PageTracker tracker, HeaderScanner scanner, ColumnContext columns, BatchPlan batchPlan, ColumnSchema[] schemas, boolean[] filterOnly, RowGroupPruning pruning,
-                    long budget, boolean filteredRead, long skip, long maskedRows) {
+                    long budget, boolean filteredRead, PreparedRead.SkipLanding landing) {
         this.budget = budget;
         this.keptEstimate = new KeptRowsEstimate(batchPlan.capacity());
         this.filteredRead = filteredRead;
-        this.skip = skip;
-        this.pages = new PagePlanner(schemas, columns.forms(), filterOnly, pruning, maskedRows);
+        this.landing = landing;
+        this.pages = new PagePlanner(schemas, columns.forms(), filterOnly, pruning, landing.maskedRows());
         this.pruning = pruning;
         this.scheduler = scheduler;
         this.publisher = publisher;
@@ -157,7 +157,6 @@ final class RowGroupPlanner {
         List<UnitListing> listings = new ArrayList<>();
         List<IndexWindow.Member> members = new ArrayList<>();
         long budget = this.budget;
-        long skip = this.skip;
         long key = endKey;
         for (RowGroupPruning.FilteredRowGroup kept : filtered.rowGroups()) {
             RowGroup rg = kept.rowGroup();
@@ -167,12 +166,12 @@ final class RowGroupPlanner {
             if (filteredRead && !kept.alwaysMatches()) {
                 budget = Long.MAX_VALUE;
             }
-            if (skip >= rg.numRows()) {
-                skip -= rg.numRows();
+            int position = kept.fileRowGroupIndex();
+            if (rg.numRows() == 0 || fileIndex < landing.file()
+                    || fileIndex == landing.file() && position < landing.rowGroup()) {
                 continue;
             }
-            long leading = skip;
-            skip = 0;
+            long leading = fileIndex == landing.file() && position == landing.rowGroup() ? landing.leading() : 0;
             ColumnChunk[] chunks = new ColumnChunk[schemas.length];
             for (int c = 0; c < schemas.length; c++) {
                 chunks[c] = rg.columns().get(ordinals.fileOrdinal(schemas[c].columnIndex()));
@@ -198,7 +197,6 @@ final class RowGroupPlanner {
             fileReports.add(new FileReport(filtered.event(), endKey));
         }
         this.budget = budget;
-        this.skip = skip;
         endKey = key;
         startWindows(file, from, listings, members, windows, dictionaries);
     }
