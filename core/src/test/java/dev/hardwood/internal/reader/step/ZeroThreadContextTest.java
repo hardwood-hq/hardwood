@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
@@ -493,6 +494,37 @@ class ZeroThreadContextTest {
         }
     }
 
+    /// A row reader interrupted while it waits for a held read ends its `hasNext()` with an
+    /// [InterruptedIOException] rather than as the end of the rows, on the flat reader (`id`) and the
+    /// nested one (`v`) alike, and the read closes afterwards.
+    @ParameterizedTest
+    @ValueSource(strings = { "id", "v" })
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    void anInterruptedRowReaderStopsWaiting(String column) throws Exception {
+        try (HardwoodContextImpl context = HardwoodContextImpl.create(0);
+             HeldRead read = HeldRead.start(context, held -> {
+                 RowReader rows = held.reader.buildRowReader().projection(ColumnProjection.columns(column)).build();
+                 return () -> {
+                     if (!rows.hasNext()) {
+                         return false;
+                     }
+                     rows.next();
+                     return true;
+                 };
+             })) {
+            read.consumer.interrupt();
+            read.consumer.join();
+
+            String leaf = column.equals("id") ? "id" : "element";
+            assertThat(read.outcome).isInstanceOfSatisfying(InterruptedIOException.class,
+                    e -> assertThat(e).hasMessage("Interrupted while waiting for the next batch of column '" + leaf + "'"));
+            read.release();
+            read.closeReader();
+            assertThat(read.closeFailure).isNull();
+            read.assertFilesClosedOnce();
+        }
+    }
+
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aReadWhoseContextIsClosedFailsAtItsNextStep() throws Exception {
@@ -649,6 +681,7 @@ class ZeroThreadContextTest {
         final AtomicBoolean armed = new AtomicBoolean();
         final List<HeldInputFile> inputs = new ArrayList<>();
         ParquetFileReader reader;
+        /// The column readers of the read [#start(HardwoodContextImpl)] opens, `null` for another.
         ColumnReaders columns;
         Thread consumer;
         /// `Boolean.FALSE` once the consumer reached the end of the stream, or what it threw;
@@ -656,21 +689,35 @@ class ZeroThreadContextTest {
         volatile Object outcome;
         volatile Throwable closeFailure;
 
-        /// Opens the read with the last file's data reads held, takes its first batch, from the first
-        /// file, and starts the consumer, and returns once a data read is held and the consumer
-        /// waits for it.
+        /// A read's step: `false` at its end.
+        @FunctionalInterface
+        interface Step {
+            boolean next() throws IOException;
+        }
+
+        /// Opens the read of the column readers of `v`, as [#start(HardwoodContextImpl, Opener)] does.
         static HeldRead start(HardwoodContextImpl context) throws Exception {
+            return start(context, read -> {
+                read.columns = read.reader.buildColumnReaders(ColumnProjection.columns("v")).batchSize(100).build();
+                return read.columns::nextBatch;
+            });
+        }
+
+        /// Opens the read `open` builds with the last file's data reads held, takes its first step,
+        /// from the first file, and starts the consumer, and returns once a data read is held and
+        /// the consumer waits for it.
+        static HeldRead start(HardwoodContextImpl context, Opener open) throws Exception {
             HeldRead read = new HeldRead();
             for (int i = 0; i < files.size(); i++) {
                 read.inputs.add(new HeldInputFile(InputFile.of(files.get(i)), read, i == files.size() - 1));
             }
             read.reader = ParquetFileReader.openAll(List.copyOf(read.inputs), context);
             read.armed.set(true);
-            read.columns = read.reader.buildColumnReaders(ColumnProjection.columns("v")).batchSize(100).build();
-            assertThat(read.columns.nextBatch()).isTrue();
+            Step step = open.open(read);
+            assertThat(step.next()).isTrue();
             read.consumer = Thread.ofPlatform().start(() -> {
                 try {
-                    while (read.columns.nextBatch()) {
+                    while (step.next()) {
                         // reads until the hold stops it
                     }
                     read.outcome = Boolean.FALSE;
@@ -686,6 +733,12 @@ class ZeroThreadContextTest {
                 Thread.onSpinWait();
             }
             return read;
+        }
+
+        /// Builds a read's step from the held read, whose reader is open.
+        @FunctionalInterface
+        interface Opener {
+            Step open(HeldRead read) throws IOException;
         }
 
         void release() {

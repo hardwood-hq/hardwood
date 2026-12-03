@@ -8,6 +8,7 @@
 package dev.hardwood.internal.reader.batch;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -409,6 +410,17 @@ public class BatchExchange<B> {
     }
 
     // ==================== Consumer Side ====================
+
+    /// The failure of a consumer interrupted while it waited in [#poll()], `e`, with the thread's
+    /// interrupt status restored: the read is not at its end, and the consumer must not report
+    /// that it is.
+    public InterruptedIOException interrupted(InterruptedException e) {
+        Thread.currentThread().interrupt();
+        InterruptedIOException interrupted = new InterruptedIOException(
+                "Interrupted while waiting for the next batch of column '" + columnName + "'");
+        interrupted.initCause(e);
+        return interrupted;
+    }
 
     /// Polls for the next batch. Returns the batch if available, or `null` if
     /// the pipeline has finished and the queue is drained.

@@ -88,16 +88,12 @@ final class ColumnCursor {
         return false;
     }
 
-    private <B> B poll(BatchExchange<B> exchange) throws IOException {
+    private static <B> B poll(BatchExchange<B> exchange) throws IOException {
         try {
             return exchange.poll();
         }
         catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            InterruptedIOException interrupted = new InterruptedIOException(
-                    "Interrupted while waiting for the next batch of column '" + column.name() + "'");
-            interrupted.initCause(e);
-            throw interrupted;
+            throw exchange.interrupted(e);
         }
     }
 
