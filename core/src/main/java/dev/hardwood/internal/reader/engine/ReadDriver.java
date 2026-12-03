@@ -231,7 +231,7 @@ final class ReadDriver {
         if (!started.isEmpty()) {
             JobScheduler.Job<?> job = started.getFirst();
             return new IllegalStateException("The read of column '" + column + "' missed a wake-up: no job was in flight, and a "
-                    + job.kind().name().toLowerCase(Locale.ROOT) + " job at row " + job.key() + " could start");
+                    + job.kind().name().toLowerCase(Locale.ROOT) + " job at sequence number " + job.sequence() + " could start");
         }
         if (scheduler.waitingForRoom()) {
             // the start's charge did not fit: R's next release wakes the read
@@ -291,7 +291,8 @@ final class ReadDriver {
 
     /// [#drainAndUnlock()], keeping out of the dispatch, where `keepOne`, the first CPU job a poll
     /// started (a plan first, as the scheduler starts plans ahead of other work, otherwise the
-    /// lowest keyed) for the calling thread to run; returns it, `null` where none was started.
+    /// lowest sequence number) for the calling thread to run; returns it, `null` where none was
+    /// started.
     private JobScheduler.Job<?> drainAndUnlock(boolean keepOne) {
         JobScheduler.Job<?> kept = null;
         do {

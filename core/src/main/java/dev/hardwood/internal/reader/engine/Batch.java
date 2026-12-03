@@ -18,44 +18,45 @@ import dev.hardwood.internal.reader.pipeline.BatchCell;
 /// `NestedColumnBatch`), which the column publishes to its consumer. Written under the read's lock.
 final class Batch {
 
-    /// the key of its first row, and the key past its last row of the row groups batched so far
-    private final long key;
-    private long endKey;
-    /// the read's row it starts at, which a filter makes fewer than its key
-    private final long row;
+    /// the sequence number of its first row, and the sequence number past its last row of the row
+    /// groups batched so far
+    private final long sequence;
+    private long endSequence;
+    /// the read's row it starts at, which a filter makes fewer than its sequence number
+    private final long readRow;
     private final BatchCell<?>[] cells;
     private final boolean[] complete;
     private int columnsLeft;
     /// the ranges its pages were decoded from, held until every column has published it
     private final List<RangeFetch> held = new ArrayList<>(0);
 
-    Batch(long key, long row, int columns) {
-        this.key = key;
-        this.row = row;
-        this.endKey = key;
+    Batch(long sequence, long readRow, int columns) {
+        this.sequence = sequence;
+        this.readRow = readRow;
+        this.endSequence = sequence;
         this.cells = new BatchCell<?>[columns];
         this.complete = new boolean[columns];
         this.columnsLeft = columns;
     }
 
-    /// The key of its first row.
-    long key() {
-        return key;
+    /// The sequence number of its first row.
+    long sequence() {
+        return sequence;
     }
 
-    /// The key past its last row of the row groups batched so far.
-    long endKey() {
-        return endKey;
+    /// The sequence number past its last row of the row groups batched so far.
+    long endSequence() {
+        return endSequence;
     }
 
-    /// A row group the plan continues it in extends it to `endKey`.
-    void extendTo(long endKey) {
-        this.endKey = endKey;
+    /// A row group the plan continues it in extends it to `endSequence`.
+    void extendTo(long endSequence) {
+        this.endSequence = endSequence;
     }
 
     /// The read's row it starts at.
-    long row() {
-        return row;
+    long readRow() {
+        return readRow;
     }
 
     /// The cell `column` opened for it, `null` where none is open.

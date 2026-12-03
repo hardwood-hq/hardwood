@@ -44,9 +44,9 @@ class ReadDriverTest {
         context.close();
     }
 
-    private JobScheduler.Job<String> job(String name, long key, long cost, JobScheduler.Kind kind, Charge charge,
+    private JobScheduler.Job<String> job(String name, long sequence, long cost, JobScheduler.Kind kind, Charge charge,
                                          Runnable then) {
-        return new JobScheduler.Job<>(key, cost, kind, charge, buffers -> name, value -> {
+        return new JobScheduler.Job<>(sequence, cost, kind, charge, buffers -> name, value -> {
             applied.add(value);
             then.run();
         }, t -> applied.add(name + " failed: " + t.getMessage()));
@@ -378,9 +378,9 @@ class ReadDriverTest {
         d.checkProgress("c", () -> consumerWaits, () -> waitsOnOtherRead);
     }
 
-    private void addDecodeAt(ReadDriver d, long key) {
+    private void addDecodeAt(ReadDriver d, long sequence) {
         JobScheduler s = d.scheduler();
-        d.submit(() -> s.add(job("decode", key, 0, JobScheduler.Kind.DECODE, null, () -> {
+        d.submit(() -> s.add(job("decode", sequence, 0, JobScheduler.Kind.DECODE, null, () -> {
         })));
     }
 
@@ -392,8 +392,8 @@ class ReadDriverTest {
         checkProgress(d);
 
         assertThat(applied).containsExactly("abandoned: The read of column 'c' stalled: no job is in flight, and the lowest "
-                + "pending job, a decode job at row 10, lies past the look-ahead; the consumer needs the rows below 10, "
-                + "and decodes reach row 10");
+                + "pending job, a decode job at sequence number 10, lies past the look-ahead; the consumer needs "
+                + "sequence numbers below 10, and decodes reach sequence number 10");
         assertThat(queue.runOne()).as("no job starts past the stall").isFalse();
     }
 
@@ -404,7 +404,7 @@ class ReadDriverTest {
         checkProgress(d);
 
         assertThat(applied).containsExactly("abandoned: The read of column 'c' stalled: no job is in flight or pending; "
-                + "the consumer needs the rows below 10, and decodes reach row 10");
+                + "the consumer needs sequence numbers below 10, and decodes reach sequence number 10");
     }
 
     @Test
@@ -418,8 +418,8 @@ class ReadDriverTest {
         checkProgress(d);
 
         assertThat(applied).containsExactly("abandoned: The read of column 'c' stalled: no job is in flight, and the lowest "
-                + "pending job, a plan job at row 7, lies past the read's end at row 5; the consumer needs the rows "
-                + "below 10, and decodes reach row 10");
+                + "pending job, a plan job at sequence number 7, lies past the read's end at sequence number 5; the "
+                + "consumer needs sequence numbers below 10, and decodes reach sequence number 10");
     }
 
     @Test
@@ -483,7 +483,7 @@ class ReadDriverTest {
         checkProgress(d);
 
         assertThat(applied).containsExactly("abandoned: The read of column 'c' missed a wake-up: no job was in flight, "
-                + "and a decode job at row 10 could start");
+                + "and a decode job at sequence number 10 could start");
         assertThat(queue.runOne()).as("the job is not dispatched").isFalse();
     }
 
@@ -502,7 +502,7 @@ class ReadDriverTest {
         d.close();
 
         assertThat(applied).containsExactly("abandoned: The read of column 'c' missed a wake-up: no job was in flight, "
-                + "and a decode job at row 10 could start");
+                + "and a decode job at sequence number 10 could start");
         assertThat(context.readAheadBuffer().held()).isZero();
     }
 

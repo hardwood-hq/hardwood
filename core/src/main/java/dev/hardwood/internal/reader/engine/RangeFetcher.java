@@ -18,10 +18,10 @@ import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.io.ReadRanges;
 
-/// Fetches a read's ranges ([RangeFetch]), the planner's as well as a batched unit's, each as a
-/// job of the read's [JobScheduler]; lowers the key of a fetch not yet started where a page in it
-/// turns out to serve an earlier row; and releases each range once its last reader is done. Used
-/// under the read's lock, except the fetches' work.
+/// Fetches a read's ranges ([RangeFetch]), the planner's as well as a batched unit's, each as a job
+/// of the read's [JobScheduler]; lowers the sequence number of a fetch not yet started where a page
+/// in it turns out to serve an earlier row; and releases each range once its last reader is done.
+/// Used under the read's lock, except the fetches' work.
 final class RangeFetcher {
 
     private final JobScheduler scheduler;
@@ -32,13 +32,13 @@ final class RangeFetcher {
         this.scheduler = scheduler;
     }
 
-    /// Fetches `r` from `file` as a job keyed at `key`, ending its output ([RangeFetch#output]),
-    /// which pages, scans and the planner wait on; a fetch that fails returns its charge. A range
-    /// already held, such as a slice of a file's tail, needs no fetch.
+    /// Fetches `r` from `file` as a job at sequence number `sequence`, ending its output
+    /// ([RangeFetch#output]), which pages, scans and the planner wait on; a fetch that fails
+    /// returns its charge. A range already held, such as a slice of a file's tail, needs no fetch.
     ///
     /// @throws IllegalStateException if `r`'s fetch is under way or has failed: its output ends
-    ///         once
-    void fetch(InputFile file, RangeFetch r, long key) {
+    ///        once
+    void fetch(InputFile file, RangeFetch r, long sequence) {
         if (r.output().hasValue()) {
             return;
         }
@@ -46,7 +46,7 @@ final class RangeFetcher {
             throw new IllegalStateException("The range at offset " + r.range().start() + " (length "
                     + r.range().length() + ") is fetched twice");
         }
-        JobScheduler.Job<ByteBuffer> job = new JobScheduler.Job<>(key, r.range().length(), JobScheduler.Kind.FETCH,
+        JobScheduler.Job<ByteBuffer> job = new JobScheduler.Job<>(sequence, r.range().length(), JobScheduler.Kind.FETCH,
                 r.charge(), buffers -> {
                     try (FetchReason.Scope ignored = FetchReason.set(r.range().reason())) {
                         return ReadRanges.read(file, r.range().start(), r.range().length());
@@ -80,15 +80,15 @@ final class RangeFetcher {
         }
     }
 
-    /// A scan found a page serving row `key` in `ranges`: each holds it as one more reader until it
-    /// is done, and a fetch not started yet is keyed at `key` where that is lower, as the consumer's
-    /// need must reach its bytes.
-    void pageIn(List<RangeFetch> ranges, long key) {
+    /// A scan found a page serving sequence number `sequence` in `ranges`: each holds it as one
+    /// more reader until it is done, and a fetch not started yet is moved to `sequence` where that
+    /// is lower, as the consumer's need must reach its bytes.
+    void pageIn(List<RangeFetch> ranges, long sequence) {
         for (RangeFetch r : ranges) {
             r.addReader();
             JobScheduler.Job<ByteBuffer> job = fetching.get(r);
             if (job != null) {
-                scheduler.lower(job, key);
+                scheduler.lower(job, sequence);
             }
         }
     }

@@ -67,7 +67,7 @@ class LookAheadAcrossRowGroupsTest {
                              false, false, BATCH_SIZE, BATCH_SIZE, List.of(exchange), null)) {
             engine.awaitQuiescent();
 
-            assertThat(engine.batchedKey()).isGreaterThanOrEqualTo(6L * ROW_GROUP_ROWS);
+            assertThat(engine.batchedSequence()).isGreaterThanOrEqualTo(6L * ROW_GROUP_ROWS);
         }
     }
 

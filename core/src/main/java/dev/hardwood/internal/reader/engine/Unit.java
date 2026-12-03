@@ -109,9 +109,10 @@ sealed interface Unit {
     record Batched(UnitListing listing, UnitPlan plan, BatchPlan.RowGroupParts parts, List<Event> events)
             implements Unit {
 
-        /// The key of the unit's row `row`: the key of the rows it reads before it.
-        long key(long row) {
-            return parts.key(plan.rows().rowCount(row));
+        /// The sequence number of the unit's row `row`: the sequence number of the rows it reads
+        /// before it.
+        long sequence(long row) {
+            return parts.sequence(plan.rows().rowCount(row));
         }
     }
 

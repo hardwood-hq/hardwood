@@ -7,31 +7,32 @@
  */
 package dev.hardwood.internal.reader.engine;
 
-/// The read's failure: the first row the failed work served, the column it was met in, and whether
-/// it has settled. The lowest row wins, and of two failures at one row the lower column's, the one a
-/// reader taking its columns in lockstep meets first; an `Error` is the JVM's and no row's, and wins
-/// at once. Until no work at or before its row is left, a lower failure can still take its place,
-/// so no column meets it before it settles. Used under the read's lock.
+/// The read's failure: the sequence number of the first row the failed work served, the column it
+/// was met in, and whether it has settled. The lowest sequence number wins, and of two failures at
+/// one row the lower column's, the one a reader taking its columns in lockstep meets first; an
+/// `Error` is the JVM's and no row's, and wins at once. Until no work at or before its row is left,
+/// a lower failure can still take its place, so no column meets it before it settles. Used under
+/// the read's lock.
 final class ReadFailure {
 
     private Throwable cause;
-    private long row = Long.MAX_VALUE;
+    private long sequence = Long.MAX_VALUE;
     /// the column the failure was met in, `-1` for none
     private int column = -1;
     private boolean settled;
 
-    /// The read fails at `key`, the first row the failed work served, in no column.
-    void failAt(long key, Throwable t) {
-        failAt(key, -1, t);
+    /// The read fails at `sequence`, the first row the failed work served, in no column.
+    void failAt(long sequence, Throwable t) {
+        failAt(sequence, -1, t);
     }
 
-    /// The read fails at `key`, met in `column`.
-    void failAt(long key, int column, Throwable t) {
+    /// The read fails at `sequence`, met in `column`.
+    void failAt(long sequence, int column, Throwable t) {
         if (t instanceof Error) {
-            key = Long.MIN_VALUE;
+            sequence = Long.MIN_VALUE;
         }
-        if (key < row || key == row && column < this.column) {
-            row = key;
+        if (sequence < this.sequence || sequence == this.sequence && column < this.column) {
+            this.sequence = sequence;
             this.column = column;
             cause = t;
             settled = false;
@@ -56,9 +57,10 @@ final class ReadFailure {
         return cause != null;
     }
 
-    /// The first row the failure served, `Long.MAX_VALUE` while the read has not failed.
-    long row() {
-        return row;
+    /// The sequence number of the first row the failure served, `Long.MAX_VALUE` while the read
+    /// has not failed.
+    long sequence() {
+        return sequence;
     }
 
     /// What the read failed with, `null` while it has not.

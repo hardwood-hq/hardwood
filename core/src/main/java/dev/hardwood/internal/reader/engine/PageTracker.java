@@ -77,11 +77,12 @@ final class PageTracker {
     /// Starts tracking the pages of `u`, once it is batched: fetches its ranges, decodes its
     /// dictionary pages, and tracks its planned pages a slice of rows at a time as the look-ahead
     /// reaches them ([#trackSlice]); returns the ranges and the placement's chunks, for the scans
-    /// of its chunks without an OffsetIndex. A range is keyed at the first row its planned pages
-    /// serve, or, read by a scan, at the row as far into the chunk as it lies. Each planned page
-    /// in a range is one of its readers from here, before the page is tracked; tracking holds each
-    /// range as one more reader, so that one its pages are done with stays until the scans hold
-    /// it too ([#handedToScans]). A column in `skipped` is not read in `u`: its chunk has no pages.
+    /// of its chunks without an OffsetIndex. A range is ordered at the sequence number of the first
+    /// row its planned pages serve, or, read by a scan, at the row as far into the chunk as it
+    /// lies. Each planned page in a range is one of its readers from here, before the page is
+    /// tracked; tracking holds each range as one more reader, so that one its pages are done with
+    /// stays until the scans hold it too ([#handedToScans]). A column in `skipped` is not read in
+    /// `u`: its chunk has no pages.
     ScanInput track(Unit.Batched u, BitSet skipped) {
         List<RangeFetch> ranges = new ArrayList<>();
         int n = u.plan().pages().length;
@@ -92,10 +93,10 @@ final class PageTracker {
             ranges.add(r);
         }
         // the first row each range serves among the pages planned in it
-        long[] keys = new long[ranges.size()];
-        Arrays.fill(keys, Long.MAX_VALUE);
+        long[] sequences = new long[ranges.size()];
+        Arrays.fill(sequences, Long.MAX_VALUE);
         // the column of that row's page, the lowest where two serve it
-        int[] keyColumns = new int[ranges.size()];
+        int[] sequenceColumns = new int[ranges.size()];
         Slices slices = new Slices(u, ranges, placements, new ChunkDictionary[n], new int[n], new int[n]);
         long first = Long.MAX_VALUE;
         for (int c = 0; c < n; c++) {
@@ -109,8 +110,8 @@ final class PageTracker {
                 placement.allAdded();
                 continue;
             }
-            long firstKey = u.key(needed.getFirst().location().firstRowIndex());
-            first = Math.min(first, firstKey);
+            long firstSequence = u.sequence(needed.getFirst().location().firstRowIndex());
+            first = Math.min(first, firstSequence);
             DictionaryPlan plan = u.plan().dictionaries()[c];
             if (plan instanceof DictionaryPlan.Preloaded preloaded) {
                 // decoded by the unit's dictionary pruning
@@ -121,7 +122,7 @@ final class PageTracker {
                 long start = page.location().offset();
                 int length = page.location().compressedPageSize();
                 ChunkDictionary dictionary = new ChunkDictionary();
-                TrackedPage dictionaryPage = new TrackedPage(u, c, firstKey, page,
+                TrackedPage dictionaryPage = new TrackedPage(u, c, firstSequence, page,
                         RangeFetch.overlapping(ranges, start, start + length), dictionary);
                 if (refused(dictionaryPage)) {
                     // its data pages cannot decode without it, so none of the chunk is read
@@ -129,7 +130,7 @@ final class PageTracker {
                     continue;
                 }
                 slices.dictionaries()[c] = dictionary;
-                lowerKeys(ranges, keys, keyColumns, c, firstKey, start, length);
+                lowerSequences(ranges, sequences, sequenceColumns, c, firstSequence, start, length);
                 addDictionaryPage(dictionaryPage);
             }
             reportPagesLocated(u.listing().file().name(), u.listing().rowGroup(), columns.schema(c), needed.size(),
@@ -137,27 +138,27 @@ final class PageTracker {
             slices.ends()[c] = needed.size();
             for (int i = 0; i < needed.size(); i++) {
                 NeededPage page = needed.get(i);
-                long key = u.key(page.location().firstRowIndex());
-                // refused before it lowers its ranges' keys, so that a range only it or the
-                // chunk's later pages read is keyed past the failure and never fetched; neither
+                long sequence = u.sequence(page.location().firstRowIndex());
+                // refused before it lowers its ranges' sequence numbers, so that a range only it or the
+                // chunk's later pages read is past the failure and never fetched; neither
                 // is tracked
                 Exception tooLarge = tooLarge(u, c, page);
                 if (tooLarge != null) {
-                    readFailure.failAt(key, c, tooLarge);
+                    readFailure.failAt(sequence, c, tooLarge);
                     slices.ends()[c] = i;
                     break;
                 }
-                lowerKeys(ranges, keys, keyColumns, c, key, page.location().offset(),
+                lowerSequences(ranges, sequences, sequenceColumns, c, sequence, page.location().offset(),
                         page.location().compressedPageSize());
             }
         }
         for (int i = 0; i < ranges.size(); i++) {
-            fetcher.fetch(u.listing().file(), ranges.get(i), key(u, ranges.get(i), keys[i]));
+            fetcher.fetch(u.listing().file(), ranges.get(i), sequence(u, ranges.get(i), sequences[i]));
         }
         if (first != Long.MAX_VALUE) {
             for (int i = 0; i < ranges.size(); i++) {
-                if (keys[i] != Long.MAX_VALUE) {
-                    failOnFailure(ranges.get(i), keys[i], keyColumns[i]);
+                if (sequences[i] != Long.MAX_VALUE) {
+                    failOnFailure(ranges.get(i), sequences[i], sequenceColumns[i]);
                 }
             }
             addSlice(slices, first);
@@ -171,10 +172,10 @@ final class PageTracker {
     /// A range that fails fails the read at the first row its planned pages serve, in that page's
     /// column, as that page would once tracked: the read meets the failure however far ahead of the
     /// slices tracked it lies.
-    private void failOnFailure(RangeFetch r, long key, int column) {
+    private void failOnFailure(RangeFetch r, long sequence, int column) {
         r.output().whenEnded(() -> {
             if (r.output().failure() != null) {
-                readFailure.failAt(key, column, r.output().failure());
+                readFailure.failAt(sequence, column, r.output().failure());
             }
         });
     }
@@ -186,19 +187,19 @@ final class PageTracker {
                           ChunkDictionary[] dictionaries, int[] next, int[] ends) {
     }
 
-    /// Tracks the slice of `slices` starting at row `key` once the look-ahead reaches it: a job
-    /// held back as a decode is, whose work is nothing.
-    private void addSlice(Slices slices, long key) {
-        scheduler.add(new JobScheduler.Job<Void>(key, 0, JobScheduler.Kind.DECODE, null, buffers -> null,
-                done -> trackSlice(slices, key), t -> readFailure.failAt(key, t)));
+    /// Tracks the slice of `slices` starting at sequence number `sequence` once the look-ahead
+    /// reaches it: a job held back as a decode is, whose work is nothing.
+    private void addSlice(Slices slices, long sequence) {
+        scheduler.add(new JobScheduler.Job<Void>(sequence, 0, JobScheduler.Kind.DECODE, null, buffers -> null,
+                done -> trackSlice(slices, sequence), t -> readFailure.failAt(sequence, t)));
     }
 
-    /// Tracks each column's planned pages starting below `key` plus a slice's rows, places them,
-    /// and adds the slice starting at the first page left; a column with none left has every page
-    /// added.
-    private void trackSlice(Slices slices, long key) {
+    /// Tracks each column's planned pages starting below `sequence` plus a slice's rows, places
+    /// them, and adds the slice starting at the first page left; a column with none left has every
+    /// page added.
+    private void trackSlice(Slices slices, long sequence) {
         Unit.Batched u = slices.unit();
-        long end = key + sliceRows;
+        long end = sequence + sliceRows;
         long next = Long.MAX_VALUE;
         for (int c = 0; c < slices.next().length; c++) {
             List<NeededPage> needed = u.plan().pages()[c];
@@ -208,9 +209,9 @@ final class PageTracker {
             int i = slices.next()[c];
             int last = slices.ends()[c];
             List<TrackedPage> slice = new ArrayList<>();
-            for (; i < last && u.key(needed.get(i).location().firstRowIndex()) < end; i++) {
+            for (; i < last && u.sequence(needed.get(i).location().firstRowIndex()) < end; i++) {
                 NeededPage page = needed.get(i);
-                slice.add(new TrackedPage(u, c, u.key(page.location().firstRowIndex()), page,
+                slice.add(new TrackedPage(u, c, u.sequence(page.location().firstRowIndex()), page,
                         RangeFetch.overlapping(slices.ranges(), page.location().offset(),
                                 page.location().offset() + page.location().compressedPageSize()),
                         slices.dictionaries()[c]));
@@ -223,7 +224,7 @@ final class PageTracker {
                 slices.placements()[c].allAdded();
             }
             else if (i < last) {
-                next = Math.min(next, u.key(needed.get(i).location().firstRowIndex()));
+                next = Math.min(next, u.sequence(needed.get(i).location().firstRowIndex()));
             }
             place(c);
         }
@@ -238,20 +239,20 @@ final class PageTracker {
         fetcher.readersDone(input.ranges());
     }
 
-    /// The row `r` serves first: its first page's, `pageKey`, or for a chunk a scan reads, the row
-    /// as far into the chunk as the range lies.
-    private static long key(Unit.Batched u, RangeFetch r, long pageKey) {
-        long key = pageKey;
+    /// The sequence number of the row `r` serves first: its first page's, `pageSequence`, or for a
+    /// chunk a scan reads, the row as far into the chunk as the range lies.
+    private static long sequence(Unit.Batched u, RangeFetch r, long pageSequence) {
+        long sequence = pageSequence;
         long rows = u.listing().metaData().numRows();
         for (int c = 0; c < u.plan().pages().length; c++) {
             long start = u.listing().chunks()[c].chunkStartOffset();
             long length = u.listing().chunks()[c].metaData().totalCompressedSize();
             long into = Math.max(0, r.range().start() - start);
             if (u.plan().pages()[c] == null && r.range().overlaps(start, start + length)) {
-                key = Math.min(key, u.key((long) (rows * (double) into / length)));
+                sequence = Math.min(sequence, u.sequence((long) (rows * (double) into / length)));
             }
         }
-        return key;
+        return sequence;
     }
 
     /// Adds `tracked`, a dictionary page, which decodes once its bytes are there.
@@ -268,25 +269,25 @@ final class PageTracker {
 
     /// Whether `tracked`, a page a header scan found or a planned chunk's dictionary page, is
     /// refused for storing more bytes than the read's working-set limit ([#tooLarge]), checked
-    /// before its ranges are keyed to it and it is added: the read fails at the page, which is
-    /// never added and holds no range, and a refused dictionary page fails its chunk's dictionary,
-    /// which the chunk's data pages wait on.
+    /// before its ranges take its sequence number and it is added: the read fails at the page,
+    /// which is never added and holds no range, and a refused dictionary page fails its chunk's
+    /// dictionary, which the chunk's data pages wait on.
     boolean refused(TrackedPage tracked) {
         Exception tooLarge = tooLarge(tracked.unit(), tracked.column(), tracked.page());
         if (tooLarge == null) {
             return false;
         }
-        readFailure.failAt(tracked.key(), tracked.column(), tooLarge);
+        readFailure.failAt(tracked.sequence(), tracked.column(), tooLarge);
         if (!tracked.data()) {
             tracked.dictionary().output().failed(tooLarge);
         }
         return true;
     }
 
-    /// The failure of `page`, of `column` in `u`, where the bytes it stores alone exceed the
-    /// read's working-set limit ([WorkingSet.Column#requireStorable]); `null` where they do not. A
-    /// page of a planned chunk is checked before its ranges are keyed to it, and one a scan finds
-    /// before the scan keys them ([#refused]).
+    /// The failure of `page`, of `column` in `u`, where the bytes it stores alone exceed the read's
+    /// working-set limit ([WorkingSet.Column#requireStorable]); `null` where they do not. A page of
+    /// a planned chunk is checked before its ranges take its sequence number, and one a scan finds
+    /// before the scan orders them ([#refused]).
     private Exception tooLarge(Unit.Batched u, int column, NeededPage page) {
         try {
             columns.workingSet(column).requireStorable(page.location().compressedPageSize(),
@@ -315,18 +316,18 @@ final class PageTracker {
     }
 
     /// Each of `ranges` that holds part of `[offset, offset + length)`, a page of `column` serving
-    /// row `key`, has the page as one more reader until it is done; its entry in `keys` is lowered
-    /// to `key`, recording the column in `keyColumns`. Columns come in ascending order, so of two
-    /// pages serving one row the lower column's stays.
-    private static void lowerKeys(List<RangeFetch> ranges, long[] keys, int[] keyColumns, int column, long key,
-                                  long offset, int length) {
+    /// sequence number `sequence`, has the page as one more reader until it is done; its entry in
+    /// `sequences` is lowered to `sequence`, recording the column in `sequenceColumns`. Columns
+    /// come in ascending order, so of two pages serving one row the lower column's stays.
+    private static void lowerSequences(List<RangeFetch> ranges, long[] sequences, int[] sequenceColumns,
+                                       int column, long sequence, long offset, int length) {
         for (int i = 0; i < ranges.size(); i++) {
             RangeFetch r = ranges.get(i);
             if (r.range().overlaps(offset, offset + length)) {
                 r.addReader();
-                if (key < keys[i]) {
-                    keys[i] = key;
-                    keyColumns[i] = column;
+                if (sequence < sequences[i]) {
+                    sequences[i] = sequence;
+                    sequenceColumns[i] = column;
                 }
             }
         }
@@ -449,7 +450,7 @@ final class PageTracker {
         ColumnSchema schema = columns.schema(tracked.column());
         BatchValueForm form = columns.form(tracked.column());
         Charge charge = new Charge();
-        return new JobScheduler.Job<>(tracked.key(), charged, JobScheduler.Kind.DECODE, charge, buffers -> {
+        return new JobScheduler.Job<>(tracked.sequence(), charged, JobScheduler.Kind.DECODE, charge, buffers -> {
                     PageSource page = new PageSource(tracked);
                     long own = charged > 0 ? 0 : taskBytes(tracked, schema, form, page);
                     if (own > DecodeBuffers.RETAINED_BYTES) {
@@ -523,7 +524,7 @@ final class PageTracker {
     /// `tracked` failed with `t`, in its decode or in what it waited for: the read fails at the page,
     /// which is done.
     private void failed(TrackedPage tracked, Throwable t) {
-        readFailure.failAt(tracked.key(), tracked.column(), t);
+        readFailure.failAt(tracked.sequence(), tracked.column(), t);
         done(tracked);
     }
 

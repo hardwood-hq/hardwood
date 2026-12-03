@@ -19,13 +19,13 @@ import dev.hardwood.internal.reader.plan.BatchPlan;
 /// Keeps a read's batches in plan order and publishes them: it records where each column's
 /// placement opens its next cell, publishes each column's completed batches into its exchange in
 /// row order, holds the ranges a batch's pages were decoded from until every column has published
-/// it, and ends each column with the read's failure ([ReadFailure]) once settled, at the first batch
-/// whose rows reach the failure's row. Used under the read's lock.
+/// it, and ends each column with the read's failure ([ReadFailure]) once settled, at the first
+/// batch whose rows reach the failure's row. Used under the read's lock.
 ///
 /// A batch is made as the read reaches it, not as its unit is batched: by a placement opening a
 /// cell in it, or by a column that reads its unit publishing up to it; the consumer's position
-/// reads the key of a batch not yet made from its unit's parts. Each unit's batches are placed
-/// by arithmetic on its parts, so none needs the batches before it made, and the batches a
+/// reads the sequence number of a batch not yet made from its unit's parts. Each unit's batches are
+/// placed by arithmetic on its parts, so none needs the batches before it made, and the batches a
 /// read holds follow the rows its pages deliver, at most one batch ahead of them, rather than the
 /// rows a footer declares, which no page has confirmed yet. A column that skips a unit passes its
 /// batches without making them until the read's failure has settled; it then makes them up to the
@@ -74,15 +74,15 @@ final class BatchPublisher {
             return made.size() == count();
         }
 
-        /// The key its part `part` starts at.
-        long key(int part) {
-            return parts.key(parts.rowsBefore(part));
+        /// The sequence number its part `part` starts at.
+        long sequence(int part) {
+            return parts.sequence(parts.rowsBefore(part));
         }
 
         /// Makes its next batch, of `columns` columns.
         Batch makeNext(int columns, ColumnQueue publishable) {
             int part = firstPart + made.size();
-            Batch b = new Batch(key(part), parts.readRow(parts.rowsBefore(part)), columns);
+            Batch b = new Batch(sequence(part), parts.readRow(parts.rowsBefore(part)), columns);
             take(b, part, publishable);
             made.add(b);
             return b;
@@ -91,7 +91,7 @@ final class BatchPublisher {
         /// Takes its part `part` into `b`: extends it to the part's end and marks the
         /// columns that skip it.
         void take(Batch b, int part, ColumnQueue publishable) {
-            b.extendTo(key(part) + parts.partRows(part));
+            b.extendTo(sequence(part) + parts.partRows(part));
             for (int c = skipped.nextSetBit(0); c >= 0; c = skipped.nextSetBit(c + 1)) {
                 b.completed(c);
                 publishable.add(c);
@@ -176,8 +176,8 @@ final class BatchPublisher {
         recountConsumerNext();
     }
 
-    /// A unit is batched: its parts are `parts`, its first row at key `parts.base()`, and
-    /// the columns in `skipped` are not read in it. A first part that continues the batch the
+    /// A unit is batched: its parts are `parts`, its first row at sequence number `parts.base()`,
+    /// and the columns in `skipped` are not read in it. A first part that continues the batch the
     /// unit before left open extends it as soon as that batch is made.
     void add(BatchPlan.RowGroupParts parts, BitSet skipped) {
         if (parts.partCount() == 0) {
@@ -298,9 +298,9 @@ final class BatchPublisher {
             throw new IllegalStateException("Column " + column + " opens a batch at row " + cell.firstRow()
                     + " past the batches planned");
         }
-        if (b.row() != cell.firstRow()) {
+        if (b.readRow() != cell.firstRow()) {
             throw new IllegalStateException("Column " + column + " opens a batch at row " + cell.firstRow()
-                    + ", the plan at " + b.row());
+                    + ", the plan at " + b.readRow());
         }
         opened[column] = i + 1;
         cell.batchIndex(i);
@@ -354,9 +354,9 @@ final class BatchPublisher {
         }
     }
 
-    /// Publishes each column's completed batches in order as far as its exchange takes them,
-    /// then its failure once it reaches it, or its end once `allBatched` and every batch is
-    /// published. `batchedTo` is the key below which every batch has been added. Visits only the
+    /// Publishes each column's completed batches in order as far as its exchange takes them, then
+    /// its failure once it reaches it, or its end once `allBatched` and every batch is published.
+    /// `batchedTo` is the sequence number below which every batch has been added. Visits only the
     /// columns that may publish, those that become so as others publish included.
     void publish(long batchedTo, boolean allBatched) {
         for (int c = publishable.poll(); c >= 0; c = publishable.poll()) {
@@ -373,7 +373,7 @@ final class BatchPublisher {
                 // the columns that read the unit make its batches
                 return;
             }
-            if (i == planned ? batchedTo >= readFailure.row() : batch(i).endKey() > readFailure.row()) {
+            if (i == planned ? batchedTo >= readFailure.sequence() : batch(i).endSequence() > readFailure.sequence()) {
                 if (!readFailure.settled()) {
                     return;
                 }
@@ -459,35 +459,36 @@ final class BatchPublisher {
         long need = batchedTo + batchRows + 1;
         if (next >= 0 && next < planned) {
             // a batch not made is reached by no column yet: it holds at most a batch's rows
-            need = keyOf(next) + batchRows + 1;
+            need = sequenceOf(next) + batchRows + 1;
             Batch b = madeBatch(next);
             if (b != null) {
-                need = Math.max(b.endKey() + 1, need);
+                need = Math.max(b.endSequence() + 1, need);
             }
             if (next == planned - 1) {
                 need = Math.max(need, batchedTo + 1);
             }
         }
-        return new JobScheduler.Position(need, reach(pastBatched), readFailure.row());
+        return new JobScheduler.Position(need, reach(pastBatched), readFailure.sequence());
     }
 
-    /// The key the cap's kept rows past the first row some column has not published end at. A
-    /// unit's base lies past every row of the units before it, so the rows a unit's filter drops
-    /// lie between the key of its last kept row and the next unit's base, and take none of the
-    /// cap. Each batched unit's plan holds the rows the units batched before it keep
-    /// (`readRowsBefore`), so the cap's end among them is found by a search over those counts, not
-    /// a walk; past the batched units, `pastBatched` gives the key the rows left end at.
+    /// The sequence number the cap's kept rows past the first row some column has not published end
+    /// at. A unit's base lies past every row of the units before it, so the rows a unit's filter
+    /// drops lie between the sequence number of its last kept row and the next unit's base, and
+    /// take none of the cap. Each batched unit's plan holds the rows the units batched before it
+    /// keep (`readRowsBefore`), so the cap's end among them is found by a search over those counts,
+    /// not a walk; past the batched units, `pastBatched` gives the sequence number the rows left
+    /// end at.
     private long reach(LongUnaryOperator pastBatched) {
         if (head == planned) {
             return pastBatched.applyAsLong(capRows);
         }
         Span first = spans.get(spanOf(head));
-        long end = first.parts.readRow(keyOf(head) - first.parts.base()) + capRows;
+        long end = first.parts.readRow(sequenceOf(head) - first.parts.base()) + capRows;
         if (end >= keptBatched) {
             return pastBatched.applyAsLong(end - keptBatched);
         }
         Span span = spans.get(spanKeeping(end));
-        return span.parts.key(end - span.parts.readRowsBefore());
+        return span.parts.sequence(end - span.parts.readRowsBefore());
     }
 
     /// The position in `spans` of the span holding kept row `kept`, counted from the read's first:
@@ -533,15 +534,15 @@ final class BatchPublisher {
         atConsumerNext = at;
     }
 
-    /// The key of the first row some column has not published.
+    /// The sequence number of the first row some column has not published.
     long firstUnpublished(long batchedTo) {
-        return head == planned ? batchedTo : keyOf(head);
+        return head == planned ? batchedTo : sequenceOf(head);
     }
 
-    /// The key batch `i` starts at, made or not.
-    private long keyOf(long i) {
+    /// The sequence number batch `i` starts at, made or not.
+    private long sequenceOf(long i) {
         Span span = spans.get(spanOf(i));
-        return span.key(span.firstPart + Math.toIntExact(i - span.firstIndex));
+        return span.sequence(span.firstPart + Math.toIntExact(i - span.firstIndex));
     }
 
     /// Stops every exchange not ended, as the read closes: a consumer waiting for a batch finds the

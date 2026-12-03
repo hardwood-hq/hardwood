@@ -336,7 +336,7 @@ final class HeaderScanner {
         long held = s.ranges().getLast().range().end();
         long storable = columns.workingSet(s.column()).storableBytes();
         s.start(arrivedTo);
-        scheduler.add(new JobScheduler.Job<>(key(s), 0, JobScheduler.Kind.CPU, null,
+        scheduler.add(new JobScheduler.Job<>(sequence(s), 0, JobScheduler.Kind.CPU, null,
                 buffers -> walk(arrived, position, end, held, storable, values), step -> scanned(s, step),
                 t -> failed(s, t)));
     }
@@ -386,11 +386,11 @@ final class HeaderScanner {
             if (type == PageType.DICTIONARY_PAGE && s.pages() == 0 && s.dictionary() == null) {
                 ChunkDictionary dictionary = new ChunkDictionary();
                 s.found(dictionary);
-                TrackedPage dictionaryPage = new TrackedPage(s.unit(), s.column(), key(s),
+                TrackedPage dictionaryPage = new TrackedPage(s.unit(), s.column(), sequence(s),
                         NeededPage.dictionary(f.offset(), f.length()), within(s, f), dictionary);
                 dictionaryPage.headerRead(f.parsed());
                 if (!tracker.refused(dictionaryPage)) {
-                    fetcher.pageIn(dictionaryPage.ranges(), dictionaryPage.key());
+                    fetcher.pageIn(dictionaryPage.ranges(), dictionaryPage.sequence());
                     tracker.addDictionaryPage(dictionaryPage);
                 }
             }
@@ -431,8 +431,8 @@ final class HeaderScanner {
         NeededPage page = new NeededPage(new PageLocation(f.offset(), f.length(), row),
                 nulls ? PageRowMask.ALL : mask, s.pages(), values);
         TrackedPage tracked = nulls
-                ? new TrackedPage(s.unit(), s.column(), key(s), page, List.of(), null)
-                : new TrackedPage(s.unit(), s.column(), key(s), page, within(s, f), s.dictionary());
+                ? new TrackedPage(s.unit(), s.column(), sequence(s), page, List.of(), null)
+                : new TrackedPage(s.unit(), s.column(), sequence(s), page, within(s, f), s.dictionary());
         if (nulls) {
             tracked.standsForNulls(mask.isAll() ? values : mask.totalRecords());
         }
@@ -443,9 +443,9 @@ final class HeaderScanner {
         if (!nulls && tracker.refused(tracked)) {
             return;
         }
-        // the ranges were keyed by where they lie in the chunk; the page they hold serves its own
+        // the ranges were ordered by where they lie in the chunk; the page they hold serves its own
         // row, which may be lower
-        fetcher.pageIn(tracked.ranges(), tracked.key());
+        fetcher.pageIn(tracked.ranges(), tracked.sequence());
         tracker.add(s.placement(), tracked);
     }
 
@@ -469,9 +469,9 @@ final class HeaderScanner {
         return columns.repeated(s.column()) ? 0 : s.valuesRead();
     }
 
-    /// The key of the first row the scan has not passed.
-    private long key(Scan s) {
-        return s.unit().key(row(s));
+    /// The sequence number of the first row the scan has not passed.
+    private long sequence(Scan s) {
+        return s.unit().sequence(row(s));
     }
 
     /// The scan has passed every byte it holds and its chunk goes on: the next piece of it, at
@@ -488,7 +488,7 @@ final class HeaderScanner {
                 "rg=" + s.unit().listing().rowGroup() + " col=" + columns.schema(s.column()).name()));
         r.addReader();
         s.add(r);
-        fetcher.fetch(s.unit().listing().file(), r, key(s));
+        fetcher.fetch(s.unit().listing().file(), r, sequence(s));
         r.output().whenEnded(() -> next(s));
     }
 
@@ -521,7 +521,7 @@ final class HeaderScanner {
         s.idle();
         Throwable failure = t instanceof Exception e
                 ? columns.withContext(s.column(), e, s.unit().listing().file().name(), s.unit().listing().rowGroup(), s.pages()) : t;
-        readFailure.failAt(key(s), s.column(), failure);
+        readFailure.failAt(sequence(s), s.column(), failure);
         s.placement().failed(failure);
         release(s);
         tracker.place(s.column());

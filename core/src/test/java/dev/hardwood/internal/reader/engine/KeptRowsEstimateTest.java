@@ -63,29 +63,29 @@ class KeptRowsEstimateTest {
     /// Planned units count the rows they keep, so the look-ahead skips the rows their filters
     /// drop: two units of 1,000 rows keeping 20 each, 30 rows from the first end 10 into the second.
     @Test
-    void keyPastCountsThePlannedUnitsByTheRowsTheyKeep() {
-        long key = estimate.keyPast(0, 2, i -> i * 1000L, i -> 1000, i -> 20, 2000, 30);
+    void sequencePastCountsThePlannedUnitsByTheRowsTheyKeep() {
+        long sequence = estimate.sequencePast(0, 2, i -> i * 1000L, i -> 1000, i -> 20, 2000, 30);
 
-        assertThat(key).isEqualTo(1010);
+        assertThat(sequence).isEqualTo(1010);
     }
 
     /// Units not yet planned count the rows they are taken to keep: after a unit planned keeping 20
     /// of 1,000 rows, two such units count 100 each (the floor), so 150 rows end 50 into the
     /// second, not 150 into the first.
     @Test
-    void keyPastCountsTheUnitsNotYetPlannedByTheirEstimate() {
+    void sequencePastCountsTheUnitsNotYetPlannedByTheirEstimate() {
         estimate.planned(20, 1000);
 
-        long key = estimate.keyPast(0, 2, i -> i * 1000L, i -> 1000, i -> -1, 2000, 150);
+        long sequence = estimate.sequencePast(0, 2, i -> i * 1000L, i -> 1000, i -> -1, 2000, 150);
 
-        assertThat(key).isEqualTo(1050);
+        assertThat(sequence).isEqualTo(1050);
     }
 
     /// Past the units listed, every row counts from the end of the rows listed.
     @Test
-    void keyPastCountsEveryRowPastTheUnitsListed() {
-        long key = estimate.keyPast(0, 1, i -> 0, i -> 1000, i -> 20, 1000, 50);
+    void sequencePastCountsEveryRowPastTheUnitsListed() {
+        long sequence = estimate.sequencePast(0, 1, i -> 0, i -> 1000, i -> 20, 1000, 50);
 
-        assertThat(key).isEqualTo(1030);
+        assertThat(sequence).isEqualTo(1030);
     }
 }

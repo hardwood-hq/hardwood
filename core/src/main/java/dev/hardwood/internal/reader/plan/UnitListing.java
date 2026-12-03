@@ -19,13 +19,13 @@ import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.schema.FileSchema;
 
-/// A row group of a read, as the listing of its file decided it: its file and its position in
-/// the read and in the file, the key of its first row, what statistics decided of it, each decoded
-/// column's chunk and the rows the read takes of it before its filter.
+/// A row group of a read, as the listing of its file decided it: its file and its position in the
+/// read and in the file, the sequence number of its first row, what statistics decided of it, each
+/// decoded column's chunk and the rows the read takes of it before its filter.
 ///
 /// @param index its position among the read's units
 /// @param rowGroup its index in its file, which pruning makes differ from its position
-/// @param base the key of its first row: the rows of the units before it
+/// @param base the sequence number of its first row: the rows of the units before it
 /// @param alwaysMatches whether statistics proved every row of it matches the filter
 /// @param leafDecisions what statistics decided for each leaf of the filter, for its Bloom filters
 ///        and dictionaries to sharpen once the read reaches it; `null` without metadata filtering
