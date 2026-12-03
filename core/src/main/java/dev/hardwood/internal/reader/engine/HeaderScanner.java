@@ -38,9 +38,9 @@ import dev.hardwood.reader.ParquetReadException;
 /// dictionary until it ends; its failure is placed at the first row it has not passed. A page its
 /// inline statistics prove holds no matching row is handed on as nulls, read from no bytes.
 ///
-/// Under a row limit a chunk's ranges are its first part only: a scan that reaches their end
-/// fetches the rest a piece at a time, and a scan stops once its column needs no further row (a
-/// flat column's pages cover the limit or pass the last row a page filter keeps, or its placement
+/// Where its unit's rows end before its own, a chunk's ranges are its first part only: a scan
+/// that reaches their end fetches the rest a piece at a time, and a scan stops once its column
+/// needs no further row (a flat column's pages pass the last row its unit reads, or its placement
 /// has placed its last row). Used under the read's lock, except the scan's work.
 final class HeaderScanner {
 
@@ -55,7 +55,7 @@ final class HeaderScanner {
         private long position;
         private long valuesRead;
         private int pages;
-        /// the first interval of the unit's matching rows that can still reach a page the scan finds
+        /// the first interval of the rows its unit reads that can still reach a page the scan finds
         private int interval;
         private ChunkDictionary dictionary;
         /// the AND-necessary leaves whose inline statistics drop a page, and their readability
@@ -412,10 +412,10 @@ final class HeaderScanner {
         tracker.place(s.column());
     }
 
-    /// Hands on a data page the scan found, masked by the page filter, unless the filter keeps
+    /// Hands on a data page the scan found, masked to the rows its unit reads, unless it reads
     /// none of its rows.
     private void placeScanned(Scan s, Found f, int values) {
-        // a flat page's rows are its values: a page filter masks them, and drops a page it keeps
+        // a flat page's rows are its values: the unit's rows mask them, and drop a page they keep
         // no row of
         long row = row(s);
         PageRowMask mask = columns.nested(s.column()) ? PageRowMask.ALL : mask(s, row, row + values);
@@ -448,19 +448,18 @@ final class HeaderScanner {
         tracker.add(s.placement(), tracked);
     }
 
-    /// The mask of the scan's page of rows `[first, end)` under its unit's matching rows, looked
+    /// The mask of the scan's page of rows `[first, end)` under the rows its unit reads, looked
     /// for from the first interval that can still reach the page: a scan finds its pages in row
     /// order, so it passes each interval once rather than once per page.
     private static PageRowMask mask(Scan s, long first, long end) {
-        RowRanges matching = s.unit().plan().matching();
-        PageRowMask mask = matching.maskForPage(first, end, s.interval);
-        s.interval = matching.firstEndingAfter(end, s.interval);
+        RowRanges rows = s.unit().plan().rows();
+        PageRowMask mask = rows.maskForPage(first, end, s.interval);
+        s.interval = rows.firstEndingAfter(end, s.interval);
         return mask;
     }
 
-    /// Whether the scan's column needs no further row of the chunk: a flat column's pages cover
-    /// the row limit's share of the unit or pass the last row its page filter keeps, or the
-    /// column's placement has placed its last row.
+    /// Whether the scan's column needs no further row of the chunk: a flat column's pages pass the
+    /// last row its unit reads, or the column's placement has placed its last row.
     private boolean needsNoFurtherRow(Scan s) {
         if (cells.placementEnded(s.column())) {
             return true;
@@ -468,8 +467,7 @@ final class HeaderScanner {
         if (columns.nested(s.column())) {
             return false;
         }
-        return row(s) >= s.unit().listing().limit()
-                || !s.unit().plan().matching().isAll() && row(s) >= s.unit().plan().matching().endRow();
+        return row(s) >= s.unit().plan().rows().endRow();
     }
 
     /// The first row of the chunk the scan has not passed: a flat column's rows are its values,
