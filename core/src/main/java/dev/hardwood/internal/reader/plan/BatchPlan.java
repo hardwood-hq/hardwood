@@ -13,7 +13,7 @@ import dev.hardwood.reader.ParquetReadException;
 /// The batch boundaries of one read, decided once for every decoded column.
 ///
 /// A read ([dev.hardwood.internal.reader.engine.ReadEngine]) plans its row groups in work-list
-/// order, as it computes their fetch plans, and hands each row group's [RowGroupBatches] to every
+/// order, as it computes their fetch plans, and hands each row group's [RowGroupParts] to every
 /// decoded column. A column
 /// closes a batch where the plan closes it and takes the batch's file name and always-match flag
 /// from the plan, so every column of the read closes its batches at the same rows.
@@ -109,7 +109,7 @@ public final class BatchPlan {
         return capacity;
     }
 
-    /// Plans the batches of the next row group of the read.
+    /// Plans the next row group of the read into the read's batches, as its parts.
     ///
     /// @param workItemIndex the row group's position in the work list, which must be the one after
     ///        the last planned
@@ -118,7 +118,7 @@ public final class BatchPlan {
     /// @param alwaysMatches whether statistics proved every row of the row group matches the filter
     /// @param keptRows the rows the row group's unit reads: those of its listing its filter keeps
     /// @param base the key of the row group's first row: the rows of the row groups listed before it
-    public synchronized RowGroupBatches plan(int workItemIndex, int fileIndex, String fileName,
+    public synchronized RowGroupParts plan(int workItemIndex, int fileIndex, String fileName,
                                       boolean alwaysMatches, long keptRows, long base) {
         if (workItemIndex != nextWorkItem) {
             throw new IllegalStateException("Batch plan expects work item " + nextWorkItem
@@ -131,7 +131,7 @@ public final class BatchPlan {
         boolean flag = filtered && alwaysMatches;
         // a row group past the row cap that ended the read takes no row, as one whose filter keeps none
         if (ended || keptRows == 0) {
-            return new RowGroupBatches(fileName, flag, false, 0, 0, capacity, 0, 0, false,
+            return new RowGroupParts(fileName, flag, false, 0, 0, capacity, 0, 0, false,
                     plannedRows, base, 0);
         }
         if (filtered && !alwaysMatches) {
@@ -171,12 +171,12 @@ public final class BatchPlan {
         openAlwaysMatches = flag;
         long rowsBefore = plannedRows;
         plannedRows += rows;
-        return new RowGroupBatches(fileName, flag, closesOpenBatch, keptRows,
+        return new RowGroupParts(fileName, flag, closesOpenBatch, keptRows,
                 firstRows, capacity, partCount, lastOpen ? -lastRows : lastRows, endsRead, rowsBefore, base,
                 continuedRows);
     }
 
-    /// The batches of one row group, as parts of its kept rows in row order. The first part
+    /// A row group's kept rows cut into parts, in row order, one per batch they fall into. The first part
     /// continues the batch the previous row group left open, unless [#closesOpenBatch()] closes
     /// that batch first, and every later part starts a batch. Every part closes its batch at
     /// its end, except a last part [#lastOpen()] leaves open for the next row group. A part is the
@@ -199,7 +199,7 @@ public final class BatchPlan {
     /// @param base the key of the row group's first row: the rows of the row groups listed before it
     /// @param continuedRows rows the batch the first part continues holds from earlier row
     ///        groups, `0` when the first part starts a batch
-    public record RowGroupBatches(String fileName, boolean alwaysMatches,
+    public record RowGroupParts(String fileName, boolean alwaysMatches,
                            boolean closesOpenBatch, long keptRows, int firstRows, int capacity,
                            int partCount, int signedLastRows, boolean endsRead, long readRowsBefore,
                            long base, int continuedRows) {

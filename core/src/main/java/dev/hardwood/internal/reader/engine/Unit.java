@@ -104,14 +104,14 @@ sealed interface Unit {
         }
     }
 
-    /// Batched: its batches are taken from the batch plan; its ranges are fetched and its pages handed to its
-    /// columns.
-    record Batched(UnitListing listing, UnitPlan plan, BatchPlan.RowGroupBatches batches, List<Event> events)
+    /// Batched: its parts, its share of the read's batches, are taken from the batch plan; its
+    /// ranges are fetched and its pages handed to its columns.
+    record Batched(UnitListing listing, UnitPlan plan, BatchPlan.RowGroupParts parts, List<Event> events)
             implements Unit {
 
         /// The key of the unit's row `row`: the key of the rows it reads before it.
         long key(long row) {
-            return batches.key(plan.rows().rowCount(row));
+            return parts.key(plan.rows().rowCount(row));
         }
     }
 

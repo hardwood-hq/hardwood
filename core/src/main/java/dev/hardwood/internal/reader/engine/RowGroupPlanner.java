@@ -553,14 +553,15 @@ final class RowGroupPlanner {
         }
     }
 
-    /// Takes the unit's batches from the batch plan and hands them to [BatchPublisher], which
-    /// makes each as the read reaches it, its first rows continuing the batch the unit before left
-    /// open where the plan says so; then hands its pages and ranges to [PageTracker].
+    /// Takes the unit's parts from the batch plan and hands them to [BatchPublisher], which makes
+    /// each batch they start as the read reaches it, the unit's first part continuing the batch the
+    /// unit before left open where the plan says so; then hands its pages and ranges to
+    /// [PageTracker].
     private void takeBatches(Unit.Planned planned) {
         UnitListing u = planned.listing();
-        BatchPlan.RowGroupBatches batches;
+        BatchPlan.RowGroupParts parts;
         try {
-            batches = batchPlan.plan(u.index(), u.fileIndex(), u.file().name(), u.alwaysMatches(),
+            parts = batchPlan.plan(u.index(), u.fileIndex(), u.file().name(), u.alwaysMatches(),
                     planned.keptRows(), u.base());
         }
         catch (ParquetReadException e) {
@@ -569,11 +570,11 @@ final class RowGroupPlanner {
             readFailure.failAt(u.base(), columns.withContext(e, u.file().name(), u.rowGroup()));
             return;
         }
-        // a unit of which the batches read no row (dropped, or past the read's row limit) reads no page
-        Unit.Batched p = new Unit.Batched(u, batches.partCount() == 0
-                ? UnitPlan.empty(schemas.length, planned.plan().rows()) : planned.plan(), batches, planned.events());
+        // a unit with no parts (it keeps no row, or lies past the read's row limit) reads no page
+        Unit.Batched p = new Unit.Batched(u, parts.partCount() == 0
+                ? UnitPlan.empty(schemas.length, planned.plan().rows()) : planned.plan(), parts, planned.events());
         set(p);
-        if (batches.endsRead()) {
+        if (parts.endsRead()) {
             // the row cap ends the read in it: no further file is listed
             budget = 0;
         }
@@ -583,7 +584,7 @@ final class RowGroupPlanner {
                 skipped.set(c);
             }
         }
-        publisher.add(batches, skipped);
+        publisher.add(parts, skipped);
         for (int c = 0; c < schemas.length; c++) {
             if (p.plan().dictionaries()[c] instanceof DictionaryPlan.Preloaded preloaded) {
                 chargePreloaded(p, c, preloaded.values());

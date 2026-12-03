@@ -96,9 +96,9 @@ final class ColumnContext {
     /// `u` places: one column's dictionaries one at a time, so that each counts beside
     /// those of its own batch alone, in whichever order they decode; on any thread.
     <T> T chargeDictionary(int column, Unit.Batched u, Supplier<T> charge) {
-        BatchPlan.RowGroupBatches batches = u.batches();
+        BatchPlan.RowGroupParts parts = u.parts();
         synchronized (dictionaryCharges[column]) {
-            workingSet.enter(column, batches.batchStartRow(), batches.readRow(batches.plannedRows()));
+            workingSet.enter(column, parts.batchStartRow(), parts.readRow(parts.plannedRows()));
             return charge.get();
         }
     }

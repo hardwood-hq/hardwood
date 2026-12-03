@@ -198,7 +198,7 @@ final class CellWriter {
         if (!columns.throughLevels(column)) {
             Unit.Batched u = placement.unit();
             tracked.ready(new PageTask(tracked.page(), tracked.placeholder(),
-                    columns.repeated(column), u.listing().rowGroup(), u.batches(),
+                    columns.repeated(column), u.listing().rowGroup(), u.parts(),
                     tracked.decoder()));
         }
         placement.add(tracked);
@@ -228,7 +228,7 @@ final class CellWriter {
                 ? workingSet.keptPage(tracked.placeholder(), 0, Encoding.PLAIN)
                 : workingSet.keptPage(page.numValues(), page.header().uncompressedPageSize(), page.encoding());
         return new NestedPageTask(tracked.page(), tracked.placeholder(),
-                columns.repeated(tracked.column()), u.listing().rowGroup(), u.batches(),
+                columns.repeated(tracked.column()), u.listing().rowGroup(), u.parts(),
                 tracked.decoder(), levels != null ? levels : new PageDecoder.LevelScratch(), keptBytes);
     }
 
@@ -287,7 +287,7 @@ final class CellWriter {
     /// plan in the row group before `u` fails ([#failShort]).
     private void pass(int column, Unit.Batched u) {
         try {
-            placers.get(column).pass(u.batches(), u.listing().rowGroup());
+            placers.get(column).pass(u.parts(), u.listing().rowGroup());
         }
         catch (RuntimeException e) {
             failShort(column, e);
