@@ -240,6 +240,17 @@ public final class ColumnPlacer<C> {
         return batches.readRowsBefore() + rowsPlaced;
     }
 
+    /// The key of the column's next record: its row group's base and the records placed in it,
+    /// every planned record of a row group the column is not read in counted. `0` before the first
+    /// page.
+    public long nextKey() {
+        BatchPlan.RowGroupBatches batches = rowGroupBatches;
+        if (batches == null) {
+            return 0;
+        }
+        return batches.base() + rowsPlaced;
+    }
+
     /// Places `records` records of a column without repetition, where record `r` is value `r`: such
     /// a page has no repetition levels, and no fixed-size list, whose records only those give.
     private boolean placeRecords(PageTask page, int records) {

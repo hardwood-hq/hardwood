@@ -52,10 +52,10 @@ final class BatchPublisher {
         /// whether its first segment has extended the batch it continues
         private boolean continued;
 
-        Span(BatchPlan.RowGroupBatches batches, long base, BitSet skipped, long firstIndex, long keptBefore) {
+        Span(BatchPlan.RowGroupBatches batches, BitSet skipped, long firstIndex, long keptBefore) {
             this.keptBefore = keptBefore;
             this.batches = batches;
-            this.base = base;
+            this.base = batches.base();
             this.skipped = skipped;
             this.firstIndex = firstIndex;
             this.firstSegment = batches.continuedRows() != 0 ? 1 : 0;
@@ -182,14 +182,14 @@ final class BatchPublisher {
         recountConsumerNext();
     }
 
-    /// A unit is batched: its batches are `batches`, its first row at key `base`, and the
-    /// columns in `skipped` are not read in it. A first segment that continues the batch the
+    /// A unit is batched: its batches are `batches`, its first row at key `batches.base()`, and
+    /// the columns in `skipped` are not read in it. A first segment that continues the batch the
     /// unit before left open extends it as soon as that batch is made.
-    void add(BatchPlan.RowGroupBatches batches, long base, BitSet skipped) {
+    void add(BatchPlan.RowGroupBatches batches, BitSet skipped) {
         if (batches.segmentCount() == 0) {
             return;
         }
-        Span span = new Span(batches, base, skipped, planned, keptBatched);
+        Span span = new Span(batches, skipped, planned, keptBatched);
         keptBatched += batches.plannedRows();
         if (span.continues()) {
             Span owner = continuedSpan(spans.size());

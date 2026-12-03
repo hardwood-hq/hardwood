@@ -37,7 +37,7 @@ class ColumnPlacerTest {
     @Test
     void aFlatPageSplitsIntoOneSegmentPerBatch() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 10);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 10, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
@@ -60,7 +60,7 @@ class ColumnPlacerTest {
     @Test
     void aBatchContinuesOnTheNextPage() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 6);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 6, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
@@ -77,8 +77,8 @@ class ColumnPlacerTest {
     @Test
     void aCellOpensAtTheReadsRowOfItsFirstRecord() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 4);
-        BatchPlan.RowGroupBatches second = plan.plan(1, 0, FILE_A, false, 6);
+        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 4, 0);
+        BatchPlan.RowGroupBatches second = plan.plan(1, 0, FILE_A, false, 6, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
@@ -94,7 +94,7 @@ class ColumnPlacerTest {
     @Test
     void theRowCapEndsTheReadInsideAPage() {
         BatchPlan plan = new BatchPlan(4, false, false, 6);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 10);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 10, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
@@ -111,7 +111,7 @@ class ColumnPlacerTest {
     @Test
     void leadingValuesContinueTheLastRecordsBatch() {
         BatchPlan plan = new BatchPlan(2, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 4);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 4, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 2, "c");
 
@@ -136,7 +136,7 @@ class ColumnPlacerTest {
     @Test
     void aChunkBeginningInsideARecordFails() {
         BatchPlan plan = new BatchPlan(2, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 1);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 1, 0);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 2, "c");
 
         assertThatThrownBy(() -> placer.place(nestedPage(rowGroup), decodedPage(1, 0), true))
@@ -149,8 +149,8 @@ class ColumnPlacerTest {
     @Test
     void everyChunkMustBeginWithARecord() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 1);
-        BatchPlan.RowGroupBatches second = plan.plan(1, 0, FILE_A, false, 1);
+        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 1, 0);
+        BatchPlan.RowGroupBatches second = plan.plan(1, 0, FILE_A, false, 1, 0);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
         placer.place(nestedPage(first), decodedPage(0, 1), true);
 
@@ -164,7 +164,7 @@ class ColumnPlacerTest {
     @Test
     void leadingValuesAfterAMaskedPageDroppingItsLastRecordFail() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3, 0);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
         placer.place(nestedPage(rowGroup), maskedPage(PageRowMask.of(new int[]{ 0, 2 }), 0, 1, 0, 0, 1, 0, 0, 1), true);
 
@@ -178,7 +178,7 @@ class ColumnPlacerTest {
     @Test
     void leadingValuesContinueTheKeptLastRecordOfAMaskedPage() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
@@ -198,7 +198,7 @@ class ColumnPlacerTest {
     @Test
     void leadingValuesAfterASkippedPageFail() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3, 0);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
         placer.place(nestedPage(rowGroup, 0), decodedPage(0, 1, 0), true);
 
@@ -212,7 +212,7 @@ class ColumnPlacerTest {
     @Test
     void theRowCapWaitsForTheLastRecordToComplete() {
         BatchPlan plan = new BatchPlan(4, false, false, 1);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
@@ -228,7 +228,7 @@ class ColumnPlacerTest {
     @Test
     void aFixedSizeListPageStartsARecordEveryKValues() {
         BatchPlan plan = new BatchPlan(2, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 2, "c");
         PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(9, null, null, 3, null, null, null);
@@ -246,7 +246,7 @@ class ColumnPlacerTest {
     @Test
     void aDecodedPageWithoutRepetitionSealsAtItsBatchesLastRecord() {
         BatchPlan plan = new BatchPlan(2, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 2, "c");
         PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(3, null, null, 0, null, null, null);
@@ -262,8 +262,8 @@ class ColumnPlacerTest {
     @Test
     void aBatchOpenAcrossFilesClosesBeforeTheNextFile() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 3);
-        BatchPlan.RowGroupBatches second = plan.plan(1, 1, FILE_B, false, 3);
+        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 3, 0);
+        BatchPlan.RowGroupBatches second = plan.plan(1, 1, FILE_B, false, 3, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
@@ -281,9 +281,9 @@ class ColumnPlacerTest {
     @Test
     void aRowGroupTheColumnIsNotReadInClosesTheOpenBatch() {
         BatchPlan plan = new BatchPlan(4, false, true, 0);
-        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 3);
-        BatchPlan.RowGroupBatches proven = plan.plan(1, 0, FILE_A, true, 3);
-        BatchPlan.RowGroupBatches last = plan.plan(2, 0, FILE_A, false, 2);
+        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 3, 0);
+        BatchPlan.RowGroupBatches proven = plan.plan(1, 0, FILE_A, true, 3, 0);
+        BatchPlan.RowGroupBatches last = plan.plan(2, 0, FILE_A, false, 2, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
@@ -303,8 +303,8 @@ class ColumnPlacerTest {
     @Test
     void theRowCapEndsTheReadInARowGroupTheColumnIsNotReadIn() {
         BatchPlan plan = new BatchPlan(4, false, true, 5);
-        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, true, 3);
-        BatchPlan.RowGroupBatches second = plan.plan(1, 0, FILE_A, true, 3);
+        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, true, 3, 0);
+        BatchPlan.RowGroupBatches second = plan.plan(1, 0, FILE_A, true, 3, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
@@ -320,8 +320,8 @@ class ColumnPlacerTest {
     @Test
     void aColumnShortOfThePlanBeforeARowGroupItIsNotReadInFails() {
         BatchPlan plan = new BatchPlan(4, false, true, 0);
-        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 6);
-        BatchPlan.RowGroupBatches proven = plan.plan(1, 0, FILE_A, true, 3);
+        BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 6, 0);
+        BatchPlan.RowGroupBatches proven = plan.plan(1, 0, FILE_A, true, 3, 0);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
         placer.place(flatPage(first, 4));
 
@@ -335,7 +335,7 @@ class ColumnPlacerTest {
     @Test
     void aColumnHoldingMoreRowsThanPlannedFails() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 4);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 4, 0);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
 
         assertThatThrownBy(() -> placer.place(flatPage(rowGroup, 5)))
@@ -346,7 +346,7 @@ class ColumnPlacerTest {
     @Test
     void aColumnHoldingFewerRowsThanPlannedFails() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 6);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 6, 0);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
         placer.place(flatPage(rowGroup, 5));
 
@@ -359,7 +359,7 @@ class ColumnPlacerTest {
     @Test
     void aRowGroupOfAnotherCapacityFails() {
         BatchPlan plan = new BatchPlan(8, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 6);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 6, 0);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
 
         assertThatThrownBy(() -> placer.place(flatPage(rowGroup, 6)))
@@ -370,8 +370,8 @@ class ColumnPlacerTest {
     @Test
     void aRowGroupPastTheRowCapFails() {
         BatchPlan plan = new BatchPlan(4, false, false, 2);
-        plan.plan(0, 0, FILE_A, false, 2);
-        BatchPlan.RowGroupBatches past = plan.plan(1, 0, FILE_A, false, 2);
+        plan.plan(0, 0, FILE_A, false, 2, 0);
+        BatchPlan.RowGroupBatches past = plan.plan(1, 0, FILE_A, false, 2, 0);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
 
         assertThatThrownBy(() -> placer.place(nestedPage(past), decodedPage(0), true))
@@ -382,7 +382,7 @@ class ColumnPlacerTest {
     @Test
     void aFailureInsideAWorkItemAbandonsThePartialBatch() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 6);
+        BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 6, 0);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
         placer.place(flatPage(rowGroup, 6));
