@@ -35,10 +35,7 @@ final class BatchPublisher {
     /// A batched unit, and the batches made of those it starts.
     private static final class Span {
         private final BatchPlan.RowGroupBatches batches;
-        private final long base;
         private final BitSet skipped;
-        /// the rows the units batched before it keep, from the read's first
-        private final long keptBefore;
         /// the index of the first batch it starts
         private final long firstIndex;
         /// the segment its first batch starts at: `1` where its first segment continues the batch
@@ -52,10 +49,8 @@ final class BatchPublisher {
         /// whether its first segment has extended the batch it continues
         private boolean continued;
 
-        Span(BatchPlan.RowGroupBatches batches, BitSet skipped, long firstIndex, long keptBefore) {
-            this.keptBefore = keptBefore;
+        Span(BatchPlan.RowGroupBatches batches, BitSet skipped, long firstIndex) {
             this.batches = batches;
-            this.base = batches.base();
             this.skipped = skipped;
             this.firstIndex = firstIndex;
             this.firstSegment = batches.continuedRows() != 0 ? 1 : 0;
@@ -81,14 +76,13 @@ final class BatchPublisher {
 
         /// The key its segment `segment` starts at.
         long key(int segment) {
-            return base + batches.rowsBefore(segment);
+            return batches.key(batches.rowsBefore(segment));
         }
 
         /// Makes its next batch, of `columns` columns.
         Batch makeNext(int columns, ColumnQueue publishable) {
             int segment = firstSegment + made.size();
-            long key = key(segment);
-            Batch b = new Batch(key, batches.readRowsBefore() + key - base, columns);
+            Batch b = new Batch(key(segment), batches.readRow(batches.rowsBefore(segment)), columns);
             take(b, segment, publishable);
             made.add(b);
             return b;
@@ -189,8 +183,8 @@ final class BatchPublisher {
         if (batches.segmentCount() == 0) {
             return;
         }
-        Span span = new Span(batches, skipped, planned, keptBatched);
-        keptBatched += batches.plannedRows();
+        Span span = new Span(batches, skipped, planned);
+        keptBatched = batches.readRow(batches.plannedRows());
         if (span.continues()) {
             Span owner = continuedSpan(spans.size());
             if (owner.madeAll()) {
@@ -480,20 +474,20 @@ final class BatchPublisher {
     /// The key the cap's kept rows past the first row some column has not published end at. A
     /// unit's base lies past every row of the units before it, so the rows a unit's filter drops
     /// lie between the key of its last kept row and the next unit's base, and take none of the
-    /// cap. Each batched unit records the rows the units batched before it keep, so the cap's end
-    /// among them is found by a search over those counts, not a walk; past the batched units,
-    /// `pastBatched` gives the key the rows left end at.
+    /// cap. Each batched unit's plan holds the rows the units batched before it keep
+    /// (`readRowsBefore`), so the cap's end among them is found by a search over those counts, not
+    /// a walk; past the batched units, `pastBatched` gives the key the rows left end at.
     private long reach(LongUnaryOperator pastBatched) {
         if (head == planned) {
             return pastBatched.applyAsLong(capRows);
         }
         Span first = spans.get(spanOf(head));
-        long end = first.keptBefore + keyOf(head) - first.base + capRows;
+        long end = first.batches.readRow(keyOf(head) - first.batches.base()) + capRows;
         if (end >= keptBatched) {
             return pastBatched.applyAsLong(end - keptBatched);
         }
         Span span = spans.get(spanKeeping(end));
-        return span.base + end - span.keptBefore;
+        return span.batches.key(end - span.batches.readRowsBefore());
     }
 
     /// The position in `spans` of the span holding kept row `kept`, counted from the read's first:
@@ -503,7 +497,7 @@ final class BatchPublisher {
         int high = spans.size() - 1;
         while (low < high) {
             int mid = (low + high + 1) >>> 1;
-            if (spans.get(mid).keptBefore <= kept) {
+            if (spans.get(mid).batches.readRowsBefore() <= kept) {
                 low = mid;
             }
             else {
