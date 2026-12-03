@@ -401,8 +401,7 @@ final class RowGroupPlanner {
         fetcher.readersDone(done);
         units.set(u.listing().index(), u);
         if (u instanceof Unit.Planned p) {
-            long rows = p.listing().metaData().numRows();
-            keptEstimate.planned(p.plan().matching().rowCount(rows), rows);
+            keptEstimate.planned(p.keptRows(), p.listing().metaData().numRows());
         }
     }
 
@@ -441,9 +440,7 @@ final class RowGroupPlanner {
 
     /// The rows unit `i` keeps once planned, `-1` before.
     private long plannedKept(int i) {
-        return units.get(i) instanceof Unit.Planned p
-                ? p.plan().matching().rowCount(p.listing().metaData().numRows())
-                : -1;
+        return units.get(i) instanceof Unit.Planned p ? p.keptRows() : -1;
     }
 
     /// The file of the unit holding `key`, `-1` where none is listed; `consumer` where `key` is
@@ -563,7 +560,7 @@ final class RowGroupPlanner {
         BatchPlan.RowGroupBatches batches;
         try {
             batches = batchPlan.plan(u.index(), u.fileIndex(), u.file().name(), u.alwaysMatches(),
-                    planned.plan().matching().rowCount(u.metaData().numRows()), u.base());
+                    planned.keptRows(), u.base());
         }
         catch (ParquetReadException e) {
             // a row count the plan cannot take: the read fails at the unit's first row, and no unit
