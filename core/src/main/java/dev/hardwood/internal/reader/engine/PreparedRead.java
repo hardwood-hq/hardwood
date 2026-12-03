@@ -21,8 +21,10 @@ import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
 import dev.hardwood.internal.reader.plan.FileMetadataCache;
 import dev.hardwood.internal.reader.plan.RowGroupPruning;
 import dev.hardwood.internal.reader.plan.SchemaCompatibility;
+import dev.hardwood.internal.reader.plan.UnitPlan;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.ReadProjection;
+import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
@@ -132,15 +134,15 @@ public final class PreparedRead {
     }
 
     /// Whether the plan of `rg`, a row group of the first file, can mask out the rows before the
-    /// skip's end: every nested decoded column has an OffsetIndex, which a page mask needs.
+    /// skip's end ([UnitPlan#takesMask]).
     private static boolean takesMask(FileSchema schema, ProjectedSchema decoded, RowGroup rg) {
-        for (int c = 0; c < decoded.getProjectedColumnCount(); c++) {
-            ColumnSchema column = schema.getColumn(decoded.toOriginalIndex(c));
-            if (column.maxRepetitionLevel() > 0 && rg.columns().get(column.columnIndex()).offsetIndexOffset() == null) {
-                return false;
-            }
+        ColumnSchema[] columns = new ColumnSchema[decoded.getProjectedColumnCount()];
+        ColumnChunk[] chunks = new ColumnChunk[columns.length];
+        for (int c = 0; c < columns.length; c++) {
+            columns[c] = schema.getColumn(decoded.toOriginalIndex(c));
+            chunks[c] = rg.columns().get(columns[c].columnIndex());
         }
-        return true;
+        return UnitPlan.takesMask(columns, chunks);
     }
 
     /// The leading rows the reader drops itself before it returns a row: those of the row group the
