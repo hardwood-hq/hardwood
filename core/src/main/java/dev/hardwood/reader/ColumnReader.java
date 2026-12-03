@@ -183,8 +183,8 @@ public class ColumnReader implements Closeable {
         ColumnCursor cursor = scan.cursor(payloadIndex);
         currentFlatBatch = cursor.flatBatch();
         currentNestedBatch = cursor.nestedBatch();
-        recordCount = cursor.recordCount();
-        currentFileName = cursor.fileName();
+        recordCount = cursor.batch().recordCount;
+        currentFileName = cursor.batch().fileName;
         return true;
     }
 

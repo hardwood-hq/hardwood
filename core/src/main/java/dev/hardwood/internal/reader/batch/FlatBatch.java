@@ -19,23 +19,18 @@ import java.util.Arrays;
 /// consecutive rows, low bit = lowest row). `null` is the sparse
 /// representation of "every leaf in this batch is present."
 ///
-/// `values` is a typed primitive array (`int[]`, `long[]`, …) for
-/// fixed-width physical types and a [BinaryBatchValues] for byte-array
-/// types.
-public final class FlatBatch {
-    public Object values;
+/// `values` holds one value per record.
+public final class FlatBatch extends DecodedBatch {
     public long[] validity;
     /// The definition level of each row, for a leaf whose levels tell a reader more than
     /// [#validity] does: whether a struct above it is null. `null` for any other column,
     /// which the fill then leaves at its validity alone. When non-null, sized to the
     /// batch capacity and overwritten on every fill.
     public int[] definitionLevels;
-    public int recordCount;
     /// The rows [#values] was allocated for, at least [#recordCount]. A batch ended early,
     /// at a file or by a row cap, can hold far fewer rows than its arrays have room for, and
     /// a detaching exchange limits its ready queue by this so that the limit bounds memory.
     public int capacity;
-    public String fileName;
     /// Per-batch matches mask, populated by
     /// [dev.hardwood.internal.predicate.ColumnBatchMatcher] on the task that completes the
     /// batch when batch-matcher filtering is enabled. `null` means "no fragment for this
@@ -43,11 +38,6 @@ public final class FlatBatch {
     /// since it visits exactly the ones its plan references. When non-null, sized to
     /// `(batchCapacity + 63) >>> 6` and overwritten on every batch-matcher test call.
     public long[] matches;
-
-    /// Whether statistics proved every record of this batch matches the filter
-    /// predicate, making [#matches] all-ones without per-record evaluation.
-    /// Only set on the batch-matcher filter path; `false` is always safe.
-    public boolean filterAlwaysMatches;
 
     /// The bitmaps a compound filter fragment keeps a child's mask in while it combines it with
     /// another's, by slot; see [#matchScratch(int, int)].

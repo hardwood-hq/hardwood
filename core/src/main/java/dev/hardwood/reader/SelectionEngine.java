@@ -129,7 +129,7 @@ final class SelectionEngine {
     /// advances, and every column closes a batch where the flag changes, so its batch
     /// speaks for the step.
     int computeSelection(int recordCount) {
-        if (cursorsByProjectedIndex[0].filterAlwaysMatches()) {
+        if (cursorsByProjectedIndex[0].batch().filterAlwaysMatches) {
             return -1;
         }
         if (selection == null) {
@@ -164,7 +164,7 @@ final class SelectionEngine {
                 flatBatches[p] = cursor.flatBatch();
             }
         }
-        predicateView.refresh(flatBatches, nestedBatches, cursorsByProjectedIndex[0].fileName());
+        predicateView.refresh(flatBatches, nestedBatches, cursorsByProjectedIndex[0].batch().fileName);
         int count = 0;
         for (int r = 0; r < recordCount; r++) {
             predicateView.setRecord(r);

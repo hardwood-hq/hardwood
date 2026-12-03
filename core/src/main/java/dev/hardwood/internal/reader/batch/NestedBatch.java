@@ -10,10 +10,6 @@ package dev.hardwood.internal.reader.batch;
 /// Batch holder for nested schemas, filled by
 /// [dev.hardwood.internal.reader.pipeline.NestedCell#fill].
 ///
-/// This is a separate class from [FlatBatch] (not a subclass) so
-/// that the JIT's class hierarchy analysis keeps `FlatBatch` as a leaf type,
-/// preserving field-access optimizations on the flat hot path.
-///
 /// A nested batch is filled as its cell completes
 /// ([dev.hardwood.internal.reader.pipeline.NestedFill]) and published through a
 /// `BatchExchange<NestedBatch>`.
@@ -25,25 +21,16 @@ package dev.hardwood.internal.reader.batch;
 /// `multiLevelOffsets[k]` holds the offsets of the `REPEATED` layer at repetition level `k + 1`,
 /// sentinel-suffixed: length `count(k) + 1`, with the final entry equal to the count at the next
 /// inner level (or [#valueCount] for the innermost).
-public final class NestedBatch {
-    // Raw arrays (written by the cell's fill, NestedFill). On the REAL_VIEW path `values` holds the
-    // real leaf values alone, as `realValues` does, and `recordOffsets` is null.
-    public Object values;
-    public int recordCount;
+public final class NestedBatch extends DecodedBatch {
+    // Raw arrays (written by the cell's fill, NestedFill). `values` holds one value per leaf
+    // position; on the REAL_VIEW path it holds the real leaf values alone, as `realValues` does,
+    // and `recordOffsets` is null.
     public int valueCount;
     public int[] definitionLevels;
     public int[] repetitionLevels;
     /// The value index each record starts at, followed by [#valueCount]: length
     /// `recordCount + 1`, so record `r` spans `[recordOffsets[r], recordOffsets[r + 1])`.
     public int[] recordOffsets;
-
-    // File name of the originating file (set by the cell's fill before publish)
-    public String fileName;
-
-    /// Whether statistics proved every record of this batch matches the filter
-    /// predicate, so a filtering reader can return the batch without evaluating it.
-    /// Only set when a filter is installed; `false` is always safe.
-    public boolean filterAlwaysMatches;
 
     /// Elements per row when this batch was assembled via the fixed-size-list
     /// fast path (every record a present list of exactly this many elements),
