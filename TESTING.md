@@ -153,6 +153,7 @@ The harness is a set of JUnit classes in `core/src/test/java/dev/hardwood/`, eac
 | Class | Layer | Fixtures | Covers |
 |-------|-------|----------|--------|
 | `DifferentialReadTest` | row identity | `diff_numbers_single`, `diff_numbers_multi` | projection, comparison filters on a required column, `head`, `tail`, `skip` and their legal combinations, `skip` past the end |
+| `DifferentialColumnReadTest` | row identity | `diff_numbers_single`, `diff_numbers_multi` | `head` and `skip` on `ColumnReaders` and `ColumnReader`, alone and with a filter, across row-group boundaries and past the end |
 | `DifferentialNullTest` | row identity | `diff_nulls` | comparison filters on a nullable column drop null rows |
 | `DifferentialColumnOrderTest` | row identity | `diff_order_single`, `diff_order_multi`, `diff_order_dict` | filters on columns whose sort order differs from their stored bits: `UINT_32`, `UINT_64`, `FLOAT16`, `DECIMAL` as `FIXED_LEN_BYTE_ARRAY` |
 | `DifferentialValueTest` | values | `diff_types` | `INT32`, `INT64`, `FLOAT`, `DOUBLE`, `BOOLEAN`, `STRING`, `DATE`, `TIMESTAMP`, `DECIMAL`, raw `BYTE_ARRAY` |

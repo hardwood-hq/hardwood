@@ -13,7 +13,8 @@
 
 Hardwood gives a `RowReader` five controls for
 narrowing what comes back: `filter`, `head`, `tail`, `skip`, and the `byteRange` row-group
-predicate. **Row selection counts over the result set, not over the file.**
+predicate. The column readers take the same controls except `tail`. **Row selection counts over
+the result set, not over the file.**
 
 ## Two questions: which rows, and where they live
 

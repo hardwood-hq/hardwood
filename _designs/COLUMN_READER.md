@@ -1,6 +1,6 @@
 # Column reader
 
-Describes what `ColumnReader` exposes and how a batch reaches it: the layer model of a column's schema chain, sentinel-suffixed layer offsets, the `Validity` bitmap, fixed-width and variable-length leaf values and dictionary ids, the real-items view that turns the pipeline's raw batches into that shape, and the cursor/scan/view split that advances one or several readers over one decode pipeline.
+Describes what `ColumnReader` exposes and how a batch reaches it: the layer model of a column's schema chain, sentinel-suffixed layer offsets, the `Validity` bitmap, fixed-width and variable-length leaf values and dictionary ids, the real-items view that turns the pipeline's raw batches into that shape, and the cursor/scan/view split that advances one or several readers over one decode pipeline, and how a column read takes `head` and `skip`.
 
 Related documents:
 
@@ -8,7 +8,7 @@ Related documents:
 - [NESTED_DECODE.md](NESTED_DECODE.md): how definition and repetition levels become nested batches (cells, index modes, the real view built before publish, the fixed-size-list fast path)
 - [VALUE_DECODE.md](VALUE_DECODE.md): value decoders and dictionaries
 - [RECORD_FILTERING.md](RECORD_FILTERING.md): exact filtering on the column readers (selection and compaction)
-- [ROW_READER.md](ROW_READER.md): the row readers
+- [ROW_READER.md](ROW_READER.md): the row readers, whose `head` and `skip` the column readers share
 - [docs/content/how-to/column-reader.md](../docs/content/how-to/column-reader.md), [docs/content/concepts/nested-columns.md](../docs/content/concepts/nested-columns.md) and [docs/content/concepts/reader-models.md](../docs/content/concepts/reader-models.md): user-facing semantics
 
 ## Batch model and layers
@@ -166,6 +166,19 @@ Readers built separately, each from its own `buildColumnReader`, are separate sc
 
 Tests: `ColumnReadersTest`, `EngineTrackingTest`, `PrunedToEmptyReadTest`. The lockstep checks of `ColumnCursor.advance` (early exhaustion, diverging record counts, a batch after the first cursor ended) are defensive guards. Untested.
 
+### Row selection
+
+`ColumnReaderBuilder` and `ColumnReadersBuilder` take `head` and `skip` with the row reader's meaning ([ROW_READER.md](ROW_READER.md#positioning-head-tail-skip), [RECORD_FILTERING.md](RECORD_FILTERING.md#row-selection-over-the-filtered-relation)). `ParquetFileReader` turns them into the read's row limit and physical skip (`PreparedRead.prepare`), as for a row read, and the scan's drop and limit:
+
+| Controls | Read | Scan |
+|---|---|---|
+| `head(n)`, `skip(m)`, no filter | row limit `n`, physical skip `m` | drops the rows before the skip that the read publishes (`PreparedRead.leadingRows()`) |
+| `head(n)`, `skip(m)`, a filter | a cap of `m + n` matching rows | drops the first `m` matching records and returns at most `n` |
+
+Each step, after the selection, the scan drops the first selected records the drop still covers, then the selected records past the limit. Each removes a run at one end of the selection, so what remains is one run of it, and the scan compacts the payload cursors to it as it does to a filter's selection. A scan that may compact, one with a filter, a drop or a limit, runs its nested columns in `REAL_VIEW_KEEP_LEVELS`; an unfiltered read whose skip the plan masks out, or with a `head` alone, compacts nothing, since the read itself ends at its limit. Once the limit is reached the scan returns `false` without polling again, and the read's close stops it. A count is of records, so on a repeated column a record is kept or dropped with all its leaf values.
+
+Tests: `DifferentialColumnReadTest`, `ColumnReaderRowSelectionTest`, `BuilderCombinationTest`.
+
 ## Lifetime and ownership of batch buffers
 
 Column-reader cursors publish through a **detaching** `BatchExchange`: every published batch is freshly allocated and never recycled, and back-pressure comes from a limit on the rows the ready queue holds ([READ_PIPELINE.md](READ_PIPELINE.md#batchexchange)). Every array and `Validity` a `ColumnReader` accessor returns belongs to the current batch and is never reused or overwritten by a later `nextBatch()`, except `Validity.NO_NULLS`; the `BinaryDictionary` from `getBinaryDictionary()`, and the array `BinaryValues.buffer(i)` returns for a dictionary-encoded value, are shared by the batches of one dictionary, whose entries never change ([Dictionary ids](#dictionary-ids)). A consumer may keep a returned array after advancing and hand it to another thread. The public contract is stated in the `ColumnReader` JavaDoc and the how-to.
@@ -184,6 +197,7 @@ Tests: `ColumnReaderBatchArrayIdentityTest`. Freshness on the filtered path is u
 - **Arrow-compatible buffers (#153).** Validity, offsets and value bytes are Java arrays, and the public accessors return them as arrays (`Validity.words()`, `getInts()`, `getLayerOffsets()`) or windows into arrays (`getBinaryValues()`). A layout Arrow consumers could take without a copy needs accessors of its own, since these signatures cannot expose off-heap buffers without copying each batch; the model (validity polarity, sentinel layer offsets, real items only) carries over unchanged.
 - **Caller-provided buffers (#737).** Every batch allocates fresh arrays; a fill-into-caller-buffers contract for zero-allocation reads does not exist.
 - **Logical types (#514).** The accessors return physical values only; logical conversion for columnar consumers is not exposed.
+- **`tail` on the column readers.** The column builders have no `tail`; the row reader's tail plan is single-file and not shared with the column path.
 - **API stability (#522).** `ColumnReader`, `LayerKind` and `Validity` are `@Experimental`.
 - **Per-batch `int` offsets.** Layer offsets and binary views are `int[]`, which bounds one batch to `Integer.MAX_VALUE` leaf values, and one of its binary buffers to as many bytes. They are per batch, so a file larger than that is not affected; a batch beyond it would need a separate API decision.
 - **Compressed leaf shapes.** Leaves are materialised as typed arrays or binary views, with dictionary ids for binary leaves. Primitive dictionary ids and run-end encoded leaves are not part of the public shape.
