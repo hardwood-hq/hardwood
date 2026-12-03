@@ -97,12 +97,8 @@ final class PagePlanner {
         }
         RowRanges matching = PageFilterEvaluator.computeMatchingRows(u.columnOrdinals().filter(), u.metaData(),
                 indexes, new LogContext(u.file().name(), u.rowGroup()), u.columnOrdinals().boundsReadability());
-        for (int c = 0; c < schemas.length && !matching.isAll() && !matching.isEmpty(); c++) {
-            if (schemas[c].maxRepetitionLevel() > 0 && u.chunks()[c].offsetIndexOffset() == null) {
-                return RowRanges.ALL;
-            }
-        }
-        return matching;
+        return matching.isAll() || matching.isEmpty() || UnitPlan.takesMask(schemas, u.chunks())
+                ? matching : RowRanges.ALL;
     }
 
     /// Plans each decoded column's pages and dictionary page from its OffsetIndex, kept by the

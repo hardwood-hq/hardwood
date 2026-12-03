@@ -12,6 +12,8 @@ import java.util.List;
 
 import dev.hardwood.internal.reader.fetch.FileRange;
 import dev.hardwood.internal.reader.select.RowRanges;
+import dev.hardwood.metadata.ColumnChunk;
+import dev.hardwood.schema.ColumnSchema;
 
 /// The plan the read makes for a [UnitListing] on a job, once its page index has arrived: the
 /// rows its filter keeps, each decoded column's pages and dictionary page, and the ranges its
@@ -26,6 +28,18 @@ import dev.hardwood.internal.reader.select.RowRanges;
 /// @param ranges the unit's requests, coalesced across its columns
 public record UnitPlan(RowRanges matching, List<NeededPage>[] pages, DictionaryPlan[] dictionaries,
                        List<FileRange> ranges) {
+
+    /// Whether the plan of a unit whose decoded columns are `columns`, held in `chunks`, can take a
+    /// page mask: every column with repetition has an OffsetIndex, without which its pages' rows
+    /// are unknown until they are decoded.
+    public static boolean takesMask(ColumnSchema[] columns, ColumnChunk[] chunks) {
+        for (int c = 0; c < columns.length; c++) {
+            if (columns[c].maxRepetitionLevel() > 0 && chunks[c].offsetIndexOffset() == null) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /// The plan of a unit of `columns` decoded columns of which no row is read, its rows kept by
     /// `matching`.
