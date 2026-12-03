@@ -21,6 +21,7 @@ import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.LeafCompaction;
 import dev.hardwood.internal.reader.batch.NestedBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
+import dev.hardwood.internal.reader.row.ColumnScan;
 import dev.hardwood.internal.reader.row.LogicalAccessorKind;
 import dev.hardwood.schema.ColumnSchema;
 

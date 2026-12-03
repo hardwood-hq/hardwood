@@ -21,19 +21,14 @@ import java.util.NoSuchElementException;
 import java.util.UUID;
 
 import dev.hardwood.internal.ExceptionContext;
-import dev.hardwood.internal.Failures;
 import dev.hardwood.internal.HardwoodContextImpl;
-import dev.hardwood.internal.io.InputFileCloser;
 import dev.hardwood.internal.predicate.BatchFilterCompiler;
 import dev.hardwood.internal.predicate.ColumnBatchMatcher;
 import dev.hardwood.internal.predicate.CompiledBatchFilter;
-import dev.hardwood.internal.predicate.RecordFilterCompiler;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
-import dev.hardwood.internal.predicate.RowMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
@@ -82,10 +77,6 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// present. Set-bit-= -present polarity, matching [FlatBatch#validity].
     static final long[] ALL_PRESENT = allOnes();
 
-    /// The survivor bitmap of a batch statistics proved to match in full, sized like
-    /// [#ALL_PRESENT] so that every in-range row reads as a match.
-    private static final long[] ALL_MATCHING = allOnes();
-
     private static long[] allOnes() {
         long[] words = new long[(BatchSizing.MAX_BATCH + 63) >>> 6];
         Arrays.fill(words, ~0L);
@@ -95,9 +86,11 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// Sentinel for the `maxRows` / row-limit contract meaning "no limit".
     static final long UNLIMITED = 0L;
 
-    /// The decoded columns, the payload ones first.
-    private final ColumnCursor[] cursors;
-    private final int columnCount;
+    /// The read this reader consumes, whose steps' selections it serves. No column reader owns
+    /// the read, so this reader closes it, which is also what stops the owning
+    /// [dev.hardwood.reader.ParquetFileReader] tracking it.
+    private final ColumnScan scan;
+    private final int payloadCount;
 
     /// The field position of each column of the caller's projection (see
     /// [ReadProjection#payload()]) that is a top-level primitive, by decoded index; `-1` for a
@@ -138,104 +131,37 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// Each primitive field's current values, whichever array they are held in, `null` for a
     /// struct field: what the generic and raw reads start from.
     private final Object[] heldValues;
-    private final FlatBatch[] previousBatches;
 
     /// The struct state, or `null` when every top-level field is a primitive.
     private final FlatStructs structs;
-    /// Whether statistics proved every row of the batch being served matches the filter,
-    /// so [#recordMatcher] need not be run over it.
-    private boolean currentRowsAlwaysMatch;
-    /// The matcher in force for the batch being served: [#recordMatcher], or `null` when
-    /// statistics decided the batch and there is no cap to count matches against. A
-    /// proven batch is then an unfiltered batch, served by the plain cursor with no
-    /// per-row state to consult — which is the whole of what the proof is worth.
-    private RowMatcher activeMatcher;
-
-    /// Record-level predicate for filters the batch matchers cannot compile, or `null` when
-    /// the read has no filter or is filtered by the batch matchers. Present or absent purely by
-    /// whether the caller asked for a filter — never by what any file turned out to hold.
-    private final RowMatcher recordMatcher;
-    /// What [#recordMatcher] is tested against: the predicate columns of the current batch.
-    /// Refreshed only for a batch the matcher evaluates, since a predicate column outside the
-    /// projection is not decoded for a batch statistics proved. `null` exactly when
-    /// [#recordMatcher] is.
-    private final PredicateView predicateView;
     private int rowIndex = -1;
-    private int batchSize = 0;
-    /// The exclusive end of the rows the plain cursor serves: the row count of the current
-    /// batch while it serves the whole batch, the end of the current run of matching rows
-    /// while a batch-matcher filter serves the batch (between runs, the end of the last one,
-    /// which the row index has reached), and `0` while a record matcher does or once the
-    /// read is exhausted. [#hasNext] and [#next] compare against it and
-    /// nothing else, so the row loop of an unfiltered read, of a batch statistics proved,
-    /// or of a run of matches compiles to a bound check: every per-batch and per-run
-    /// filtering decision stays out of line in [#hasNextSlow] and [#nextSlow], which run
+    /// The exclusive end of the rows the plain cursor serves: the end of the current step's
+    /// selection while every record of it is selected, the end of the current run of selected
+    /// rows while a filter's bitmap selects them (between runs, the end of the last one, which
+    /// the row index has reached), and `0` once the read is exhausted. [#hasNext] and [#next]
+    /// compare against it and nothing else, so the row loop of an unfiltered read, of a batch
+    /// statistics proved, or of a run of matches compiles to a bound check: every per-batch
+    /// and per-run decision stays out of line in [#hasNextSlow] and [#nextSlow], which run
     /// once per run rather than once per row.
     private int plainLimit;
     private boolean exhausted;
-    /// Claimed by the thread that closes the reader; a closer on another thread, such as the
-    /// parent's, waits until that close has completed.
-    private final CloseClaim closeClaim = new CloseClaim();
-
-    /// Owns the whole per-batch match merge — the plan, the evaluator and its
-    /// scratch, the per-column bitmap slots and the combined buffer. Non-null is
-    /// what makes this a batch-matcher read: [#hasNext] then iterates each batch it
-    /// evaluates via [#nextSetBit] over [#combinedWords] instead of the plain
-    /// `rowIndex++` cursor. `null` when the read has no batch-matcher filter.
-    private final BatchMatchMerger matchMerger;
-    /// The merger in force for the batch being served: [#matchMerger], or `null` when
-    /// statistics decided the batch and there is no cap to count matches against. The
-    /// batch-matcher counterpart of [#activeMatcher]: a proven batch is served by the plain
-    /// cursor rather than walked bit by bit through an all-ones bitmap.
-    private BatchMatchMerger activeMerger;
-    /// The current batch's survivor bitmap, as [BatchMatchMerger#merge] returned
-    /// it when the batch loaded. Cached in the reader so the per-row
-    /// [#nextSetBit] and run walk read the array through one field rather than
-    /// reaching through the merger. `null` when there is no batch-matcher filter.
-    private long[] combinedWords;
+    /// The bitmap of the current step's selection ([ColumnScan#selectionWords()]), `null`
+    /// where it selects every row of its range, which the plain cursor then serves whole.
+    private long[] selectionWords;
+    /// The exclusive end of the current step's selection.
+    private int selectionTo;
+    /// The next selected row, which [#hasNextSlow] found and [#nextSlow] moves to; `-1` for none.
     private int pendingRowIndex = -1;
-    /// Cap on the number of *matching* rows yielded (SQL LIMIT over the filtered
-    /// relation). [#UNLIMITED] means no cap. Enforced on both filtering
-    /// paths; without a filter the batch plan already capped scanned == matched rows.
-    private final long maxMatchedRows;
-    /// Count of matching rows yielded so far, counting a run the plain cursor serves in
-    /// whole as soon as [#nextSlow] hands it over.
-    private long matchedRowsYielded;
-    /// The exclusive end of the run of matching rows in [#combinedWords] that starts at
-    /// [#pendingRowIndex]; [#nextSlow] hands the run to the plain cursor. Meaningful only
-    /// while a batch-matcher filter has a row pending.
+    /// The exclusive end of the run of selected rows in [#selectionWords] that starts at
+    /// [#pendingRowIndex]; [#nextSlow] hands the run to the plain cursor.
     private int pendingRunEnd;
 
     // File name from the current batch — used for exception enrichment
     private String currentFileName;
 
-    /// Per-file record-filter counts for JFR, or `null` when the read has no
-    /// filter and nothing evaluates records.
-    private final RecordFilterTally tally;
-
-    /// The read this reader consumes. No column reader owns it — they all draw from the one read —
-    /// so this reader releases it, which is also what stops the owning
-    /// [dev.hardwood.reader.ParquetFileReader] tracking it.
-    private final ReadEngine engine;
-
-    private FlatRowReader(BatchExchange[] exchanges,
-                         FileSchema fileSchema, ProjectedSchema payload, FlatStructs structs,
-                         BatchMatchMerger matchMerger, long maxMatchedRows,
-                         RowMatcher recordMatcher, PredicateView predicateView, RecordFilterTally tally,
-                         ReadEngine engine) {
-        this.engine = engine;
-        this.maxMatchedRows = maxMatchedRows;
-        this.recordMatcher = recordMatcher;
-        this.predicateView = predicateView;
-        this.tally = tally;
-        this.cursors = new ColumnCursor[exchanges.length];
-        for (int i = 0; i < exchanges.length; i++) {
-            cursors[i] = ColumnCursor.of(exchanges[i], false);
-        }
-        this.columnCount = exchanges.length;
+    private FlatRowReader(ColumnScan scan, FileSchema fileSchema, ProjectedSchema payload, FlatStructs structs) {
+        this.scan = scan;
         this.structs = structs;
-        this.previousBatches = new FlatBatch[columnCount];
-        this.matchMerger = matchMerger;
 
         // Cache each field's name and metadata, for the exposed fields only
         int[] fieldIndices = payload.getProjectedFieldIndices();
@@ -249,7 +175,8 @@ public final class FlatRowReader implements FileAwareRowReader {
         this.binaryValues = new BinaryBatchValues[fieldCount];
         this.heldValues = new Object[fieldCount];
         this.flatValidity = new long[fieldCount][];
-        this.fieldOfColumn = new int[payload.getProjectedColumnCount()];
+        this.payloadCount = payload.getProjectedColumnCount();
+        this.fieldOfColumn = new int[payloadCount];
         Arrays.fill(fieldOfColumn, -1);
         this.fieldNames = new String[fieldCount];
         this.columnSchemas = new ColumnSchema[fieldCount];
@@ -277,9 +204,7 @@ public final class FlatRowReader implements FileAwareRowReader {
 
     /// Eagerly loads the first batch. Must be called after construction.
     public void initialize() throws IOException {
-        if (!loadNextBatch()) {
-            exhausted = true;
-        }
+        loadNextBatch();
     }
 
     // ==================== Factory ====================
@@ -298,7 +223,7 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// @param maxRows maximum rows (0 = unlimited). Without a filter this caps scanned
     ///                rows through the read's batch plan. With a filter it caps *matching*
     ///                rows (SQL LIMIT): the plan holds it over the row groups statistics
-    ///                prove match in full, and the reader counts matches from the first
+    ///                prove match in full, and the scan counts matches from the first
     ///                row group they do not.
     /// @param batchSize the read's batch capacity
     /// @param budgetRows the rows of the read's batch byte budget, which bound its read-ahead
@@ -316,46 +241,26 @@ public final class FlatRowReader implements FileAwareRowReader {
         int projectedColumnCount = decoded.getProjectedColumnCount();
         FlatStructs structs = FlatStructs.create(schema, projection.payload());
 
-        // A row-level filter changes what `maxRows` counts: under SQL LIMIT semantics
-        // the cap is on *matching* rows, not scanned rows. The batch plan still takes it —
-        // it holds it only while statistics prove every row it reaches matches, and
-        // drops it at the first row group that is not proven, from where the batch-matcher
-        // reader counts matches instead.
-        //
-        // Nothing here asks a question about the read as a whole, so nothing here plans
-        // beyond the first file: statistics reach both filtering paths per row group,
-        // on FlatBatch.filterAlwaysMatches (see #1107).
-
-        // Try the batch-matcher path first. tryCompile returns null for any non-eligible
-        // predicate; null falls through to the record-matcher path below.
-        CompiledBatchFilter compiledFilter = null;
-        if (filter != null) {
-            compiledFilter = BatchFilterCompiler.tryCompile(filter, schema, decoded::toProjectedIndex, true, true);
-        }
+        // A leaf below a struct reaches this reader as a flat batch whose validity is clear
+        // wherever the leaf or a group above it is absent, and the read holds FLOAT16 values as
+        // floats. tryCompile returns null for any predicate the batch matchers cannot carry, which
+        // the selection then evaluates a record at a time, against a view of the predicate
+        // columns rather than the reader itself, whose accessors reach the projected columns
+        // alone. Which path a filter takes is decided by its shape alone, never by what a file
+        // holds; statistics reach both per row group, on FlatBatch.filterAlwaysMatches.
+        CompiledBatchFilter compiledFilter = filter == null
+                ? null
+                : BatchFilterCompiler.tryCompile(filter, schema, decoded::toProjectedIndex, true, true);
+        SelectionEngine selection = filter == null
+                ? null
+                : SelectionEngine.create(schema, decoded, filter, compiledFilter, p -> false, false, batchSize);
         ColumnBatchMatcher[] columnBatchMatchers = compiledFilter != null ? compiledFilter.columnMatchers() : null;
         final boolean batchMatchers = compiledFilter != null;
         final int wordsLen = (batchSize + 63) >>> 6;
 
-        // Whatever the batch matchers could not compile, the reader evaluates a record at a
-        // time, against a view of the predicate columns rather than the reader itself,
-        // whose accessors reach the projected columns alone.
-        PredicateView predicateView = !batchMatchers && filter != null
-                ? PredicateView.create(schema, decoded, filter, p -> false, false)
-                : null;
-        RowMatcher recordMatcher = predicateView != null
-                ? RecordFilterCompiler.compile(filter, schema, predicateView::indexOf)
-                : null;
-        // Filtering happens in the reader on both paths, so the reader caps matched
-        // rows. Without a filter the batch plan already capped scanned == matched rows.
-        long readerMatchLimit = filter != null ? maxRows : UNLIMITED;
-        // The tally spans both filtered paths: the batch matchers feed it whole batches,
-        // the record matcher single records, and either way the reader marks the file
-        // boundaries as it loads batches.
-        RecordFilterTally tally = filter != null ? new RecordFilterTally() : null;
-
         // Every column closes its batches where the read's batch plan does, so the columns
-        // stay row-aligned. Under a filter the cap counts matching rows: the plan holds it
-        // only while statistics prove every row of the row groups it reaches matches.
+        // stay row-aligned. Under a filter the plan holds the cap only while statistics prove
+        // every row of the row groups it reaches matches.
         BatchExchange[] buffers = new BatchExchange[projectedColumnCount];
         ColumnBatchMatcher[] columnFilters = new ColumnBatchMatcher[projectedColumnCount];
 
@@ -393,14 +298,15 @@ public final class FlatRowReader implements FileAwareRowReader {
                 new ArrayList<>(Arrays.asList(buffers)), columnFilters);
         // a build that fails once the read has started, its first batch's included, closes the read
         try {
-            // The merger *is* the batch-matcher path in the reader: present exactly when the
-            // predicate compiled to one, absent when the record matcher takes over.
-            BatchMatchMerger matchMerger = batchMatchers
-                    ? new BatchMatchMerger(compiledFilter.mergePlan(), projectedColumnCount, wordsLen)
-                    : null;
-
-            FlatRowReader reader = new FlatRowReader(buffers, schema, projection.payload(), structs,
-                    matchMerger, readerMatchLimit, recordMatcher, predicateView, tally, engine);
+            ColumnCursor[] cursors = new ColumnCursor[buffers.length];
+            for (int i = 0; i < buffers.length; i++) {
+                cursors[i] = ColumnCursor.of(buffers[i], false);
+            }
+            // Under a filter the limit counts matching rows (SQL LIMIT), which the scan counts as
+            // it selects them; without one the read's batch plan holds it.
+            long limit = filter != null && maxRows != UNLIMITED ? maxRows : Long.MAX_VALUE;
+            ColumnScan scan = new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, true, 0, limit);
+            FlatRowReader reader = new FlatRowReader(scan, schema, projection.payload(), structs);
             reader.initialize();
             return reader;
         }
@@ -420,93 +326,32 @@ public final class FlatRowReader implements FileAwareRowReader {
         return hasNextSlow();
     }
 
-    /// Everything [#hasNext] does past the plain cursor: the end of a batch, and every
-    /// batch a filter serves.
+    /// Everything [#hasNext] does past the plain cursor: the next run of a filter's selection,
+    /// and the next step once the current one is served.
     private boolean hasNextSlow() throws IOException {
         if (exhausted) {
             return false;
         }
-        if (activeMerger != null) {
-            if (maxMatchedRows != UNLIMITED && matchedRowsYielded >= maxMatchedRows) {
-                exhausted = true;
-                return false;
-            }
-            if (pendingRowIndex >= 0) {
-                return true;
-            }
-            while (true) {
-                int next = nextSetBit(combinedWords, rowIndex + 1, batchSize);
+        while (true) {
+            if (selectionWords != null) {
+                if (pendingRowIndex >= 0) {
+                    return true;
+                }
+                int next = nextSetBit(selectionWords, rowIndex + 1, selectionTo);
                 if (next >= 0) {
                     pendingRowIndex = next;
-                    pendingRunEnd = scanRunEnd(combinedWords, next, batchSize);
-                    return true;
-                }
-                if (!loadNextBatch()) {
-                    return false;
-                }
-                if (activeMerger == null) {
+                    pendingRunEnd = scanRunEnd(selectionWords, next, selectionTo);
                     return true;
                 }
             }
-        }
-        if (activeMatcher != null) {
-            return hasNextMatching();
-        }
-        if (rowIndex + 1 < batchSize) {
-            return true;
-        }
-        return loadAndDecide();
-    }
-
-    /// Loads the next batch and says whether it yields a row. Kept out of [#hasNext] so
-    /// that method stays loop-free and small enough to inline into a caller's row loop,
-    /// which is worth more than the call this costs once per batch.
-    private boolean loadAndDecide() throws IOException {
-        if (!loadNextBatch()) {
-            return false;
-        }
-        if (activeMerger != null) {
-            return hasNext();
-        }
-        return activeMatcher == null || hasNextMatching();
-    }
-
-    /// Advances to the next record the matcher accepts, evaluating one at a time.
-    /// Returns to [#hasNext]'s plain cursor as soon as a batch loads that statistics
-    /// decided, so a proven batch never pays for the per-row protocol.
-    private boolean hasNextMatching() throws IOException {
-        if (maxMatchedRows != UNLIMITED && matchedRowsYielded >= maxMatchedRows) {
-            exhausted = true;
-            return false;
-        }
-        if (pendingRowIndex >= 0) {
-            return true;
-        }
-        while (true) {
-            if (rowIndex + 1 >= batchSize) {
-                if (!loadNextBatch()) {
-                    return false;
-                }
-                if (activeMatcher == null) {
-                    return true;
-                }
+            if (!loadNextBatch()) {
+                return false;
             }
-            rowIndex++;
-            // Statistics already decided this batch's row group in full — reachable only
-            // under a cap, which needs every match counted as it goes. The view is not
-            // positioned then: it was not refreshed for this batch.
-            boolean matched = currentRowsAlwaysMatch || matchesAt(rowIndex);
-            tally.record(matched);
-            if (matched) {
-                pendingRowIndex = rowIndex;
+            if (selectionWords == null) {
+                // every step the scan holds returns a record
                 return true;
             }
         }
-    }
-
-    private boolean matchesAt(int row) {
-        predicateView.setRecord(row);
-        return activeMatcher.test(predicateView);
     }
 
     @Override
@@ -519,41 +364,20 @@ public final class FlatRowReader implements FileAwareRowReader {
         nextSlow();
     }
 
-    private void nextSlow() throws IOException {
-        // Both filtering modes park the row they picked in `pendingRowIndex`; this only
-        // commits it. They differ in how `hasNext` finds the row, not in what `next` does.
-        if (activeMerger != null || activeMatcher != null) {
-            if (pendingRowIndex < 0) {
-                throw new NoSuchElementException("No matching row available. Call hasNext() first.");
-            }
-            rowIndex = pendingRowIndex;
-            pendingRowIndex = -1;
-            if (activeMerger != null) {
-                // The rest of the run matches too: hand it to the plain cursor, up to the
-                // cap, and count it whole. A cap reached here ends the read at the run's
-                // end, where the next hasNext() is out of line again.
-                long run = pendingRunEnd - rowIndex;
-                if (maxMatchedRows != UNLIMITED) {
-                    run = Math.min(run, maxMatchedRows - matchedRowsYielded);
-                }
-                plainLimit = rowIndex + Math.toIntExact(run);
-                matchedRowsYielded += run;
-            }
-            else {
-                matchedRowsYielded++;
-            }
+    /// Moves to the row [#hasNextSlow] found, and hands the rest of its run to the plain cursor.
+    /// Fails early on an unguarded `next()` past the rows served: without this bound `rowIndex`
+    /// would walk into rows the selection left out, or into the capacity tail, where an
+    /// all-present column's [#ALL_PRESENT] sentinel lets the accessor return phantom or stale
+    /// values instead of throwing.
+    private void nextSlow() {
+        if (pendingRowIndex < 0) {
+            throw new NoSuchElementException(selectionWords != null
+                    ? "No matching row available. Call hasNext() first."
+                    : "No row available. Call hasNext() first.");
         }
-        else {
-            // Fail early on an unguarded next() past the batch: without this bound
-            // rowIndex would walk into the capacity tail, where an all-present
-            // column's ALL_PRESENT sentinel lets the accessor return phantom/stale
-            // leaf values instead of throwing. After any hasNext() == true this
-            // check never trips (a freshly loaded batch resets rowIndex to -1).
-            if (rowIndex + 1 >= batchSize) {
-                throw new NoSuchElementException("No row available. Call hasNext() first.");
-            }
-            rowIndex++;
-        }
+        rowIndex = pendingRowIndex;
+        plainLimit = pendingRunEnd;
+        pendingRowIndex = -1;
     }
 
     /// Finds the **exclusive** end of the run of consecutive 1-bits in `words`
@@ -588,7 +412,7 @@ public final class FlatRowReader implements FileAwareRowReader {
     }
 
     /// Finds the next set bit in `words` at or above `from`, bounded above by `limit` (exclusive).
-    /// Returns `-1` if no such bit exists. Used by the batch-matcher iteration path so
+    /// Returns `-1` if no such bit exists. Used by the filtered iteration path so
     /// `hasNext()`/`next()` stay monomorphic without a wrapping reader.
     private static int nextSetBit(long[] words, int from, int limit) {
         if (from >= limit) return -1;
@@ -1052,152 +876,60 @@ public final class FlatRowReader implements FileAwareRowReader {
 
     // ==================== Batch Loading ====================
 
-    private boolean loadNextBatch() throws IOException {
-        plainLimit = 0;
-        if (exhausted) {
-            return false;
-        }
-        if (closeClaim.isClaimed()) {
-            throw new IllegalStateException(ColumnCursor.CLOSED);
-        }
-        // A schema with no columns has no batch to take a record count from: the poll below
-        // reads one from column 0, and there is no column 0, so it would fall through and
-        // report a batch that does not exist — leaving `hasNext()` permanently true over a
-        // `batchSize` of zero. Arrow writes such a file, so it reaches this reader; there is
-        // nothing in it to yield, which makes the relation empty rather than endless.
-        if (columnCount == 0) {
-            return false;
-        }
-        recyclePreviousBatches();
-        if (!advanceColumns()) {
-            return false;
-        }
-        currentFileName = previousBatches[0].fileName;
-        if (structs != null) {
-            structs.load(previousBatches, batchSize, currentFileName, flatValidity);
-        }
-        // Uniform across columns: the flag comes from the work item, and the batch plan
-        // closes a batch on its transitions, so no batch mixes the two.
-        currentRowsAlwaysMatch = previousBatches[0].filterAlwaysMatches;
-        // A batch statistics decided, with no cap to count matches against, needs
-        // nothing evaluated and nothing counted per row: hand it to the plain cursor
-        // and tally it whole.
-        boolean proven = currentRowsAlwaysMatch && maxMatchedRows == UNLIMITED;
-        activeMatcher = proven ? null : recordMatcher;
-        activeMerger = proven ? null : matchMerger;
-        if (predicateView != null && !currentRowsAlwaysMatch) {
-            predicateView.refresh(previousBatches, null, currentFileName);
-        }
-        rowIndex = -1;
-        plainLimit = activeMerger == null && activeMatcher == null ? batchSize : 0;
-        // pendingRowIndex is already -1 here: hasNext() only calls loadNextBatch after
-        // nextSetBit returns -1, which happens only when pendingRowIndex < 0; next() clears
-        // it before any further hasNext(); initialize() runs with the field's default -1.
-        if (activeMerger != null) {
-            // A proven batch has no filter-only batch to merge, and every row matches.
-            combinedWords = currentRowsAlwaysMatch
-                    ? ALL_MATCHING
-                    : matchMerger.merge(previousBatches, batchSize);
-        }
-        if (tally != null) {
-            // Ahead of any record of this batch being counted, so the counts land
-            // on the file the batch came from. Batches never straddle files.
-            tally.switchFile(currentFileName);
-            if (activeMerger != null) {
-                // The whole batch was decided as its cells completed — count it here
-                // rather than as rows are yielded, so an early exit does not leave
-                // the batch reported as all-skipped.
-                tally.recordBatch(batchSize, BitmapWords.countSetBits(combinedWords, batchSize));
-            }
-            else if (activeMatcher == null) {
-                // Statistics decided this batch and there is no cap, so no row of it is
-                // evaluated or counted individually: count it whole, for the same reason.
-                // A read with a tally always has a filter, on one side or the other, so
-                // both null here means the proof, never the absence of a filter.
-                tally.recordBatch(batchSize, batchSize);
-            }
-        }
-        return true;
-    }
-
-    /// Hands every batch of the previous step back to its exchange. A filter-only column's
-    /// slot is empty after a step statistics proved, which did not take a batch of it.
-    private void recyclePreviousBatches() {
-        if (structs != null) {
-            structs.detach(previousBatches);
-        }
-        for (int i = 0; i < columnCount; i++) {
-            cursors[i].recycle();
-            previousBatches[i] = null;
-        }
-    }
-
-    /// Takes the next step's batch of every column into [#previousBatches], and the payload
-    /// columns' arrays into the accessor state. A filter-only column has none in a step
-    /// statistics proved.
+    /// Advances the scan to its next step and points the accessors at its batches: the payload
+    /// columns' arrays, and the struct state over them. The scan hands the previous step's
+    /// batches back to their exchanges first, so a held struct's leaves are taken off them
+    /// before.
     ///
-    /// @return `false` at the end of the stream
+    /// @return `false` at the end of the read
     /// @throws java.io.InterruptedIOException if the thread is interrupted while it waits for a batch
     /// @throws IllegalStateException if the read is closed, or the columns' batches do not follow
     ///         one batch plan
-    private boolean advanceColumns() throws IOException {
-        int records = ColumnCursor.advance(cursors, fieldOfColumn.length);
-        if (records < 0) {
+    private boolean loadNextBatch() throws IOException {
+        // A failed advance leaves no selection to walk, so a retried hasNext() reaches the scan,
+        // which raises the failure again, rather than walk a bitmap the scan has recycled.
+        plainLimit = 0;
+        pendingRowIndex = -1;
+        selectionWords = null;
+        selectionTo = 0;
+        if (exhausted) {
+            return false;
+        }
+        if (structs != null && scan.hasBatch()) {
+            structs.detach(scan);
+        }
+        if (!scan.advance()) {
             exhausted = true;
             return false;
         }
-        batchSize = records;
-        for (int i = 0; i < columnCount; i++) {
-            FlatBatch batch = cursors[i].flatBatch();
-            // The payload columns lead the decoded ones and are all the accessors reach: a
-            // top-level primitive at the position the projection requested it in, a leaf below
-            // a struct through the struct's flyweight.
-            if (i < fieldOfColumn.length) {
-                int field = fieldOfColumn[i];
-                if (field >= 0) {
-                    installValues(field, batch.values);
-                    flatValidity[field] = batch.validity != null ? batch.validity : ALL_PRESENT;
-                }
+        FlatBatch lead = scan.cursor(0).flatBatch();
+        currentFileName = lead.fileName;
+        for (int i = 0; i < payloadCount; i++) {
+            int field = fieldOfColumn[i];
+            if (field >= 0) {
+                // a top-level primitive at the position the projection requested it in; a leaf
+                // below a struct is reached through the struct's flyweight
+                FlatBatch batch = scan.cursor(i).flatBatch();
+                installValues(field, batch.values);
+                flatValidity[field] = batch.validity != null ? batch.validity : ALL_PRESENT;
             }
-            previousBatches[i] = batch;
         }
+        if (structs != null) {
+            structs.load(scan, lead.recordCount, currentFileName, flatValidity);
+        }
+        selectionWords = scan.selectionWords();
+        selectionTo = scan.selectionTo();
+        rowIndex = scan.selectionFrom() - 1;
+        plainLimit = selectionWords == null ? selectionTo : 0;
         return true;
     }
 
     // ==================== Close ====================
 
+    /// Closes the scan, which closes the read. Idempotent.
     @Override
     public void close() throws IOException {
-        if (!closeClaim.claim()) {
-            return;
-        }
-        // The read is released even when closing the tally fails: this reader will not
-        // run its close body again, so skipping the release would leave the work list
-        // reachable for the parent reader's whole lifetime. A failure to release is
-        // suppressed beneath the original.
-        // Not try-with-resources: with the heap exhausted, both closes can throw the one
-        // preallocated OutOfMemoryError, which that would suppress beneath itself.
-        Throwable failure = null;
-        try {
-            try {
-                if (tally != null) {
-                    tally.close();
-                }
-            }
-            catch (Throwable t) {
-                failure = t;
-            }
-            try {
-                engine.close();
-            }
-            catch (Throwable t) {
-                failure = Failures.combine(failure, t);
-            }
-            InputFileCloser.rethrow(failure);
-        }
-        finally {
-            closeClaim.completed();
-        }
+        scan.close();
     }
 
     // ==================== Internal ====================

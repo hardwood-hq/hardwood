@@ -224,7 +224,7 @@ The batch capacity is fixed for a read and resolved once, at build time, by `Par
 - **Clamps.** The default is at least 1 and at most `BatchSizing.MAX_BATCH`, the array bound for four-byte elements, which other components pre-size around (`FlatRowReader`'s all-present validity). It is also at most the rows the read can produce: the total row count of the file's row groups after the `RowGroupPredicate`, or `BatchSizing.ROWS_UNKNOWN` (no clamp) for a multi-file read. The bound must be an upper bound; pruning, a row cap and a skip only remove rows, so the clamp never shortens a batch the read could have filled.
 - **First file only.** Fan-out and the row bound come from the first file's row groups, the one footer `openAll` reads. Sizing from later files would plan them before the first row (see [the invariant on reader structure](#units-and-files)).
 
-The row path and the column path produce the same size for the same decoded projection. Independently built readers with different decoded columns size differently ([RECORD_FILTERING.md](RECORD_FILTERING.md#column-readers)).
+The row path and the column path produce the same size for the same decoded projection. Independently built readers with different decoded columns size differently ([RECORD_FILTERING.md](RECORD_FILTERING.md#selection)).
 
 Tests: `BatchSizingTest`, `BatchArrayBoundTest`, `WideListBatchBoundTest`.
 

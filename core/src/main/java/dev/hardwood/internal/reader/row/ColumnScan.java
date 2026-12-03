@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.reader;
+package dev.hardwood.internal.reader.row;
 
 import java.io.Closeable;
 import java.io.IOException;
@@ -29,32 +29,37 @@ import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
-import dev.hardwood.internal.reader.row.CloseClaim;
-import dev.hardwood.internal.reader.row.RecordFilterTally;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.ReadProjection;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 
-/// One column-reader read: the [ColumnCursor]s of every decoded column, advanced
-/// together over one [ReadEngine].
+/// One read as a reader consumes it: the [ColumnCursor]s of every decoded column, advanced
+/// together over one [ReadEngine], and the records of each step the reader returns.
 ///
-/// The cursors are in decoded order: the payload columns the [ColumnReader] views
-/// expose come first, then any predicate columns outside the projection. For a
-/// filtered read, each [#advance()] asks the [SelectionEngine] for the matching
-/// records of the aligned batches and compacts every payload cursor's batch down
-/// to them. Where the filter compiles to batch matchers, each predicate column runs
-/// its matcher on the job that completes its batch, as the flat row reader's
-/// columns do, and the engine only merges their bitmaps.
+/// The cursors are in decoded order: the payload columns the reader exposes come first, then
+/// any predicate columns outside the projection. For a filtered read, each [#advance()] asks
+/// the [SelectionEngine] for the matching records of the aligned batches. Where the filter
+/// compiles to batch matchers, each predicate column runs its matcher on the job that
+/// completes its batch, and the engine only merges their bitmaps.
 ///
 /// A scan also trims the records it returns: after the filter, it drops its first `drop` records
-/// and every record past `limit`, so that a column read takes `skip` and `head` as a row read
-/// does. The dropped records are the rows before a physical skip that the read publishes, or,
+/// and every record past `limit`, so that `skip` and `head` count the same records in every
+/// reader. The dropped records are the rows before a physical skip that the read publishes, or,
 /// under a filter, the matching rows its offset covers.
 ///
-/// One party advances a scan: its [ColumnReaders] group, or the single
-/// [ColumnReader] that is its only view. The views take up each step after it.
-final class ColumnScan implements Closeable {
+/// What a step returns is its **selection**: the records of a range of the batches,
+/// [#selectionFrom()] to [#selectionTo()], whose bits are set in [#selectionWords()], or all of
+/// them where it is `null`. A scan for the column readers compacts every payload cursor's batch
+/// to its selection, which then is the compacted batch's records in full; the readers keep the
+/// batches, which their exchanges detach. A scan for a row reader leaves the batches as the
+/// read published them, for the reader to serve the selection from, and hands them back to their
+/// recycling exchanges at the next step.
+///
+/// One party advances a scan: a row reader, a [dev.hardwood.reader.ColumnReaders] group, or the
+/// single [dev.hardwood.reader.ColumnReader] that is its only view. The views take up each step
+/// after it.
+public final class ColumnScan implements Closeable {
 
     private final ColumnCursor[] cursors;
     private final int payloadCount;
@@ -62,6 +67,9 @@ final class ColumnScan implements Closeable {
     private final SelectionEngine engine;
     /// The read the cursors' columns run on, whose close stops them.
     private final Closeable read;
+    /// Whether the reader serves each step's selection from the batches as published, which go
+    /// back to their exchanges at the next step, rather than from batches compacted to it.
+    private final boolean inPlace;
     /// The records after the filter still to drop, and still to return.
     private long dropLeft;
     private long limitLeft;
@@ -74,50 +82,51 @@ final class ColumnScan implements Closeable {
 
     private boolean hasBatch;
     private int recordCount;
+    private long[] selectionWords;
+    private int selectionFrom;
+    private int selectionTo;
     /// Claimed by the thread that closes the scan; a closer on another thread, such as the
     /// parent's, waits until that close has completed.
     private final CloseClaim closeClaim = new CloseClaim();
 
-    private ColumnScan(ColumnCursor[] cursors, int payloadCount, SelectionEngine engine,
-                       Closeable read, long drop, long limit) {
+    /// A scan over the `cursors` of a started read, the first `payloadCount` of which the reader
+    /// exposes.
+    ///
+    /// @param engine the read's selection, `null` for an unfiltered read
+    /// @param read the read the cursors' columns run on, which the scan's close closes
+    /// @param inPlace whether the reader serves each step's selection from the batches as
+    ///        published, which recycling exchanges carry, rather than from batches compacted to
+    ///        it, which detaching exchanges carry
+    /// @param drop the records after the filter the scan drops before the first it returns
+    /// @param limit the records after the filter the scan returns at most, `Long.MAX_VALUE` for no
+    ///        limit
+    ColumnScan(ColumnCursor[] cursors, int payloadCount, SelectionEngine engine, Closeable read,
+               boolean inPlace, long drop, long limit) {
         this.cursors = cursors;
         this.payloadCount = payloadCount;
         this.engine = engine;
         this.read = read;
+        this.inPlace = inPlace;
         this.dropLeft = drop;
         this.limitLeft = limit;
     }
 
-    /// The engine's predicate view rejects what the reader cannot assemble (a shredded
-    /// Variant `typed_value` of a type the shredding spec does not allow). The read's
-    /// columns have started by then and no scan will own them, so a failure closes the read
-    /// before it propagates, naming the file whose schema it was found in.
-    private static SelectionEngine createSelectionEngine(FileSchema schema, ProjectedSchema decoded,
-                                                         ResolvedPredicate filter, CompiledBatchFilter compiled,
-                                                         ColumnCursor[] cursors, int batchSize,
-                                                         PreparedRead read, ReadEngine engine) {
-        try {
-            return SelectionEngine.create(schema, decoded, filter, compiled, cursors, batchSize);
-        }
-        catch (RuntimeException e) {
-            RuntimeException placed = ExceptionContext.addFileContext(read.referenceFileName(), e);
-            engine.closeAfter(placed);
-            throw placed;
-        }
-    }
-
-    /// A scan over every decoded column of `projection`, driven by the engine `read` starts. With a `filter`, the
-    /// filter-only columns past the payload carry the predicate and are decoded to evaluate it; the
-    /// payload columns are compacted to the matching records. `layers` holds the layers of every
-    /// column of `schema`, indexed by column index.
+    /// A column-reader scan over every decoded column of `projection`, driven by the engine `read`
+    /// starts. With a `filter`, the filter-only columns past the payload carry the predicate and
+    /// are decoded to evaluate it; the payload columns are compacted to the matching records.
+    /// `layers` holds the layers of every column of `schema`, indexed by column index.
+    ///
+    /// The selection engine's predicate view rejects what the reader cannot assemble (a shredded
+    /// Variant `typed_value` of a type the shredding spec does not allow), before the read starts,
+    /// naming the file whose schema it was found in.
     ///
     /// @param drop the records after the filter the scan drops before the first it returns
     /// @param limit the records after the filter the scan returns at most, `Long.MAX_VALUE` for no
     ///        limit
     /// @throws IOException if the first file cannot be read as its row groups are listed
-    static ColumnScan open(PreparedRead read, boolean fixedListFastPathEnabled, FileSchema schema,
-                                 NestedLevelComputer.Layers[] layers, ReadProjection projection,
-                                 ResolvedPredicate filter, int batchSize, long budgetRows, long drop, long limit)
+    public static ColumnScan open(PreparedRead read, boolean fixedListFastPathEnabled, FileSchema schema,
+                                  NestedLevelComputer.Layers[] layers, ReadProjection projection,
+                                  ResolvedPredicate filter, int batchSize, long budgetRows, long drop, long limit)
             throws IOException {
         // a scan that compacts its batches keeps the raw levels a nested batch is compacted on
         boolean compacts = filter != null || drop > 0 || limit != Long.MAX_VALUE;
@@ -132,6 +141,17 @@ final class ColumnScan implements Closeable {
             nestedLayers.add(ColumnCursor.isNested(columnLayers, column) ? columnLayers : null);
         }
         CompiledBatchFilter compiled = filter == null ? null : SelectionEngine.compile(schema, decoded, filter);
+        SelectionEngine selection = null;
+        if (filter != null) {
+            try {
+                // the nested batches of a compacting scan arrive without element validity
+                selection = SelectionEngine.create(schema, decoded, filter, compiled,
+                        p -> nestedLayers.get(p) != null, true, batchSize);
+            }
+            catch (RuntimeException e) {
+                throw ExceptionContext.addFileContext(read.referenceFileName(), e);
+            }
+        }
         ReadEngine engine = compiled == null
                 ? read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, false, batchSize, budgetRows)
                 : read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, false, batchSize, budgetRows,
@@ -141,10 +161,7 @@ final class ColumnScan implements Closeable {
         for (int i = 0; i < cursors.length; i++) {
             cursors[i] = ColumnCursor.of(exchanges.get(i), nestedLayers.get(i) != null);
         }
-        SelectionEngine selection = filter == null
-                ? null
-                : createSelectionEngine(schema, decoded, filter, compiled, cursors, batchSize, read, engine);
-        return new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, drop, limit);
+        return new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, false, drop, limit);
     }
 
     /// The detaching exchange of each decoded column, in decoded order, for a read whose filter
@@ -175,8 +192,8 @@ final class ColumnScan implements Closeable {
         return exchanges;
     }
 
-    /// The cursor of payload column `index`.
-    ColumnCursor cursor(int index) {
+    /// The cursor of decoded column `index`.
+    public ColumnCursor cursor(int index) {
         return cursors[index];
     }
 
@@ -187,26 +204,46 @@ final class ColumnScan implements Closeable {
         }
     }
 
-    boolean hasBatch() {
+    public boolean hasBatch() {
         return hasBatch;
     }
 
-    int recordCount() {
+    /// The records the current step returns.
+    public int recordCount() {
         return recordCount;
     }
 
+    /// The bitmap of the current step's selection, whose set bits from [#selectionFrom()] to
+    /// [#selectionTo()] are the records it returns; `null` where it returns every record of that
+    /// range. Valid until the next [#advance()]; it may hold stale bits outside the range.
+    public long[] selectionWords() {
+        return selectionWords;
+    }
+
+    /// The position in the current batches of the first record of the current step's selection.
+    public int selectionFrom() {
+        return selectionFrom;
+    }
+
+    /// The position in the current batches past the last record of the current step's selection.
+    public int selectionTo() {
+        return selectionTo;
+    }
+
     /// Advances the cursors to their next step ([ColumnCursor#advance(ColumnCursor\[\], int)]) and
-    /// compacts the payload cursors to the records the step returns: those the filter matches,
-    /// less those the scan's drop and limit leave out ([#trim]). A filter-only cursor is not
-    /// advanced in a step statistics proved; it keeps an earlier step's batch, which nothing
+    /// selects the records the step returns: those the filter matches, less those the scan's
+    /// drop and limit leave out ([#trim]). A scan that does not serve its selection in place
+    /// compacts the payload cursors to it, and one that does first hands the previous step's
+    /// batches back to their exchanges. A filter-only cursor is not advanced in a step
+    /// statistics proved; it keeps an earlier step's batch, or none in place, which nothing
     /// reads: the selection answers the step from the first cursor, a payload column's. A step
-    /// that returns no record is passed over and the cursors advance again, so a batch the scan
-    /// holds is never empty.
+    /// that returns no record is passed over and the cursors advance again, so a step the scan
+    /// holds always returns a record.
     ///
     /// @return `false` once the input is exhausted
     /// @throws IllegalStateException if the scan is closed, or the cursors did not advance
     ///         in lockstep
-    boolean advance() throws IOException {
+    public boolean advance() throws IOException {
         requireOpen();
         hasBatch = false;
         recordCount = 0;
@@ -214,6 +251,11 @@ final class ColumnScan implements Closeable {
             if (cursors.length == 0 || limitLeft == 0) {
                 // at the limit, the read's later batches are not taken, and its close stops it
                 return false;
+            }
+            if (inPlace) {
+                for (ColumnCursor cursor : cursors) {
+                    cursor.recycle();
+                }
             }
             int decodedCount = ColumnCursor.advance(cursors, payloadCount);
             if (decodedCount < 0) {
@@ -231,19 +273,19 @@ final class ColumnScan implements Closeable {
     /// @return the number of matching records, whose bits are set in the engine's
     ///         [SelectionEngine#words], or `-1` when every decoded record matches
     private int select(int decodedCount) {
-        int matchCount = engine.computeSelection(decodedCount);
+        int matchCount = engine.computeSelection(cursors, decodedCount);
         tally.switchFile(cursors[0].batch().fileName);
         tally.recordBatch(decodedCount, matchCount < 0 ? decodedCount : matchCount);
         return matchCount;
     }
 
-    /// Trims the step's selection to the records the scan returns and compacts the payload
-    /// cursors to them: drops the first selected records the drop still covers, then every
-    /// selected record past the limit. Each removes selected records from the start or the
-    /// end of the selection, so what remains are the selected records of one range of the
-    /// batch, `[from, to)`: from the first kept selected record (the batch's start where none
-    /// is dropped) to the first selected record past the limit (the batch's end where none
-    /// is).
+    /// Trims the step's selection to the records the scan returns, and compacts the payload
+    /// cursors to them unless the reader serves them in place: drops the first selected records
+    /// the drop still covers, then every selected record past the limit. Each removes selected
+    /// records from the start or the end of the selection, so what remains are the selected
+    /// records of one range of the batch, `[from, to)`: from the first kept selected record
+    /// (the batch's start where none is dropped) to the first selected record past the limit
+    /// (the batch's end where none is).
     ///
     /// @param selected the number of matching records, whose bits are set in the engine's
     ///        [SelectionEngine#words], or `-1` when every decoded record is selected
@@ -255,12 +297,21 @@ final class ColumnScan implements Closeable {
         dropLeft -= drop;
         int keep = (int) Math.min(count - drop, limitLeft);
         limitLeft -= keep;
+        selectionWords = null;
+        selectionFrom = 0;
+        selectionTo = keep;
         if (keep == 0 || words == null && keep == decodedCount) {
             // nothing of the step is returned, or every decoded record is, in order
             return keep;
         }
         int from = drop == 0 ? 0 : positionOf(words, drop, decodedCount);
         int to = drop + keep == count ? decodedCount : positionOf(words, drop + keep, decodedCount);
+        if (inPlace) {
+            selectionWords = words;
+            selectionFrom = from;
+            selectionTo = to;
+            return keep;
+        }
         int[] positions = positionsOf(words, from, to, decodedCount);
         for (int i = 0; i < payloadCount; i++) {
             compact(cursors[i], positions, keep);

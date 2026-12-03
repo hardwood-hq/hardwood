@@ -43,8 +43,10 @@ import dev.hardwood.internal.reader.footer.ParquetMetadataReader.FooterRead;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.plan.BatchSizing;
 import dev.hardwood.internal.reader.plan.FileMetadataCache;
+import dev.hardwood.internal.reader.row.ColumnScan;
 import dev.hardwood.internal.reader.row.FlatRowReader;
 import dev.hardwood.internal.reader.row.NestedRowReader;
+import dev.hardwood.internal.reader.row.PredicateView;
 import dev.hardwood.internal.schema.ColumnRequests;
 import dev.hardwood.internal.schema.ContainerGroups;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -661,7 +663,7 @@ public class ParquetFileReader implements Closeable {
                 ? ReadProjection.of(ProjectedSchema.create(schema, ColumnRequests.of(projection),
                         containerGroups.get()))
                 : ReadProjection.withPredicateColumns(schema, ColumnRequests.of(projection),
-                        SelectionEngine.predicateColumns(resolved), containerGroups.get());
+                        PredicateView.predicateColumns(resolved), containerGroups.get());
 
         PreparedRead read = prepare(filteredRowGroups, readProjection, resolved, metadataFilteringEnabled,
                 bounds.limit(), bounds.skip());
@@ -935,7 +937,7 @@ public class ParquetFileReader implements Closeable {
         // compact each exposed column to the matching records per batch.
         // The columnar paths read individual leaves, so the projection stays literal.
         ReadProjection readProjection = ReadProjection.withPredicateColumns(schema, requests,
-                SelectionEngine.predicateColumns(resolved), ContainerGroups.NONE);
+                PredicateView.predicateColumns(resolved), ContainerGroups.NONE);
         return openRead(readProjection, resolved, rowGroups, batchSize, bounds);
     }
 
