@@ -202,6 +202,8 @@ class BuilderCombinationTest {
                     .containsExactlyElementsOf(longRange(125, 249));
             assertThat(ids(reader.buildRowReader().filter(FilterPredicate.gt("id", 99L)).skip(60)))
                     .containsExactlyElementsOf(longRange(160, 249));
+            assertThat(ids(reader.buildRowReader().skip(150)))
+                    .containsExactlyElementsOf(longRange(150, 249));
             assertThat(ids(reader.buildRowReader().skip(160)))
                     .containsExactlyElementsOf(longRange(160, 249));
             assertThat(ids(reader.buildRowReader().skip(250)))
