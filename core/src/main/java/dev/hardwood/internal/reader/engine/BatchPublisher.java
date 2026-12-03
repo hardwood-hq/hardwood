@@ -24,8 +24,8 @@ import dev.hardwood.internal.reader.plan.BatchPlan;
 ///
 /// A batch is made as the read reaches it, not as its unit is batched: by a placement opening a
 /// cell in it, or by a column that reads its unit publishing up to it; the consumer's position
-/// reads the key of a batch not yet made from its unit's segments. Each unit's batches are placed
-/// by arithmetic on its segments, so none needs the batches before it made, and the batches a
+/// reads the key of a batch not yet made from its unit's parts. Each unit's batches are placed
+/// by arithmetic on its parts, so none needs the batches before it made, and the batches a
 /// read holds follow the rows its pages deliver, at most one batch ahead of them, rather than the
 /// rows a footer declares, which no page has confirmed yet. A column that skips a unit passes its
 /// batches without making them until the read's failure has settled; it then makes them up to the
@@ -38,27 +38,27 @@ final class BatchPublisher {
         private final BitSet skipped;
         /// the index of the first batch it starts
         private final long firstIndex;
-        /// the segment its first batch starts at: `1` where its first segment continues the batch
-        /// the unit before left open, which that segment extends
-        private final int firstSegment;
+        /// the part its first batch starts at: `1` where its first part continues the batch
+        /// the unit before left open, which that part extends
+        private final int firstPart;
         /// the batches it starts made so far, in order from its first; `null` once every column
         /// has published it
         private final List<Batch> made = new ArrayList<>();
         /// the batches of `made` every column has published, from its first
         private int dropped;
-        /// whether its first segment has extended the batch it continues
+        /// whether its first part has extended the batch it continues
         private boolean continued;
 
         Span(BatchPlan.RowGroupBatches batches, BitSet skipped, long firstIndex) {
             this.batches = batches;
             this.skipped = skipped;
             this.firstIndex = firstIndex;
-            this.firstSegment = batches.continuedRows() != 0 ? 1 : 0;
+            this.firstPart = batches.continuedRows() != 0 ? 1 : 0;
         }
 
         /// The number of batches it starts.
         int count() {
-            return batches.segmentCount() - firstSegment;
+            return batches.partCount() - firstPart;
         }
 
         /// The index past its last batch.
@@ -67,31 +67,31 @@ final class BatchPublisher {
         }
 
         boolean continues() {
-            return firstSegment == 1;
+            return firstPart == 1;
         }
 
         boolean madeAll() {
             return made.size() == count();
         }
 
-        /// The key its segment `segment` starts at.
-        long key(int segment) {
-            return batches.key(batches.rowsBefore(segment));
+        /// The key its part `part` starts at.
+        long key(int part) {
+            return batches.key(batches.rowsBefore(part));
         }
 
         /// Makes its next batch, of `columns` columns.
         Batch makeNext(int columns, ColumnQueue publishable) {
-            int segment = firstSegment + made.size();
-            Batch b = new Batch(key(segment), batches.readRow(batches.rowsBefore(segment)), columns);
-            take(b, segment, publishable);
+            int part = firstPart + made.size();
+            Batch b = new Batch(key(part), batches.readRow(batches.rowsBefore(part)), columns);
+            take(b, part, publishable);
             made.add(b);
             return b;
         }
 
-        /// Takes its segment `segment` into `b`: extends it to the segment's end and marks the
+        /// Takes its part `part` into `b`: extends it to the part's end and marks the
         /// columns that skip it.
-        void take(Batch b, int segment, ColumnQueue publishable) {
-            b.extendTo(key(segment) + batches.segmentRows(segment));
+        void take(Batch b, int part, ColumnQueue publishable) {
+            b.extendTo(key(part) + batches.partRows(part));
             for (int c = skipped.nextSetBit(0); c >= 0; c = skipped.nextSetBit(c + 1)) {
                 b.completed(c);
                 publishable.add(c);
@@ -177,10 +177,10 @@ final class BatchPublisher {
     }
 
     /// A unit is batched: its batches are `batches`, its first row at key `batches.base()`, and
-    /// the columns in `skipped` are not read in it. A first segment that continues the batch the
+    /// the columns in `skipped` are not read in it. A first part that continues the batch the
     /// unit before left open extends it as soon as that batch is made.
     void add(BatchPlan.RowGroupBatches batches, BitSet skipped) {
-        if (batches.segmentCount() == 0) {
+        if (batches.partCount() == 0) {
             return;
         }
         Span span = new Span(batches, skipped, planned);
@@ -206,7 +206,7 @@ final class BatchPublisher {
         throw new IllegalStateException("A row group continues a batch that is not open");
     }
 
-    /// Extends `owner`'s last batch by `span`'s first segment.
+    /// Extends `owner`'s last batch by `span`'s first part.
     private void continueBatch(Span owner, Span span) {
         Batch last = owner.made.getLast();
         if (last == null) {
@@ -541,7 +541,7 @@ final class BatchPublisher {
     /// The key batch `i` starts at, made or not.
     private long keyOf(long i) {
         Span span = spans.get(spanOf(i));
-        return span.key(span.firstSegment + Math.toIntExact(i - span.firstIndex));
+        return span.key(span.firstPart + Math.toIntExact(i - span.firstIndex));
     }
 
     /// Stops every exchange not ended, as the read closes: a consumer waiting for a batch finds the

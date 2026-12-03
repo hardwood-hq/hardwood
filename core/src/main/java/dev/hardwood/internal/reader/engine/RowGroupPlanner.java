@@ -570,7 +570,7 @@ final class RowGroupPlanner {
             return;
         }
         // a unit of which the batches read no row (dropped, or past the read's row limit) reads no page
-        Unit.Batched p = new Unit.Batched(u, batches.segmentCount() == 0
+        Unit.Batched p = new Unit.Batched(u, batches.partCount() == 0
                 ? UnitPlan.empty(schemas.length, planned.plan().rows()) : planned.plan(), batches, planned.events());
         set(p);
         if (batches.endsRead()) {

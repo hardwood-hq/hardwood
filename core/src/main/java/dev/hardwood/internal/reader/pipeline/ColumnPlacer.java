@@ -74,10 +74,10 @@ public final class ColumnPlacer<C> {
     private int rowGroup = ExceptionContext.UNKNOWN_ROW_GROUP;
     /// The ordinal of the page entered last, for failures.
     private int page = ExceptionContext.UNKNOWN_PAGE;
-    /// The segment of [#rowGroupBatches] the next records go to.
-    private int segment;
-    /// Records the current plan segment still takes.
-    private int segmentRowsLeft;
+    /// The part of [#rowGroupBatches] the next records go to.
+    private int part;
+    /// Records the current plan part still takes.
+    private int partRowsLeft;
     /// Records of the current row group placed so far.
     private long rowsPlaced;
     /// Whether a page with values has been placed in the current column chunk.
@@ -158,8 +158,8 @@ public final class ColumnPlacer<C> {
         }
         this.rowGroup = rowGroup;
         this.page = ExceptionContext.UNKNOWN_PAGE;
-        segment = Math.max(0, batches.segmentCount() - 1);
-        segmentRowsLeft = 0;
+        part = Math.max(0, batches.partCount() - 1);
+        partRowsLeft = 0;
         rowsPlaced = batches.plannedRows();
         if (batches.endsRead()) {
             endRead();
@@ -203,7 +203,7 @@ public final class ColumnPlacer<C> {
     /// Whether the column placed every record the plan takes from its current row group.
     private boolean placedRowGroup() {
         BatchPlan.RowGroupBatches batches = rowGroupBatches;
-        return batches == null || segment >= batches.segmentCount() - 1 && segmentRowsLeft == 0;
+        return batches == null || part >= batches.partCount() - 1 && partRowsLeft == 0;
     }
 
     /// The column's rows fall short of its row group's `num_rows`: a file's fault.
@@ -256,14 +256,14 @@ public final class ColumnPlacer<C> {
     private boolean placeRecords(PageTask page, int records) {
         int r = 0;
         while (r < records) {
-            if (segmentRowsLeft == 0) {
-                nextSegment();
+            if (partRowsLeft == 0) {
+                nextPart();
             }
             C cell = openCell != null ? openCell : open();
-            int count = Math.min(segmentRowsLeft, records - r);
+            int count = Math.min(partRowsLeft, records - r);
             add(cell, page, r, r + count, r, r + count);
             r += count;
-            if (segmentRowsLeft == 0 && rowGroupBatches.closes(segment) && !closeSegmentBatch()) {
+            if (partRowsLeft == 0 && rowGroupBatches.closes(part) && !closePartBatch()) {
                 return false;
             }
         }
@@ -271,7 +271,7 @@ public final class ColumnPlacer<C> {
     }
 
     /// Places the records of a decoded page of a column with repetition. The batch of a
-    /// complete plan segment is sealed at the next record start.
+    /// complete plan part is sealed at the next record start.
     private boolean placeRecordsWithRepetition(PageTask page, PageDecoder.DecodedPage decoded) {
         if (decoded.size() == 0) {
             return true;
@@ -303,11 +303,11 @@ public final class ColumnPlacer<C> {
         int records = decoded.records();
         int r = 0;
         while (r < records) {
-            if (segmentRowsLeft == 0 && !closeSegmentAtRecordStart()) {
+            if (partRowsLeft == 0 && !closePartAtRecordStart()) {
                 return false;
             }
             C cell = openCell != null ? openCell : open();
-            int count = Math.min(segmentRowsLeft, records - r);
+            int count = Math.min(partRowsLeft, records - r);
             add(cell, page, r, r + count, decoded.recordStart(r), decoded.recordStart(r + count));
             r += count;
         }
@@ -317,17 +317,17 @@ public final class ColumnPlacer<C> {
     private void add(C cell, PageTask page, int recordStart, int recordEnd, int valueStart, int valueEnd) {
         sink.add(cell, page, recordStart, recordEnd, valueStart, valueEnd);
         int count = recordEnd - recordStart;
-        segmentRowsLeft -= count;
+        partRowsLeft -= count;
         rowsPlaced += count;
     }
 
-    /// Opens the cell of the current plan segment's batch at the column's next record. A cell
+    /// Opens the cell of the current plan part's batch at the column's next record. A cell
     /// takes the plan's records, or a full batch when the plan leaves the batch open past this
     /// row group.
     private C open() {
-        boolean closes = rowGroupBatches.closes(segment);
+        boolean closes = rowGroupBatches.closes(part);
         C cell = sink.open(rowGroupBatches.fileName(), rowGroupBatches.alwaysMatches(),
-                closes ? segmentRowsLeft : FlatCell.UNKNOWN_RECORDS, closes ? segmentRowsLeft : batchCapacity,
+                closes ? partRowsLeft : FlatCell.UNKNOWN_RECORDS, closes ? partRowsLeft : batchCapacity,
                 nextRow());
         openCell = cell;
         return cell;
@@ -350,9 +350,9 @@ public final class ColumnPlacer<C> {
         rowGroupBatches = batches;
         rowsPlaced = 0;
         chunkStarted = false;
-        int segmentCount = batches.segmentCount();
-        segment = 0;
-        segmentRowsLeft = segmentCount > 0 ? batches.segmentRows(0) : 0;
+        int partCount = batches.partCount();
+        part = 0;
+        partRowsLeft = partCount > 0 ? batches.partRows(0) : 0;
         return true;
     }
 
@@ -364,50 +364,50 @@ public final class ColumnPlacer<C> {
         if (batches == null) {
             return true;
         }
-        int last = batches.segmentCount() - 1;
+        int last = batches.partCount() - 1;
         if (!placedRowGroup()) {
             // placed at the last page of the row group it falls short in, not at the page that
             // finds it, which may lie in the next
             throw ExceptionContext.addReadContext(batches.fileName(), rowGroup, column, page, shortOfPlan());
         }
         if (last >= 0 && batches.closes(last) && openCell != null) {
-            return closeSegmentBatch();
+            return closePartBatch();
         }
         return true;
     }
 
-    /// At a record start with the current plan segment complete: seals its batch where the plan
-    /// closes it and moves to the next segment.
-    private boolean closeSegmentAtRecordStart() {
-        if (rowGroupBatches.closes(segment) && openCell != null && !closeSegmentBatch()) {
+    /// At a record start with the current plan part complete: seals its batch where the plan
+    /// closes it and moves to the next part.
+    private boolean closePartAtRecordStart() {
+        if (rowGroupBatches.closes(part) && openCell != null && !closePartBatch()) {
             return false;
         }
-        nextSegment();
+        nextPart();
         return true;
     }
 
-    /// Seals the batch the current plan segment closes, and ends the read when the row cap ends it
+    /// Seals the batch the current plan part closes, and ends the read when the row cap ends it
     /// there.
-    private boolean closeSegmentBatch() {
+    private boolean closePartBatch() {
         sealOpen();
-        if (rowGroupBatches.endsRead() && segment == rowGroupBatches.segmentCount() - 1) {
+        if (rowGroupBatches.endsRead() && part == rowGroupBatches.partCount() - 1) {
             endRead();
             return false;
         }
         return true;
     }
 
-    /// Moves to the row group's next plan segment once the current one is complete.
+    /// Moves to the row group's next plan part once the current one is complete.
     ///
     /// @throws ParquetReadException if the plan takes no more records from the row group: the
     ///         column holds more rows than its row group's `num_rows`, a file's fault
-    private void nextSegment() {
-        if (segment + 1 >= rowGroupBatches.segmentCount()) {
+    private void nextPart() {
+        if (part + 1 >= rowGroupBatches.partCount()) {
             throw new ParquetReadException("Invalid column chunk: the column holds more than the "
                     + rowGroupBatches.plannedRows() + " rows the read takes from its row group");
         }
-        segment++;
-        segmentRowsLeft = rowGroupBatches.segmentRows(segment);
+        part++;
+        partRowsLeft = rowGroupBatches.partRows(part);
     }
 
     /// Seals the open cell, if any.
