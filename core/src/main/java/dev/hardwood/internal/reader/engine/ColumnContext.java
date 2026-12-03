@@ -74,6 +74,12 @@ final class ColumnContext {
         return layers.get(column) != null;
     }
 
+    /// Whether `column` has repetition: a record of it can hold several values, so that its values
+    /// are not its rows.
+    boolean repeated(int column) {
+        return schemas[column].maxRepetitionLevel() > 0;
+    }
+
     /// The layers of `column`, `null` for a flat one.
     NestedLevelComputer.Layers layers(int column) {
         return layers.get(column);
