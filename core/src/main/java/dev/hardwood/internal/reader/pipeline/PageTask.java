@@ -17,6 +17,7 @@ import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageTrimmer;
 import dev.hardwood.internal.reader.plan.BatchPlan;
+import dev.hardwood.internal.reader.plan.NeededPage;
 import dev.hardwood.internal.reader.select.PageRowMask;
 
 /// One page of a decoded column on its way into batches: what placing it takes from its metadata,
@@ -57,18 +58,18 @@ public class PageTask {
     /// The segments the page was placed as, in page order.
     final List<FlatSegment> segments = new ArrayList<>(2);
 
-    /// @param mask the records of the page kept, [PageRowMask#ALL] for every one
-    /// @param records the records the page contributes after `mask`, or [#UNKNOWN_RECORDS]
-    /// @param placeholderNumValues the rows a null placeholder stands in for, `0` for a page read
-    ///        from its bytes
-    public PageTask(PageRowMask mask, int records, int placeholderNumValues, int rowGroup, int pageIndex,
+    /// The task of `page`, which the column has planned or a scan found. Its records before decode
+    /// are those its mask keeps for a column without repetition, whose records are its values:
+    /// a null placeholder's rows, else the mask's kept records, else the page's row span; a column
+    /// with repetition counts them from its levels once decoded ([#UNKNOWN_RECORDS]).
+    ///
+    /// @param placeholderNumValues the rows a null placeholder stands in for, the rows its mask
+    ///        kept; `0` for a page read from its bytes
+    /// @param repeated whether the page's column has repetition
+    /// @throws IllegalArgumentException if a null placeholder carries a mask other than [PageRowMask#ALL]
+    public PageTask(NeededPage page, int placeholderNumValues, boolean repeated, int rowGroup,
                     BatchPlan.RowGroupBatches batches, PageDecoder decoder) {
-        if (mask == null) {
-            throw new IllegalArgumentException("mask must not be null; use PageRowMask.ALL");
-        }
-        if (records < UNKNOWN_RECORDS) {
-            throw new IllegalArgumentException("records must not be negative, got " + records);
-        }
+        PageRowMask mask = page.mask();
         if (placeholderNumValues < 0) {
             throw new IllegalArgumentException("placeholder numValues must not be negative: " + placeholderNumValues);
         }
@@ -76,10 +77,13 @@ public class PageTask {
             throw new IllegalArgumentException("a null placeholder keeps every record");
         }
         this.mask = mask;
-        this.records = records;
+        this.records = repeated ? UNKNOWN_RECORDS
+                : placeholderNumValues > 0 ? placeholderNumValues
+                : mask.isAll() ? page.rows()
+                : mask.totalRecords();
         this.placeholderNumValues = placeholderNumValues;
         this.rowGroup = rowGroup;
-        this.pageIndex = pageIndex;
+        this.pageIndex = page.pageIndex();
         this.batches = batches;
         this.decoder = decoder;
     }
