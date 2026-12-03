@@ -15,9 +15,8 @@ package dev.hardwood.internal.reader.select;
 /// repetition level zero in the page's rep-level stream.
 ///
 /// The sentinel [#ALL] indicates "keep every row in the page", and the page is used as decoded.
-/// Under any other mask, a nested page is trimmed to its records when decoded
-/// ([dev.hardwood.internal.reader.decode.PageTrimmer]) and a flat page's kept intervals are copied
-/// during assembly. Callers that drop a page entirely use a `null` mask reference (no `PageRowMask`
+/// Under any other mask, the page is trimmed to its records when decoded
+/// ([dev.hardwood.internal.reader.decode.PageTrimmer]). Callers that drop a page entirely use a `null` mask reference (no `PageRowMask`
 /// exists).
 public final class PageRowMask {
 

@@ -9,8 +9,13 @@ package dev.hardwood.internal.reader.pipeline;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
+import dev.hardwood.internal.DecodeBuffers;
+import dev.hardwood.internal.reader.batch.Dictionary;
+import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.PageDecoder;
+import dev.hardwood.internal.reader.decode.PageTrimmer;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.select.PageRowMask;
 
@@ -20,9 +25,8 @@ import dev.hardwood.internal.reader.select.PageRowMask;
 ///
 /// [#mask()] selects which records of the page are kept: [PageRowMask#ALL] unless filter pushdown
 /// attaches a tighter mask to a page that only partially overlaps the matching rows. A masked
-/// nested page is trimmed to its kept records when it is decoded
-/// ([dev.hardwood.internal.reader.decode.PageTrimmer]); a flat column's fill copies the kept
-/// intervals. [#records()] is the number of records the page contributes after its mask, from its
+/// page is trimmed to its kept records when it is decoded ([#decode]), and its fill reads the kept
+/// values through the trimmed page's runs. [#records()] is the number of records the page contributes after its mask, from its
 /// header or its offset index row span: known for a column without repetition, whose records are
 /// its values, and [#UNKNOWN_RECORDS] for a column with repetition, which counts its records from
 /// its repetition levels once the page is decoded.
@@ -119,5 +123,27 @@ public class PageTask {
     /// The segments the page was placed as, in page order.
     public List<FlatSegment> segments() {
         return segments;
+    }
+
+    /// Decodes the page with `dictionary` (`null` for a chunk without one), its levels into
+    /// `scratch`: from `page` where it is read from its bytes, as nulls without them for a null
+    /// placeholder. A masked page is trimmed to the records its mask keeps ([PageTrimmer]).
+    ///
+    /// @param outlivesTask whether the page's values are filled after its task ends
+    /// @throws dev.hardwood.reader.ParquetReadException if the page is malformed, or its records
+    ///         disagree with its metadata or its mask
+    public PageDecoder.DecodedPage decode(Supplier<DataPage> page, Dictionary dictionary,
+                                          PageDecoder.LevelScratch scratch, DecodeBuffers buffers,
+                                          boolean outlivesTask) {
+        PageDecoder.DecodedPage decoded = isNullPlaceholder()
+                ? decoder.nulls(placeholderNumValues, scratch, outlivesTask)
+                : decoder.decode(page.get(), dictionary, scratch, buffers, outlivesTask);
+        if (!mask.isAll()) {
+            // a page filled after its task, decoded through levels, is filled from its kept levels;
+            // a flat page's fill reads its definition levels from the page's own values
+            decoded = PageTrimmer.trim(decoded, mask, scratch, outlivesTask);
+        }
+        decoded.requireRecords(records);
+        return decoded;
     }
 }

@@ -59,7 +59,7 @@ class PageRowCountTest {
             }
         }).isInstanceOf(ParquetReadException.class)
                 .hasMessage("[<memory>: row group 0, column '" + columnName + "', page 0] "
-                        + "Page holds 100 values, but its metadata gives it 105 rows");
+                        + "Invalid column chunk: page holds 100 records but its header or offset index gives 105");
         assertThat(published).isEmpty();
     }
 

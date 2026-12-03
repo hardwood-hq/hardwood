@@ -58,7 +58,7 @@ class BinaryFillChunksTest {
         BatchPlan.RowGroupBatches rowGroup = new BatchPlan(page.size(), false, false, 0)
                 .plan(0, 0, "f.parquet", false, page.size());
         FlatSegment segment = place(cell, rowGroup, 0, page.size());
-        BinaryFill.fill(segment, plain(page), out, 1);
+        BinaryFill.fill(segment, null, plain(page), out, 1);
         FlatFill.backfillValidity(cell);
         BinaryFill.finish(cell, out, new BinaryBatchValues.ViewDemand());
 

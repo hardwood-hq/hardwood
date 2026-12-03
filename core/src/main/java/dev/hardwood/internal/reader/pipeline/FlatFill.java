@@ -13,17 +13,16 @@ import java.util.Arrays;
 
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.reader.batch.BitmapWords;
+import dev.hardwood.internal.reader.decode.KeptRuns;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
-import dev.hardwood.internal.reader.select.PageRowMask;
 
 /// Fills a [FlatSegment] of a flat fixed-width column's cell from its page's values in place
 /// ([NumericPageValues]).
 ///
-/// A flat page keeps its mask: the segment's kept records `[recordStart, recordEnd)` are walked
-/// through the mask's intervals to the page rows they sit at, in runs, in page order. Each run's
-/// values are written to the segment's place in the cell's array, and its validity is recorded in
-/// the cell's bitmap.
+/// The segment's kept records `[recordStart, recordEnd)` are walked through the trimmed page's runs
+/// ([KeptRuns]) to the page rows they sit at, in page order. Each run's values are written to the
+/// segment's place in the cell's array, and its validity is recorded in the cell's bitmap.
 ///
 /// Segments of one cell are filled concurrently, each by its own page's task. They write disjoint
 /// ranges of the values, and of the validity bits, but a word of the bitmap holds the bits of 64
@@ -56,12 +55,15 @@ public final class FlatFill {
 
     /// Fills `segment` from its page's `values`, read in place, into the cell's array `out`.
     ///
+    /// @param runs where a trimmed page's kept values lie in the page, `null` for a page as decoded
     /// @param maxDefinitionLevel the column's, below which a value is null
-    public static void fill(FlatSegment segment, NumericPageValues values, Object out, int maxDefinitionLevel) {
+    public static void fill(FlatSegment segment, KeptRuns runs, NumericPageValues values, Object out,
+                            int maxDefinitionLevel) {
         ValidityWriter validity = new ValidityWriter(segment, maxDefinitionLevel);
-        forEachRun(segment, (pageRow, destPos, length) -> {
+        forEachRun(segment, runs, (pageRow, destPos, length) -> {
             values.copy(pageRow, out, destPos, length);
             validity.mark(values.definitionLevels(), pageRow, destPos, length);
+            return destPos + length;
         });
     }
 
@@ -71,49 +73,26 @@ public final class FlatFill {
     /// @param levels the page's definition levels, or `null` for a page without any, every
     ///        value of which is at `maxDefinitionLevel`
     /// @param out the cell's levels, or `null` for a column that keeps none, which copies nothing
-    public static void copyDefinitionLevels(FlatSegment segment, int[] levels, int[] out, int maxDefinitionLevel) {
+    public static void copyDefinitionLevels(FlatSegment segment, KeptRuns runs, int[] levels, int[] out,
+                                            int maxDefinitionLevel) {
         if (out == null) {
             return;
         }
-        forEachRun(segment, (pageRow, destPos, length) -> {
+        forEachRun(segment, runs, (pageRow, destPos, length) -> {
             if (levels == null) {
                 Arrays.fill(out, destPos, destPos + length, maxDefinitionLevel);
             }
             else {
                 System.arraycopy(levels, pageRow, out, destPos, length);
             }
+            return destPos + length;
         });
     }
 
-    /// Writes a run of a segment's values: page rows `[pageRow, pageRow + length)` to the cell's
-    /// values `[destPos, destPos + length)`.
-    @FunctionalInterface
-    interface Run {
-        void write(int pageRow, int destPos, int length);
-    }
-
-    /// Walks the segment's kept records `[recordStart, recordEnd)` through its page's mask, in
-    /// page order, as runs of consecutive page rows.
-    static void forEachRun(FlatSegment segment, Run run) {
-        PageRowMask mask = segment.page.mask;
-        int from = segment.recordStart;
-        int to = segment.recordEnd;
-        int dest = segment.cellOffset;
-        if (mask.isAll()) {
-            run.write(from, dest, to - from);
-            return;
-        }
-        int kept = 0;
-        for (int i = 0; i < mask.intervalCount() && kept < to; i++) {
-            int start = mask.start(i);
-            int length = mask.end(i) - start;
-            int lo = Math.max(from, kept);
-            int hi = Math.min(to, kept + length);
-            if (lo < hi) {
-                run.write(start + (lo - kept), dest + (lo - from), hi - lo);
-            }
-            kept += length;
-        }
+    /// Walks the segment's kept records `[recordStart, recordEnd)`, which on a flat page are its
+    /// kept values, as runs of consecutive page rows written to the cell from the segment's offset on.
+    static void forEachRun(FlatSegment segment, KeptRuns runs, KeptRuns.Run run) {
+        KeptRuns.walk(runs, segment.recordStart, segment.recordEnd, segment.cellOffset, run);
     }
 
     /// Sets the validity bits of every segment of `cell` that wrote none, as it held no null, once

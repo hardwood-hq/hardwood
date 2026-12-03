@@ -10,6 +10,7 @@ package dev.hardwood.internal.reader.pipeline;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.PlainBytes;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
+import dev.hardwood.internal.reader.decode.KeptRuns;
 
 /// Fills a [FlatSegment] of a flat binary column's cell from its page's [BinaryPageValues], and
 /// finishes the cell's [BinaryBatchValues].
@@ -20,7 +21,7 @@ import dev.hardwood.internal.reader.decode.BinaryPageValues;
 /// completes, where the column's reader takes windows ([BinaryBatchValues#finishFill]).
 /// A segment of plain values writes its views and copies its bytes into chunks of its own
 /// ([PlainBytes]). Every value is written once.
-public final class BinaryFill implements FlatFill.Run {
+public final class BinaryFill implements KeptRuns.Run {
 
     private final BinaryPageValues values;
     private final FlatFill.ValidityWriter validity;
@@ -45,27 +46,31 @@ public final class BinaryFill implements FlatFill.Run {
 
     /// Fills `segment` from `values` into the cell's batch `out`.
     ///
+    /// @param runs where a trimmed page's kept values lie in the page, `null` for a page as decoded
     /// @param maxDefinitionLevel the column's, below which a value is null
-    public static void fill(FlatSegment segment, BinaryPageValues values, BinaryBatchValues out,
+    public static void fill(FlatSegment segment, KeptRuns runs, BinaryPageValues values, BinaryBatchValues out,
                             int maxDefinitionLevel) {
         FlatFill.ValidityWriter validity = new FlatFill.ValidityWriter(segment, maxDefinitionLevel);
         int[] ids = out.openSegment(values.dictionary());
         boolean views = out.writesViews(ids, values.allPresent());
-        FlatFill.forEachRun(segment, new BinaryFill(values, validity, views ? out.fillStarts() : null,
+        FlatFill.forEachRun(segment, runs, new BinaryFill(values, validity, views ? out.fillStarts() : null,
                 views ? out.fillEnds() : null, views ? out.fillBufferIds() : null, ids,
-                ids == null ? new PlainBytes(out, measure(segment, values)) : null));
+                ids == null ? new PlainBytes(out, measure(segment, runs, values)) : null));
         segment.wroteIds = ids != null;
     }
 
     /// The bytes of the segment's plain values.
-    private static long measure(FlatSegment segment, BinaryPageValues values) {
+    private static long measure(FlatSegment segment, KeptRuns runs, BinaryPageValues values) {
         long[] bytes = new long[1];
-        FlatFill.forEachRun(segment, (pageRow, destPos, length) -> bytes[0] += values.bytes(pageRow, pageRow + length));
+        FlatFill.forEachRun(segment, runs, (pageRow, destPos, length) -> {
+            bytes[0] += values.bytes(pageRow, pageRow + length);
+            return destPos + length;
+        });
         return bytes[0];
     }
 
     @Override
-    public void write(int pageRow, int destPos, int length) {
+    public int write(int pageRow, int destPos, int length) {
         if (ids != null) {
             values.copyIds(pageRow, length, ids, starts, ends, bufferIds, destPos);
         }
@@ -73,6 +78,7 @@ public final class BinaryFill implements FlatFill.Run {
             values.copyPlain(pageRow, length, starts, ends, bufferIds, destPos, dest);
         }
         validity.mark(values.definitionLevels(), pageRow, destPos, length);
+        return destPos + length;
     }
 
     /// Finishes a completed cell's batch: in a batch with entry ids, the values of the segments

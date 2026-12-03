@@ -420,7 +420,7 @@ class ColumnPlacerTest {
     /// A decoded page of a column with repetition whose levels are `repetitionLevels`, trimmed to
     /// the records `mask` keeps.
     private static PageDecoder.DecodedPage maskedPage(PageRowMask mask, int... repetitionLevels) {
-        return PageTrimmer.trim(decodedPage(repetitionLevels), mask, new PageDecoder.LevelScratch());
+        return PageTrimmer.trim(decodedPage(repetitionLevels), mask, new PageDecoder.LevelScratch(), true);
     }
 
     private static PageTask task(BatchPlan.RowGroupBatches batches, int records) {

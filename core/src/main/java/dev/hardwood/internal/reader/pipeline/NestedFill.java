@@ -247,20 +247,12 @@ final class NestedFill {
         int[] starts = views ? out.fillStarts() : null;
         int[] ends = views ? out.fillEnds() : null;
         int[] bufferIds = views ? out.fillBufferIds() : null;
-        int kept = segment.valueStart;
-        int end = segment.valueEnd;
-        int destPos = valueStart;
-        while (kept < end) {
-            int run = runs == null ? 0 : runs.runOf(kept);
-            int n = runs == null ? end - kept : Math.min(end - kept, runs.remaining(run, kept));
-            int pagePos = runs == null ? kept : runs.pagePosition(run, kept);
-            destPos += ids != null
-                    ? values.copyIds(pagePos, n, ids, starts, ends, bufferIds, destPos, slotLevel)
-                    : values.copyPlain(pagePos, n, starts, ends, bufferIds, destPos, dest, slotLevel);
-            kept += n;
-        }
+        int end = KeptRuns.walk(runs, segment.valueStart, segment.valueEnd, valueStart, (page, at, n) -> at
+                + (ids != null
+                        ? values.copyIds(page, n, ids, starts, ends, bufferIds, at, slotLevel)
+                        : values.copyPlain(page, n, starts, ends, bufferIds, at, dest, slotLevel)));
         segment.page.parkCursor(values);
-        return destPos - valueStart;
+        return end - valueStart;
     }
 
     /// The page row a segment's first value is at.
@@ -277,23 +269,10 @@ final class NestedFill {
     private static int copyNumeric(NestedSegment segment, Object out, int valueStart, int slotLevel) {
         KeptRuns runs = segment.page.decoded.runs();
         NumericPageValues values = segment.page.numericCursor(firstPageRow(segment, runs));
-        int written;
-        if (runs == null) {
-            written = values.copy(segment.valueStart, out, valueStart, segment.values(), slotLevel);
-        }
-        else {
-            int kept = segment.valueStart;
-            int destPos = valueStart;
-            while (kept < segment.valueEnd) {
-                int run = runs.runOf(kept);
-                int n = Math.min(segment.valueEnd - kept, runs.remaining(run, kept));
-                destPos += values.copy(runs.pagePosition(run, kept), out, destPos, n, slotLevel);
-                kept += n;
-            }
-            written = destPos - valueStart;
-        }
+        int end = KeptRuns.walk(runs, segment.valueStart, segment.valueEnd, valueStart,
+                (page, at, n) -> at + values.copy(page, out, at, n, slotLevel));
         segment.page.parkCursor(values);
-        return written;
+        return end - valueStart;
     }
 
     /// Writes the segment's levels into the arrays given, each `null` when it is not written.
