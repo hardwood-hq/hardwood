@@ -167,8 +167,9 @@ class ParentCloseTest {
         GatedInputFile file = new GatedInputFile(fixedWidthFile());
         ParquetFileReader reader = ParquetFileReader.open(file);
         RowReader rows = reader.rowReader();
+        AtomicReference<Exception> outcome = new AtomicReference<>();
         Thread testThread = Thread.currentThread();
-        Thread consumer = Thread.ofPlatform().unstarted(() -> drain(rows));
+        Thread consumer = Thread.ofPlatform().unstarted(() -> outcome.set(drain(rows)));
         file.arm(t -> t != testThread && t != consumer);
         consumer.start();
         file.awaitHeldRead();
@@ -176,6 +177,9 @@ class ParentCloseTest {
         closeWhileHeld(reader, file, READ_CLOSE);
         consumer.join();
 
+        assertThat(outcome.get()).as("the read the close ended")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("The read is closed");
         assertThat(file.violations).isEmpty();
         rows.close();
     }
@@ -188,8 +192,9 @@ class ParentCloseTest {
         GatedInputFile file = new GatedInputFile(Files.readAllBytes(INDEXED_FILE));
         ParquetFileReader reader = ParquetFileReader.open(file);
         AtomicReference<ColumnReaders> built = new AtomicReference<>();
+        AtomicReference<Exception> outcome = new AtomicReference<>();
         Thread testThread = Thread.currentThread();
-        Thread consumer = Thread.ofPlatform().unstarted(() -> drain(built.get()));
+        Thread consumer = Thread.ofPlatform().unstarted(() -> outcome.set(drain(built.get())));
         file.arm(t -> t != testThread && t != consumer);
         ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.all())
                 .batchSize(INDEXED_BATCH_SIZE)
@@ -201,6 +206,9 @@ class ParentCloseTest {
         closeWhileHeld(reader, file, READ_CLOSE);
         consumer.join();
 
+        assertThat(outcome.get()).as("the read the close ended")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("The read is closed");
         assertThat(file.violations).isEmpty();
         columns.close();
     }
@@ -383,27 +391,28 @@ class ParentCloseTest {
         return false;
     }
 
-    /// Reads until the reader ends or fails. Either is expected once the parent closes, so
-    /// the outcome is not asserted; what the reads did to the file is.
-    private static void drain(RowReader rows) {
+    /// Reads until the reader ends or fails, and returns the failure, `null` at the end.
+    private static Exception drain(RowReader rows) {
         try {
             while (rows.hasNext()) {
                 rows.next();
             }
+            return null;
         }
-        catch (Exception ignored) {
-            // ended by the parent's close
+        catch (Exception e) {
+            return e;
         }
     }
 
-    private static void drain(ColumnReaders columns) {
+    private static Exception drain(ColumnReaders columns) {
         try {
             while (columns.nextBatch()) {
                 // drain
             }
+            return null;
         }
-        catch (Exception ignored) {
-            // ended by the parent's close
+        catch (Exception e) {
+            return e;
         }
     }
 

@@ -555,12 +555,12 @@ final class BatchPublisher {
         return span.key(span.firstSegment + Math.toIntExact(i - span.firstIndex));
     }
 
-    /// Ends every exchange not ended, as the read closes: a consumer waiting for a batch finds the
-    /// end.
+    /// Stops every exchange not ended, as the read closes: a consumer waiting for a batch finds the
+    /// stream stopped.
     void stop() {
         for (BatchExchange<?> exchange : exchanges) {
             if (!exchange.isFinished()) {
-                exchange.finish();
+                exchange.stop();
             }
         }
         recountConsumerNext();

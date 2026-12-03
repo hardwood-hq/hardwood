@@ -80,6 +80,11 @@ A read of local files, or of files in memory, starts no thread. A read of other 
   the consumer moves on (see
   [Column-Oriented Reading](../how-to/column-reader.md#retaining-and-handing-off-batch-arrays)).
   A `ParquetFileWriter` and its views are likewise used from one thread at a time.
+- **Close from any thread to cancel a read.** A reader, or the `ParquetFileReader` it came
+  from, may be closed on another thread while the reader's thread waits in `hasNext()` or
+  `nextBatch()`. That call then fails with an `IllegalStateException`, as does every later
+  one, so a cancelled read never looks complete. Interrupting the reader's thread cancels it too,
+  with an `InterruptedIOException`.
 - **Read on your own threads, never on the pool's.** A read waits for work only the pool's
   threads run, so a reader built in a task submitted to its context's `executor()` would wait
   for the thread it holds; building one there fails with an `IllegalStateException`.

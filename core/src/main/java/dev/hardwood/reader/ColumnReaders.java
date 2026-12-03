@@ -155,7 +155,8 @@ public class ColumnReaders implements Closeable {
     ///         them. In a multi-file read this covers a later file that is not Parquet at
     ///         all, or whose schema cannot be reconciled with the first file's
     /// @throws IllegalStateException if the readers report mismatched record counts, the
-    ///         group was closed, or an earlier call failed and left the read unable to go on
+    ///         group was closed, on this thread or on another while it read, or an earlier call
+    ///         failed and left the read unable to go on
     public boolean nextBatch() throws IOException {
         boolean advanced = scan.advance();
         for (ColumnReader reader : readers) {
@@ -180,8 +181,9 @@ public class ColumnReaders implements Closeable {
     }
 
     /// Releases the resources held by every reader of this group, after which [#nextBatch()]
-    /// throws [IllegalStateException]. Idempotent: a call on another thread while a close runs,
-    /// such as the [ParquetFileReader]'s, returns once that close has completed.
+    /// throws [IllegalStateException], as does one running on another thread when the group
+    /// closes. Idempotent: a call on another thread while a close runs, such as the
+    /// [ParquetFileReader]'s, returns once that close has completed.
     @Override
     public void close() throws IOException {
         scan.close();

@@ -21,6 +21,10 @@ import dev.hardwood.schema.ColumnSchema;
 /// A cursor carries no accessor or cache state. The read's close stops its column.
 public final class ColumnCursor {
 
+    /// The failure of a read whose close ended its columns' streams before their end, as a
+    /// close on another thread does while the read waits for a batch.
+    public static final String CLOSED = "The read is closed";
+
     private final BatchExchange<DecodedBatch> exchange;
     private final boolean nested;
 
@@ -63,8 +67,8 @@ public final class ColumnCursor {
     /// @return the records of the step's batches, `-1` once the lead has none further
     /// @throws IOException if a column's read failed, or [InterruptedIOException] if the thread
     ///         was interrupted while it waited for a batch
-    /// @throws IllegalStateException if an earlier call failed, or a cursor's batches do not
-    ///         follow the lead's
+    /// @throws IllegalStateException if the read is closed, an earlier call failed, or a
+    ///         cursor's batches do not follow the lead's
     public static int advance(ColumnCursor[] cursors, int payloadCount) throws IOException {
         if (payloadCount < 1 || payloadCount > cursors.length) {
             throw new IllegalArgumentException("A step of " + cursors.length + " cursors cannot lead with "
@@ -145,6 +149,7 @@ public final class ColumnCursor {
     /// @return `false` at the end of the stream, and on every call after it
     /// @throws IOException if the pipeline failed to read or decode the column, or
     ///         [InterruptedIOException] if the thread was interrupted while waiting
+    /// @throws IllegalStateException if the read's close ended the stream
     private boolean advance() throws IOException {
         if (exhausted) {
             return false;
@@ -158,6 +163,9 @@ public final class ColumnCursor {
         }
         if (next == null || next.recordCount == 0) {
             exchange.checkError();
+            if (exchange.isStopped()) {
+                throw new IllegalStateException(CLOSED);
+            }
             exhausted = true;
             batch = null;
             return false;
@@ -207,12 +215,5 @@ public final class ColumnCursor {
             exchange.recycle(batch);
             batch = null;
         }
-    }
-
-    /// Hands the current batch and those still queued back to a recycling exchange, once the
-    /// read has stopped the column.
-    public void drain() {
-        recycle();
-        exchange.drainReady();
     }
 }

@@ -326,6 +326,9 @@ public final class NestedRowReader implements FileAwareRowReader {
     // ==================== Batch Loading ====================
 
     private boolean loadNextBatch() throws IOException {
+        if (closeClaim.isClaimed()) {
+            throw new IllegalStateException(ColumnCursor.CLOSED);
+        }
         for (int i = 0; i < columnCount; i++) {
             cursors[i].recycle();
             previousBatches[i] = null;
@@ -474,12 +477,6 @@ public final class NestedRowReader implements FileAwareRowReader {
             try {
                 if (tally != null) {
                     tally.close();
-                }
-                // Stops the read's columns and waits for its jobs before their holders are recycled
-                engine.close();
-                for (int i = 0; i < columnCount; i++) {
-                    cursors[i].drain();
-                    previousBatches[i] = null;
                 }
             }
             catch (Throwable t) {

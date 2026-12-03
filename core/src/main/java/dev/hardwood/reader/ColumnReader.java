@@ -158,8 +158,9 @@ public class ColumnReader implements Closeable {
     ///         checksum fails, values that do not decode under the encoding declared for
     ///         them. In a multi-file read this covers a later file that is not Parquet at
     ///         all, or whose schema cannot be reconciled with the first file's
-    /// @throws IllegalStateException if this reader was closed, an earlier call failed and left
-    ///         the read unable to go on, or the reader was obtained from a [ColumnReaders]
+    /// @throws IllegalStateException if this reader was closed, on this thread or on another
+    ///         while it read, an earlier call failed and left the read unable to go on, or the
+    ///         reader was obtained from a [ColumnReaders]
     public boolean nextBatch() throws IOException {
         if (groupMember) {
             throw new IllegalStateException("ColumnReader '" + column.fieldPath()
@@ -450,7 +451,9 @@ public class ColumnReader implements Closeable {
 
     /// Releases the resources held by this reader. Idempotent: calling it more than once has
     /// no further effect, and a call on another thread while a close runs, such as the
-    /// [ParquetFileReader]'s, returns once that close has completed. A reader obtained from a [ColumnReaders] holds no resources of its
+    /// [ParquetFileReader]'s, returns once that close has completed. A [#nextBatch()] running on
+    /// another thread when the reader closes fails with [IllegalStateException]. A reader
+    /// obtained from a [ColumnReaders] holds no resources of its
     /// own, and closing it has no effect; [ColumnReaders#close()] releases the group.
     @Override
     public void close() throws IOException {
