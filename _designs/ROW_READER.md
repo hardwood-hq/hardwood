@@ -99,12 +99,11 @@ Tests: `ColumnProjectionTest`, `ProjectionOrderTest`, `PqStructByIndexTest`, `Pq
 
 **The flat row loop is a bound check.** `FlatRowReader.hasNext` and `next` compare the row index against `plainLimit`, the exclusive end of the rows the plain cursor serves: the batch's row count for a whole batch, the end of the current run of matching rows while a batch-matcher filter serves the batch (between runs, the end of the last one), and `0` otherwise. Everything else (loading a batch, batch-matcher bit scans, per-row matching) sits in out-of-line slow-path methods, so an unfiltered loop, a batch statistics proved to match, or a run of matching rows inlines to a counter and a compare. The batch-matcher path enters the slow path once per run rather than once per row, so how often the slow path runs depends on how the matches cluster, not on the row count. A per-batch decision added to `hasNext` or `next` themselves breaks this.
 
-**Loading a batch.** Both readers do the same steps:
+**Loading a batch.** Both readers take their batches through a `ColumnCursor` per decoded column, as the column readers do ([COLUMN_READER.md](COLUMN_READER.md#access-cursor-and-scan)), and do the same steps:
 
 1. Recycle the previous step's batch of every column to its exchange.
-2. Poll the payload columns, then the filter-only columns unless statistics proved the step (see [RECORD_FILTERING.md](RECORD_FILTERING.md#always-match-row-groups)).
-3. Check lockstep: every column's batch has the first column's record count, or `IllegalStateException`. A column that ends while the first has produced a batch is also an `IllegalStateException`.
-4. At the end of the stream, check every exchange for a column's error before reporting exhaustion, so a failure that ended a column is raised instead of a short read.
+2. Advance the cursors one step (`ColumnCursor.advance(cursors, payloadCount)`): the payload cursors, then the filter-only cursors unless statistics proved the step (see [RECORD_FILTERING.md](RECORD_FILTERING.md#always-match-row-groups)). Every column's batch must have the first column's record count, and a column that ends while the first has produced a batch, or goes on after the first has ended, is an `IllegalStateException`. Before reporting the end or a misaligned one, every exchange is checked for a column's error, so a failure that ended a column is raised instead of a short read. These checks are defensive guards. Untested.
+3. A step that failed partway leaves the cursors it advanced a step ahead of the others, so every later step raises its failure again rather than pair their batches with an earlier step's: a column's failure as it stands, an interrupt as an `IllegalStateException`, since the thread is no longer interrupted.
 
 A schema with no columns yields an empty relation: there is no column to take a record count from.
 

@@ -53,6 +53,7 @@ public interface RowReader extends StructAccessor, Closeable {
     ///         checksum fails, values that do not decode under the encoding declared for
     ///         them. In a multi-file read this covers a later file that is not Parquet at
     ///         all, or whose schema cannot be reconciled with the first file's
+    /// @throws IllegalStateException if an earlier call failed and left the read unable to go on
     boolean hasNext() throws IOException;
 
     /// Advance to the next row. Must be called before accessing row data.

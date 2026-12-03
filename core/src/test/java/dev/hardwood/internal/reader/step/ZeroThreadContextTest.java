@@ -496,14 +496,17 @@ class ZeroThreadContextTest {
 
     /// A row reader interrupted while it waits for a held read ends its `hasNext()` with an
     /// [InterruptedIOException] rather than as the end of the rows, on the flat reader (`id`) and the
-    /// nested one (`v`) alike, and the read closes afterwards.
+    /// nested one (`v`) alike; a later `hasNext()` fails rather than go on from columns the failed
+    /// step may have left apart, and the read closes afterwards.
     @ParameterizedTest
     @ValueSource(strings = { "id", "v" })
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void anInterruptedRowReaderStopsWaiting(String column) throws Exception {
+        AtomicReference<RowReader> reader = new AtomicReference<>();
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0);
              HeldRead read = HeldRead.start(context, held -> {
                  RowReader rows = held.reader.buildRowReader().projection(ColumnProjection.columns(column)).build();
+                 reader.set(rows);
                  return () -> {
                      if (!rows.hasNext()) {
                          return false;
@@ -518,6 +521,10 @@ class ZeroThreadContextTest {
             String leaf = column.equals("id") ? "id" : "element";
             assertThat(read.outcome).isInstanceOfSatisfying(InterruptedIOException.class,
                     e -> assertThat(e).hasMessage("Interrupted while waiting for the next batch of column '" + leaf + "'"));
+            assertThatThrownBy(reader.get()::hasNext)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("The read failed earlier and cannot go on")
+                    .hasCauseInstanceOf(InterruptedIOException.class);
             read.release();
             read.closeReader();
             assertThat(read.closeFailure).isNull();

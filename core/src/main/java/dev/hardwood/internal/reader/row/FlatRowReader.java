@@ -33,6 +33,7 @@ import dev.hardwood.internal.predicate.RowMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
+import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
@@ -93,7 +94,8 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// Sentinel for the `maxRows` / row-limit contract meaning "no limit".
     static final long UNLIMITED = 0L;
 
-    private final BatchExchange<FlatBatch>[] exchanges;
+    /// The decoded columns, the payload ones first.
+    private final ColumnCursor[] cursors;
     private final int columnCount;
 
     /// The field position of each column of the caller's projection (see
@@ -225,7 +227,10 @@ public final class FlatRowReader implements FileAwareRowReader {
         this.recordMatcher = recordMatcher;
         this.predicateView = predicateView;
         this.tally = tally;
-        this.exchanges = exchanges;
+        this.cursors = new ColumnCursor[exchanges.length];
+        for (int i = 0; i < exchanges.length; i++) {
+            cursors[i] = ColumnCursor.of(exchanges[i], false);
+        }
         this.columnCount = exchanges.length;
         this.structs = structs;
         this.previousBatches = new FlatBatch[columnCount];
@@ -1061,8 +1066,7 @@ public final class FlatRowReader implements FileAwareRowReader {
             return false;
         }
         recyclePreviousBatches();
-        int payloadColumnCount = fieldOfColumn.length;
-        if (!pollColumns(0, payloadColumnCount)) {
+        if (!advanceColumns()) {
             return false;
         }
         currentFileName = previousBatches[0].fileName;
@@ -1078,11 +1082,6 @@ public final class FlatRowReader implements FileAwareRowReader {
         boolean proven = currentRowsAlwaysMatch && maxMatchedRows == UNLIMITED;
         activeMatcher = proven ? null : recordMatcher;
         activeMerger = proven ? null : matchMerger;
-        // A filter-only column is not read in a row group statistics proved, so its
-        // exchange holds batches for the evaluated steps alone.
-        if (!currentRowsAlwaysMatch && !pollColumns(payloadColumnCount, columnCount)) {
-            return false;
-        }
         if (predicateView != null && !currentRowsAlwaysMatch) {
             predicateView.refresh(previousBatches, null, currentFileName);
         }
@@ -1125,53 +1124,28 @@ public final class FlatRowReader implements FileAwareRowReader {
             structs.detach(previousBatches);
         }
         for (int i = 0; i < columnCount; i++) {
-            if (previousBatches[i] != null) {
-                exchanges[i].recycle(previousBatches[i]);
-                previousBatches[i] = null;
-            }
+            cursors[i].recycle();
+            previousBatches[i] = null;
         }
     }
 
-    /// Takes the next batch of each column in `[from, to)` into [#previousBatches], and
-    /// the payload columns' arrays into the accessor state.
+    /// Takes the next step's batch of every column into [#previousBatches], and the payload
+    /// columns' arrays into the accessor state. A filter-only column has none in a step
+    /// statistics proved.
     ///
     /// @return `false` at the end of the stream
     /// @throws java.io.InterruptedIOException if the thread is interrupted while it waits for a batch
-    /// @throws IllegalStateException if a column other than the first has no batch, or a
-    ///         batch of another size than the first column's
-    private boolean pollColumns(int from, int to) throws IOException {
-        for (int i = from; i < to; i++) {
-            FlatBatch batch;
-            try {
-                batch = exchanges[i].poll();
-            }
-            catch (InterruptedException e) {
-                throw exchanges[i].interrupted(e);
-            }
-            if (batch == null || batch.recordCount == 0) {
-                // Check for pipeline errors before returning exhausted —
-                // the pipeline may have errored after publishing partial results.
-                for (int j = 0; j < columnCount; j++) {
-                    exchanges[j].checkError();
-                }
-                // If earlier columns returned data but this one is empty,
-                // the file is corrupt (column count mismatch).
-                if (i > 0) {
-                    throw new IllegalStateException(prefix()
-                            + "Column count mismatch: column " + i + " produced no data"
-                            + " while earlier columns had " + batchSize + " records");
-                }
-                exhausted = true;
-                return false;
-            }
-            if (i == 0) {
-                batchSize = batch.recordCount;
-            }
-            else if (batch.recordCount != batchSize) {
-                throw new IllegalStateException(prefix()
-                        + "Batch size mismatch: column " + i + " has " + batch.recordCount
-                        + " records while column 0 has " + batchSize);
-            }
+    /// @throws IllegalStateException if the read is closed, or the columns' batches do not follow
+    ///         one batch plan
+    private boolean advanceColumns() throws IOException {
+        int records = ColumnCursor.advance(cursors, fieldOfColumn.length);
+        if (records < 0) {
+            exhausted = true;
+            return false;
+        }
+        batchSize = records;
+        for (int i = 0; i < columnCount; i++) {
+            FlatBatch batch = cursors[i].flatBatch();
             // The payload columns lead the decoded ones and are all the accessors reach: a
             // top-level primitive at the position the projection requested it in, a leaf below
             // a struct through the struct's flyweight.
@@ -1225,11 +1199,8 @@ public final class FlatRowReader implements FileAwareRowReader {
                 // Stops the read's columns and waits for its jobs before their holders are recycled
                 engine.close();
                 for (int i = 0; i < columnCount; i++) {
-                    if (previousBatches[i] != null) {
-                        exchanges[i].recycle(previousBatches[i]);
-                        previousBatches[i] = null;
-                    }
-                    exchanges[i].drainReady();
+                    cursors[i].drain();
+                    previousBatches[i] = null;
                 }
             }
             catch (Throwable t) {

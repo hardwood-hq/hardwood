@@ -545,6 +545,11 @@ public class BatchExchange<B> {
         return element == END_OF_STREAM ? null : element;
     }
 
+    /// The name of the column this exchange publishes, as its messages give it.
+    public String columnName() {
+        return columnName;
+    }
+
     /// Returns a consumed batch to the free pool so a later cell can reuse it.
     /// Only valid in recycling mode — detaching-mode consumers keep ownership of their batches.
     public void recycle(B batch) {

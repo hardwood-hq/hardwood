@@ -16,6 +16,7 @@ import dev.hardwood.Validity;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
+import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.LeafCompaction;
 import dev.hardwood.internal.reader.batch.NestedBatch;
@@ -157,8 +158,8 @@ public class ColumnReader implements Closeable {
     ///         checksum fails, values that do not decode under the encoding declared for
     ///         them. In a multi-file read this covers a later file that is not Parquet at
     ///         all, or whose schema cannot be reconciled with the first file's
-    /// @throws IllegalStateException if this reader was closed, or was obtained from a
-    ///         [ColumnReaders]
+    /// @throws IllegalStateException if this reader was closed, an earlier call failed and left
+    ///         the read unable to go on, or the reader was obtained from a [ColumnReaders]
     public boolean nextBatch() throws IOException {
         if (groupMember) {
             throw new IllegalStateException("ColumnReader '" + column.fieldPath()
