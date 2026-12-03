@@ -33,7 +33,7 @@ class BatchPlanTest {
     void aRowGroupOfMoreBatchesThanTheReadCountsFails() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
 
-        assertThatThrownBy(() -> plan.plan(0, 0, "a", false, Long.MAX_VALUE))
+        assertThatThrownBy(() -> plan.plan(0, 0, "a", false, Long.MAX_VALUE, 0))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("Malformed Parquet metadata: the read takes 9223372036854775807 rows from the row group, more than "
                         + "2147483647 batches of 4 rows");
@@ -43,8 +43,8 @@ class BatchPlanTest {
     void batchesCloseAtCapacityAcrossRowGroupsOfOneFile() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
 
-        RowGroupBatches first = plan.plan(0, 0, "a", false, 10);
-        RowGroupBatches second = plan.plan(1, 0, "a", false, 3);
+        RowGroupBatches first = plan.plan(0, 0, "a", false, 10, 0);
+        RowGroupBatches second = plan.plan(1, 0, "a", false, 3, 0);
 
         assertThat(first.segmentCount()).isEqualTo(3);
         assertThat(first.lastOpen()).isTrue();
@@ -56,8 +56,8 @@ class BatchPlanTest {
     void aBatchClosesBeforeTheFirstRowOfAnotherFile() {
         BatchPlan plan = new BatchPlan(10, false, false, 0);
 
-        RowGroupBatches first = plan.plan(0, 0, "a", false, 3);
-        RowGroupBatches second = plan.plan(1, 1, "b", false, 3);
+        RowGroupBatches first = plan.plan(0, 0, "a", false, 3, 0);
+        RowGroupBatches second = plan.plan(1, 1, "b", false, 3, 0);
 
         assertThat(second.closesOpenBatch()).isTrue();
         assertThat(replay(first, second)).containsExactly("a:3", "b:3");
@@ -69,7 +69,7 @@ class BatchPlanTest {
     void theSameFileNameListedTwiceStillClosesTheBatch() {
         BatchPlan plan = new BatchPlan(10, false, false, 0);
 
-        assertThat(replay(plan.plan(0, 0, "a", false, 3), plan.plan(1, 1, "a", false, 3)))
+        assertThat(replay(plan.plan(0, 0, "a", false, 3, 0), plan.plan(1, 1, "a", false, 3, 0)))
                 .containsExactly("a:3", "a:3");
     }
 
@@ -77,8 +77,8 @@ class BatchPlanTest {
     void readsEndingBatchesAtRowGroupBoundariesCloseEveryBatchAtItsRowGroupsEnd() {
         BatchPlan plan = new BatchPlan(10, true, false, 0);
 
-        RowGroupBatches first = plan.plan(0, 0, "a", false, 3);
-        RowGroupBatches second = plan.plan(1, 0, "a", false, 12);
+        RowGroupBatches first = plan.plan(0, 0, "a", false, 3, 0);
+        RowGroupBatches second = plan.plan(1, 0, "a", false, 12, 0);
 
         assertThat(first.lastOpen()).isFalse();
         assertThat(second.closesOpenBatch()).isFalse();
@@ -89,10 +89,10 @@ class BatchPlanTest {
     void aFilteredReadKeepsBatchesHomogeneousInTheAlwaysMatchFlag() {
         BatchPlan plan = new BatchPlan(10, false, true, 0);
 
-        RowGroupBatches proven = plan.plan(0, 0, "a", true, 3);
-        RowGroupBatches provenToo = plan.plan(1, 0, "a", true, 2);
-        RowGroupBatches undecided = plan.plan(2, 0, "a", false, 4);
-        RowGroupBatches provenAgain = plan.plan(3, 0, "a", true, 1);
+        RowGroupBatches proven = plan.plan(0, 0, "a", true, 3, 0);
+        RowGroupBatches provenToo = plan.plan(1, 0, "a", true, 2, 0);
+        RowGroupBatches undecided = plan.plan(2, 0, "a", false, 4, 0);
+        RowGroupBatches provenAgain = plan.plan(3, 0, "a", true, 1, 0);
 
         assertThat(provenToo.closesOpenBatch()).isFalse();
         assertThat(undecided.closesOpenBatch()).isTrue();
@@ -105,8 +105,8 @@ class BatchPlanTest {
     void anUnfilteredReadIgnoresTheAlwaysMatchFlag() {
         BatchPlan plan = new BatchPlan(10, false, false, 0);
 
-        assertThat(replay(plan.plan(0, 0, "a", true, 3), plan.plan(1, 0, "a", false, 4),
-                plan.plan(2, 0, "a", true, 3)))
+        assertThat(replay(plan.plan(0, 0, "a", true, 3, 0), plan.plan(1, 0, "a", false, 4, 0),
+                plan.plan(2, 0, "a", true, 3, 0)))
                 .containsExactly("a:10");
     }
 
@@ -116,9 +116,9 @@ class BatchPlanTest {
     void maskedRowGroupsContributeTheirKeptRows() {
         BatchPlan plan = new BatchPlan(10, false, true, 4);
 
-        RowGroupBatches proven = plan.plan(0, 0, "a", true, 2);
-        RowGroupBatches emptied = plan.plan(1, 0, "a", false, 0);
-        RowGroupBatches provenAgain = plan.plan(2, 0, "a", true, 5);
+        RowGroupBatches proven = plan.plan(0, 0, "a", true, 2, 0);
+        RowGroupBatches emptied = plan.plan(1, 0, "a", false, 0, 0);
+        RowGroupBatches provenAgain = plan.plan(2, 0, "a", true, 5, 0);
 
         assertThat(emptied.segmentCount()).isZero();
         assertThat(emptied.closesOpenBatch()).isFalse();
@@ -132,9 +132,9 @@ class BatchPlanTest {
     void theRowCapEndsTheRead() {
         BatchPlan plan = new BatchPlan(4, false, false, 7);
 
-        RowGroupBatches first = plan.plan(0, 0, "a", false, 5);
-        RowGroupBatches second = plan.plan(1, 0, "a", false, 5);
-        RowGroupBatches third = plan.plan(2, 0, "a", false, 5);
+        RowGroupBatches first = plan.plan(0, 0, "a", false, 5, 0);
+        RowGroupBatches second = plan.plan(1, 0, "a", false, 5, 0);
+        RowGroupBatches third = plan.plan(2, 0, "a", false, 5, 0);
 
         assertThat(first.endsRead()).isFalse();
         assertThat(second.endsRead()).isTrue();
@@ -150,9 +150,9 @@ class BatchPlanTest {
     void aFilteredReadDropsTheCapAtTheFirstUndecidedRowGroup() {
         BatchPlan plan = new BatchPlan(10, false, true, 5);
 
-        RowGroupBatches proven = plan.plan(0, 0, "a", true, 3);
-        RowGroupBatches undecided = plan.plan(1, 0, "a", false, 4);
-        RowGroupBatches provenAgain = plan.plan(2, 0, "a", true, 10);
+        RowGroupBatches proven = plan.plan(0, 0, "a", true, 3, 0);
+        RowGroupBatches undecided = plan.plan(1, 0, "a", false, 4, 0);
+        RowGroupBatches provenAgain = plan.plan(2, 0, "a", true, 10, 0);
 
         assertThat(provenAgain.endsRead()).isFalse();
         assertThat(replay(proven, undecided, provenAgain))
@@ -163,8 +163,8 @@ class BatchPlanTest {
     void theCapEndsABatchThatSpansRowGroups() {
         BatchPlan plan = new BatchPlan(10, false, false, 5);
 
-        RowGroupBatches first = plan.plan(0, 0, "a", false, 3);
-        RowGroupBatches second = plan.plan(1, 0, "a", false, 4);
+        RowGroupBatches first = plan.plan(0, 0, "a", false, 3, 0);
+        RowGroupBatches second = plan.plan(1, 0, "a", false, 4, 0);
 
         assertThat(second.closesOpenBatch()).isFalse();
         assertThat(second.endsRead()).isTrue();
@@ -176,12 +176,12 @@ class BatchPlanTest {
     @Test
     void rowGroupsArePlannedInWorkListOrder() {
         BatchPlan plan = new BatchPlan(10, false, false, 0);
-        plan.plan(0, 0, "a", false, 3);
+        plan.plan(0, 0, "a", false, 3, 0);
 
-        assertThatThrownBy(() -> plan.plan(2, 1, "b", false, 3))
+        assertThatThrownBy(() -> plan.plan(2, 1, "b", false, 3, 0))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Batch plan expects work item 1 next, got 2");
-        assertThatThrownBy(() -> plan.plan(0, 0, "a", false, 3))
+        assertThatThrownBy(() -> plan.plan(0, 0, "a", false, 3, 0))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Batch plan expects work item 1 next, got 0");
     }
@@ -192,10 +192,10 @@ class BatchPlanTest {
     void provenRowGroupsNeverShareABatchWithUndecidedOnes() {
         BatchPlan plan = new BatchPlan(10, false, true, 0);
 
-        RowGroupBatches undecided = plan.plan(0, 0, "a", false, 3);
-        RowGroupBatches proven = plan.plan(1, 0, "a", true, 3);
-        RowGroupBatches provenToo = plan.plan(2, 0, "a", true, 3);
-        RowGroupBatches undecidedAgain = plan.plan(3, 0, "a", false, 3);
+        RowGroupBatches undecided = plan.plan(0, 0, "a", false, 3, 0);
+        RowGroupBatches proven = plan.plan(1, 0, "a", true, 3, 0);
+        RowGroupBatches provenToo = plan.plan(2, 0, "a", true, 3, 0);
+        RowGroupBatches undecidedAgain = plan.plan(3, 0, "a", false, 3, 0);
 
         assertThat(proven.closesOpenBatch()).isTrue();
         assertThat(provenToo.closesOpenBatch()).isFalse();
@@ -205,9 +205,9 @@ class BatchPlanTest {
     @Test
     void segmentsDescribeTheirRows() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
-        plan.plan(0, 0, "a", false, 1);
+        plan.plan(0, 0, "a", false, 1, 0);
 
-        RowGroupBatches batches = plan.plan(1, 0, "a", false, 12);
+        RowGroupBatches batches = plan.plan(1, 0, "a", false, 12, 0);
 
         assertThat(batches.segmentRows(0)).isEqualTo(3);
         assertThat(batches.segmentRows(1)).isEqualTo(4);

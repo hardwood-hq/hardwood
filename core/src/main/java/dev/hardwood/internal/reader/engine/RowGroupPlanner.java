@@ -563,7 +563,7 @@ final class RowGroupPlanner {
         BatchPlan.RowGroupBatches batches;
         try {
             batches = batchPlan.plan(u.index(), u.fileIndex(), u.file().name(), u.alwaysMatches(),
-                    planned.plan().matching().rowCount(u.metaData().numRows()));
+                    planned.plan().matching().rowCount(u.metaData().numRows()), u.base());
         }
         catch (ParquetReadException e) {
             // a row count the plan cannot take: the read fails at the unit's first row, and no unit
@@ -585,7 +585,7 @@ final class RowGroupPlanner {
                 skipped.set(c);
             }
         }
-        publisher.add(batches, u.base(), skipped);
+        publisher.add(batches, skipped);
         for (int c = 0; c < schemas.length; c++) {
             if (p.plan().dictionaries()[c] instanceof DictionaryPlan.Preloaded preloaded) {
                 chargePreloaded(p, c, preloaded.values());

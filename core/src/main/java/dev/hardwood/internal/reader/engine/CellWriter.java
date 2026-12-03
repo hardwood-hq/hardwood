@@ -273,7 +273,8 @@ final class CellWriter {
         catch (RuntimeException e) {
             // at the open cell, which is abandoned: the segments placed before it still fill theirs
             BatchCell<?> open = placers.get(column).abandonOpenCell();
-            readFailure.failAt(open != null ? open.firstRow() : Math.max(tracked.key(), placers.get(column).nextRow()), column,
+            readFailure.failAt(open != null ? publisher.of(column, open).key()
+                    : Math.max(tracked.key(), placers.get(column).nextKey()), column,
                     columns.withContext(column, e, task));
         }
         if (task instanceof NestedPageTask n && n.allSegmentsFilled()) {
@@ -297,9 +298,9 @@ final class CellWriter {
     /// at its open cell, which is abandoned, or where it has none at the row it falls short at, so
     /// that the failure reaches the batch it holds no cell of.
     private void failShort(int column, RuntimeException e) {
-        long shortAt = placers.get(column).nextRow();
+        long shortAt = placers.get(column).nextKey();
         BatchCell<?> abandoned = placers.get(column).abandonOpenCell();
-        readFailure.failAt(abandoned != null ? abandoned.firstRow() : shortAt, column,
+        readFailure.failAt(abandoned != null ? publisher.of(column, abandoned).key() : shortAt, column,
                 last[column] == null ? e : columns.withContext(column, e, last[column]));
     }
 
@@ -327,15 +328,15 @@ final class CellWriter {
         }
     }
 
-    /// Seals the open cell of every column that has placed every record up to `failure`'s row,
+    /// Seals the open cell of every column that has placed every record up to `failure`'s key,
     /// `failedAt`, and none past it: for a failure between two units, the batch open across them
     /// is published. A column short of the plan, where every unit before the failure is batched
     /// (`batchedToIt`), abandons its open cell, which moves the failure to it.
     void sealAt(Throwable failure, long failedAt, boolean batchedToIt) {
         for (int c = 0; c < columns.count(); c++) {
-            long next = placers.get(c).nextRow();
-            // a column that placed all it was given before the failure and stops short of it holds
-            // fewer rows than the plan
+            long next = placers.get(c).nextKey();
+            // a column below the failure with no page left before it stops there too: it is short of
+            // the plan, or has placed a row group whose filter drops its last rows
             if (!placementEnded(c)
                     && (next == failedAt || next < failedAt && batchedToIt && nothingBefore(c, failedAt))) {
                 stop(c, failure);
@@ -343,7 +344,7 @@ final class CellWriter {
         }
     }
 
-    /// Whether `column` has no page left to place before the read's row `failedAt`: none given,
+    /// Whether `column` has no page left to place before the failure's key `failedAt`: none given,
     /// or only those of units at or past it, whose pages no job past the failure decodes.
     private boolean nothingBefore(int column, long failedAt) {
         ChunkPlacement next = placements.get(column).peekFirst();
@@ -355,7 +356,7 @@ final class CellWriter {
     private void stop(int column, Throwable failure) {
         BatchCell<?> abandoned = placers.get(column).sealOpenCell(failure);
         if (abandoned != null) {
-            readFailure.failAt(abandoned.firstRow(), column, failure);
+            readFailure.failAt(publisher.of(column, abandoned).key(), column, failure);
         }
     }
 

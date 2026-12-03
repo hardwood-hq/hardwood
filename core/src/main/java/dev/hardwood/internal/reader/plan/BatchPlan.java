@@ -41,7 +41,7 @@ public final class BatchPlan {
 
     /// The plan of a row group after the row cap ended the read; no column reaches it.
     private static final RowGroupBatches AFTER_END =
-            new RowGroupBatches(-1, null, false, false, 0, 0, 0, 0, 0, false, -1, 0);
+            new RowGroupBatches(-1, null, false, false, 0, 0, 0, 0, 0, false, -1, -1, 0);
 
     private final int capacity;
     private final boolean endsAtRowGroups;
@@ -109,8 +109,9 @@ public final class BatchPlan {
     /// @param fileName the name of the row group's file
     /// @param alwaysMatches whether statistics proved every row of the row group matches the filter
     /// @param keptRows the rows of the row group its page masks keep, all of them when none apply
+    /// @param base the key of the row group's first row: the rows of the row groups listed before it
     public synchronized RowGroupBatches plan(int workItemIndex, int fileIndex, String fileName,
-                                      boolean alwaysMatches, long keptRows) {
+                                      boolean alwaysMatches, long keptRows, long base) {
         if (workItemIndex != nextWorkItem) {
             throw new IllegalStateException("Batch plan expects work item " + nextWorkItem
                     + " next, got " + workItemIndex);
@@ -125,7 +126,7 @@ public final class BatchPlan {
         }
         if (keptRows == 0) {
             return new RowGroupBatches(workItemIndex, fileName, flag, false, 0, 0, capacity, 0, 0, false,
-                    plannedRows, 0);
+                    plannedRows, base, 0);
         }
         if (filtered && !alwaysMatches) {
             capHeld = false;
@@ -165,7 +166,7 @@ public final class BatchPlan {
         long rowsBefore = plannedRows;
         plannedRows += rows;
         return new RowGroupBatches(workItemIndex, fileName, flag, closesOpenBatch, keptRows,
-                firstRows, capacity, segmentCount, lastOpen ? -lastRows : lastRows, endsRead, rowsBefore,
+                firstRows, capacity, segmentCount, lastOpen ? -lastRows : lastRows, endsRead, rowsBefore, base,
                 continuedRows);
     }
 
@@ -188,12 +189,14 @@ public final class BatchPlan {
     /// @param endsRead whether the row cap ends the read at the end of the last segment
     /// @param readRowsBefore the rows the plan takes from every row group before this one, which
     ///        is the read's row this row group's first planned row is at
+    /// @param base the key of the row group's first row; the key of a planned row is the base and
+    ///        the planned rows before it, as its read row is `readRowsBefore` and those
     /// @param continuedRows rows the batch the first segment continues holds from earlier row
     ///        groups, `0` when the first segment starts a batch
     public record RowGroupBatches(int workItemIndex, String fileName, boolean alwaysMatches,
                            boolean closesOpenBatch, long keptRows, int firstRows, int capacity,
                            int segmentCount, int signedLastRows, boolean endsRead, long readRowsBefore,
-                           int continuedRows) {
+                           long base, int continuedRows) {
 
         /// The read's row the batch holding the row group's first planned row starts at.
         long batchStartRow() {
