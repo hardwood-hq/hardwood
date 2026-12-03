@@ -24,17 +24,17 @@ import dev.hardwood.schema.ColumnSchema;
 
 /// A column's batch under construction, for a column decoded through levels: the work of one column
 /// for one batch of the batch plan, the [NestedBatch] its fill produces and the [NestedSegment]s of
-/// the measured pages placed into it, in page order.
+/// the decoded pages placed into it, in page order.
 ///
 /// A cell goes through these steps, each once:
 ///
 /// 1. **Opened** by the [ColumnPlacer] at its batch's first record.
-/// 2. **Segments placed**, in page order, each from a page already measured.
+/// 2. **Segments placed**, in page order, each from a page already decoded.
 /// 3. **Sealed** when the batch holds every record it will hold: for a column with repetition
 ///    once the next record start, the end of the row group or the end of the read shows its last
 ///    record is complete.
 /// 4. **Filled**, once it is sealed, by a thread that takes it off the column's sealed cells,
-///    which allocates its arrays at their final size from its segments' measures, copies every
+///    which allocates its arrays at their final size from its segments' decoded pages, copies every
 ///    segment from its page ([NestedFill]) and drops the segments.
 /// 5. **Completed** by that thread, and published in plan order.
 ///

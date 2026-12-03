@@ -49,7 +49,7 @@ import dev.hardwood.reader.ParquetReadException;
 /// (planned, once their unit is batched, or found by a scan), each once it can be. A flat page can be placed at
 /// once; its job then decodes it and fills its segments, and its cell completes at its last fill
 /// or its seal, whichever comes last. A page decoded through levels can be placed once its job has
-/// measured it; a cell it is placed into is filled on a job once sealed.
+/// decoded it; a cell it is placed into is filled on a job once sealed.
 ///
 /// At the read's end every column's last cell is sealed. At a failure between two units, every
 /// column's open cell is sealed, or abandoned where the column is short of the plan; at a failure
@@ -284,7 +284,7 @@ final class CellWriter {
         PageTask task = tracked.task();
         try {
             if (task instanceof NestedPageTask n) {
-                placers.get(column).place(n, n.measure(), columns.schema(column).maxRepetitionLevel() > 0);
+                placers.get(column).place(n, n.decoded(), columns.schema(column).maxRepetitionLevel() > 0);
             }
             else {
                 placers.get(column).place(task);
@@ -365,7 +365,7 @@ final class CellWriter {
     }
 
     /// Whether `column` has no page left to place before the read's row `failedAt`: none given,
-    /// or only those of units at or past it, whose pages no job past the failure measures.
+    /// or only those of units at or past it, whose pages no job past the failure decodes.
     private boolean nothingBefore(int column, long failedAt) {
         ChunkPlacement next = placements.get(column).peekFirst();
         return next == null || next.placed == 0 && next.unit().listing().base() >= failedAt;

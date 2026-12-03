@@ -26,7 +26,7 @@ import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.schema.ColumnSchema;
 
 /// Fills a sealed [NestedCell]: allocates its batch's arrays at their final size from its
-/// segments' measures, writes each segment from its page, and computes the batch's index
+/// segments' decoded pages, writes each segment from its page, and computes the batch's index
 /// ([NestedIndex]).
 ///
 /// Each segment's values are one contiguous run of its page's kept values, read in place from the
@@ -187,10 +187,10 @@ final class NestedFill {
         recordOffsets[records] = values;
         for (int i = 0; i < segments.size(); i++) {
             NestedSegment segment = segments.get(i);
-            PageMeasure measure = segment.page.measure;
+            PageDecoder.DecodedPage page = segment.page.decoded;
             int shift = segment.cellValueOffset - segment.valueStart;
             for (int r = segment.recordStart; r < segment.recordEnd; r++) {
-                recordOffsets[segment.cellRecordOffset + r - segment.recordStart] = measure.recordStart(r) + shift;
+                recordOffsets[segment.cellRecordOffset + r - segment.recordStart] = page.recordStart(r) + shift;
             }
         }
         return recordOffsets;
@@ -204,7 +204,7 @@ final class NestedFill {
         long plainBytes = 0;
         for (int i = 0; i < segments.size(); i++) {
             NestedSegment segment = segments.get(i);
-            plainBytes += segment.page.measure.bytes(segment.valueStart, segment.valueEnd);
+            plainBytes += segment.page.decoded.bytes(segment.valueStart, segment.valueEnd);
         }
         PlainBytes dest = new PlainBytes(out, plainBytes);
         boolean[] wroteIds = new boolean[segments.size()];

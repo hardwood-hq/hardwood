@@ -385,7 +385,7 @@ final class PageTracker {
             return;
         }
         if (columns.nested(tracked.column())) {
-            addMeasure(tracked);
+            addNestedDecode(tracked);
             return;
         }
         // its values are the read's working set's, which the decode charges; R holds its task's
@@ -403,8 +403,8 @@ final class PageTracker {
         }, t -> failed(tracked, t)));
     }
 
-    /// Decodes and measures a page decoded through levels, which can then be placed.
-    private void addMeasure(TrackedPage tracked) {
+    /// Decodes a page decoded through levels and counts its records, which can then be placed.
+    private void addNestedDecode(TrackedPage tracked) {
         scheduler.add(decodeJob(tracked, 0, (page, buffers) -> {
             DataPage dataPage;
             try {
@@ -416,7 +416,7 @@ final class PageTracker {
             }
             NestedPageTask task = cells.nestedTask(tracked, dataPage);
             try {
-                task.decodeAndMeasure(dataPage,
+                task.decode(dataPage,
                         tracked.dictionary() == null ? null : tracked.dictionary().output().value(), buffers);
             }
             catch (RuntimeException e) {

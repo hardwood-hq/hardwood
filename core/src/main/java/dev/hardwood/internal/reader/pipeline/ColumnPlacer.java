@@ -8,6 +8,7 @@
 package dev.hardwood.internal.reader.pipeline;
 
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.reader.ParquetReadException;
 
@@ -21,7 +22,7 @@ import dev.hardwood.reader.ParquetReadException;
 ///
 /// A record never spans two batches. A column without repetition seals a batch as soon as its
 /// last planned record is placed, and is placed from its pages' metadata ([#place(PageTask)]). A
-/// column with repetition is placed from its pages' measures ([#place(PageTask, PageMeasure)]) and
+/// column with repetition is placed from its decoded pages ([#place(PageTask, PageDecoder.DecodedPage, boolean)]) and
 /// seals a batch at the next record start, at the end of the row group or at the end of the read,
 /// since a record's last values may lie on a later page: the values a page begins with before its
 /// first record start go, as a segment of no records, into the cell holding the previous page's
@@ -109,19 +110,19 @@ public final class ColumnPlacer<C> {
         return placeRecords(page, page.records(), null);
     }
 
-    /// Places the next page of a column decoded through levels, from its measure: one record per
-    /// value for a column without repetition, records at its repetition levels' zeros otherwise.
+    /// Places the next page of a column decoded through levels, from its decoded records: one record
+    /// per value for a column without repetition, records at its repetition levels' zeros otherwise.
     ///
     /// @param repeated whether the column has repetition
     /// @return whether the column goes on
     /// @throws ParquetReadException if the page begins inside a record that its column chunk does
     ///         not start before it, that begins on a page the read skips, or that the previous
     ///         page's row mask drops
-    public boolean place(PageTask page, PageMeasure measure, boolean repeated) {
+    public boolean place(PageTask page, PageDecoder.DecodedPage decoded, boolean repeated) {
         if (!enter(page)) {
             return false;
         }
-        return repeated ? placeRecordsWithRepetition(page, measure) : placeRecords(page, measure.records(), measure);
+        return repeated ? placeRecordsWithRepetition(page, decoded) : placeRecords(page, decoded.records(), decoded);
     }
 
     /// Enters the page's row group if it starts one.
@@ -240,8 +241,8 @@ public final class ColumnPlacer<C> {
     }
 
     /// Places `records` records of a column without repetition. Record `r` holds value
-    /// `measure.recordStart(r)`, or value `r` when there is no measure.
-    private boolean placeRecords(PageTask page, int records, PageMeasure measure) {
+    /// `decoded.recordStart(r)`, or value `r` when there is no decoded page.
+    private boolean placeRecords(PageTask page, int records, PageDecoder.DecodedPage decoded) {
         int r = 0;
         while (r < records) {
             if (segmentRowsLeft == 0) {
@@ -249,8 +250,8 @@ public final class ColumnPlacer<C> {
             }
             C cell = openCell != null ? openCell : open();
             int count = Math.min(segmentRowsLeft, records - r);
-            int valueStart = measure != null ? measure.recordStart(r) : r;
-            int valueEnd = measure != null ? measure.recordStart(r + count) : r + count;
+            int valueStart = decoded != null ? decoded.recordStart(r) : r;
+            int valueEnd = decoded != null ? decoded.recordStart(r + count) : r + count;
             add(cell, page, r, r + count, valueStart, valueEnd);
             r += count;
             if (segmentRowsLeft == 0 && rowGroupBatches.closes(segment) && !closeSegmentBatch()) {
@@ -260,37 +261,37 @@ public final class ColumnPlacer<C> {
         return true;
     }
 
-    /// Places the records of a measured page of a column with repetition. The batch of a
+    /// Places the records of a decoded page of a column with repetition. The batch of a
     /// complete plan segment is sealed at the next record start.
-    private boolean placeRecordsWithRepetition(PageTask page, PageMeasure measure) {
-        if (measure.values() == 0) {
+    private boolean placeRecordsWithRepetition(PageTask page, PageDecoder.DecodedPage decoded) {
+        if (decoded.size() == 0) {
             return true;
         }
-        if (measure.leadingValues() > 0) {
+        if (decoded.leadingValues() > 0) {
             if (!chunkStarted) {
                 throw new ParquetReadException("Invalid column chunk: first repetition level must be 0 but was "
-                        + measure.firstRepetitionLevel());
+                        + decoded.firstRepetitionLevel());
             }
             if (page.pageIndex != lastPageIndex + 1) {
                 throw new ParquetReadException("Invalid column chunk: first repetition level of page " + page.pageIndex
                         + " must be 0 after page " + lastPageIndex + ", the last page read before it, but was "
-                        + measure.firstRepetitionLevel());
+                        + decoded.firstRepetitionLevel());
             }
             if (!lastRecordKept) {
                 throw new ParquetReadException("Invalid column chunk: first repetition level must be 0 after a page "
-                        + "whose row mask drops its last record, but was " + measure.firstRepetitionLevel());
+                        + "whose row mask drops its last record, but was " + decoded.firstRepetitionLevel());
             }
             // The values continue the last record placed, which the open cell holds: a cell of a
             // column with repetition is sealed only at a record start or at the end of its chunk.
             if (openCell == null) {
                 throw new IllegalStateException("A page continues a record no open batch holds");
             }
-            sink.add(openCell, page, 0, 0, 0, measure.leadingValues());
+            sink.add(openCell, page, 0, 0, 0, decoded.leadingValues());
         }
         chunkStarted = true;
-        lastRecordKept = measure.keepsLastRecord();
+        lastRecordKept = decoded.keepsLastRecord();
         lastPageIndex = page.pageIndex;
-        int records = measure.records();
+        int records = decoded.records();
         int r = 0;
         while (r < records) {
             if (segmentRowsLeft == 0 && !closeSegmentAtRecordStart()) {
@@ -298,7 +299,7 @@ public final class ColumnPlacer<C> {
             }
             C cell = openCell != null ? openCell : open();
             int count = Math.min(segmentRowsLeft, records - r);
-            add(cell, page, r, r + count, measure.recordStart(r), measure.recordStart(r + count));
+            add(cell, page, r, r + count, decoded.recordStart(r), decoded.recordStart(r + count));
             r += count;
         }
         return true;

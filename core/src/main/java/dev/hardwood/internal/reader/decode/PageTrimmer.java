@@ -11,13 +11,14 @@ import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.reader.ParquetReadException;
 
 /// Trims a decoded page to the records its [PageRowMask] keeps, so the page reaches its
-/// measure and fill unmasked. A nested column trims every masked page on its page's job
-/// ([dev.hardwood.internal.reader.pipeline.NestedPageTask#decodeAndMeasure]), and then keeps every
+/// placement and fill unmasked. A nested column trims every masked page on its page's job
+/// ([dev.hardwood.internal.reader.pipeline.NestedPageTask#decode]), and then keeps every
 /// value it is given. Flat columns are not trimmed: their fills copy each kept interval.
 ///
 /// The trimmed page carries the kept values' levels, copied into the page's scratch, and where
 /// the kept values lie in the page ([KeptRuns]); its values stay where they are, for the fill to
-/// read through the runs.
+/// read through the runs. A record the mask keeps runs from its start to the next record's
+/// ([PageDecoder.DecodedPage#recordStart]).
 ///
 /// Record `0` of the mask is the record the page's first value starts, so a masked page must
 /// begin a record.
@@ -31,27 +32,32 @@ public final class PageTrimmer {
     /// page ([KeptRuns]). The page's own levels and values stay as they are, for its fill.
     ///
     /// @throws IllegalArgumentException if `mask` is [PageRowMask#ALL]
-    /// @throws ParquetReadException if the page's first repetition level is not `0`, or the
-    ///         mask selects records past the last one the page holds
+    /// @throws ParquetReadException if the page begins inside a record, or the mask selects
+    ///         records past the last one the page holds
     public static PageDecoder.DecodedPage trim(PageDecoder.DecodedPage page, PageRowMask mask,
                                               PageDecoder.LevelScratch scratch) {
         if (mask.isAll()) {
             throw new IllegalArgumentException("PageRowMask.ALL keeps the page as is; nothing to trim");
         }
-        int[] starts = new int[mask.intervalCount()];
-        int[] lengths = new int[mask.intervalCount()];
-        int count;
-        int k = page.fixedListK() > 0 ? page.fixedListK() : page.repetitionLevels() == null ? 1 : 0;
-        if (k > 0) {
-            checkMaskFits(mask, page.size() / k);
-            for (int i = 0; i < mask.intervalCount(); i++) {
-                starts[i] = mask.start(i) * k;
-                lengths[i] = (mask.end(i) - mask.start(i)) * k;
-            }
-            count = mask.intervalCount();
+        if (page.leadingValues() > 0) {
+            throw new ParquetReadException(
+                    "Invalid column chunk: first repetition level must be 0 but was "
+                    + page.firstRepetitionLevel());
         }
-        else {
-            count = regularRuns(page.size(), page.repetitionLevels(), mask, starts, lengths);
+        int maskEnd = mask.end(mask.intervalCount() - 1);
+        if (maskEnd > page.records()) {
+            // a mask is derived from the page's row count in the offset index or its header, so a
+            // mask reaching past the page means those disagree with the page's values, and
+            // trimming to fewer records would misalign the column with its siblings
+            throw new ParquetReadException("Invalid column chunk: page row mask selects records up to "
+                    + maskEnd + " but the page holds " + page.records() + " records");
+        }
+        int count = mask.intervalCount();
+        int[] starts = new int[count];
+        int[] lengths = new int[count];
+        for (int i = 0; i < count; i++) {
+            starts[i] = page.recordStart(mask.start(i));
+            lengths[i] = page.recordStart(mask.end(i)) - starts[i];
         }
         KeptRuns runs = KeptRuns.of(starts, lengths, count, page.size());
         int kept = runs.total();
@@ -60,7 +66,8 @@ public final class PageTrimmer {
         int[] repetitionLevels = keep(page.repetitionLevels(), starts, lengths, count, kept,
                 page.repetitionLevels() == null ? null : scratch.keptRepetitionLevels(kept));
         return new PageDecoder.DecodedPage(kept, definitionLevels, repetitionLevels, page.fixedListK(),
-                page.numeric(), page.binary(), runs);
+                page.numeric(), page.binary(), runs,
+                repetitionLevels != null && page.fixedListK() == 0 ? scratch.keptRecordStarts(kept) : null);
     }
 
     /// Copies the levels of the kept runs into `dest`; `null` for a page without such levels.
@@ -74,57 +81,5 @@ public final class PageTrimmer {
             write += lengths[i];
         }
         return dest;
-    }
-
-    /// The runs of the values of the records `mask` keeps of a page whose record boundaries are its
-    /// repetition levels of `0`, into `starts` and `lengths`; returns how many. Adjacent kept
-    /// records make one run, so there are at most as many runs as the mask has intervals.
-    private static int regularRuns(int size, int[] repetitionLevels, PageRowMask mask, int[] starts,
-                                   int[] lengths) {
-        if (size > 0 && repetitionLevels[0] != 0) {
-            throw new ParquetReadException(
-                    "Invalid column chunk: first repetition level must be 0 but was "
-                    + repetitionLevels[0]);
-        }
-        int intervalCount = mask.intervalCount();
-        int intervalCursor = 0;
-        int recordIndex = -1;
-        int count = 0;
-        int runStart = -1;
-        for (int i = 0; i < size; i++) {
-            if (repetitionLevels[i] == 0) {
-                recordIndex++;
-                while (intervalCursor < intervalCount && recordIndex >= mask.end(intervalCursor)) {
-                    intervalCursor++;
-                }
-            }
-            boolean keep = intervalCursor < intervalCount && recordIndex >= mask.start(intervalCursor);
-            if (keep && runStart < 0) {
-                runStart = i;
-            }
-            else if (!keep && runStart >= 0) {
-                starts[count] = runStart;
-                lengths[count++] = i - runStart;
-                runStart = -1;
-            }
-        }
-        checkMaskFits(mask, recordIndex + 1);
-        if (runStart >= 0) {
-            starts[count] = runStart;
-            lengths[count++] = size - runStart;
-        }
-        return count;
-    }
-
-    /// Fails unless every record `mask` selects lies within the page's `pageRecords`
-    /// records. A mask is derived from the page's row count in the offset index or its
-    /// header, so a mask reaching past the page means those disagree with the page's
-    /// values, and trimming to fewer records would misalign the column with its siblings.
-    private static void checkMaskFits(PageRowMask mask, int pageRecords) {
-        int maskEnd = mask.end(mask.intervalCount() - 1);
-        if (maskEnd > pageRecords) {
-            throw new ParquetReadException("Invalid column chunk: page row mask selects records up to "
-                    + maskEnd + " but the page holds " + pageRecords + " records");
-        }
     }
 }

@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// Placement of pages into the cells of a batch plan, against a sink that records what the
-/// placer decides: pages of a column without repetition from their metadata, and measured pages
+/// placer decides: pages of a column without repetition from their metadata, and decoded pages
 /// of a column with repetition.
 class ColumnPlacerTest {
 
@@ -113,11 +113,11 @@ class ColumnPlacerTest {
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 2, "c");
 
-        placer.place(nestedPage(rowGroup), measure(0, 1, 0, 1, 0), true);
+        placer.place(nestedPage(rowGroup), decodedPage(0, 1, 0, 1, 0), true);
 
         assertThat(sink.sealed).containsExactly("cell 0: 2 records, 4 values");
 
-        placer.place(nestedPage(rowGroup), measure(1, 1, 0, 1), true);
+        placer.place(nestedPage(rowGroup), decodedPage(1, 1, 0, 1), true);
 
         assertThat(sink.segments).containsExactly(
                 "cell 0: records [0, 2) values [0, 4)",
@@ -137,7 +137,7 @@ class ColumnPlacerTest {
         BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 1);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 2, "c");
 
-        assertThatThrownBy(() -> placer.place(nestedPage(rowGroup), measure(1, 0), true))
+        assertThatThrownBy(() -> placer.place(nestedPage(rowGroup), decodedPage(1, 0), true))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("Invalid column chunk: first repetition level must be 0 but was 1");
     }
@@ -150,9 +150,9 @@ class ColumnPlacerTest {
         BatchPlan.RowGroupBatches first = plan.plan(0, 0, FILE_A, false, 1);
         BatchPlan.RowGroupBatches second = plan.plan(1, 0, FILE_A, false, 1);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
-        placer.place(nestedPage(first), measure(0, 1), true);
+        placer.place(nestedPage(first), decodedPage(0, 1), true);
 
-        assertThatThrownBy(() -> placer.place(nestedPage(second), measure(2, 0), true))
+        assertThatThrownBy(() -> placer.place(nestedPage(second), decodedPage(2, 0), true))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("Invalid column chunk: first repetition level must be 0 but was 2");
     }
@@ -164,9 +164,9 @@ class ColumnPlacerTest {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
         BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
-        placer.place(nestedPage(rowGroup), maskedMeasure(PageRowMask.of(new int[]{ 0, 2 }), 0, 1, 0, 0, 1, 0, 0, 1), true);
+        placer.place(nestedPage(rowGroup), maskedPage(PageRowMask.of(new int[]{ 0, 2 }), 0, 1, 0, 0, 1, 0, 0, 1), true);
 
-        assertThatThrownBy(() -> placer.place(nestedPage(rowGroup), measure(1, 0), true))
+        assertThatThrownBy(() -> placer.place(nestedPage(rowGroup), decodedPage(1, 0), true))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("Invalid column chunk: first repetition level must be 0 after a page whose row mask "
                         + "drops its last record, but was 1");
@@ -180,8 +180,8 @@ class ColumnPlacerTest {
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
-        placer.place(nestedPage(rowGroup), maskedMeasure(PageRowMask.of(new int[]{ 3, 5 }), 0, 1, 0, 0, 1, 0, 0, 1), true);
-        placer.place(nestedPage(rowGroup), measure(1, 0), true);
+        placer.place(nestedPage(rowGroup), maskedPage(PageRowMask.of(new int[]{ 3, 5 }), 0, 1, 0, 0, 1, 0, 0, 1), true);
+        placer.place(nestedPage(rowGroup), decodedPage(1, 0), true);
         placer.end();
 
         assertThat(sink.segments).containsExactly(
@@ -198,9 +198,9 @@ class ColumnPlacerTest {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
         BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
-        placer.place(nestedPage(rowGroup, 0), measure(0, 1, 0), true);
+        placer.place(nestedPage(rowGroup, 0), decodedPage(0, 1, 0), true);
 
-        assertThatThrownBy(() -> placer.place(nestedPage(rowGroup, 2), measure(1, 0), true))
+        assertThatThrownBy(() -> placer.place(nestedPage(rowGroup, 2), decodedPage(1, 0), true))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("Invalid column chunk: first repetition level of page 2 must be 0 after page 0, "
                         + "the last page read before it, but was 1");
@@ -214,10 +214,10 @@ class ColumnPlacerTest {
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
 
-        assertThat(placer.place(nestedPage(rowGroup), measure(0, 1), true)).isTrue();
+        assertThat(placer.place(nestedPage(rowGroup), decodedPage(0, 1), true)).isTrue();
         assertThat(placer.stopped()).isFalse();
 
-        assertThat(placer.place(nestedPage(rowGroup), measure(1, 0, 1), true)).isFalse();
+        assertThat(placer.place(nestedPage(rowGroup), decodedPage(1, 0, 1), true)).isFalse();
 
         assertThat(sink.sealed).containsExactly("cell 0: 1 records, 3 values");
         assertThat(placer.stopped()).isTrue();
@@ -231,8 +231,7 @@ class ColumnPlacerTest {
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 2, "c");
         PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(9, null, null, 3, null, null, null);
 
-        placer.place(task(rowGroup, PageTask.UNKNOWN_RECORDS),
-                PageMeasure.of(page, PageTask.UNKNOWN_RECORDS, new PageDecoder.LevelScratch()), true);
+        placer.place(task(rowGroup, PageTask.UNKNOWN_RECORDS), page, true);
         placer.end();
 
         assertThat(sink.segments).containsExactly(
@@ -240,17 +239,17 @@ class ColumnPlacerTest {
                 "cell 1: records [2, 3) values [6, 9)");
     }
 
-    /// A measured page of a column without repetition is placed one record per value, and its
+    /// A decoded page of a column without repetition is placed one record per value, and its
     /// batches are sealed as soon as their last planned record is placed.
     @Test
-    void aMeasuredPageWithoutRepetitionSealsAtItsBatchesLastRecord() {
+    void aDecodedPageWithoutRepetitionSealsAtItsBatchesLastRecord() {
         BatchPlan plan = new BatchPlan(2, false, false, 0);
         BatchPlan.RowGroupBatches rowGroup = plan.plan(0, 0, FILE_A, false, 3);
         RecordingSink sink = new RecordingSink();
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 2, "c");
         PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(3, null, null, 0, null, null, null);
 
-        placer.place(task(rowGroup, 3), PageMeasure.of(page, 3, new PageDecoder.LevelScratch()), false);
+        placer.place(task(rowGroup, 3), page, false);
 
         assertThat(sink.sealed).containsExactly("cell 0: 2 records, 2 values");
         assertThat(sink.segments).containsExactly(
@@ -373,7 +372,7 @@ class ColumnPlacerTest {
         BatchPlan.RowGroupBatches past = plan.plan(1, 0, FILE_A, false, 2);
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
 
-        assertThatThrownBy(() -> placer.place(nestedPage(past), measure(0), true))
+        assertThatThrownBy(() -> placer.place(nestedPage(past), decodedPage(0), true))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Batch plan mismatch: the column reached a row group past the row cap that ended the read");
     }
@@ -401,32 +400,27 @@ class ColumnPlacerTest {
         return task(batches, records);
     }
 
-    /// A page of a column with repetition, placed through its measure, its ordinal one past the
+    /// A page of a column with repetition, placed through its decoded page, its ordinal one past the
     /// page before it.
     private PageTask nestedPage(BatchPlan.RowGroupBatches batches) {
         return nestedPage(batches, nextPageIndex++);
     }
 
-    /// A page of a column with repetition, placed through its measure, at `pageIndex` of its chunk.
+    /// A page of a column with repetition, placed through its decoded page, at `pageIndex` of its chunk.
     private PageTask nestedPage(BatchPlan.RowGroupBatches batches, int pageIndex) {
         return new PageTask(PageRowMask.ALL, PageTask.UNKNOWN_RECORDS, 0, batches.workItemIndex(), pageIndex,
                 batches, null);
     }
 
-    /// The measure of a page of a column with repetition whose levels are `repetitionLevels`.
-    private static PageMeasure measure(int... repetitionLevels) {
-        PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(repetitionLevels.length, null,
-                repetitionLevels, 0, null, null, null);
-        return PageMeasure.of(page, PageTask.UNKNOWN_RECORDS, new PageDecoder.LevelScratch());
+    /// A decoded page of a column with repetition whose levels are `repetitionLevels`.
+    private static PageDecoder.DecodedPage decodedPage(int... repetitionLevels) {
+        return new PageDecoder.DecodedPage(repetitionLevels.length, null, repetitionLevels, 0, null, null, null);
     }
 
-    /// The measure of a page of a column with repetition whose levels are `repetitionLevels`,
-    /// trimmed to the records `mask` keeps.
-    private static PageMeasure maskedMeasure(PageRowMask mask, int... repetitionLevels) {
-        PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
-        PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(repetitionLevels.length, null,
-                repetitionLevels, 0, null, null, null);
-        return PageMeasure.of(PageTrimmer.trim(page, mask, scratch), PageTask.UNKNOWN_RECORDS, scratch);
+    /// A decoded page of a column with repetition whose levels are `repetitionLevels`, trimmed to
+    /// the records `mask` keeps.
+    private static PageDecoder.DecodedPage maskedPage(PageRowMask mask, int... repetitionLevels) {
+        return PageTrimmer.trim(decodedPage(repetitionLevels), mask, new PageDecoder.LevelScratch());
     }
 
     private static PageTask task(BatchPlan.RowGroupBatches batches, int records) {
