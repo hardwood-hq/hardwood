@@ -58,9 +58,6 @@ public final class NestedCell implements BatchCell<NestedBatch> {
     private PageTask lastPage;
 
     private NestedBatch columnBatch;
-    /// Guarded by the column lock: whether the cell is completed and waits to be published.
-    private boolean completed;
-
     public NestedCell(String fileName, boolean alwaysMatches, long firstRow) {
         this.fileName = fileName;
         this.alwaysMatches = alwaysMatches;
@@ -161,16 +158,6 @@ public final class NestedCell implements BatchCell<NestedBatch> {
     @Override
     public long firstRow() {
         return firstRow;
-    }
-
-    @Override
-    public boolean isCompleted() {
-        return completed;
-    }
-
-    @Override
-    public void markCompleted() {
-        completed = true;
     }
 
     @Override

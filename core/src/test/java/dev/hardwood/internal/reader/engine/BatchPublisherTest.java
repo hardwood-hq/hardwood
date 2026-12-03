@@ -221,7 +221,6 @@ class BatchPublisherTest {
         private final long firstRow;
         private final FlatBatch batch;
         private long batchIndex = -1;
-        private boolean completed;
 
         TestCell(long firstRow, FlatBatch batch) {
             this.firstRow = firstRow;
@@ -241,16 +240,6 @@ class BatchPublisherTest {
         @Override
         public void batchIndex(long index) {
             batchIndex = index;
-        }
-
-        @Override
-        public boolean isCompleted() {
-            return completed;
-        }
-
-        @Override
-        public void markCompleted() {
-            completed = true;
         }
 
         @Override

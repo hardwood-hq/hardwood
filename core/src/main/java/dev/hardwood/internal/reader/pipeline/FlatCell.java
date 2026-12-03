@@ -83,9 +83,6 @@ public final class FlatCell implements BatchCell<FlatBatch> {
     /// The page of the last segment placed, which a failure while completing the cell is placed
     /// with.
     private PageTask lastPage;
-    /// Guarded by the column lock: whether the cell is completed and waits to be published.
-    private boolean completed;
-
     /// Which task completes the cell; see the class description.
     final AtomicInteger pending;
 
@@ -165,16 +162,6 @@ public final class FlatCell implements BatchCell<FlatBatch> {
     @Override
     public long firstRow() {
         return firstRow;
-    }
-
-    @Override
-    public boolean isCompleted() {
-        return completed;
-    }
-
-    @Override
-    public void markCompleted() {
-        completed = true;
     }
 
     /// The column's batch, once [#allocate] ran.
