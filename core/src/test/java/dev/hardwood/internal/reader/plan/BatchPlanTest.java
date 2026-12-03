@@ -140,7 +140,8 @@ class BatchPlanTest {
         assertThat(second.endsRead()).isTrue();
         assertThat(second.plannedRows()).isEqualTo(2);
         assertThat(second.keptRows()).isEqualTo(5);
-        assertThat(third.workItemIndex()).as("no column reaches a row group past the cap").isEqualTo(-1);
+        assertThat(third.plannedRows()).as("a row group past the cap takes no row").isZero();
+        assertThat(third.readRowsBefore()).isEqualTo(7);
         assertThat(replay(first, second)).containsExactly("a:4", "a:3");
     }
 
