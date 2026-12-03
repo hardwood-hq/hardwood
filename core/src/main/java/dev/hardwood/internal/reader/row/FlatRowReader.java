@@ -84,9 +84,6 @@ public final class FlatRowReader implements FileAwareRowReader {
         return words;
     }
 
-    /// Sentinel for the `maxRows` / row-limit contract meaning "no limit".
-    static final long UNLIMITED = 0L;
-
     /// The read this reader consumes, whose steps' selections it serves. No column reader owns
     /// the read, so this reader closes it, which is also what stops the owning
     /// [dev.hardwood.reader.ParquetFileReader] tracking it.
@@ -221,11 +218,10 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// @param projection the exposed and decoded columns
     /// @param context the hardwood context
     /// @param filter resolved predicate, or `null` for no filtering
-    /// @param maxRows maximum rows (0 = unlimited). Without a filter this caps scanned
-    ///                rows through the read's batch plan. With a filter it caps *matching*
-    ///                rows (SQL LIMIT): the plan holds it over the row groups statistics
-    ///                prove match in full, and the scan counts matches from the first
-    ///                row group they do not.
+    /// @param drop the rows after the filter the reader drops before the first it returns
+    /// @param limit the rows after the drop the reader returns at most, `Long.MAX_VALUE` for no
+    ///        limit; the read's batch plan holds the row limit too, over the row groups statistics
+    ///        prove match in full where the read is filtered
     /// @param batchSize the read's batch capacity
     /// @param budgetRows the rows of the read's batch byte budget, which bound its read-ahead
     ///                   ([BatchSizing#readAheadBudgetRows])
@@ -235,7 +231,8 @@ public final class FlatRowReader implements FileAwareRowReader {
                                    ReadProjection projection,
                                    HardwoodContextImpl context,
                                    ResolvedPredicate filter,
-                                   long maxRows,
+                                   long drop,
+                                   long limit,
                                    int batchSize,
                                    long budgetRows) throws IOException {
         ProjectedSchema decoded = projection.decoded();
@@ -303,10 +300,8 @@ public final class FlatRowReader implements FileAwareRowReader {
             for (int i = 0; i < buffers.length; i++) {
                 cursors[i] = ColumnCursor.of(buffers[i], false);
             }
-            // Under a filter the limit counts matching rows (SQL LIMIT), which the scan counts as
-            // it selects them; without one the read's batch plan holds it.
-            long limit = filter != null && maxRows != UNLIMITED ? maxRows : Long.MAX_VALUE;
-            ColumnScan scan = new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, true, 0, limit);
+            ColumnScan scan = new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, true, drop,
+                    limit);
             FlatRowReader reader = new FlatRowReader(scan, schema, projection.payload(), structs);
             reader.initialize();
             return reader;

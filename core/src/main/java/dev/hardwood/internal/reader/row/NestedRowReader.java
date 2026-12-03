@@ -112,11 +112,10 @@ public final class NestedRowReader implements FileAwareRowReader {
     /// @param context the hardwood context
     /// @param fixedListFastPathEnabled whether the fixed-size-list read fast path may engage
     /// @param filter resolved predicate, or `null` for no filtering
-    /// @param maxRows maximum rows (0 = unlimited). Without a filter this caps scanned
-    ///                rows in the read's batch plan. With a filter it caps *matching*
-    ///                rows (SQL LIMIT): the plan holds it over the row groups statistics
-    ///                prove match in full, and the scan counts matches from the first
-    ///                row group they do not.
+    /// @param drop the rows after the filter the reader drops before the first it returns
+    /// @param limit the rows after the drop the reader returns at most, `Long.MAX_VALUE` for no
+    ///        limit; the read's batch plan holds the row limit too, over the row groups statistics
+    ///        prove match in full where the read is filtered
     /// @param batchSize records per batch, already resolved by the caller
     /// @param budgetRows the rows of the read's batch byte budget
     ///         ([dev.hardwood.internal.reader.plan.BatchSizing#readAheadBudgetRows])
@@ -128,7 +127,8 @@ public final class NestedRowReader implements FileAwareRowReader {
                             HardwoodContextImpl context,
                             boolean fixedListFastPathEnabled,
                             ResolvedPredicate filter,
-                            long maxRows,
+                            long drop,
+                            long limit,
                             int batchSize,
                             long budgetRows) throws IOException {
         ProjectedSchema decoded = projection.decoded();
@@ -153,10 +153,10 @@ public final class NestedRowReader implements FileAwareRowReader {
             throw ExceptionContext.addFileContext(read.referenceFileName(), e);
         }
 
-        // With a row-level filter, `maxRows` caps *matching* rows (SQL LIMIT). The
-        // batch plan still takes it — it holds it only while statistics prove every row
-        // of the row groups it reaches matches, and drops it at the first row group that
-        // is not proven, from where the scan counts matches instead.
+        // With a row-level filter, the limit counts *matching* rows (SQL LIMIT). The
+        // batch plan holds it only while statistics prove every row of the row groups
+        // it reaches matches, and drops it at the first row group that is not proven,
+        // from where the scan counts matches instead.
         //
         // Nothing here asks a question about the read as a whole, so nothing here plans
         // beyond the first file: statistics reach the scan per row group, on
@@ -178,8 +178,8 @@ public final class NestedRowReader implements FileAwareRowReader {
             for (int i = 0; i < buffers.length; i++) {
                 cursors[i] = ColumnCursor.of(buffers[i], true);
             }
-            long limit = filter != null && maxRows != FlatRowReader.UNLIMITED ? maxRows : Long.MAX_VALUE;
-            ColumnScan scan = new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, true, 0, limit);
+            ColumnScan scan = new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, true, drop,
+                    limit);
             NestedRowReader reader = new NestedRowReader(scan, schema, projection.payload(), dataView);
             reader.initialize();
             return reader;
