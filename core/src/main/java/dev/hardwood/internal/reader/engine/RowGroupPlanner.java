@@ -46,9 +46,9 @@ import jdk.jfr.Event;
 /// lock, except the jobs' work.
 final class RowGroupPlanner {
 
-    /// The fetch of an [IndexWindow] in the read: its first unit, at whose key its requests are
-    /// fetched, and its requests: its Bloom filters, read first, and its page index, read once a
-    /// unit of it needs it; each held by every unit of it.
+    /// The fetch of an [IndexWindow] in the read: its first unit, at whose sequence number its
+    /// requests are fetched, and its requests: its Bloom filters, read first, and its page index,
+    /// read once a unit of it needs it; each held by every unit of it.
     static final class WindowFetch {
         private final UnitListing first;
         private final List<RangeFetch> bloomFilters;
@@ -98,7 +98,7 @@ final class RowGroupPlanner {
     /// the rows a unit not yet planned is taken to keep, for the look-ahead
     private final KeptRowsEstimate keptEstimate;
     private int nextBatched;
-    private long endKey;
+    private long endSequence;
     private boolean listed;
     /// what statistics reported of each listed file, committed once the consumer reaches the file,
     /// and the files and units whose reports are committed: a unit's are once the consumer reaches
@@ -157,7 +157,7 @@ final class RowGroupPlanner {
         List<UnitListing> listings = new ArrayList<>();
         List<IndexWindow.Member> members = new ArrayList<>();
         long budget = this.budget;
-        long key = endKey;
+        long sequence = endSequence;
         for (RowGroupPruning.FilteredRowGroup kept : filtered.rowGroups()) {
             RowGroup rg = kept.rowGroup();
             if (budget <= 0) {
@@ -181,10 +181,10 @@ final class RowGroupPlanner {
                 chunks[c] = rg.columns().get(ordinals.fileOrdinal(schemas[c].columnIndex()));
             }
             UnitListing u = new UnitListing(file, fileIndex, fileSchema, ordinals, rg, kept.fileRowGroupIndex(),
-                    from + listings.size(), key, kept.alwaysMatches(), kept.leafDecisions(), kept.bloomFilterColumns(),
+                    from + listings.size(), sequence, kept.alwaysMatches(), kept.leafDecisions(), kept.bloomFilterColumns(),
                     chunks, first == 0 && end == rg.numRows() ? RowRanges.ALL : RowRanges.range(first, end));
             budget -= end - leading;
-            key += rg.numRows();
+            sequence += rg.numRows();
             listings.add(u);
             members.add(member(u, kept));
         }
@@ -197,10 +197,10 @@ final class RowGroupPlanner {
             dictionaries.add(u.storedInThisFile() ? RowGroupPruning.dictionaryRanges(u) : List.of());
         }
         if (filtered.event() != null) {
-            fileReports.add(new FileReport(filtered.event(), endKey));
+            fileReports.add(new FileReport(filtered.event(), endSequence));
         }
         this.budget = budget;
-        endKey = key;
+        endSequence = sequence;
         startWindows(file, from, listings, members, windows, dictionaries);
     }
 
@@ -266,7 +266,7 @@ final class RowGroupPlanner {
         return ranges;
     }
 
-    /// Fetches `ranges` at `u`'s key.
+    /// Fetches `ranges` at `u`'s sequence number.
     private void request(UnitListing u, List<RangeFetch> ranges) {
         for (RangeFetch r : ranges) {
             fetcher.fetch(u.file(), r, u.base());
@@ -379,8 +379,8 @@ final class RowGroupPlanner {
     }
 
     /// `a` waits for its window's page index and is planned once it has arrived. The first unit of
-    /// the window to wait requests it, keyed at the window's first unit, at or below every unit
-    /// that may wait for it.
+    /// the window to wait requests it, at the window's first unit's sequence number, at or below
+    /// every unit that may wait for it.
     private void awaitIndex(Unit.AwaitingIndex a) {
         set(a);
         WindowFetch w = a.listed().window();
@@ -426,17 +426,17 @@ final class RowGroupPlanner {
         }
     }
 
-    /// The key below which every batch has been added.
-    long batchedKey() {
-        return nextBatched < units.size() ? units.get(nextBatched).listing().base() : endKey;
+    /// The sequence number below which every batch has been added.
+    long batchedSequence() {
+        return nextBatched < units.size() ? units.get(nextBatched).listing().base() : endSequence;
     }
 
-    /// The key `rows` kept rows past the batched units end at, the units not batched counted in
-    /// unit order: a planned unit by the rows it reads, one not yet planned by the rows it
-    /// is taken to keep ([KeptRowsEstimate]), and past the units listed every row.
-    long keyPastBatched(long rows) {
-        return keptEstimate.keyPast(nextBatched, units.size(), i -> units.get(i).listing().base(),
-                i -> units.get(i).listing().metaData().numRows(), this::plannedKept, endKey, rows);
+    /// The sequence number `rows` kept rows past the batched units end at, the units not batched
+    /// counted in unit order: a planned unit by the rows it reads, one not yet planned by the rows
+    /// it is taken to keep ([KeptRowsEstimate]), and past the units listed every row.
+    long sequencePastBatched(long rows) {
+        return keptEstimate.sequencePast(nextBatched, units.size(), i -> units.get(i).listing().base(),
+                i -> units.get(i).listing().metaData().numRows(), this::plannedKept, endSequence, rows);
     }
 
     /// The rows unit `i` keeps once planned, `-1` before.
@@ -444,12 +444,13 @@ final class RowGroupPlanner {
         return units.get(i) instanceof Unit.Planned p ? p.keptRows() : -1;
     }
 
-    /// The file of the unit holding `key`, `-1` where none is listed; `consumer` where `key` is
-    /// the consumer's first unpublished row, which only moves on, else a key at or past it.
-    int fileAt(long key, boolean consumer) {
+    /// The file of the unit holding `sequence`, `-1` where none is listed; `consumer` where
+    /// `sequence` is the consumer's first unpublished row, which only moves on, else a sequence
+    /// number at or past it.
+    int fileAt(long sequence, boolean consumer) {
         int i = consumerUnit;
         while (i < units.size()
-                && units.get(i).listing().base() + units.get(i).listing().metaData().numRows() <= key) {
+                && units.get(i).listing().base() + units.get(i).listing().metaData().numRows() <= sequence) {
             i++;
         }
         if (consumer) {
@@ -462,8 +463,8 @@ final class RowGroupPlanner {
         return listed && nextBatched == units.size();
     }
 
-    long endKey() {
-        return endKey;
+    long endSequence() {
+        return endSequence;
     }
 
     /// Plans `a` on a job, its page index arrived.
@@ -497,13 +498,13 @@ final class RowGroupPlanner {
     }
 
     /// Commits what pruning reports of the files and units the consumer has reached, its first
-    /// unpublished row at `key`, and lets go of the units the consumer has passed.
-    void report(long key) {
-        for (; reportedFiles < fileReports.size() && fileReports.get(reportedFiles).base() <= key; reportedFiles++) {
+    /// unpublished row at `sequence`, and lets go of the units the consumer has passed.
+    void report(long sequence) {
+        for (; reportedFiles < fileReports.size() && fileReports.get(reportedFiles).base() <= sequence; reportedFiles++) {
             fileReports.get(reportedFiles).event().commit();
         }
         for (; reportedUnits < units.size() && events(units.get(reportedUnits)) != null
-                && units.get(reportedUnits).listing().base() <= key; reportedUnits++) {
+                && units.get(reportedUnits).listing().base() <= sequence; reportedUnits++) {
             events(units.get(reportedUnits)).forEach(Event::commit);
         }
         // a unit is read by the cursors from the consumer's, the next to report and the next to
@@ -522,7 +523,7 @@ final class RowGroupPlanner {
         };
     }
 
-    /// A file's statistics report, and the key of its first row.
+    /// A file's statistics report, and the sequence number of its first row.
     private record FileReport(Event event, long base) {
     }
 
@@ -544,7 +545,7 @@ final class RowGroupPlanner {
     /// A unit is planned: batches the units planned in unit order, up to the read's failure.
     private void batchPlanned() {
         while (nextBatched < units.size() && units.get(nextBatched) instanceof Unit.Planned p
-                && p.listing().base() < readFailure.row()) {
+                && p.listing().base() < readFailure.sequence()) {
             nextBatched++;
             takeBatches(p);
         }

@@ -273,8 +273,8 @@ final class CellWriter {
         catch (RuntimeException e) {
             // at the open cell, which is abandoned: the segments placed before it still fill theirs
             BatchCell<?> open = placers.get(column).abandonOpenCell();
-            readFailure.failAt(open != null ? publisher.of(column, open).key()
-                    : Math.max(tracked.key(), placers.get(column).nextKey()), column,
+            readFailure.failAt(open != null ? publisher.of(column, open).sequence()
+                    : Math.max(tracked.sequence(), placers.get(column).nextSequence()), column,
                     columns.withContext(column, e, task));
         }
         if (task instanceof NestedPageTask n && n.allSegmentsFilled()) {
@@ -298,9 +298,9 @@ final class CellWriter {
     /// at its open cell, which is abandoned, or where it has none at the row it falls short at, so
     /// that the failure reaches the batch it holds no cell of.
     private void failShort(int column, RuntimeException e) {
-        long shortAt = placers.get(column).nextKey();
+        long shortAt = placers.get(column).nextSequence();
         BatchCell<?> abandoned = placers.get(column).abandonOpenCell();
-        readFailure.failAt(abandoned != null ? publisher.of(column, abandoned).key() : shortAt, column,
+        readFailure.failAt(abandoned != null ? publisher.of(column, abandoned).sequence() : shortAt, column,
                 last[column] == null ? e : columns.withContext(column, e, last[column]));
     }
 
@@ -328,13 +328,13 @@ final class CellWriter {
         }
     }
 
-    /// Seals the open cell of every column that has placed every record up to `failure`'s key,
-    /// `failedAt`, and none past it: for a failure between two units, the batch open across them
-    /// is published. A column short of the plan, where every unit before the failure is batched
-    /// (`batchedToIt`), abandons its open cell, which moves the failure to it.
+    /// Seals the open cell of every column that has placed every record up to `failure`'s sequence
+    /// number, `failedAt`, and none past it: for a failure between two units, the batch open across
+    /// them is published. A column short of the plan, where every unit before the failure is
+    /// batched (`batchedToIt`), abandons its open cell, which moves the failure to it.
     void sealAt(Throwable failure, long failedAt, boolean batchedToIt) {
         for (int c = 0; c < columns.count(); c++) {
-            long next = placers.get(c).nextKey();
+            long next = placers.get(c).nextSequence();
             // a column below the failure with no page left before it stops there too: it is short of
             // the plan, or has placed a row group whose filter drops its last rows
             if (!placementEnded(c)
@@ -344,8 +344,9 @@ final class CellWriter {
         }
     }
 
-    /// Whether `column` has no page left to place before the failure's key `failedAt`: none given,
-    /// or only those of units at or past it, whose pages no job past the failure decodes.
+    /// Whether `column` has no page left to place before the failure's sequence number `failedAt`:
+    /// none given, or only those of units at or past it, whose pages no job past the failure
+    /// decodes.
     private boolean nothingBefore(int column, long failedAt) {
         ChunkPlacement next = placements.get(column).peekFirst();
         return next == null || next.placed == 0 && next.unit().listing().base() >= failedAt;
@@ -356,7 +357,7 @@ final class CellWriter {
     private void stop(int column, Throwable failure) {
         BatchCell<?> abandoned = placers.get(column).sealOpenCell(failure);
         if (abandoned != null) {
-            readFailure.failAt(publisher.of(column, abandoned).key(), column, failure);
+            readFailure.failAt(publisher.of(column, abandoned).sequence(), column, failure);
         }
     }
 
@@ -431,10 +432,11 @@ final class CellWriter {
         }
     }
 
-    /// Fills a sealed cell of a column decoded through levels, on a job keyed at its batch.
+    /// Fills a sealed cell of a column decoded through levels, on a job at its batch's sequence
+    /// number.
     private void fill(int column, NestedCell cell) {
-        long key = publisher.of(column, cell).key();
-        scheduler.add(new JobScheduler.Job<Void>(key, 0, JobScheduler.Kind.CPU, null, buffers -> {
+        long sequence = publisher.of(column, cell).sequence();
+        scheduler.add(new JobScheduler.Job<Void>(sequence, 0, JobScheduler.Kind.CPU, null, buffers -> {
             cell.fill(exchanges.get(column), columns.schema(column), columns.form(column),
                     columns.layers(column),
                     indexMode, views[column], buffers, scratch.get(column));
@@ -442,7 +444,7 @@ final class CellWriter {
         }, filled -> publisher.completed(column, cell), t -> {
             PageTask page = t instanceof SegmentFillException s ? s.page() : cell.lastPage();
             Throwable failure = t instanceof SegmentFillException s ? s.failure() : t;
-            readFailure.failAt(key, column, page != null && failure instanceof Exception e ? columns.withContext(column, e, page) : failure);
+            readFailure.failAt(sequence, column, page != null && failure instanceof Exception e ? columns.withContext(column, e, page) : failure);
         }));
     }
 

@@ -117,7 +117,8 @@ public final class BatchPlan {
     /// @param fileName the name of the row group's file
     /// @param alwaysMatches whether statistics proved every row of the row group matches the filter
     /// @param keptRows the rows the row group's unit reads: those of its listing its filter keeps
-    /// @param base the key of the row group's first row: the rows of the row groups listed before it
+    /// @param base the sequence number of the row group's first row: the rows of the row groups
+    ///        listed before it
     public synchronized RowGroupParts plan(int workItemIndex, int fileIndex, String fileName,
                                       boolean alwaysMatches, long keptRows, long base) {
         if (workItemIndex != nextWorkItem) {
@@ -176,37 +177,37 @@ public final class BatchPlan {
                 continuedRows);
     }
 
-    /// A row group's kept rows cut into parts, in row order, one per batch they fall into. The first part
-    /// continues the batch the previous row group left open, unless [#closesOpenBatch()] closes
-    /// that batch first, and every later part starts a batch. Every part closes its batch at
+    /// A row group's kept rows cut into parts, in row order, one per batch they fall into. The
+    /// first part continues the batch the previous row group left open, unless [#closesOpenBatch()]
+    /// closes that batch first, and every later part starts a batch. Every part closes its batch at
     /// its end, except a last part [#lastOpen()] leaves open for the next row group. A part is the
     /// row group's share of one batch, the same in every column; a column's share of a batch from
     /// one page is a segment (`FlatSegment`, `NestedSegment`).
     ///
     /// @param fileName the file every batch holding rows of the row group is attributed to
     /// @param alwaysMatches the always-match flag of every batch holding rows of the row group
-    /// @param closesOpenBatch whether the batch the previous row group left open closes before
-    ///        this row group's first row
+    /// @param closesOpenBatch whether the batch the previous row group left open closes before this
+    ///        row group's first row
     /// @param keptRows the rows the row group's unit reads
     /// @param firstRows rows of the first part
     /// @param capacity rows of every part between the first and the last
     /// @param partCount number of parts, `0` when the row group contributes no row
-    /// @param signedLastRows rows of the last part, negated when the part leaves its batch
-    ///        open
+    /// @param signedLastRows rows of the last part, negated when the part leaves its batch open
     /// @param endsRead whether the row cap ends the read at the end of the last part
-    /// @param readRowsBefore the rows the plan takes from every row group before this one, which
-    ///        is the read's row this row group's first planned row is at
-    /// @param base the key of the row group's first row: the rows of the row groups listed before it
-    /// @param continuedRows rows the batch the first part continues holds from earlier row
-    ///        groups, `0` when the first part starts a batch
+    /// @param readRowsBefore the rows the plan takes from every row group before this one, which is
+    ///        the read's row this row group's first planned row is at
+    /// @param base the sequence number of the row group's first row: the rows of the row groups
+    ///        listed before it
+    /// @param continuedRows rows the batch the first part continues holds from earlier row groups,
+    ///        `0` when the first part starts a batch
     public record RowGroupParts(String fileName, boolean alwaysMatches,
                            boolean closesOpenBatch, long keptRows, int firstRows, int capacity,
                            int partCount, int signedLastRows, boolean endsRead, long readRowsBefore,
                            long base, int continuedRows) {
 
-        /// The key of the row group's kept row `kept`, counted in the rows it keeps from its first,
-        /// whether or not the plan takes it.
-        public long key(long kept) {
+        /// The sequence number of the row group's kept row `kept`, counted in the rows it keeps
+        /// from its first, whether or not the plan takes it.
+        public long sequence(long kept) {
             return base + kept;
         }
 

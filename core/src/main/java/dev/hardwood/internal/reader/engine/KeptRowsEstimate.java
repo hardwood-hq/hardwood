@@ -11,9 +11,9 @@ import java.util.function.IntToLongFunction;
 
 /// The rows a unit not yet planned is taken to keep, for the look-ahead: the fraction of its rows
 /// the unit planned last kept, at least a batch's rows, and every row before any unit is planned;
-/// and the key the look-ahead's kept rows end at over the units not yet batched ([#keyPast]). The
-/// floor bounds how many units a read plans ahead of its look-ahead's kept rows where units keep
-/// no row. Used under the read's lock.
+/// and the sequence number the look-ahead's kept rows end at over the units not yet batched
+/// ([#sequencePast]). The floor bounds how many units a read plans ahead of its look-ahead's kept
+/// rows where units keep no row. Used under the read's lock.
 final class KeptRowsEstimate {
 
     private final long floor;
@@ -31,14 +31,14 @@ final class KeptRowsEstimate {
         lastRows = rows;
     }
 
-    /// The key `rows` kept rows end at over units `from` to `to` (exclusive) in unit order, each
-    /// keyed from `base` and holding `unitRows` rows: a planned unit counted by the rows it keeps
-    /// (`plannedKept`, `-1` for a unit not yet planned), any other by the rows it is taken to keep
-    /// ([#of]), and past the last every row from `endKey`. A unit not yet planned counts at least
-    /// the floor, so the walk visits at most the rows over the floor of them, beside the planned
-    /// units not yet batched.
-    long keyPast(int from, int to, IntToLongFunction base, IntToLongFunction unitRows, IntToLongFunction plannedKept,
-                 long endKey, long rows) {
+    /// The sequence number `rows` kept rows end at over units `from` to `to` (exclusive) in unit
+    /// order, each numbered from `base` and holding `unitRows` rows: a planned unit counted by the
+    /// rows it keeps (`plannedKept`, `-1` for a unit not yet planned), any other by the rows it is
+    /// taken to keep ([#of]), and past the last every row from `endSequence`. A unit not yet
+    /// planned counts at least the floor, so the walk visits at most the rows over the floor of
+    /// them, beside the planned units not yet batched.
+    long sequencePast(int from, int to, IntToLongFunction base, IntToLongFunction unitRows,
+                      IntToLongFunction plannedKept, long endSequence, long rows) {
         long left = rows;
         for (int i = from; i < to; i++) {
             long planned = plannedKept.applyAsLong(i);
@@ -48,7 +48,7 @@ final class KeptRowsEstimate {
             }
             left -= kept;
         }
-        return endKey + left;
+        return endSequence + left;
     }
 
     /// The rows a unit of `rows` rows not yet planned is taken to keep.

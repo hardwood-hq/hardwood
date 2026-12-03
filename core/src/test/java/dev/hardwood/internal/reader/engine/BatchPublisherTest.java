@@ -65,7 +65,7 @@ class BatchPublisherTest {
         BatchPublisher wide = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
         }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.detachingFlat("c", BATCH_ROWS)), BATCH_ROWS, 500);
         BatchPlan plan = new BatchPlan(BATCH_ROWS, false, false, 0);
-        // two units of 1,000 rows, keyed at their bases, each keeping 20 of them
+        // two units of 1,000 rows, numbered from their bases, each keeping 20 of them
         wide.add(plan.plan(0, 0, "a", false, 20, 1000), new BitSet());
         wide.add(plan.plan(1, 0, "a", false, 20, 2000), new BitSet());
 

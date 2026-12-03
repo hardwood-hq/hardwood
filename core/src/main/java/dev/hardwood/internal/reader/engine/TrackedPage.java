@@ -25,7 +25,7 @@ final class TrackedPage {
 
     private final Unit.Batched unit;
     private final int column;
-    private final long key;
+    private final long sequence;
     private final NeededPage page;
     private final List<RangeFetch> ranges;
     private final ChunkDictionary dictionary;
@@ -43,11 +43,11 @@ final class TrackedPage {
     /// whether it is done with its ranges
     private boolean done;
 
-    TrackedPage(Unit.Batched unit, int column, long key, NeededPage page, List<RangeFetch> ranges,
+    TrackedPage(Unit.Batched unit, int column, long sequence, NeededPage page, List<RangeFetch> ranges,
                 ChunkDictionary dictionary) {
         this.unit = unit;
         this.column = column;
-        this.key = key;
+        this.sequence = sequence;
         this.page = page;
         this.ranges = ranges;
         this.dictionary = dictionary;
@@ -70,9 +70,9 @@ final class TrackedPage {
         return column;
     }
 
-    /// The first row of the read it serves.
-    long key() {
-        return key;
+    /// The sequence number of the first row of the read it serves.
+    long sequence() {
+        return sequence;
     }
 
     NeededPage page() {

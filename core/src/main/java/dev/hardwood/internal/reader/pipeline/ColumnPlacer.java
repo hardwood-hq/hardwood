@@ -240,15 +240,15 @@ public final class ColumnPlacer<C> {
         return parts.readRow(rowsPlaced);
     }
 
-    /// The key of the column's next record: its row group's base and the records placed in it,
-    /// every planned record of a row group the column is not read in counted. `0` before the first
-    /// page.
-    public long nextKey() {
+    /// The sequence number of the column's next record: its row group's base and the records placed
+    /// in it, every planned record of a row group the column is not read in counted. `0` before the
+    /// first page.
+    public long nextSequence() {
         BatchPlan.RowGroupParts parts = rowGroupParts;
         if (parts == null) {
             return 0;
         }
-        return parts.key(rowsPlaced);
+        return parts.sequence(rowsPlaced);
     }
 
     /// Places `records` records of a column without repetition, where record `r` is value `r`: such

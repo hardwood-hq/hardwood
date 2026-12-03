@@ -183,22 +183,22 @@ public final class ReadEngine implements Closeable {
     /// Ends or seals the columns' placement where the read has reached its end or a failure
     /// between units, publishes what can be, and says where the consumer stands; under the lock.
     private JobScheduler.Position reconcile() {
-        long batchedTo = planner.batchedKey();
+        long batchedTo = planner.batchedSequence();
         if (planner.allBatched() && !readFailure.failed()) {
             cells.end();
         }
         // the failure stands once no work at or before its row is left; only then do the columns
         // seal or abandon their open cells at it, which can move it to a lower row
         while (readFailure.failed() && !readFailure.settled()) {
-            if (!readFailure.settle(driver.scheduler().pendingThrough(readFailure.row()))) {
+            if (!readFailure.settle(driver.scheduler().pendingThrough(readFailure.sequence()))) {
                 break;
             }
             // every column meets it now
             publisher.allPublishable();
-            cells.sealAt(readFailure.cause(), readFailure.row(), batchedTo >= readFailure.row());
+            cells.sealAt(readFailure.cause(), readFailure.sequence(), batchedTo >= readFailure.sequence());
         }
         publisher.publish(batchedTo, planner.allBatched());
-        JobScheduler.Position at = publisher.position(batchedTo, planner::keyPastBatched);
+        JobScheduler.Position at = publisher.position(batchedTo, planner::sequencePastBatched);
         if (cells.allPlacementEnded()) {
             // no column takes a further page: nothing of a unit not batched starts, neither its
             // pruning, plan and index fetches nor a footer past it
@@ -215,11 +215,11 @@ public final class ReadEngine implements Closeable {
         return at;
     }
 
-    /// The key below which every unit is batched. Visible for testing.
-    long batchedKey() {
-        long[] key = new long[1];
-        driver.runLocked(() -> key[0] = planner.batchedKey());
-        return key[0];
+    /// The sequence number below which every unit is batched. Visible for testing.
+    long batchedSequence() {
+        long[] sequence = new long[1];
+        driver.runLocked(() -> sequence[0] = planner.batchedSequence());
+        return sequence[0];
     }
 
     /// Stops the read and waits until no job of it is in flight, then releases what it holds.

@@ -154,7 +154,7 @@ class ReadRequestsTest {
     }
 
     /// Pages larger than S in chunks without an OffsetIndex, each spanning several requests: a
-    /// request is keyed by where it lies in its chunk until the scan finds the page it holds, and
+    /// request is ordered by where it lies in its chunk until the scan finds the page it holds, and
     /// then by that page's row, so the requests of a page the consumer's next batch needs are
     /// within its need however far into the chunk they lie.
     @Test

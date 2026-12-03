@@ -29,19 +29,19 @@ class JobSchedulerTest {
     private final List<String> applied = new ArrayList<>();
     private final AtomicInteger wakes = new AtomicInteger();
 
-    private JobScheduler.Job<String> job(String name, long key, long cost, JobScheduler.Kind kind, Charge charge) {
-        return job(name + " ", key, cost, kind, charge, buffers -> name);
+    private JobScheduler.Job<String> job(String name, long sequence, long cost, JobScheduler.Kind kind, Charge charge) {
+        return job(name + " ", sequence, cost, kind, charge, buffers -> name);
     }
 
     /// A job that, as it ends, records its value, or `prefix` and its failure.
-    private <T> JobScheduler.Job<T> job(String prefix, long key, long cost, JobScheduler.Kind kind, Charge charge,
+    private <T> JobScheduler.Job<T> job(String prefix, long sequence, long cost, JobScheduler.Kind kind, Charge charge,
                                         JobScheduler.Work<T> work) {
-        return new JobScheduler.Job<>(key, cost, kind, charge, work, value -> applied.add(String.valueOf(value)),
+        return new JobScheduler.Job<>(sequence, cost, kind, charge, work, value -> applied.add(String.valueOf(value)),
                 t -> applied.add(prefix + "failed: " + t.getMessage()));
     }
 
-    private static List<Long> keys(List<JobScheduler.Job<?>> jobs) {
-        return jobs.stream().map(j -> j.key()).toList();
+    private static List<Long> sequences(List<JobScheduler.Job<?>> jobs) {
+        return jobs.stream().map(j -> j.sequence()).toList();
     }
 
     private JobScheduler scheduler(long budget, int cpuSlots, long fetchAhead) {
@@ -72,13 +72,13 @@ class JobSchedulerTest {
     }
 
     @Test
-    void startsLowestKeyFirstAcrossKinds() {
+    void startsLowestSequenceFirstAcrossKinds() {
         JobScheduler s = scheduler(1000, 4, 1000);
         s.add(job("d", 30, 0, JobScheduler.Kind.DECODE, null));
         s.add(job("f", 10, 0, JobScheduler.Kind.FETCH, null));
         s.add(job("c", 20, 0, JobScheduler.Kind.CPU, null));
 
-        assertThat(keys(s.start(new JobScheduler.Position(0, NONE, NONE)))).containsExactly(10L, 20L, 30L);
+        assertThat(sequences(s.start(new JobScheduler.Position(0, NONE, NONE)))).containsExactly(10L, 20L, 30L);
         assertThat(s.inFlight()).isEqualTo(3);
     }
 
@@ -89,7 +89,7 @@ class JobSchedulerTest {
         s.add(job("d2", 50, 0, JobScheduler.Kind.DECODE, null));
         s.add(job("f", 60, 0, JobScheduler.Kind.FETCH, null));
 
-        assertThat(keys(s.start(new JobScheduler.Position(0, 50, NONE)))).containsExactly(10L, 60L);
+        assertThat(sequences(s.start(new JobScheduler.Position(0, 50, NONE)))).containsExactly(10L, 60L);
     }
 
     @Test
@@ -100,7 +100,7 @@ class JobSchedulerTest {
         s.add(job("d3", 120, 0, JobScheduler.Kind.DECODE, null));
 
         // the consumer's next batch reaches past the look-ahead: its decodes start regardless
-        assertThat(keys(s.start(new JobScheduler.Position(100, 50, NONE)))).containsExactly(60L, 90L);
+        assertThat(sequences(s.start(new JobScheduler.Position(100, 50, NONE)))).containsExactly(60L, 90L);
     }
 
     @Test
@@ -112,9 +112,9 @@ class JobSchedulerTest {
         s.add(job("f", 30, 0, JobScheduler.Kind.FETCH, null));
         JobScheduler.Position at = new JobScheduler.Position(0, NONE, NONE);
 
-        assertThat(keys(s.start(at))).containsExactly(10L, 30L);
+        assertThat(sequences(s.start(at))).containsExactly(10L, 30L);
         s.run(first, null).run();
-        assertThat(keys(s.start(at))).containsExactly(20L);
+        assertThat(sequences(s.start(at))).containsExactly(20L);
         assertThat(applied).containsExactly("c1");
     }
 
@@ -129,10 +129,10 @@ class JobSchedulerTest {
         JobScheduler.Position at = new JobScheduler.Position(0, NONE, NONE);
 
         // a request larger than F still runs one ahead; F then holds back fetches, not decodes
-        assertThat(keys(s.start(at))).containsExactly(10L, 30L);
+        assertThat(sequences(s.start(at))).containsExactly(10L, 30L);
         assertThat(first.readerDone()).isTrue();
         s.release(first);
-        assertThat(keys(s.start(at))).containsExactly(20L);
+        assertThat(sequences(s.start(at))).containsExactly(20L);
     }
 
     @Test
@@ -147,14 +147,14 @@ class JobSchedulerTest {
         s.add(job("c", 40, 0, JobScheduler.Kind.CPU, null));
         JobScheduler.Position at = new JobScheduler.Position(0, NONE, NONE);
 
-        assertThat(keys(s.start(at))).containsExactly(10L, 40L);
+        assertThat(sequences(s.start(at))).containsExactly(10L, 40L);
         assertThat(s.start(at)).isEmpty();
 
         assertThat(first.readerDone()).isTrue();
         s.release(first);
         r.release(s.takeReleased());
         assertThat(wakes).hasValue(1);
-        assertThat(keys(s.start(at))).containsExactly(20L, 30L);
+        assertThat(sequences(s.start(at))).containsExactly(20L, 30L);
         assertThat(r.held()).isEqualTo(90);
     }
 
@@ -170,7 +170,7 @@ class JobSchedulerTest {
         s.add(job("f1", 10, 80, JobScheduler.Kind.FETCH, first));
         s.add(job("f2", 20, 80, JobScheduler.Kind.FETCH, new Charge()));
         JobScheduler.Position at = new JobScheduler.Position(0, NONE, NONE);
-        assertThat(keys(s.start(at))).containsExactly(10L);
+        assertThat(sequences(s.start(at))).containsExactly(10L);
         assertThat(s.waitingForRoom()).isTrue();
 
         assertThat(first.readerDone()).isTrue();
@@ -179,7 +179,7 @@ class JobSchedulerTest {
 
         assertThat(wakes).hasValue(1);
         assertThat(s.waitingForRoom()).as("the release's wake-up is not yet applied").isTrue();
-        assertThat(keys(s.start(at))).containsExactly(20L);
+        assertThat(sequences(s.start(at))).containsExactly(20L);
         assertThat(s.waitingForRoom()).isFalse();
     }
 
@@ -193,12 +193,12 @@ class JobSchedulerTest {
         s.add(job("f3", 99, 50, JobScheduler.Kind.FETCH, new Charge()));
         JobScheduler.Position at = new JobScheduler.Position(50, NONE, NONE);
 
-        assertThat(keys(s.start(at))).containsExactly(10L);
+        assertThat(sequences(s.start(at))).containsExactly(10L);
         assertThat(r.held()).isZero();
         assertThat(s.start(at)).isEmpty();
 
         s.run(first, null).run();
-        assertThat(keys(s.start(at))).containsExactly(20L);
+        assertThat(sequences(s.start(at))).containsExactly(20L);
     }
 
     /// A decode beside the one need forces is charged its buffers to R while it runs, and returns
@@ -217,13 +217,13 @@ class JobSchedulerTest {
         s.add(failing);
         JobScheduler.Position at = new JobScheduler.Position(50, NONE, NONE);
 
-        assertThat(keys(s.start(at))).containsExactly(10L, 20L);
+        assertThat(sequences(s.start(at))).containsExactly(10L, 20L);
         assertThat(r.held()).isEqualTo(80);
 
         s.run(beside, null).run();
         r.release(s.takeReleased());
         assertThat(r.held()).isZero();
-        assertThat(keys(s.start(at))).containsExactly(30L);
+        assertThat(sequences(s.start(at))).containsExactly(30L);
         assertThat(r.held()).isEqualTo(80);
 
         s.run(failing, null).run();
@@ -246,18 +246,18 @@ class JobSchedulerTest {
         s.add(job("c", 70, 0, JobScheduler.Kind.CPU, null));
         JobScheduler.Position at = new JobScheduler.Position(10, NONE, NONE);
 
-        assertThat(keys(s.start(at))).containsExactly(50L, 70L);
+        assertThat(sequences(s.start(at))).containsExactly(50L, 70L);
         assertThat(r.held()).isEqualTo(80);
 
         s.run(first, null).run();
         r.release(s.takeReleased());
-        assertThat(keys(s.start(at))).containsExactly(60L, 65L);
+        assertThat(sequences(s.start(at))).containsExactly(60L, 65L);
         assertThat(r.held()).isEqualTo(80);
     }
 
     /// A pruning job R refuses holds back only the plans after it: planning starts first whatever
-    /// its key, so a refused pruning job ahead of need must not keep the fetch the consumer's next
-    /// batch waits on from starting, even one that never fits R.
+    /// its sequence number, so a refused pruning job ahead of need must not keep the fetch the
+    /// consumer's next batch waits on from starting, even one that never fits R.
     @Test
     void pruningRefusedByTheBufferHoldsBackNoNeededFetch() {
         ReadAheadBuffer r = new ReadAheadBuffer(100);
@@ -266,7 +266,7 @@ class JobSchedulerTest {
         s.add(job("f", 5, 30, JobScheduler.Kind.FETCH, new Charge()));
         s.add(job("d", 8, 0, JobScheduler.Kind.DECODE, null));
 
-        assertThat(keys(s.start(new JobScheduler.Position(10, NONE, NONE)))).containsExactly(5L, 8L);
+        assertThat(sequences(s.start(new JobScheduler.Position(10, NONE, NONE)))).containsExactly(5L, 8L);
     }
 
     /// The progress guarantee whatever the bounds: jobs of every kind at random rows and costs,
@@ -300,9 +300,9 @@ class JobSchedulerTest {
         List<JobScheduler.Job<?>> running = new ArrayList<>();
         List<JobScheduler.Job<?>> holding = new ArrayList<>();
         while (!left.isEmpty()) {
-            long consumer = left.stream().mapToLong(j -> j.key()).min().getAsLong();
+            long consumer = left.stream().mapToLong(j -> j.sequence()).min().getAsLong();
             for (JobScheduler.Job<?> held : List.copyOf(holding)) {
-                if (held.key() < consumer) {
+                if (held.sequence() < consumer) {
                     s.release(held.charge());
                     holding.remove(held);
                 }
@@ -312,7 +312,7 @@ class JobSchedulerTest {
             long reach = consumer + random.nextInt(200) - 100;
             running.addAll(s.start(new JobScheduler.Position(need, reach, NONE)));
             if (running.isEmpty()) {
-                fail("seed " + seed + ": nothing in flight, the job at row " + consumer + " waits");
+                fail("seed " + seed + ": nothing in flight, the job at sequence number " + consumer + " waits");
             }
             JobScheduler.Job<?> ended = running.remove(random.nextInt(running.size()));
             s.run(ended, null).run();
@@ -337,7 +337,7 @@ class JobSchedulerTest {
         s.add(job("b", 20, 0, JobScheduler.Kind.CPU, null));
         s.add(job("c", 21, 0, JobScheduler.Kind.CPU, null));
 
-        assertThat(keys(s.start(new JobScheduler.Position(0, NONE, 20)))).containsExactly(10L, 20L);
+        assertThat(sequences(s.start(new JobScheduler.Position(0, NONE, 20)))).containsExactly(10L, 20L);
     }
 
     @Test

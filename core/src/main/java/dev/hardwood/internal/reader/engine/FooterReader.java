@@ -164,11 +164,11 @@ final class FooterReader {
         advance(0, 1);
     }
 
-    /// Takes up the consumer's move to `key`, its first row not published, with the read reaching
-    /// `reach`: the footers up to `filesAhead` files past the file that row lies in start, and the
-    /// files before the consumer's are dropped.
-    void advance(long key, long reach) {
-        int at = planner.fileAt(key, true);
+    /// Takes up the consumer's move to `sequence`, its first row not published, with the read
+    /// reaching `reach`: the footers up to `filesAhead` files past the file that row lies in start,
+    /// and the files before the consumer's are dropped.
+    void advance(long sequence, long reach) {
+        int at = planner.fileAt(sequence, true);
         int needed = planner.fileAt(reach - 1, false);
         int reached = needed < 0 ? nextList : needed;
         for (int i = nextList; i < count && i <= reached + filesAhead && planner.budgetLeft(); i++) {
@@ -221,7 +221,7 @@ final class FooterReader {
             return;
         }
         Charge charge = new Charge();
-        JobScheduler.Job<Boolean> job = new JobScheduler.Job<>(planner.endKey(), TailedInputFile.tailBytes(),
+        JobScheduler.Job<Boolean> job = new JobScheduler.Job<>(planner.endSequence(), TailedInputFile.tailBytes(),
                 JobScheduler.Kind.FOOTER, charge, buffers -> load.read(), read -> {
                     if (read) {
                         parse(i, load, charge);
@@ -268,7 +268,7 @@ final class FooterReader {
 
     /// Parses file `i`'s tail, read and holding `charge`, on a job of this read.
     private void parse(int i, FileMetadataCache.ClaimedLoad load, Charge charge) {
-        JobScheduler.Job<FileMetadataCache.PreparedFile> job = new JobScheduler.Job<>(planner.endKey(), 0,
+        JobScheduler.Job<FileMetadataCache.PreparedFile> job = new JobScheduler.Job<>(planner.endSequence(), 0,
                 JobScheduler.Kind.PLAN, null, buffers -> load.parse(), file -> {
                     if (file != null) {
                         loaded(i, file, null, charge);
@@ -301,7 +301,7 @@ final class FooterReader {
                 footers[nextList] = f;
             }
             if (f instanceof Failed failed) {
-                readFailure.failAt(planner.endKey(), failed.failure());
+                readFailure.failAt(planner.endSequence(), failed.failure());
                 planner.listed();
                 return;
             }
@@ -355,12 +355,12 @@ final class FooterReader {
                 file.boundsReadability());
     }
 
-    /// Gives up the loads whose next job is keyed past `end`, where the read ends at its failure or
+    /// Gives up the loads whose next job is past `end`, where the read ends at its failure or
     /// at its last page, and has not started: no job past it starts, and other reads of the file
     /// then load it themselves.
     void endAt(long end) {
         for (int i = dropped; i < count; i++) {
-            if (footers[i] instanceof Loading loading && loading.job().key() > end && scheduler.remove(loading.job())) {
+            if (footers[i] instanceof Loading loading && loading.job().sequence() > end && scheduler.remove(loading.job())) {
                 loading.load().abandon();
                 returnCharge(loading);
                 footers[i] = GIVEN_UP;

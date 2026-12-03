@@ -19,29 +19,30 @@ import java.util.stream.Stream;
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 
-/// Decides which ready job of a read starts, and knows nothing of Parquet. Runs under the
-/// read's lock ([ReadDriver]), except [#run].
+/// Decides which ready job of a read starts, and knows nothing of Parquet. Runs under the read's
+/// lock ([ReadDriver]), except [#run].
 ///
-/// A job is ranked by its key, the first row of the read it serves, and starts lowest key first
-/// within three bounds: R, the context's [ReadAheadBuffer], on the bytes it chose to hold; decodes no further
-/// than the look-ahead past the consumer; and fetches while less than F is fetched ahead. CPU
-/// jobs wait for a free slot. The first job a bound refuses holds back the later jobs of the kinds
-/// that bound governs, and only those. Planning takes a free slot before any other CPU job,
-/// whatever its key: it leads to a fetch, whose latency the decodes ahead of it would otherwise
-/// wait out first.
+/// A job is ranked by the sequence number of the first row of the read it serves, and starts lowest
+/// sequence number first within three bounds: R, the context's [ReadAheadBuffer], on the bytes it
+/// chose to hold; decodes no further than the look-ahead past the consumer; and fetches while less
+/// than F is fetched ahead. CPU jobs wait for a free slot. The first job a bound refuses holds back
+/// the later jobs of the kinds that bound governs, and only those. Planning takes a free slot
+/// before any other CPU job, whatever its sequence number: it leads to a fetch, whose latency the
+/// decodes ahead of it would otherwise wait out first.
 ///
-/// **Invariant: while no job keyed below need (the first row past the consumer's next batch) is
-/// in flight, the lowest ready job keyed below it starts, refused by no bound: a fetch at once, a
-/// CPU job at the next free slot a plan job does not take.** It is
-/// the progress guarantee and no bound of its own: the look-ahead never reaches below need
-/// ([Position]), and that one job holds what it reads uncharged to R and counts against no F, so
-/// the next batch advances one job at a time where the bounds hold everything else back.
+/// **Invariant: while no job below need (the first row past the consumer's next batch) is in
+/// flight, the lowest ready job below it starts, refused by no bound: a fetch at once, a CPU job at
+/// the next free slot a plan job does not take.** It is the progress guarantee and no bound of its
+/// own: the look-ahead never reaches below need ([Position]), and that one job holds what it reads
+/// uncharged to R and counts against no F, so the next batch advances one job at a time where the
+/// bounds hold everything else back.
 final class JobScheduler {
 
     enum Kind {
         /// I/O that holds what it fetches: counts against F
         FETCH,
-        /// a footer's read: a fetch whose key, the end of the rows listed, is no row the data reached
+        /// a footer's read: a fetch whose sequence number, the end of the rows listed, is no row
+        /// the data reached
         FOOTER,
         /// CPU work that leads to a fetch: a footer's parse, a row group's pruning and plan;
         /// pruning held back by R where it is charged the dictionary parses it runs
@@ -63,7 +64,7 @@ final class JobScheduler {
     /// ends, under the lock, `onValue` takes the value its work produced, or `onFailure` its failure.
     static final class Job<T> {
         /// lowered while the job waits, where the read learns it serves an earlier row ([#lower])
-        private long key;
+        private long sequence;
         private final long cost;
         private final Kind kind;
         /// what holds the bytes once started; `null` for a job that holds none
@@ -71,13 +72,13 @@ final class JobScheduler {
         private final Work<T> work;
         private final Consumer<T> onValue;
         private final Consumer<Throwable> onFailure;
-        private long seq;
-        /// keyed below need as it started
+        private long addedAs;
+        /// below need as it started
         private boolean needed;
 
-        Job(long key, long cost, Kind kind, Charge charge, Work<T> work, Consumer<T> onValue,
+        Job(long sequence, long cost, Kind kind, Charge charge, Work<T> work, Consumer<T> onValue,
             Consumer<Throwable> onFailure) {
-            this.key = key;
+            this.sequence = sequence;
             this.cost = cost;
             this.kind = kind;
             this.charge = charge;
@@ -86,9 +87,9 @@ final class JobScheduler {
             this.onFailure = onFailure;
         }
 
-        /// The first row of the read it serves.
-        long key() {
-            return key;
+        /// The sequence number of the first row of the read it serves.
+        long sequence() {
+            return sequence;
         }
 
         /// The bytes it holds once started.
@@ -119,27 +120,27 @@ final class JobScheduler {
             return onFailure;
         }
 
-        /// The order it was added in, which breaks ties between equal keys.
-        long seq() {
-            return seq;
+        /// The order it was added in, which breaks ties between equal sequence numbers.
+        long addedAs() {
+            return addedAs;
         }
 
-        /// Whether it was keyed below need as it started.
+        /// Whether it was below need as it started.
         boolean needed() {
             return needed;
         }
 
-        /// It is added as the `seq`-th job.
-        void added(long seq) {
-            this.seq = seq;
+        /// It is added as the `addedAs`-th job.
+        void added(long addedAs) {
+            this.addedAs = addedAs;
         }
 
-        /// It serves row `key`, before it starts.
-        void keyAt(long key) {
-            this.key = key;
+        /// It serves the row at sequence number `sequence`, before it starts.
+        void sequenceAt(long sequence) {
+            this.sequence = sequence;
         }
 
-        /// It started keyed below need.
+        /// It started below need.
         void startedNeeded() {
             needed = true;
         }
@@ -151,7 +152,7 @@ final class JobScheduler {
 
     /// Where the consumer stands: below `need`, the lowest job starts whatever R and F while no
     /// other job below it is in flight; decodes start only below `reach`, which is never below
-    /// `need`; nothing keyed past `end` starts, so the jobs at a failure's row still run and the
+    /// `need`; nothing past `end` starts, so the jobs at a failure's row still run and the
     /// lowest column's failure there wins.
     record Position(long need, long reach, long end) {
         Position {
@@ -159,8 +160,9 @@ final class JobScheduler {
         }
     }
 
-    private static final Comparator<Job<?>> ORDER = (a, b) -> a.key() != b.key() ? Long.compare(a.key(), b.key())
-            : Long.compare(a.seq(), b.seq());
+    private static final Comparator<Job<?>> ORDER = (a, b) -> a.sequence() != b.sequence()
+            ? Long.compare(a.sequence(), b.sequence())
+            : Long.compare(a.addedAs(), b.addedAs());
     private static final Kind[] KINDS = Kind.values();
     /// the kinds a refusal holds back: a bound's own kind, and for R the fetches and the decodes,
     /// or for a refused plan the plans
@@ -179,16 +181,17 @@ final class JobScheduler {
     private final int cpuSlots;
     private final long fetchAheadLimit;
 
-    /// ready jobs by kind, each lowest key first
+    /// ready jobs by kind, each lowest sequence number first
     private final List<TreeSet<Job<?>>> ready = Stream.of(KINDS).map(k -> new TreeSet<>(ORDER)).toList();
-    private long seq;
+    private long jobsAdded;
     private int cpuInFlight;
-    /// the jobs started and not ended, lowest key first
+    /// the jobs started and not ended, lowest sequence number first
     private final TreeSet<Job<?>> running = new TreeSet<>(ORDER);
-    /// started jobs keyed below need, not yet ended
+    /// started jobs below need, not yet ended
     private int neededInFlight;
     private long fetchedAhead;
-    /// the highest key of a fetch started that holds bytes: how far the read's data has reached
+    /// the highest sequence number of a fetch started that holds bytes: how far the read's data has
+    /// reached
     private long fetchedTo;
     private long held;
     /// bytes returned under the lock, for the driver to release to R once it has let go of it
@@ -207,16 +210,17 @@ final class JobScheduler {
     }
 
     void add(Job<?> job) {
-        job.added(seq++);
+        job.added(jobsAdded++);
         ready.get(job.kind().ordinal()).add(job);
     }
 
-    /// Keys `job` at `key` where that is lower and the job has not started: work the read keyed by
-    /// an estimate turns out to serve an earlier row, which need must reach.
-    void lower(Job<?> job, long key) {
+    /// Lowers `job`'s sequence number to `sequence` where that is lower and the job has not
+    /// started: work the read ordered by an estimate turns out to serve an earlier row, which need
+    /// must reach.
+    void lower(Job<?> job, long sequence) {
         TreeSet<Job<?>> set = ready.get(job.kind().ordinal());
-        if (key < job.key() && set.remove(job)) {
-            job.keyAt(key);
+        if (sequence < job.sequence() && set.remove(job)) {
+            job.sequenceAt(sequence);
             set.add(job);
         }
     }
@@ -226,7 +230,7 @@ final class JobScheduler {
         return ready.get(job.kind().ordinal()).remove(job);
     }
 
-    /// Starts what the position and the bounds let start, lowest key first.
+    /// Starts what the position and the bounds let start, lowest sequence number first.
     List<Job<?>> start(Position at) {
         if (roomArrived.getAndSet(false)) {
             waitingForRoom.set(false);
@@ -238,7 +242,7 @@ final class JobScheduler {
             for (Kind k : KINDS) {
                 TreeSet<Job<?>> set = ready.get(k.ordinal());
                 boolean open = (refused & 1 << k.ordinal()) == 0 && (k == Kind.FETCH || k == Kind.FOOTER || cpuInFlight < cpuSlots);
-                if (open && !set.isEmpty() && set.first().key() <= at.end() && (job == null || before(set.first(), job))) {
+                if (open && !set.isEmpty() && set.first().sequence() <= at.end() && (job == null || before(set.first(), job))) {
                     job = set.first();
                 }
             }
@@ -255,8 +259,8 @@ final class JobScheduler {
 
     /// Starts `job`, or returns the kinds the bound that refused it holds back.
     private int tryStart(Job<?> job, Position at, List<Job<?>> out) {
-        boolean needed = job.key() < at.need();
-        if (job.kind() == Kind.DECODE && job.key() >= at.reach()) {
+        boolean needed = job.sequence() < at.need();
+        if (job.kind() == Kind.DECODE && job.sequence() >= at.reach()) {
             return DECODES;
         }
         boolean forced = needed && neededInFlight == 0;
@@ -269,8 +273,8 @@ final class JobScheduler {
         // the job need forces holds what it reads uncharged: R holds what the read chose to start
         long charged = forced ? 0 : job.cost();
         if (!charge(charged)) {
-            // a plan starts first whatever its key, so a refused one holds back only the plans after
-            // it: work keyed below it, need's among it, is still tried
+            // a plan starts first whatever its sequence number, so a refused one holds back only the plans after
+            // it: work below it, need's among it, is still tried
             return job.kind() == Kind.PLAN ? PLANS : FETCHES | DECODES;
         }
         if (needed) {
@@ -284,7 +288,7 @@ final class JobScheduler {
             fetchedAhead += job.cost();
         }
         if (job.kind() == Kind.FETCH && job.cost() > 0) {
-            fetchedTo = Math.max(fetchedTo, job.key());
+            fetchedTo = Math.max(fetchedTo, job.sequence());
         }
         remove(job);
         if (job.cpu()) {
@@ -378,7 +382,7 @@ final class JobScheduler {
         }
     }
 
-    /// The highest key of a fetch started that holds bytes, `0` before the first.
+    /// The highest sequence number of a fetch started that holds bytes, `0` before the first.
     long fetchedTo() {
         return fetchedTo;
     }
@@ -397,7 +401,8 @@ final class JobScheduler {
     /// What holds the read back at `at` where no job is in flight and none starts: the lowest
     /// pending job and the bound that refuses it, and where the consumer stands.
     String describeStall(Position at) {
-        String position = "the consumer needs the rows below " + at.need() + ", and decodes reach row " + at.reach();
+        String position = "the consumer needs sequence numbers below " + at.need()
+                + ", and decodes reach sequence number " + at.reach();
         Job<?> lowest = null;
         for (TreeSet<Job<?>> set : ready) {
             if (!set.isEmpty() && (lowest == null || ORDER.compare(set.first(), lowest) < 0)) {
@@ -408,32 +413,32 @@ final class JobScheduler {
             return "no job is in flight or pending; " + position;
         }
         return "no job is in flight, and the lowest pending job, a " + lowest.kind().name().toLowerCase(Locale.ROOT)
-                + " job at row " + lowest.key() + ", " + refusal(lowest, at) + "; " + position;
+                + " job at sequence number " + lowest.sequence() + ", " + refusal(lowest, at) + "; " + position;
     }
 
     /// The bound that refuses `job` at `at`, as [#tryStart] applies them.
     private String refusal(Job<?> job, Position at) {
-        if (job.key() > at.end()) {
-            return "lies past the read's end at row " + at.end();
+        if (job.sequence() > at.end()) {
+            return "lies past the read's end at sequence number " + at.end();
         }
-        if (job.kind() == Kind.DECODE && job.key() >= at.reach()) {
+        if (job.kind() == Kind.DECODE && job.sequence() >= at.reach()) {
             return "lies past the look-ahead";
         }
-        boolean forced = job.key() < at.need() && neededInFlight == 0;
+        boolean forced = job.sequence() < at.need() && neededInFlight == 0;
         if (!job.cpu() && !forced && fetchedAhead >= fetchAheadLimit) {
             return "waits for F, with " + fetchedAhead + " bytes fetched ahead of " + fetchAheadLimit;
         }
         return "is held back by a job refused before it";
     }
 
-    /// Whether a job keyed at or below `key` is ready or running: work that may still fail at a
+    /// Whether a job at or below `sequence` is ready or running: work that may still fail at a
     /// row no later than it.
-    boolean pendingThrough(long key) {
-        if (!running.isEmpty() && running.first().key() <= key) {
+    boolean pendingThrough(long sequence) {
+        if (!running.isEmpty() && running.first().sequence() <= sequence) {
             return true;
         }
         for (TreeSet<Job<?>> set : ready) {
-            if (!set.isEmpty() && set.first().key() <= key) {
+            if (!set.isEmpty() && set.first().sequence() <= sequence) {
                 return true;
             }
         }
