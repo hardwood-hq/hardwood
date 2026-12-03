@@ -21,6 +21,7 @@ import dev.hardwood.internal.reader.decode.PageFormatProbe;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.fetch.FileRange;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
+import dev.hardwood.internal.reader.plan.DictionaryPlan;
 import dev.hardwood.internal.reader.plan.NeededPage;
 import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.internal.reader.select.RowRanges;
@@ -250,10 +251,10 @@ final class HeaderScanner {
         long start = meta.chunkStartOffset();
         long end = start + CoalescingPolicy.chunkLength(meta, u.listing().rowGroup(), u.listing().file().name(), columns.schema(column));
         ChunkDictionary dictionary = null;
-        if (u.plan().preloaded()[column] != null) {
+        if (u.plan().dictionaries()[column] instanceof DictionaryPlan.Preloaded preloaded) {
             // decoded by the unit's dictionary pruning: the scan starts at the first data page
-            dictionary = ChunkDictionary.preloaded(u.plan().preloaded()[column]);
-            start = u.plan().dictionaryEnd()[column];
+            dictionary = ChunkDictionary.preloaded(preloaded.values());
+            start = preloaded.pageEnd();
         }
         List<RangeFetch> overlapping = new ArrayList<>();
         for (RangeFetch r : ranges) {
