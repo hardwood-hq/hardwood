@@ -95,12 +95,12 @@ Each job:
 3. Builds its dependency closure with `-Dquick install -pl <its modules> -am`. `build-core`, whose modules have no Hardwood dependencies outside its own list, skips this step and names `hardwood-error-prone-checks` in its `-pl` list instead. `javadoc-and-integration-tests` installs every module except `integration-test` (`-pl '!:hardwood-integration-test'`, no `-am`), because `javadoc:javadoc` runs over the whole reactor.
 4. Builds and verifies its own modules without `-Dquick`: `clean install -fae`, `clean verify` for the integration tests, and `-Dnative verify -Dgroups=native` in `native-build-check`, which runs only the `native`-tagged ITs against the binary it builds.
 
-The job that owns a module is the one that verifies it under `qa` and runs its tests; every other job only compiles it under `-Dquick`.
+The job that owns a module is the one that verifies it under `qa` and runs its tests; every other job only compiles it under `-Dquick`. `build-core` owns `core` and the modules its build needs; `build-modules` owns every other module built on `core`, apart from `integration-test`.
 
 | Job | Owns |
 |---|---|
-| `build-core` | `error-prone-checks`, the BOMs, `test-support`, `core`, `avro`, `parquet-testing-runner` |
-| `build-modules` | `s3`, `aws-auth`, `cli`, `parquet-java-compat`; compiles `predicate-audit` and `performance-testing` (see below) |
+| `build-core` | `error-prone-checks`, the BOMs, `test-support`, `core` |
+| `build-modules` | `avro`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`; compiles `predicate-audit` and `performance-testing` (see below) |
 | `javadoc-and-integration-tests` | `integration-test`; runs `javadoc:javadoc` over the reactor |
 | `native-build-check` | The native CLI binary and the `native`-tagged integration tests |
 | `predicate-audit` (PR only) | The predicate audit, run only when a change can move its findings |
