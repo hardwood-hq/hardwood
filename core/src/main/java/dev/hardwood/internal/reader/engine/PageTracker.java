@@ -120,18 +120,16 @@ final class PageTracker {
                 NeededPage page = read.page();
                 long start = page.location().offset();
                 int length = page.location().compressedPageSize();
-                Exception tooLarge = tooLarge(u, c, length, ExceptionContext.DICTIONARY_PAGE, "Dictionary page");
-                if (tooLarge != null) {
+                ChunkDictionary dictionary = new ChunkDictionary();
+                TrackedPage dictionaryPage = new TrackedPage(u, c, firstKey, page,
+                        RangeFetch.overlapping(ranges, start, start + length), dictionary);
+                if (refused(dictionaryPage)) {
                     // its data pages cannot decode without it, so none of the chunk is read
-                    readFailure.failAt(firstKey, c, tooLarge);
                     slices.ends()[c] = 0;
                     continue;
                 }
-                ChunkDictionary dictionary = new ChunkDictionary();
                 slices.dictionaries()[c] = dictionary;
                 lowerKeys(ranges, keys, keyColumns, c, firstKey, start, length);
-                TrackedPage dictionaryPage = new TrackedPage(u, c, firstKey, page,
-                        RangeFetch.overlapping(ranges, start, start + length), dictionary);
                 addDictionaryPage(dictionaryPage);
             }
             reportPagesLocated(u.listing().file().name(), u.listing().rowGroup(), columns.schema(c), needed.size(),
@@ -143,7 +141,7 @@ final class PageTracker {
                 // refused before it lowers its ranges' keys, so that a range only it or the
                 // chunk's later pages read is keyed past the failure and never fetched; neither
                 // is tracked
-                Exception tooLarge = tooLarge(u, c, page.location().compressedPageSize(), page.pageIndex(), "Data page");
+                Exception tooLarge = tooLarge(u, c, page);
                 if (tooLarge != null) {
                     readFailure.failAt(key, c, tooLarge);
                     slices.ends()[c] = i;
@@ -268,14 +266,13 @@ final class PageTracker {
         decodeWhenReady(tracked);
     }
 
-    /// Whether `tracked`, a page a header scan found, is refused for storing more bytes than the
-    /// read's working-set limit ([#tooLarge]), checked before the scan keys its ranges to it and
-    /// adds it: the read fails at the page, which is never added and holds no range, and a refused
-    /// dictionary page fails its chunk's dictionary, which the chunk's data pages wait on.
+    /// Whether `tracked`, a page a header scan found or a planned chunk's dictionary page, is
+    /// refused for storing more bytes than the read's working-set limit ([#tooLarge]), checked
+    /// before its ranges are keyed to it and it is added: the read fails at the page, which is
+    /// never added and holds no range, and a refused dictionary page fails its chunk's dictionary,
+    /// which the chunk's data pages wait on.
     boolean refused(TrackedPage tracked) {
-        Exception tooLarge = tooLarge(tracked.unit(), tracked.column(), tracked.page().location().compressedPageSize(),
-                tracked.page().pageIndex(),
-                tracked.data() ? "Data page" : "Dictionary page");
+        Exception tooLarge = tooLarge(tracked.unit(), tracked.column(), tracked.page());
         if (tooLarge == null) {
             return false;
         }
@@ -286,17 +283,18 @@ final class PageTracker {
         return true;
     }
 
-    /// The failure of a page of `column` in `u` storing `stored` bytes, where they alone exceed the
+    /// The failure of `page`, of `column` in `u`, where the bytes it stores alone exceed the
     /// read's working-set limit ([WorkingSet.Column#requireStorable]); `null` where they do not. A
     /// page of a planned chunk is checked before its ranges are keyed to it, and one a scan finds
     /// before the scan keys them ([#refused]).
-    private Exception tooLarge(Unit.Batched u, int column, long stored, int pageIndex, String what) {
+    private Exception tooLarge(Unit.Batched u, int column, NeededPage page) {
         try {
-            columns.workingSet(column).requireStorable(stored, what);
+            columns.workingSet(column).requireStorable(page.location().compressedPageSize(),
+                    page.isDictionary() ? "Dictionary page" : "Data page");
             return null;
         }
         catch (ParquetReadException e) {
-            return columns.withContext(column, e, u.listing().file().name(), u.listing().rowGroup(), pageIndex);
+            return columns.withContext(column, e, u.listing().file().name(), u.listing().rowGroup(), page.pageIndex());
         }
     }
 
