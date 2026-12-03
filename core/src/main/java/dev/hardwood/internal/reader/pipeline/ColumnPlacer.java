@@ -107,7 +107,7 @@ public final class ColumnPlacer<C> {
         if (!enter(page)) {
             return false;
         }
-        return placeRecords(page, page.records(), null);
+        return placeRecords(page, page.records());
     }
 
     /// Places the next page of a column decoded through levels, from its decoded records: one record
@@ -122,7 +122,7 @@ public final class ColumnPlacer<C> {
         if (!enter(page)) {
             return false;
         }
-        return repeated ? placeRecordsWithRepetition(page, decoded) : placeRecords(page, decoded.records(), decoded);
+        return repeated ? placeRecordsWithRepetition(page, decoded) : placeRecords(page, decoded.records());
     }
 
     /// Enters the page's row group if it starts one.
@@ -240,9 +240,9 @@ public final class ColumnPlacer<C> {
         return batches.readRowsBefore() + rowsPlaced;
     }
 
-    /// Places `records` records of a column without repetition. Record `r` holds value
-    /// `decoded.recordStart(r)`, or value `r` when there is no decoded page.
-    private boolean placeRecords(PageTask page, int records, PageDecoder.DecodedPage decoded) {
+    /// Places `records` records of a column without repetition, where record `r` is value `r`: such
+    /// a page has no repetition levels, and no fixed-size list, whose records only those give.
+    private boolean placeRecords(PageTask page, int records) {
         int r = 0;
         while (r < records) {
             if (segmentRowsLeft == 0) {
@@ -250,9 +250,7 @@ public final class ColumnPlacer<C> {
             }
             C cell = openCell != null ? openCell : open();
             int count = Math.min(segmentRowsLeft, records - r);
-            int valueStart = decoded != null ? decoded.recordStart(r) : r;
-            int valueEnd = decoded != null ? decoded.recordStart(r + count) : r + count;
-            add(cell, page, r, r + count, valueStart, valueEnd);
+            add(cell, page, r, r + count, r, r + count);
             r += count;
             if (segmentRowsLeft == 0 && rowGroupBatches.closes(segment) && !closeSegmentBatch()) {
                 return false;
