@@ -163,7 +163,7 @@ final class ColumnScan implements Closeable {
     /// @throws IllegalStateException if the scan is closed
     private void requireOpen() {
         if (closeClaim.isClaimed()) {
-            throw new IllegalStateException("The column read is closed");
+            throw new IllegalStateException(ColumnCursor.CLOSED);
         }
     }
 

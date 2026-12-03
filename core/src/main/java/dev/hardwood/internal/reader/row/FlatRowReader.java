@@ -1057,6 +1057,9 @@ public final class FlatRowReader implements FileAwareRowReader {
         if (exhausted) {
             return false;
         }
+        if (closeClaim.isClaimed()) {
+            throw new IllegalStateException(ColumnCursor.CLOSED);
+        }
         // A schema with no columns has no batch to take a record count from: the poll below
         // reads one from column 0, and there is no column 0, so it would fall through and
         // report a batch that does not exist — leaving `hasNext()` permanently true over a
@@ -1195,12 +1198,6 @@ public final class FlatRowReader implements FileAwareRowReader {
             try {
                 if (tally != null) {
                     tally.close();
-                }
-                // Stops the read's columns and waits for its jobs before their holders are recycled
-                engine.close();
-                for (int i = 0; i < columnCount; i++) {
-                    cursors[i].drain();
-                    previousBatches[i] = null;
                 }
             }
             catch (Throwable t) {

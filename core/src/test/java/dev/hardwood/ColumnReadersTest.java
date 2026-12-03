@@ -923,7 +923,7 @@ class ColumnReadersTest {
 
             assertThatThrownBy(columns::nextBatch)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("The column read is closed");
+                    .hasMessage("The read is closed");
         }
     }
 
@@ -940,7 +940,7 @@ class ColumnReadersTest {
 
             assertThatThrownBy(idReader::nextBatch)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("The column read is closed");
+                    .hasMessage("The read is closed");
         }
     }
 

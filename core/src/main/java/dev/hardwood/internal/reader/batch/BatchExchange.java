@@ -53,12 +53,15 @@ import dev.hardwood.jfr.BatchWaitEvent;
 public class BatchExchange<B> {
 
     /// Where the stream stands. Its column ends it, finished or failed, and a finished stream can
-    /// still fail; a read that cannot report its failure abandons it from any state ([#abandon]).
+    /// still fail; the read's close stops an open one ([#stop]); a read that cannot report its
+    /// failure abandons it from any state ([#abandon]).
     private enum State {
         /// batches are published
         OPEN,
         /// every batch is published
         FINISHED,
+        /// the read was closed before every batch was published
+        STOPPED,
         /// the batches before the failure are published, and it is raised after them
         FAILED,
         /// the failure is raised ahead of every batch
@@ -344,9 +347,22 @@ public class BatchExchange<B> {
         signalQueue();
     }
 
-    /// Whether the stream has ended: finished, failed or abandoned.
+    /// Whether the stream has ended: finished, stopped, failed or abandoned.
     public boolean isFinished() {
         return state != State.OPEN;
+    }
+
+    /// Ends an open stream as the read closes, handing a waiting consumer the sentinel as
+    /// [#finish()] does; the consumer tells the two ends apart by [#isStopped()].
+    public void stop() {
+        toStopped();
+        readyQueue.offer(END_OF_STREAM);
+        signalQueue();
+    }
+
+    /// Whether the read's close ended the stream before every batch was published.
+    public boolean isStopped() {
+        return state == State.STOPPED;
     }
 
     /// Fails the stream with `t` where the read cannot report it through [#signalError], as when
@@ -385,6 +401,13 @@ public class BatchExchange<B> {
     private synchronized void toFinished() {
         if (state == State.OPEN) {
             state = State.FINISHED;
+        }
+    }
+
+    /// An open stream is stopped.
+    private synchronized void toStopped() {
+        if (state == State.OPEN) {
+            state = State.STOPPED;
         }
     }
 
@@ -558,31 +581,6 @@ public class BatchExchange<B> {
                     "recycle() is not valid in detaching mode for column '" + columnName + "'");
         }
         freeQueue.offer(batch);
-    }
-
-    /// Drains any batches left in the ready queue back to the free pool.
-    /// Called from the consumer's `close()` after the column has stopped.
-    /// No-op in detaching mode.
-    ///
-    /// The close can run on another thread than a consumer still inside [#poll()], as a parent
-    /// reader's close does. The queue ends holding the sentinel once the stream has finished, so
-    /// that such a consumer is released: draining it, or the batches that took the room its offer
-    /// in [#finish()] needed, would otherwise leave the consumer waiting on an empty queue.
-    public void drainReady() {
-        if (freeQueue == null) {
-            return;
-        }
-        Object leftover;
-        while ((leftover = readyQueue.poll()) != null) {
-            if (leftover != END_OF_STREAM) {
-                @SuppressWarnings("unchecked")
-                B batch = (B) leftover;
-                freeQueue.offer(batch);
-            }
-        }
-        if (state != State.OPEN) {
-            readyQueue.offer(END_OF_STREAM);
-        }
     }
 
     /// Raises the failure the read was abandoned with, if it was.

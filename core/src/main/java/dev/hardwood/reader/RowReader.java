@@ -53,7 +53,9 @@ public interface RowReader extends StructAccessor, Closeable {
     ///         checksum fails, values that do not decode under the encoding declared for
     ///         them. In a multi-file read this covers a later file that is not Parquet at
     ///         all, or whose schema cannot be reconciled with the first file's
-    /// @throws IllegalStateException if an earlier call failed and left the read unable to go on
+    /// @throws IllegalStateException if the reader was closed by the time the call loads the
+    ///         next batch, on this thread before it or on another while it waited, or an earlier
+    ///         call failed and left the read unable to go on
     boolean hasNext() throws IOException;
 
     /// Advance to the next row. Must be called before accessing row data.
@@ -74,7 +76,8 @@ public interface RowReader extends StructAccessor, Closeable {
 
     /// Releases the resources held by this reader. Idempotent: calling it more
     /// than once has no further effect, and a call on another thread while a close runs, such
-    /// as the [ParquetFileReader]'s, returns once that close has completed.
+    /// as the [ParquetFileReader]'s, returns once that close has completed. A [#hasNext()]
+    /// running on another thread when the reader closes fails with [IllegalStateException].
     ///
     /// @throws IOException if a file this reader owns could not be closed
     @Override

@@ -77,37 +77,6 @@ class BatchExchangeTest {
         assertThat(exchange.poll()).as("third poll past the end").isNull();
     }
 
-    /// In recycling mode the consumer's leftovers go back to the free pool for the column to
-    /// refill. The sentinel is not one of them: a pool holding it would hand the column something
-    /// to write a batch of values into that is not a batch.
-    @Test
-    void doesNotRecycleTheSentinelIntoTheFreePool() throws Exception {
-        List<Object> holders = new ArrayList<>();
-        BatchExchange<Object> exchange = BatchExchange.recycling("c", () -> {
-            Object holder = new Object();
-            holders.add(holder);
-            return holder;
-        });
-
-        int preallocated = holders.size();
-        Object taken = exchange.newBatch();
-        assertThat(exchange.tryPublish(taken)).isTrue();
-        exchange.finish();
-        exchange.drainReady();
-
-        List<Object> pooled = new ArrayList<>();
-        for (int i = 0; i < preallocated; i++) {
-            pooled.add(exchange.newBatch());
-        }
-
-        assertThat(holders)
-                .as("the free pool held every holder, so the factory made no new one")
-                .hasSize(preallocated);
-        assertThat(pooled)
-                .as("the published batch came back and nothing was lost with it")
-                .containsExactlyInAnyOrderElementsOf(holders);
-    }
-
     /// A column that publishes without waiting fills a returned holder when one is free, and a new
     /// one from the factory otherwise.
     @Test
@@ -212,13 +181,12 @@ class BatchExchangeTest {
         assertThat(error.getSuppressed()).isEmpty();
     }
 
-    /// A parent reader's close drains a row read's exchanges on its own thread while the read's
-    /// consumer can still be waiting in `poll()`. The consumer woken by `finish()`'s sentinel
-    /// has to find the sentinel still there once it gets to take it, however quickly the drain
-    /// follows the finish.
+    /// A parent reader's close stops a read's exchanges on its own thread while the read's
+    /// consumer can still be waiting in `poll()`: the consumer is released at the end of the
+    /// stream, which it can tell from a finished one.
     @RepeatedTest(20)
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
-    void releasesAWaitingConsumerThatADrainOvertakes() throws Exception {
+    void releasesAWaitingConsumerWhenTheReadStops() throws Exception {
         BatchExchange<Object> exchange = BatchExchange.recycling("c", Object::new);
         AtomicReference<Object> polled = new AtomicReference<>(new Object());
         Thread consumer = Thread.ofPlatform().start(() -> {
@@ -233,11 +201,11 @@ class BatchExchangeTest {
             Thread.onSpinWait();
         }
 
-        exchange.finish();
-        exchange.drainReady();
+        exchange.stop();
         consumer.join();
 
         assertThat(polled.get()).as("end of stream").isNull();
+        assertThat(exchange.isStopped()).isTrue();
     }
 
     /// A read abandoned with a failure raises that failure ahead of a batch already queued.
