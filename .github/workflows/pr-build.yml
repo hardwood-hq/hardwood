@@ -38,9 +38,11 @@ concurrency:
 # That slowest job is the native CLI build. The other modules are grouped into as few
 # jobs as fit beside it, because each job pays for checkout, JDK setup, the cache
 # restore and its dependency build again, and each occupies one of the runners that
-# concurrent pull requests compete for. Within a job, a step that does not depend on
-# the one before it runs even when that one fails, and each reactor build runs with
-# `-fae`, so one red module does not hide the state of another.
+# concurrent pull requests compete for. `build-core` owns core and the modules its
+# build needs; `build-modules` owns every module built on core apart from the
+# integration tests. Within a job, a step that does not depend on the one before it
+# runs even when that one fails, and each reactor build runs with `-fae`, so one red
+# module does not hide the state of another.
 #
 # `-am` bounds each dependency build to the job's own closure, so a job neither
 # compiles nor resolves the dependencies of modules it does not use. The closure
@@ -99,10 +101,8 @@ jobs:
         # Removing them makes such a gap a build error.
         run: rm -rf ~/.m2/repository/dev/hardwood
 
-      - name: 'Build and install BOMs, test-support, core, avro and parquet-testing-runner'
-        # parquet-testing-runner depends on core alone, so it builds here, after core,
-        # rather than paying for a job of its own.
-        run: ./mvnw -B -fae clean install -pl :hardwood-error-prone-checks,:hardwood-bom,:hardwood-test-bom,:hardwood-test-support,:hardwood-core,:hardwood-avro,:hardwood-parquet-testing-runner
+      - name: 'Build and install BOMs, test-support and core'
+        run: ./mvnw -B -fae clean install -pl :hardwood-error-prone-checks,:hardwood-bom,:hardwood-test-bom,:hardwood-test-support,:hardwood-core
 
   build-modules:
     runs-on: ubuntu-24.04
@@ -157,11 +157,11 @@ jobs:
 
       - name: 'Build the dependencies'
         id: deps
-        run: ./mvnw -ntp -B -Dquick install -pl :hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat,:hardwood-avro -am
+        run: ./mvnw -ntp -B -Dquick install -pl :hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat -am
 
-      - name: 'Build and install s3, aws-auth, cli and parquet-java-compat'
+      - name: 'Build and install avro, parquet-testing-runner, s3, aws-auth, cli and parquet-java-compat'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: ./mvnw -B -fae clean install -pl :hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat
+        run: ./mvnw -B -fae clean install -pl :hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat
 
       - name: 'Compile predicate-audit'
         # The tool is in the reactor only under `-Ppredicate-audit`, and the `predicate-audit`
