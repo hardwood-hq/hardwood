@@ -48,9 +48,7 @@ import dev.hardwood.jfr.BatchWaitEvent;
 /// row group or a file, and a read over small row groups publishes many short batches: counted in
 /// rows, the queue holds what two full batches hold however the batches are cut. A batch counts
 /// the rows its arrays were allocated for, not the rows it holds, so that the limit bounds memory.
-///
-/// @param <B> the batch type (e.g. [FlatBatch] for flat, [NestedBatch] for nested)
-public class BatchExchange<B> {
+public class BatchExchange {
 
     /// Where the stream stands. Its column ends it, finished or failed, and a finished stream can
     /// still fail; the read's close stops an open one ([#stop]); a read that cannot report its
@@ -72,18 +70,19 @@ public class BatchExchange<B> {
 
     /// Handed to the consumer by [#finish()] so that a poll already waiting on the queue learns
     /// of the end of the stream from the queue itself. See [#finish()] for why offering it can be
-    /// left to succeed or not.
-    private static final Object END_OF_STREAM = new Object();
+    /// left to succeed or not. A batch of no column, which never leaves the exchange: every take
+    /// tells it apart by identity and hands out the end in its place.
+    private static final DecodedBatch END_OF_STREAM = new FlatBatch();
 
-    private final BlockingQueue<Object> readyQueue;
-    private final BlockingQueue<B> freeQueue;
-    private final Supplier<B> batchFactory;
+    private final BlockingQueue<DecodedBatch> readyQueue;
+    private final BlockingQueue<DecodedBatch> freeQueue;
+    private final Supplier<? extends DecodedBatch> batchFactory;
     private final String columnName;
 
     /// Detaching mode only: the rows a batch's arrays were allocated for, and the rows the ready
     /// queue may hold. `null` and zero in recycling mode, where the bounded ready queue is the
     /// limit.
-    private final ToIntFunction<B> batchRows;
+    private final ToIntFunction<DecodedBatch> batchRows;
     private final long readyRowLimit;
     private final AtomicLong readyRows = new AtomicLong();
 
@@ -117,9 +116,9 @@ public class BatchExchange<B> {
         void check(BooleanSupplier waiting);
     }
 
-    private BatchExchange(String columnName, BlockingQueue<Object> readyQueue,
-                          BlockingQueue<B> freeQueue, Supplier<B> batchFactory,
-                          ToIntFunction<B> batchRows, int batchCapacity) {
+    private BatchExchange(String columnName, BlockingQueue<DecodedBatch> readyQueue,
+                          BlockingQueue<DecodedBatch> freeQueue, Supplier<? extends DecodedBatch> batchFactory,
+                          ToIntFunction<DecodedBatch> batchRows, int batchCapacity) {
         this.columnName = columnName;
         this.readyQueue = readyQueue;
         this.freeQueue = freeQueue;
@@ -139,9 +138,8 @@ public class BatchExchange<B> {
     /// @param columnName column name for error messages
     /// @param batchFactory creates the initial batch holders, and those a decoded column
     ///        needs beyond them
-    /// @param <B> the batch type
     /// @return a recycling [BatchExchange]
-    public static <B> BatchExchange<B> recycling(String columnName, Supplier<B> batchFactory) {
+    public static BatchExchange recycling(String columnName, Supplier<? extends DecodedBatch> batchFactory) {
         return recycling(columnName, batchFactory, new ArrayBlockingQueue<>(READY_QUEUE_CAPACITY + 1));
     }
 
@@ -153,21 +151,20 @@ public class BatchExchange<B> {
     /// @param columnName column name for error messages
     /// @param batchFactory creates the initial batch holders, and those a decoded column
     ///        needs beyond them
-    /// @param <B> the batch type
     /// @return a recycling [BatchExchange]
-    public static <B> BatchExchange<B> recyclingEveryHolder(String columnName, Supplier<B> batchFactory) {
+    public static BatchExchange recyclingEveryHolder(String columnName, Supplier<? extends DecodedBatch> batchFactory) {
         return recycling(columnName, batchFactory, new LinkedBlockingQueue<>());
     }
 
-    private static <B> BatchExchange<B> recycling(String columnName, Supplier<B> batchFactory,
-                                                  BlockingQueue<B> freeQueue) {
-        ArrayBlockingQueue<Object> readyQueue = new ArrayBlockingQueue<>(READY_QUEUE_CAPACITY);
+    private static BatchExchange recycling(String columnName, Supplier<? extends DecodedBatch> batchFactory,
+                                           BlockingQueue<DecodedBatch> freeQueue) {
+        ArrayBlockingQueue<DecodedBatch> readyQueue = new ArrayBlockingQueue<>(READY_QUEUE_CAPACITY);
 
         for (int i = 0; i < READY_QUEUE_CAPACITY + 1; i++) {
             freeQueue.add(batchFactory.get());
         }
 
-        return new BatchExchange<>(columnName, readyQueue, freeQueue, batchFactory, null, 0);
+        return new BatchExchange(columnName, readyQueue, freeQueue, batchFactory, null, 0);
     }
 
     /// Creates a detaching exchange that allocates a fresh batch each time.
@@ -182,14 +179,13 @@ public class BatchExchange<B> {
     /// @param batchRows the rows a batch's arrays were allocated for, at most
     ///        `batchCapacity`; a batch counts as at least one row
     /// @param batchCapacity the most rows a batch holds
-    /// @param <B> the batch type
     /// @return a detaching [BatchExchange]
-    public static <B> BatchExchange<B> detaching(String columnName, Supplier<B> batchFactory,
-                                                 ToIntFunction<B> batchRows, int batchCapacity) {
+    public static BatchExchange detaching(String columnName, Supplier<? extends DecodedBatch> batchFactory,
+                                          ToIntFunction<DecodedBatch> batchRows, int batchCapacity) {
         if (batchCapacity <= 0) {
             throw new IllegalArgumentException("Batch capacity must be positive: " + batchCapacity);
         }
-        return new BatchExchange<>(columnName, new LinkedBlockingQueue<>(), null, batchFactory,
+        return new BatchExchange(columnName, new LinkedBlockingQueue<>(), null, batchFactory,
                 batchRows, batchCapacity);
     }
 
@@ -200,7 +196,7 @@ public class BatchExchange<B> {
     /// @param columnName column name for error messages
     /// @param batchCapacity the most rows a batch holds
     /// @return a detaching [BatchExchange] of [FlatBatch]es
-    public static BatchExchange<FlatBatch> detachingFlat(String columnName, int batchCapacity) {
+    public static BatchExchange detachingFlat(String columnName, int batchCapacity) {
         return detachingFlat(columnName, batchCapacity, false);
     }
 
@@ -212,14 +208,14 @@ public class BatchExchange<B> {
     /// @param batchCapacity the most rows a batch holds
     /// @param matches whether each batch carries a [FlatBatch#matches] array of `batchCapacity` bits
     /// @return a detaching [BatchExchange] of [FlatBatch]es
-    public static BatchExchange<FlatBatch> detachingFlat(String columnName, int batchCapacity, boolean matches) {
+    public static BatchExchange detachingFlat(String columnName, int batchCapacity, boolean matches) {
         int matchWords = (batchCapacity + 63) >>> 6;
         Supplier<FlatBatch> factory = matches ? () -> {
             FlatBatch batch = new FlatBatch();
             batch.matches = new long[matchWords];
             return batch;
         } : FlatBatch::new;
-        return detaching(columnName, factory, batch -> batch.capacity, batchCapacity);
+        return detaching(columnName, factory, batch -> ((FlatBatch) batch).capacity, batchCapacity);
     }
 
     /// Creates a detaching exchange for nested batches. A nested batch counts its records, since
@@ -228,7 +224,7 @@ public class BatchExchange<B> {
     /// @param columnName column name for error messages
     /// @param batchCapacity the most records a batch holds
     /// @return a detaching [BatchExchange] of [NestedBatch]es
-    public static BatchExchange<NestedBatch> detachingNested(String columnName, int batchCapacity) {
+    public static BatchExchange detachingNested(String columnName, int batchCapacity) {
         return detaching(columnName, NestedBatch::new, batch -> batch.recordCount, batchCapacity);
     }
 
@@ -241,7 +237,7 @@ public class BatchExchange<B> {
     ///
     /// @return whether the batch was queued; if not, the [#setRoomListener] listener runs once
     ///         the consumer has taken a batch
-    public boolean tryPublish(B batch) {
+    public boolean tryPublish(DecodedBatch batch) {
         boolean published;
         if (batchRows == null) {
             published = readyQueue.offer(batch);
@@ -263,8 +259,8 @@ public class BatchExchange<B> {
     /// A batch for the column to fill and publish ([#tryPublish]): a returned
     /// holder in recycling mode when one is free, a new one otherwise. Its arrays are the
     /// returned holder's, or none.
-    public B newBatch() {
-        B free = freeQueue != null ? freeQueue.poll() : null;
+    public DecodedBatch newBatch() {
+        DecodedBatch free = freeQueue != null ? freeQueue.poll() : null;
         return free != null ? free : batchFactory.get();
     }
 
@@ -291,7 +287,7 @@ public class BatchExchange<B> {
         this.queue = queue;
     }
 
-    private boolean queue(B batch, long rows) {
+    private boolean queue(DecodedBatch batch, long rows) {
         readyRows.addAndGet(rows);
         readyQueue.offer(batch);
         return true;
@@ -306,14 +302,12 @@ public class BatchExchange<B> {
 
     /// Accounts for a batch the consumer has taken, and runs the room listener. The sentinel and
     /// an empty poll are passed through.
-    private Object taken(Object batch) {
+    private DecodedBatch taken(DecodedBatch batch) {
         if (batch == null || batch == END_OF_STREAM) {
             return batch;
         }
         if (batchRows != null) {
-            @SuppressWarnings("unchecked")
-            B taken = (B) batch;
-            readyRows.addAndGet(-rowsOf(taken));
+            readyRows.addAndGet(-rowsOf(batch));
         }
         Runnable listener = roomListener;
         if (listener != null) {
@@ -323,7 +317,7 @@ public class BatchExchange<B> {
     }
 
     /// A batch of no rows counts as one, so that the row limit also bounds the batches queued.
-    private long rowsOf(B batch) {
+    private long rowsOf(DecodedBatch batch) {
         return Math.max(1, batchRows.applyAsInt(batch));
     }
 
@@ -459,19 +453,18 @@ public class BatchExchange<B> {
     /// waiting, and it arrives as the state, which is what a poll entering later reads before it
     /// waits at all. Both are behind every batch: the sentinel by queue order, the state because
     /// it is only read once a poll has come back empty.
-    @SuppressWarnings("unchecked")
-    public B poll() throws InterruptedException, IOException {
+    public DecodedBatch poll() throws InterruptedException, IOException {
         throwIfAbandoned();
-        Object batch = taken(readyQueue.poll());
+        DecodedBatch batch = taken(readyQueue.poll());
         if (batch == END_OF_STREAM) {
             checkError();
             return null;
         }
         if (batch != null) {
-            return (B) batch;
+            return batch;
         }
         if (state != State.OPEN) {
-            return (B) afterEnd();
+            return afterEnd();
         }
         if (queue != null) {
             return drive();
@@ -482,7 +475,7 @@ public class BatchExchange<B> {
         BatchWaitEvent event = new BatchWaitEvent();
         event.begin();
         try {
-            Object item;
+            DecodedBatch item;
             while ((item = readyQueue.poll(ReadTasks.ABANDONED_CHECK_MILLIS, TimeUnit.MILLISECONDS)) == null) {
                 throwIfAbandoned();
                 progressCheck.check(waiting);
@@ -492,7 +485,7 @@ public class BatchExchange<B> {
                 checkError();
                 return null;
             }
-            return (B) batch;
+            return batch;
         }
         finally {
             event.column = columnName;
@@ -507,21 +500,20 @@ public class BatchExchange<B> {
     /// While no job of the read is queued or in flight, only another read can wake it: the poll
     /// asks the read's [ProgressCheck] each time, which fails the read where nothing can, and
     /// otherwise parks for at most the bounded wait before it asks again.
-    @SuppressWarnings("unchecked")
-    private B drive() throws InterruptedException, IOException {
+    private DecodedBatch drive() throws InterruptedException, IOException {
         while (true) {
             throwIfAbandoned();
             long seen = queue.tasks().signals();
-            Object batch = taken(readyQueue.poll());
+            DecodedBatch batch = taken(readyQueue.poll());
             if (batch == END_OF_STREAM) {
                 checkError();
                 return null;
             }
             if (batch != null) {
-                return (B) batch;
+                return batch;
             }
             if (state != State.OPEN) {
-                return (B) afterEnd();
+                return afterEnd();
             }
             if (Thread.interrupted()) {
                 throw new InterruptedException();
@@ -555,8 +547,8 @@ public class BatchExchange<B> {
 
     /// What a poll takes once the stream has ended: a batch still queued, or, where none is, the
     /// end, or the failure of a stream abandoned meanwhile.
-    private Object afterEnd() throws IOException {
-        Object batch = drop(taken(readyQueue.poll()));
+    private DecodedBatch afterEnd() throws IOException {
+        DecodedBatch batch = drop(taken(readyQueue.poll()));
         if (batch == null) {
             throwIfAbandoned();
         }
@@ -564,7 +556,7 @@ public class BatchExchange<B> {
     }
 
     /// The sentinel read as nothing, so that a queue holding only it reads as an empty one.
-    private static Object drop(Object element) {
+    private static DecodedBatch drop(DecodedBatch element) {
         return element == END_OF_STREAM ? null : element;
     }
 
@@ -575,7 +567,7 @@ public class BatchExchange<B> {
 
     /// Returns a consumed batch to the free pool so a later cell can reuse it.
     /// Only valid in recycling mode — detaching-mode consumers keep ownership of their batches.
-    public void recycle(B batch) {
+    public void recycle(DecodedBatch batch) {
         if (freeQueue == null) {
             throw new IllegalStateException(
                     "recycle() is not valid in detaching mode for column '" + columnName + "'");

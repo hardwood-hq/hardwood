@@ -139,7 +139,7 @@ class ColumnFailureTest {
     }
 
     /// A read of both columns of a file, through the context it creates and closes.
-    private record Read(HardwoodContextImpl context, ReadEngine engine, List<BatchExchange<?>> exchanges)
+    private record Read(HardwoodContextImpl context, ReadEngine engine, List<BatchExchange> exchanges)
             implements AutoCloseable {
 
         /// Starts a read of `file`, its columns flat or decoded through levels.
@@ -149,7 +149,7 @@ class ColumnFailureTest {
                     ColumnProjection.all(), null, 0);
             ProjectedSchema decoded = ProjectedSchema.create(SCHEMA, ColumnProjection.all());
             NestedLevelComputer.Layers[] allLayers = NestedLevelComputer.computeLayers(SCHEMA);
-            List<BatchExchange<?>> exchanges = new ArrayList<>();
+            List<BatchExchange> exchanges = new ArrayList<>();
             List<NestedLevelComputer.Layers> layers = new ArrayList<>();
             for (int column = 0; column < SCHEMA.getColumnCount(); column++) {
                 String name = SCHEMA.getColumn(column).name();
@@ -174,10 +174,10 @@ class ColumnFailureTest {
     /// Takes the batches of `exchanges` in lockstep, a batch of every column in column order at a
     /// time, as a column read does; adds the rows of each step to `rows`, and raises the first
     /// failure it meets.
-    private static void drainInLockstep(List<BatchExchange<?>> exchanges, AtomicLong rows) throws Exception {
+    private static void drainInLockstep(List<BatchExchange> exchanges, AtomicLong rows) throws Exception {
         while (true) {
             int records = 0;
-            for (BatchExchange<?> exchange : exchanges) {
+            for (BatchExchange exchange : exchanges) {
                 Object batch = exchange.poll();
                 records = batch instanceof NestedBatch nested ? nested.recordCount
                         : batch == null ? 0 : ((FlatBatch) batch).recordCount;

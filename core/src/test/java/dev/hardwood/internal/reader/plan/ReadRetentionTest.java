@@ -55,7 +55,7 @@ class ReadRetentionTest {
             ProjectedSchema decoded = ProjectedSchema.create(first.schema(), ColumnProjection.all());
             PreparedRead prepared = ReadEngines.prepare(cache, context, first.schema(), first.rowGroups(),
                     ReadProjection.of(decoded), null, true, 0, 0);
-            List<BatchExchange<?>> exchanges = new ArrayList<>();
+            List<BatchExchange> exchanges = new ArrayList<>();
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             for (int column = 0; column < COLUMNS; column++) {
                 exchanges.add(BatchExchange.detachingFlat(first.schema().getColumn(column).name(), BATCH_SIZE));
@@ -81,9 +81,9 @@ class ReadRetentionTest {
     }
 
     /// Takes the next batch of every column; `false` once the read has ended.
-    private static boolean takeBatch(List<BatchExchange<?>> exchanges) throws Exception {
+    private static boolean takeBatch(List<BatchExchange> exchanges) throws Exception {
         boolean taken = false;
-        for (BatchExchange<?> exchange : exchanges) {
+        for (BatchExchange exchange : exchanges) {
             FlatBatch batch = (FlatBatch) exchange.poll();
             if (batch == null || batch.recordCount == 0) {
                 exchange.checkError();

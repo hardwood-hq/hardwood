@@ -103,12 +103,12 @@ class FlatBinaryViewsTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
             InputFile inputFile = InputFile.of(FILE);
             inputFile.open();
-            BatchExchange<FlatBatch> exchange = BatchExchange.detaching(
+            BatchExchange exchange = BatchExchange.detaching(
                     schema.getColumn(0).name(), () -> {
                         FlatBatch b = new FlatBatch();
                         b.matches = new long[1];
                         return b;
-                    }, batch -> batch.capacity, 10);
+                    }, batch -> ((FlatBatch) batch).capacity, 10);
             ProjectedSchema decoded = ProjectedSchema.create(schema, ColumnProjection.all());
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             flat.add(null);
@@ -117,7 +117,7 @@ class FlatBinaryViewsTest {
                     List.of(exchange), new ColumnBatchMatcher[]{ filter })) {
                 List<BinaryBatchValues> batches = new ArrayList<>();
                 FlatBatch batch;
-                while ((batch = exchange.poll()) != null) {
+                while ((batch = (FlatBatch) exchange.poll()) != null) {
                     BinaryBatchValues values = (BinaryBatchValues) batch.values;
                     if (readViews && batches.isEmpty()) {
                         values.window(batch.recordCount);

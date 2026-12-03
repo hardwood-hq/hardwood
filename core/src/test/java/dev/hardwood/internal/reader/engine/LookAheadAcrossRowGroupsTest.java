@@ -56,7 +56,7 @@ class LookAheadAcrossRowGroupsTest {
     void aSelectiveReadBatchesTheRowGroupsItsKeptRowsFitInTheLookAheadBeforeItsConsumerTakesABatch()
             throws Exception {
         InputFile file = InputFile.of(ByteBuffer.wrap(file()));
-        BatchExchange<?> exchange = BatchExchange.detachingFlat("t", BATCH_SIZE);
+        BatchExchange exchange = BatchExchange.detachingFlat("t", BATCH_SIZE);
         List<NestedLevelComputer.Layers> layers = new ArrayList<>();
         layers.add(null);
         FilterPredicate filter = FilterPredicate.and(FilterPredicate.gtEq("t", 25_000L),

@@ -62,7 +62,7 @@ final class NestedFill {
     ///
     /// @throws IllegalStateException if the cell's values draw on two dictionaries, or its bytes
     ///         would exceed 2 GB
-    static NestedBatch fill(NestedCell cell, BatchExchange<NestedBatch> exchange, ColumnSchema column,
+    static NestedBatch fill(NestedCell cell, BatchExchange exchange, ColumnSchema column,
                             BatchValueForm form,
                             NestedLevelComputer.Layers layers, NestedIndexMode mode,
                             BinaryBatchValues.ViewDemand viewDemand, DecodeBuffers buffers) {
@@ -132,7 +132,7 @@ final class NestedFill {
             requireAllSlots(dest, slots);
         }
 
-        NestedBatch batch = exchange.newBatch();
+        NestedBatch batch = (NestedBatch) exchange.newBatch();
         batch.values = out;
         batch.recordCount = records;
         batch.valueCount = values;

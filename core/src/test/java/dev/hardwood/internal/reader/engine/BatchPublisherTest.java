@@ -108,7 +108,7 @@ class BatchPublisherTest {
     /// batch is made: its own batches start after the continued one, at the plan's rows.
     @Test
     void aContinuingRowGroupStartsItsBatchesAfterTheOneItContinues() throws Exception {
-        BatchExchange<FlatBatch> exchange = BatchExchange.detachingFlat("c", BATCH_ROWS);
+        BatchExchange exchange = BatchExchange.detachingFlat("c", BATCH_ROWS);
         BatchPublisher one = publisher(List.of(exchange));
         BatchPlan plan = new BatchPlan(BATCH_ROWS, false, false, 0);
         // 20 rows open the first batch; 80 of the next row group's 150 close it, 70 start the next
@@ -133,8 +133,8 @@ class BatchPublisherTest {
     /// has made and published them; then both finish.
     @Test
     void aColumnSkippingARowGroupWaitsForTheColumnsReadingIt() throws Exception {
-        BatchExchange<FlatBatch> payload = BatchExchange.detachingFlat("p", BATCH_ROWS);
-        BatchExchange<FlatBatch> filterOnly = BatchExchange.detachingFlat("f", BATCH_ROWS);
+        BatchExchange payload = BatchExchange.detachingFlat("p", BATCH_ROWS);
+        BatchExchange filterOnly = BatchExchange.detachingFlat("f", BATCH_ROWS);
         BatchPublisher two = publisher(List.of(payload, filterOnly));
         BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false, 0);
         BitSet skipped = new BitSet();
@@ -172,8 +172,8 @@ class BatchPublisherTest {
     /// there, not at the end of the plan (#1814).
     @Test
     void needFollowsTheColumnFurthestBehind() throws Exception {
-        BatchExchange<FlatBatch> payload = BatchExchange.detachingFlat("p", BATCH_ROWS);
-        BatchExchange<FlatBatch> filterOnly = BatchExchange.detachingFlat("f", BATCH_ROWS);
+        BatchExchange payload = BatchExchange.detachingFlat("p", BATCH_ROWS);
+        BatchExchange filterOnly = BatchExchange.detachingFlat("f", BATCH_ROWS);
         BatchPublisher two = publisher(List.of(payload, filterOnly));
         BitSet skipped = new BitSet();
         skipped.set(1);
@@ -198,19 +198,19 @@ class BatchPublisherTest {
         return left -> batchedTo + left;
     }
 
-    private static BatchPublisher publisher(List<BatchExchange<?>> exchanges) {
+    private static BatchPublisher publisher(List<BatchExchange> exchanges) {
         return new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
         }, 1, 1000)), new ReadFailure(), exchanges, BATCH_ROWS, 50);
     }
 
-    private static TestCell cell(BatchExchange<FlatBatch> exchange, long firstRow) {
-        return new TestCell(firstRow, exchange.newBatch());
+    private static TestCell cell(BatchExchange exchange, long firstRow) {
+        return new TestCell(firstRow, (FlatBatch) exchange.newBatch());
     }
 
     /// The batches the exchange holds, in publish order, up to its end.
-    private static List<FlatBatch> drain(BatchExchange<FlatBatch> exchange) throws IOException, InterruptedException {
+    private static List<FlatBatch> drain(BatchExchange exchange) throws IOException, InterruptedException {
         List<FlatBatch> batches = new ArrayList<>();
-        for (FlatBatch b = exchange.poll(); b != null; b = exchange.poll()) {
+        for (FlatBatch b = (FlatBatch) exchange.poll(); b != null; b = (FlatBatch) exchange.poll()) {
             batches.add(b);
         }
         return batches;

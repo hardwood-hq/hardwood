@@ -12,7 +12,7 @@ package dev.hardwood.internal.reader.batch;
 ///
 /// A nested batch is filled as its cell completes
 /// ([dev.hardwood.internal.reader.pipeline.NestedFill]) and published through a
-/// `BatchExchange<NestedBatch>`.
+/// `BatchExchange`.
 ///
 /// **Polarity:** validity bitmaps carry set-bit-= -present semantics. A
 /// `null` reference is the sparse representation of "every item at that

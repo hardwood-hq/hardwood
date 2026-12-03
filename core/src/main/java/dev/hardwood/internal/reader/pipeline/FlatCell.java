@@ -125,12 +125,12 @@ public final class FlatCell implements BatchCell<FlatBatch> {
     /// did: a returned holder's array when it is large enough, a new one otherwise. Runs on the first task that reaches the cell; another that reaches it
     /// meanwhile parks on the cell's lock until the array exists, rather than spinning while it is
     /// zeroed, and the lock orders the array's creation before its writes into it.
-    public FlatBatch allocate(BatchExchange<FlatBatch> exchange, BatchValueForm form) {
+    public FlatBatch allocate(BatchExchange exchange, BatchValueForm form) {
         if (!allocated) {
             allocation.lock();
             try {
                 if (!allocated) {
-                    FlatBatch taken = exchange.newBatch();
+                    FlatBatch taken = (FlatBatch) exchange.newBatch();
                     if (taken.values == null || taken.capacity < capacity) {
                         taken.values = form.allocate(capacity);
                         taken.capacity = capacity;

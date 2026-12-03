@@ -128,7 +128,7 @@ public final class NestedCell implements BatchCell<NestedBatch> {
 
     /// Fills the sealed cell ([NestedFill]) and drops its segments, returning the scratch of each
     /// page whose cells are then all filled to `pool`.
-    public void fill(BatchExchange<NestedBatch> exchange, ColumnSchema column, BatchValueForm form,
+    public void fill(BatchExchange exchange, ColumnSchema column, BatchValueForm form,
                      NestedLevelComputer.Layers layers,
                      NestedIndexMode indexMode, BinaryBatchValues.ViewDemand viewDemand, DecodeBuffers buffers,
                      ArrayBlockingQueue<PageDecoder.LevelScratch> pool) {

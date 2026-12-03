@@ -180,11 +180,11 @@ class DictionaryNullViewsTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
             InputFile inputFile = InputFile.of(file);
             inputFile.open();
-            BatchExchange<FlatBatch> exchange = BatchExchange.detaching(schema.getColumn(0).name(), () -> {
+            BatchExchange exchange = BatchExchange.detaching(schema.getColumn(0).name(), () -> {
                 FlatBatch b = new FlatBatch();
                 b.matches = new long[1];
                 return b;
-            }, batch -> batch.capacity, BATCH);
+            }, batch -> ((FlatBatch) batch).capacity, BATCH);
             ProjectedSchema decoded = ProjectedSchema.create(schema, ColumnProjection.columns("s"));
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             flat.add(null);
@@ -194,7 +194,7 @@ class DictionaryNullViewsTest {
                     List.of(exchange), new ColumnBatchMatcher[]{ null })) {
                 List<FlatBatch> batches = new ArrayList<>();
                 FlatBatch batch;
-                while ((batch = exchange.poll()) != null) {
+                while ((batch = (FlatBatch) exchange.poll()) != null) {
                     batches.add(batch);
                 }
                 exchange.checkError();
@@ -211,14 +211,14 @@ class DictionaryNullViewsTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create()) {
             InputFile inputFile = InputFile.of(file);
             inputFile.open();
-            BatchExchange<NestedBatch> exchange = BatchExchange.detachingNested(column.name(), BATCH);
+            BatchExchange exchange = BatchExchange.detachingNested(column.name(), BATCH);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context,
                     ignored -> ReadProjection.of(decoded), null, 0);
             try (ReadEngine engine = prepared.start(decoded, List.of(layers), NestedIndexMode.ALL_ITEMS, true, false, BATCH,
                     BATCH, List.of(exchange), null)) {
                 List<NestedBatch> batches = new ArrayList<>();
                 NestedBatch batch;
-                while ((batch = exchange.poll()) != null && batch.recordCount > 0) {
+                while ((batch = (NestedBatch) exchange.poll()) != null && batch.recordCount > 0) {
                     batches.add(batch);
                 }
                 exchange.checkError();

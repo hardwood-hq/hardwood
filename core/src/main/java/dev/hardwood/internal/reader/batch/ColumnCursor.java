@@ -25,7 +25,7 @@ public final class ColumnCursor {
     /// close on another thread does while the read waits for a batch.
     public static final String CLOSED = "The read is closed";
 
-    private final BatchExchange<DecodedBatch> exchange;
+    private final BatchExchange exchange;
     private final boolean nested;
 
     private DecodedBatch batch;
@@ -33,9 +33,8 @@ public final class ColumnCursor {
     /// The failure of a step this cursor led, which every later step raises again.
     private Throwable failure;
 
-    @SuppressWarnings("unchecked")
-    private ColumnCursor(BatchExchange<?> exchange, boolean nested) {
-        this.exchange = (BatchExchange<DecodedBatch>) exchange;
+    private ColumnCursor(BatchExchange exchange, boolean nested) {
+        this.exchange = exchange;
         this.nested = nested;
     }
 
@@ -49,7 +48,7 @@ public final class ColumnCursor {
 
     /// The cursor over `exchange`, which publishes [NestedBatch]es where `nested` is set and
     /// [FlatBatch]es otherwise.
-    public static ColumnCursor of(BatchExchange<?> exchange, boolean nested) {
+    public static ColumnCursor of(BatchExchange exchange, boolean nested) {
         return new ColumnCursor(exchange, nested);
     }
 

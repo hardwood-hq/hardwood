@@ -50,7 +50,7 @@ class PruningFailureRetentionTest {
     void aRowGroupWhosePruningFailsHoldsNothingInR() throws Exception {
         InputFile file = new FailingInputFile(InputFile.of(FIXTURE));
         file.open();
-        BatchExchange<?> exchange = BatchExchange.detachingFlat("code", BATCH_SIZE);
+        BatchExchange exchange = BatchExchange.detachingFlat("code", BATCH_SIZE);
         List<NestedLevelComputer.Layers> layers = new ArrayList<>();
         layers.add(null);
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2)) {

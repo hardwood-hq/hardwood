@@ -36,9 +36,9 @@ class BatchExchangeTest {
     /// `finished` flag.
     @Test
     void deliversEveryQueuedBatchBeforeTheEnd() throws Exception {
-        BatchExchange<Object> exchange = BatchExchange.recycling("c", Object::new);
-        Object first = exchange.newBatch();
-        Object second = exchange.newBatch();
+        BatchExchange exchange = BatchExchange.recycling("c", FlatBatch::new);
+        DecodedBatch first = exchange.newBatch();
+        DecodedBatch second = exchange.newBatch();
 
         assertThat(exchange.tryPublish(first)).isTrue();
         assertThat(exchange.tryPublish(second)).isTrue();
@@ -54,8 +54,8 @@ class BatchExchangeTest {
     /// room to spare, the sentinel queued behind the batch, and the batch still delivered first.
     @Test
     void queuesTheSentinelBehindABatchRatherThanAheadOfIt() throws Exception {
-        BatchExchange<Object> exchange = BatchExchange.detaching("c", Object::new, batch -> 1, 1);
-        Object only = new Object();
+        BatchExchange exchange = BatchExchange.detaching("c", FlatBatch::new, batch -> 1, 1);
+        DecodedBatch only = new FlatBatch();
 
         assertThat(exchange.tryPublish(only)).isTrue();
         exchange.finish();
@@ -69,7 +69,7 @@ class BatchExchangeTest {
     /// conclusion from the `finished` flag instead.
     @Test
     void staysEndedOnceItHasEnded() throws Exception {
-        BatchExchange<Object> exchange = BatchExchange.detaching("c", Object::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.detaching("c", FlatBatch::new, batch -> 1, 1);
         exchange.finish();
 
         assertThat(exchange.poll()).as("first poll past the end").isNull();
@@ -81,18 +81,18 @@ class BatchExchangeTest {
     /// one from the factory otherwise.
     @Test
     void handsOutAReturnedHolderBeforeANewOne() {
-        List<Object> created = new ArrayList<>();
-        BatchExchange<Object> exchange = BatchExchange.recycling("c", () -> {
-            Object batch = new Object();
+        List<DecodedBatch> created = new ArrayList<>();
+        BatchExchange exchange = BatchExchange.recycling("c", () -> {
+            DecodedBatch batch = new FlatBatch();
             created.add(batch);
             return batch;
         });
-        Object returned = created.getFirst();
+        DecodedBatch returned = created.getFirst();
 
         assertThat(exchange.newBatch()).isSameAs(returned);
         assertThat(exchange.newBatch()).isSameAs(created.get(1));
         assertThat(exchange.newBatch()).isSameAs(created.get(2));
-        Object fresh = exchange.newBatch();
+        DecodedBatch fresh = exchange.newBatch();
 
         assertThat(fresh).isSameAs(created.get(3));
         exchange.recycle(returned);
@@ -103,16 +103,16 @@ class BatchExchangeTest {
     /// past the initial three included, so that a read reuses them all.
     @Test
     void keepsEveryReturnedHolder() {
-        BatchExchange<Object> exchange = BatchExchange.recyclingEveryHolder("c", Object::new);
-        List<Object> filled = new ArrayList<>();
+        BatchExchange exchange = BatchExchange.recyclingEveryHolder("c", FlatBatch::new);
+        List<DecodedBatch> filled = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
             filled.add(exchange.newBatch());
         }
-        for (Object batch : filled) {
+        for (DecodedBatch batch : filled) {
             exchange.recycle(batch);
         }
 
-        for (Object batch : filled) {
+        for (DecodedBatch batch : filled) {
             assertThat(exchange.newBatch()).isSameAs(batch);
         }
     }
@@ -121,14 +121,14 @@ class BatchExchangeTest {
     /// and the consumer's next take runs the room listener, in recycling mode as in detaching mode.
     @Test
     void refusesAPublishToAFullQueueAndRunsTheRoomListenerOnTheNextTake() throws Exception {
-        BatchExchange<Object> exchange = BatchExchange.recycling("c", Object::new);
+        BatchExchange exchange = BatchExchange.recycling("c", FlatBatch::new);
         List<String> events = new ArrayList<>();
         exchange.setRoomListener(() -> events.add("room"));
-        Object first = new Object();
+        DecodedBatch first = new FlatBatch();
 
         assertThat(exchange.tryPublish(first)).isTrue();
-        assertThat(exchange.tryPublish(new Object())).isTrue();
-        assertThat(exchange.tryPublish(new Object())).isFalse();
+        assertThat(exchange.tryPublish(new FlatBatch())).isTrue();
+        assertThat(exchange.tryPublish(new FlatBatch())).isFalse();
         assertThat(exchange.poll()).isSameAs(first);
         assertThat(events).containsExactly("room");
     }
@@ -138,7 +138,7 @@ class BatchExchangeTest {
     /// that reason, which puts the sentinel in the queue ahead of the throw.
     @Test
     void raisesAnErrorThroughTheEndOfStreamPath() {
-        BatchExchange<Object> exchange = BatchExchange.detaching("c", Object::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.detaching("c", FlatBatch::new, batch -> 1, 1);
         exchange.signalError(new IllegalStateException("decode failed"));
 
         assertThat(exchange.isFinished()).as("an error ends the stream").isTrue();
@@ -152,7 +152,7 @@ class BatchExchangeTest {
     /// column both fail. The first one ended the stream, so it is the one the consumer sees.
     @Test
     void reportsTheFirstOfSeveralErrors() {
-        BatchExchange<Object> exchange = BatchExchange.detaching("c", Object::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.detaching("c", FlatBatch::new, batch -> 1, 1);
         IllegalStateException first = new IllegalStateException("page 3 is corrupt");
         OutOfMemoryError second = new OutOfMemoryError("Java heap space");
         exchange.signalError(first);
@@ -170,7 +170,7 @@ class BatchExchangeTest {
     /// The same throwable signalled twice is raised once, and is not suppressed onto itself.
     @Test
     void reportsARepeatedErrorOnce() {
-        BatchExchange<Object> exchange = BatchExchange.detaching("c", Object::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.detaching("c", FlatBatch::new, batch -> 1, 1);
         IllegalStateException error = new IllegalStateException("page 3 is corrupt");
         exchange.signalError(error);
         exchange.signalError(error);
@@ -187,8 +187,8 @@ class BatchExchangeTest {
     @RepeatedTest(20)
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void releasesAWaitingConsumerWhenTheReadStops() throws Exception {
-        BatchExchange<Object> exchange = BatchExchange.recycling("c", Object::new);
-        AtomicReference<Object> polled = new AtomicReference<>(new Object());
+        BatchExchange exchange = BatchExchange.recycling("c", FlatBatch::new);
+        AtomicReference<Object> polled = new AtomicReference<>(new FlatBatch());
         Thread consumer = Thread.ofPlatform().start(() -> {
             try {
                 polled.set(exchange.poll());
@@ -211,8 +211,8 @@ class BatchExchangeTest {
     /// A read abandoned with a failure raises that failure ahead of a batch already queued.
     @Test
     void anAbandonedReadRaisesItsFailureAheadOfAQueuedBatch() {
-        BatchExchange<String> exchange = BatchExchange.detaching("c", () -> "batch", batch -> 1, 1);
-        assertThat(exchange.tryPublish("batch-1")).isTrue();
+        BatchExchange exchange = BatchExchange.detaching("c", FlatBatch::new, batch -> 1, 1);
+        assertThat(exchange.tryPublish(new FlatBatch())).isTrue();
         OutOfMemoryError failure = new OutOfMemoryError("decode");
 
         exchange.abandon(failure);
@@ -224,7 +224,7 @@ class BatchExchangeTest {
     /// `OutOfMemoryError` is not hidden behind the failure before it.
     @Test
     void anAbandonAfterAFailureRaisesWhatTheReadWasAbandonedWith() {
-        BatchExchange<String> exchange = BatchExchange.detaching("c", () -> "batch", batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.detaching("c", FlatBatch::new, batch -> 1, 1);
         exchange.signalError(new IllegalStateException("decode failed"));
         OutOfMemoryError failure = new OutOfMemoryError("report");
 
@@ -238,7 +238,7 @@ class BatchExchangeTest {
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aConsumerWaitingWhenTheReadIsAbandonedRaisesItsFailure() throws Exception {
-        BatchExchange<String> exchange = BatchExchange.detaching("c", () -> "batch", batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.detaching("c", FlatBatch::new, batch -> 1, 1);
         AtomicReference<Throwable> raised = new AtomicReference<>();
         Thread consumer = Thread.ofPlatform().start(() -> {
             try {
@@ -264,7 +264,7 @@ class BatchExchangeTest {
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aWaitingConsumerRaisesTheFailureOfAReadItsCheckFindsStalled() {
-        BatchExchange<String> exchange = BatchExchange.detaching("c", () -> "batch", batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.detaching("c", FlatBatch::new, batch -> 1, 1);
         exchange.setProgressCheck(waiting -> {
             if (waiting.getAsBoolean()) {
                 exchange.abandon(new IllegalStateException("stalled"));
@@ -280,15 +280,16 @@ class BatchExchangeTest {
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aWaitingConsumerWhoseCheckFindsProgressWaitsOn() throws Exception {
-        BatchExchange<String> exchange = BatchExchange.detaching("c", () -> "batch", batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.detaching("c", FlatBatch::new, batch -> 1, 1);
         int[] checks = { 0 };
+        FlatBatch published = new FlatBatch();
         exchange.setProgressCheck(waiting -> {
             if (++checks[0] == 2) {
-                exchange.tryPublish("batch");
+                exchange.tryPublish(published);
             }
         });
 
-        assertThat(exchange.poll()).isEqualTo("batch");
+        assertThat(exchange.poll()).isSameAs(published);
         assertThat(checks[0]).isEqualTo(2);
     }
 }

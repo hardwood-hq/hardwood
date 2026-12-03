@@ -15,52 +15,52 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// batches' worth of rows, however the batches are cut. A publish past that is refused until the
 /// consumer takes a batch; an empty queue takes any batch.
 ///
-/// Each batch here is an `Integer` holding its own row count.
+/// Each batch here counts by its record count.
 class BatchExchangeRowLimitTest {
 
     private static final int CAPACITY = 4;
 
     @Test
     void twoFullBatchesFillTheQueue() throws Exception {
-        BatchExchange<Integer> exchange = exchange();
-        assertThat(exchange.tryPublish(CAPACITY)).isTrue();
-        assertThat(exchange.tryPublish(CAPACITY)).isTrue();
-        assertThat(exchange.tryPublish(CAPACITY)).as("past two full batches").isFalse();
+        BatchExchange exchange = exchange();
+        assertThat(exchange.tryPublish(batch(CAPACITY))).isTrue();
+        assertThat(exchange.tryPublish(batch(CAPACITY))).isTrue();
+        assertThat(exchange.tryPublish(batch(CAPACITY))).as("past two full batches").isFalse();
 
-        assertThat(exchange.poll()).isEqualTo(CAPACITY);
-        assertThat(exchange.tryPublish(CAPACITY)).as("room for one full batch again").isTrue();
+        assertThat(exchange.poll().recordCount).isEqualTo(CAPACITY);
+        assertThat(exchange.tryPublish(batch(CAPACITY))).as("room for one full batch again").isTrue();
     }
 
     @Test
     void shortBatchesQueueUpToTwoFullBatchesOfRows() throws Exception {
-        BatchExchange<Integer> exchange = exchange();
+        BatchExchange exchange = exchange();
         for (int i = 0; i < 2 * CAPACITY; i++) {
-            assertThat(exchange.tryPublish(1)).as("one-row batch %d", i).isTrue();
+            assertThat(exchange.tryPublish(batch(1))).as("one-row batch %d", i).isTrue();
         }
 
-        assertThat(exchange.tryPublish(1)).as("past two full batches' rows").isFalse();
+        assertThat(exchange.tryPublish(batch(1))).as("past two full batches' rows").isFalse();
     }
 
     @Test
     void aBatchThatWouldTakeTheQueuePastTheLimitIsRefused() throws Exception {
-        BatchExchange<Integer> exchange = exchange();
-        assertThat(exchange.tryPublish(CAPACITY)).isTrue();
-        assertThat(exchange.tryPublish(CAPACITY - 1)).isTrue();
+        BatchExchange exchange = exchange();
+        assertThat(exchange.tryPublish(batch(CAPACITY))).isTrue();
+        assertThat(exchange.tryPublish(batch(CAPACITY - 1))).isTrue();
 
-        assertThat(exchange.tryPublish(2)).isFalse();
-        assertThat(exchange.poll()).isEqualTo(CAPACITY);
-        assertThat(exchange.tryPublish(2)).isTrue();
+        assertThat(exchange.tryPublish(batch(2))).isFalse();
+        assertThat(exchange.poll().recordCount).isEqualTo(CAPACITY);
+        assertThat(exchange.tryPublish(batch(2))).isTrue();
     }
 
     @Test
     void anEmptyQueueTakesAnyBatch() {
-        BatchExchange<Integer> exchange = exchange();
-        assertThat(exchange.tryPublish(3 * CAPACITY)).isTrue();
+        BatchExchange exchange = exchange();
+        assertThat(exchange.tryPublish(batch(3 * CAPACITY))).isTrue();
     }
 
     @Test
     void aFlatBatchCountsTheRowsItsArrayHoldsNotItsRecords() {
-        BatchExchange<FlatBatch> exchange = BatchExchange.detachingFlat("c", CAPACITY);
+        BatchExchange exchange = BatchExchange.detachingFlat("c", CAPACITY);
         assertThat(exchange.tryPublish(flatBatch(1, CAPACITY))).isTrue();
         assertThat(exchange.tryPublish(flatBatch(1, CAPACITY))).isTrue();
 
@@ -69,7 +69,7 @@ class BatchExchangeRowLimitTest {
 
     @Test
     void aNestedBatchCountsItsRecords() {
-        BatchExchange<NestedBatch> exchange = BatchExchange.detachingNested("c", CAPACITY);
+        BatchExchange exchange = BatchExchange.detachingNested("c", CAPACITY);
         assertThat(exchange.tryPublish(nestedBatch(CAPACITY))).isTrue();
         assertThat(exchange.tryPublish(nestedBatch(CAPACITY - 1))).isTrue();
 
@@ -89,7 +89,14 @@ class BatchExchangeRowLimitTest {
         return batch;
     }
 
-    private static BatchExchange<Integer> exchange() {
-        return BatchExchange.detaching("c", () -> 0, Integer::intValue, CAPACITY);
+    private static BatchExchange exchange() {
+        return BatchExchange.detaching("c", FlatBatch::new, batch -> batch.recordCount, CAPACITY);
+    }
+
+    /// A batch counted by its records alone.
+    private static FlatBatch batch(int records) {
+        FlatBatch batch = new FlatBatch();
+        batch.recordCount = records;
+        return batch;
     }
 }

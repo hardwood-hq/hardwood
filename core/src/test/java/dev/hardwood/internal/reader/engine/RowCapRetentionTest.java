@@ -63,7 +63,7 @@ class RowCapRetentionTest {
         System.setProperty(CoalescingPolicy.MAX_SPAN_BYTES_PROPERTY, "16384");
         System.setProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY, "32768");
         CountingInputFile file = new CountingInputFile(ByteBuffer.wrap(file()));
-        BatchExchange<?> exchange = BatchExchange.detachingFlat("v", BATCH_SIZE);
+        BatchExchange exchange = BatchExchange.detachingFlat("v", BATCH_SIZE);
         List<NestedLevelComputer.Layers> layers = new ArrayList<>();
         layers.add(null);
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2);

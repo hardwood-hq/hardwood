@@ -33,8 +33,8 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void stalledConsumerEmitsBatchWaitEventForItsColumn() throws Exception {
-        BatchExchange<String> exchange = BatchExchange.detaching("price", () -> "batch", batch -> 1, 1);
-        AtomicReference<String> polled = new AtomicReference<>();
+        BatchExchange exchange = BatchExchange.detaching("price", FlatBatch::new, batch -> 1, 1);
+        AtomicReference<DecodedBatch> polled = new AtomicReference<>();
         Thread consumer = Thread.ofPlatform().start(() -> {
             try {
                 polled.set(exchange.poll());
@@ -51,9 +51,10 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
             assertThat(System.nanoTime() - deadline).as("the consumer waits for a batch").isNegative();
             Thread.sleep(1);
         }
-        exchange.tryPublish("batch-1");
+        FlatBatch published = new FlatBatch();
+        exchange.tryPublish(published);
         consumer.join();
-        assertThat(polled.get()).isEqualTo("batch-1");
+        assertThat(polled.get()).isSameAs(published);
         awaitEvents();
 
         RecordedEvent event = events(BATCH_WAIT_EVENT).findFirst().orElseThrow();
@@ -68,10 +69,11 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void consumerServedWithoutWaitingEmitsNoEvent() throws Exception {
-        BatchExchange<String> exchange = BatchExchange.detaching("price", () -> "batch", batch -> 1, 1);
-        exchange.tryPublish("batch-1");
+        BatchExchange exchange = BatchExchange.detaching("price", FlatBatch::new, batch -> 1, 1);
+        FlatBatch published = new FlatBatch();
+        exchange.tryPublish(published);
 
-        assertThat(exchange.poll()).isEqualTo("batch-1");
+        assertThat(exchange.poll()).isSameAs(published);
         awaitEvents();
 
         assertThat(events(BATCH_WAIT_EVENT).count())
@@ -81,7 +83,7 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void drainedFinishedExchangeEmitsNoEvent() throws Exception {
-        BatchExchange<String> exchange = BatchExchange.detaching("price", () -> "batch", batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.detaching("price", FlatBatch::new, batch -> 1, 1);
         exchange.finish();
 
         assertThat(exchange.poll()).isNull();
