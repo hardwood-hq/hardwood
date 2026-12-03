@@ -8,7 +8,7 @@
 package dev.hardwood.internal.predicate.matcher.longs;
 
 import dev.hardwood.internal.predicate.LongBatchMatcher;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 
 /// [LongGtBatchMatcher] for a column annotated `INT(64, isSigned = false)`, whose values order by
 /// unsigned magnitude. Both sides are biased by `Long.MIN_VALUE`, which moves the sign bit
@@ -25,7 +25,7 @@ public final class UnsignedLongGtBatchMatcher implements LongBatchMatcher {
     }
 
     @Override
-    public void test(FlatBatch batch, long[] outWords) {
+    public void test(FlatColumnBatch batch, long[] outWords) {
         long[] vals = (long[]) batch.values;
         int n = batch.recordCount;
         long lit = biasedLiteral;

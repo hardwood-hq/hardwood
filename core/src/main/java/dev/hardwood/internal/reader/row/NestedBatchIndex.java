@@ -12,7 +12,7 @@ import java.util.Arrays;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
@@ -31,7 +31,7 @@ final class NestedBatchIndex {
     final int[] valueCounts;       // [projectedCol] -> number of values
     final int[][] offsets;         // [projectedCol] -> record-level offsets
     /// `[projectedCol] -> int[repCount][]`, **rep-level-indexed** offsets
-    /// compacted from the layer-indexed [NestedBatch#multiLevelOffsets]
+    /// compacted from the layer-indexed [NestedColumnBatch#multiLevelOffsets]
     /// produced by the cell's fill. `STRUCT`-layer slots (`null`) are dropped so
     /// the remaining `REPEATED`-layer offsets are addressable by the
     /// 0-indexed rep level used by internal consumers
@@ -60,9 +60,9 @@ final class NestedBatchIndex {
         this.fileName = fileName;
     }
 
-    /// Build the batch index from [NestedBatch] objects whose index fields
+    /// Build the batch index from [NestedColumnBatch] objects whose index fields
     /// have been pre-computed by the cell's fill before publish.
-    static NestedBatchIndex buildFromBatches(NestedBatch[] batches, ColumnSchema[] columnSchemas,
+    static NestedBatchIndex buildFromBatches(NestedColumnBatch[] batches, ColumnSchema[] columnSchemas,
                                               FileSchema schema, ProjectedSchema projectedSchema,
                                               TopLevelFieldMap fieldMap) {
         int colCount = batches.length;
@@ -74,7 +74,7 @@ final class NestedBatchIndex {
         long[][] elementValidity = new long[colCount][];
 
         for (int col = 0; col < colCount; col++) {
-            NestedBatch batch = batches[col];
+            NestedColumnBatch batch = batches[col];
             valueArrays[col] = batch.values;
             defLevels[col] = batch.definitionLevels;
             valueCounts[col] = batch.valueCount;

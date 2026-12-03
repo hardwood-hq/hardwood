@@ -16,8 +16,8 @@ import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.RowMatcher;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
-import dev.hardwood.internal.reader.batch.FlatBatch;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.schema.FileSchema;
 
@@ -43,7 +43,7 @@ final class SelectionEngine {
     /// here rather than passed straight through because the merger takes the
     /// batches, and this engine is handed cursors. `null` on the record-matcher
     /// backend.
-    private final FlatBatch[] stagedBatches;
+    private final FlatColumnBatch[] stagedBatches;
     /// The projected indices [#merger] reads — its own set, read once at
     /// construction, so nothing here re-derives which columns the plan touches.
     /// `null` on the record-matcher backend.
@@ -54,8 +54,8 @@ final class SelectionEngine {
     private final PredicateView predicateView;
     /// The batches [#predicateView] reads, indexed by projected column index and
     /// refreshed per evaluated batch. `null` on the batch-matcher backend.
-    private final FlatBatch[] flatBatches;
-    private final NestedBatch[] nestedBatches;
+    private final FlatColumnBatch[] flatBatches;
+    private final NestedColumnBatch[] nestedBatches;
 
     /// The record matcher's bitmap of the current batch, overwritten every batch, so the
     /// scan must consume it before the next [#computeSelection]. Sized to the batch
@@ -71,12 +71,12 @@ final class SelectionEngine {
     private SelectionEngine(BatchMatchMerger merger, int columnCount,
                             RowMatcher rowMatcher, PredicateView predicateView, int batchSize) {
         this.merger = merger;
-        this.stagedBatches = merger != null ? new FlatBatch[columnCount] : null;
+        this.stagedBatches = merger != null ? new FlatColumnBatch[columnCount] : null;
         this.stagedColumns = merger != null ? merger.referencedColumns() : null;
         this.rowMatcher = rowMatcher;
         this.predicateView = predicateView;
-        this.flatBatches = predicateView != null ? new FlatBatch[columnCount] : null;
-        this.nestedBatches = predicateView != null ? new NestedBatch[columnCount] : null;
+        this.flatBatches = predicateView != null ? new FlatColumnBatch[columnCount] : null;
+        this.nestedBatches = predicateView != null ? new NestedColumnBatch[columnCount] : null;
         this.batchSize = batchSize;
     }
 
@@ -96,9 +96,9 @@ final class SelectionEngine {
     ///        could not be; when non-null, every column it holds a matcher for ran that
     ///        matcher into its batches' `matches` arrays
     /// @param nestedAt whether the column at a decoded column index arrives as a
-    ///        [NestedBatch] rather than a [FlatBatch]
+    ///        [NestedColumnBatch] rather than a [FlatColumnBatch]
     /// @param deriveElementValidity whether those nested batches arrive without
-    ///        [NestedBatch#elementValidity], for the predicate view to derive it
+    ///        [NestedColumnBatch#elementValidity], for the predicate view to derive it
     static SelectionEngine create(FileSchema schema, ProjectedSchema decoded,
                                   ResolvedPredicate resolved, CompiledBatchFilter compiled,
                                   IntPredicate nestedAt, boolean deriveElementValidity, int batchSize) {

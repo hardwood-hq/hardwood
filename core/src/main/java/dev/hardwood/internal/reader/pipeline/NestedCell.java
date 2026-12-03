@@ -15,7 +15,7 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.decode.PageDecoder;
@@ -23,7 +23,7 @@ import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 
 /// A column's batch under construction, for a column decoded through levels: the work of one column
-/// for one batch of the batch plan, the [NestedBatch] its fill produces and the [NestedSegment]s of
+/// for one batch of the batch plan, the [NestedColumnBatch] its fill produces and the [NestedSegment]s of
 /// the decoded pages placed into it, in page order.
 ///
 /// A cell goes through these steps, each once:
@@ -40,7 +40,7 @@ import dev.hardwood.schema.ColumnSchema;
 ///
 /// The segments and totals are guarded by the column lock until the cell is sealed; the thread
 /// that takes it off the sealed cells then owns it until it is completed.
-public final class NestedCell implements BatchCell<NestedBatch> {
+public final class NestedCell implements BatchCell<NestedColumnBatch> {
 
     final String fileName;
     final boolean alwaysMatches;
@@ -57,7 +57,7 @@ public final class NestedCell implements BatchCell<NestedBatch> {
     /// The page of the last segment placed, which a failure while filling the cell is placed with.
     private PageTask lastPage;
 
-    private NestedBatch columnBatch;
+    private NestedColumnBatch columnBatch;
     public NestedCell(String fileName, boolean alwaysMatches, long firstRow) {
         this.fileName = fileName;
         this.alwaysMatches = alwaysMatches;
@@ -141,7 +141,7 @@ public final class NestedCell implements BatchCell<NestedBatch> {
     }
 
     /// Sets the column's batch the cell's fill produced.
-    void filled(NestedBatch columnBatch) {
+    void filled(NestedColumnBatch columnBatch) {
         this.columnBatch = columnBatch;
     }
 
@@ -161,7 +161,7 @@ public final class NestedCell implements BatchCell<NestedBatch> {
     }
 
     @Override
-    public NestedBatch columnBatch() {
+    public NestedColumnBatch columnBatch() {
         return columnBatch;
     }
 

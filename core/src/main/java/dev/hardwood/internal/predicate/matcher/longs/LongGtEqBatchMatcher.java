@@ -8,7 +8,7 @@
 package dev.hardwood.internal.predicate.matcher.longs;
 
 import dev.hardwood.internal.predicate.LongBatchMatcher;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 
 public final class LongGtEqBatchMatcher implements LongBatchMatcher {
 
@@ -19,7 +19,7 @@ public final class LongGtEqBatchMatcher implements LongBatchMatcher {
     }
 
     @Override
-    public void test(FlatBatch batch, long[] outWords) {
+    public void test(FlatColumnBatch batch, long[] outWords) {
         long[] vals = (long[]) batch.values;
         int n = batch.recordCount;
         long lit = literal;

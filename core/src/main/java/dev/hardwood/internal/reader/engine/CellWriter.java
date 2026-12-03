@@ -21,7 +21,7 @@ import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.Dictionary;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPage;
@@ -375,7 +375,7 @@ final class CellWriter {
             List<FlatCell> completed = new ArrayList<>(1);
             for (FlatSegment segment : task.segments()) {
                 FlatCell cell = segment.cell();
-                FlatBatch batch = cell.allocate(exchanges.get(column), columns.form(column));
+                FlatColumnBatch batch = cell.allocate(exchanges.get(column), columns.form(column));
                 if (binary) {
                     BinaryFill.fill(segment, runs, bytes, (BinaryBatchValues) batch.values, maxDefinitionLevel);
                 }
@@ -403,7 +403,7 @@ final class CellWriter {
     /// statistics proved every record matches, else the matcher's verdict, while the values are in
     /// this job's cache. Cells complete on several jobs at once, each calling `filter` without a
     /// lock: a matcher keeps no state between calls but in the batch and the dictionary.
-    private static void testFilter(ColumnBatchMatcher filter, FlatBatch batch, int records) {
+    private static void testFilter(ColumnBatchMatcher filter, FlatColumnBatch batch, int records) {
         if (batch.filterAlwaysMatches) {
             BitmapWords.fillAllOnes(batch.matches, records);
             return;
@@ -413,7 +413,7 @@ final class CellWriter {
 
     /// Completes the column's batch of a flat cell once its last fill and its seal are both done.
     private void complete(int column, FlatCell cell) {
-        FlatBatch batch = cell.allocate(exchanges.get(column), columns.form(column));
+        FlatColumnBatch batch = cell.allocate(exchanges.get(column), columns.form(column));
         int records = cell.records();
         batch.recordCount = records;
         FlatFill.backfillValidity(cell);

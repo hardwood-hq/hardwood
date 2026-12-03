@@ -30,7 +30,7 @@ import dev.hardwood.Validity;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.decode.ChunkPages;
@@ -172,7 +172,7 @@ class NestedColumnTest {
                 expected = expected.subList(0, maxRows);
             }
             for (int capacity : new int[]{ batchSize, WHOLE_ROW_GROUPS }) {
-                List<NestedBatch> batches = read(file, c, mode, capacity, maxRows);
+                List<NestedColumnBatch> batches = read(file, c, mode, capacity, maxRows);
                 for (int b = 0; b < batches.size(); b++) {
                     assertWellFormed(batches.get(b), column.maxDefinitionLevel(),
                             "column " + c + " capacity " + capacity + " batch " + b);
@@ -212,7 +212,7 @@ class NestedColumnTest {
 
     /// Reads one column of `file`, decoded through levels, with the fixed-size-list fast path on,
     /// ending at `maxRows` rows unless it is `0`.
-    private static List<NestedBatch> read(Path file, int columnIndex, NestedIndexMode mode, int batchSize,
+    private static List<NestedColumnBatch> read(Path file, int columnIndex, NestedIndexMode mode, int batchSize,
                                           long maxRows) throws Exception {
         FileSchema schema;
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
@@ -229,9 +229,9 @@ class NestedColumnTest {
                     ignored -> ReadProjection.of(decoded), null, maxRows);
             try (ReadEngine engine = prepared.start(decoded, List.of(layers), mode, true, false, batchSize, batchSize,
                     List.of(exchange), null)) {
-                List<NestedBatch> batches = new ArrayList<>();
-                NestedBatch batch;
-                while ((batch = (NestedBatch) exchange.poll()) != null && batch.recordCount > 0) {
+                List<NestedColumnBatch> batches = new ArrayList<>();
+                NestedColumnBatch batch;
+                while ((batch = (NestedColumnBatch) exchange.poll()) != null && batch.recordCount > 0) {
                     batches.add(batch);
                 }
                 exchange.checkError();
@@ -337,10 +337,10 @@ class NestedColumnTest {
     /// its levels, its real-items view where it keeps only that. A fixed-width batch of
     /// fixed-size lists keeps no levels; its records show the levels they imply: every value
     /// present, `0` at a record's start and `1` after.
-    private static List<String> records(List<NestedBatch> batches, int maxDefinitionLevel,
+    private static List<String> records(List<NestedColumnBatch> batches, int maxDefinitionLevel,
                                         NestedLevelComputer.Layers layers) {
         List<String> records = new ArrayList<>();
-        for (NestedBatch batch : batches) {
+        for (NestedColumnBatch batch : batches) {
             if (batch.realView != null) {
                 Object realValues = batch.realValues;
                 records.addAll(realRecords(batch.realView, layers, batch.recordCount,
@@ -431,7 +431,7 @@ class NestedColumnTest {
     /// Checks what a batch's arrays must satisfy whatever its capacity: they hold exactly its
     /// values and records, and an all-present batch holds no null. A batch with a real-items view
     /// holds its real leaf values alone, and no record offsets.
-    private static void assertWellFormed(NestedBatch actual, int maxDefinitionLevel, String what) {
+    private static void assertWellFormed(NestedColumnBatch actual, int maxDefinitionLevel, String what) {
         if (actual.allPresent && actual.definitionLevels != null) {
             assertThat(actual.definitionLevels).as(what + " all present levels").containsOnly(maxDefinitionLevel);
         }

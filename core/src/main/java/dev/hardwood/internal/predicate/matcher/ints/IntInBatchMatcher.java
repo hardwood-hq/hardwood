@@ -8,7 +8,7 @@
 package dev.hardwood.internal.predicate.matcher.ints;
 
 import dev.hardwood.internal.predicate.IntBatchMatcher;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 
 /// IN-list matcher for `int` columns. Linear scan over the value list — IN lists
 /// in practice have only a handful of entries.
@@ -21,7 +21,7 @@ public final class IntInBatchMatcher implements IntBatchMatcher {
     }
 
     @Override
-    public void test(FlatBatch batch, long[] outWords) {
+    public void test(FlatColumnBatch batch, long[] outWords) {
         int[] vals = (int[]) batch.values;
         int n = batch.recordCount;
         int fullWords = n >>> 6;

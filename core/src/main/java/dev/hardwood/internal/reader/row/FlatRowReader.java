@@ -31,7 +31,7 @@ import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
@@ -75,7 +75,7 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// nullable validity reference on the hot path so the per-row check
     /// stays a single word load + mask. Sized for the largest batch
     /// [BatchSizing] will produce, so any in-range row index reads as
-    /// present. Set-bit-= -present polarity, matching [FlatBatch#validity].
+    /// present. Set-bit-= -present polarity, matching [FlatColumnBatch#validity].
     static final long[] ALL_PRESENT = allOnes();
 
     private static long[] allOnes() {
@@ -245,7 +245,7 @@ public final class FlatRowReader implements FileAwareRowReader {
         // the selection then evaluates a record at a time, against a view of the predicate
         // columns rather than the reader itself, whose accessors reach the projected columns
         // alone. Which path a filter takes is decided by its shape alone, never by what a file
-        // holds; statistics reach both per row group, on FlatBatch.filterAlwaysMatches.
+        // holds; statistics reach both per row group, on FlatColumnBatch.filterAlwaysMatches.
         CompiledBatchFilter compiledFilter = filter == null
                 ? null
                 : BatchFilterCompiler.tryCompile(filter, schema, decoded::toProjectedIndex, true, true);
@@ -267,14 +267,14 @@ public final class FlatRowReader implements FileAwareRowReader {
             ColumnSchema columnSchema = schema.getColumn(originalIndex);
 
             // Allocate matches[] only when this column actually has a filter installed.
-            // Other columns leave FlatBatch.matches null; the merger reads only the columns its plan references.
+            // Other columns leave FlatColumnBatch.matches null; the merger reads only the columns its plan references.
             final boolean allocateMatches =
                     batchMatchers && i < columnBatchMatchers.length && columnBatchMatchers[i] != null;
             // A leaf whose definition levels tell whether a struct above it is null keeps them.
             final boolean keepsLevels = structs != null && structs.keepsLevels(i);
             BatchExchange buffer = BatchExchange.recyclingEveryHolder(
                     columnSchema.name(), () -> {
-                        FlatBatch b = new FlatBatch();
+                        FlatColumnBatch b = new FlatColumnBatch();
                         b.values = BatchValueForm.of(columnSchema, true).allocate(batchSize);
                         if (b.values instanceof BinaryBatchValues binary) {
                             binary.keepChunks();
@@ -838,14 +838,14 @@ public final class FlatRowReader implements FileAwareRowReader {
             exhausted = true;
             return false;
         }
-        FlatBatch lead = scan.cursor(0).flatBatch();
+        FlatColumnBatch lead = scan.cursor(0).flatBatch();
         currentFileName = lead.fileName;
         for (int i = 0; i < payloadCount; i++) {
             int field = fieldOfColumn[i];
             if (field >= 0) {
                 // a top-level primitive at the position the projection requested it in; a leaf
                 // below a struct is reached through the struct's flyweight
-                FlatBatch batch = scan.cursor(i).flatBatch();
+                FlatColumnBatch batch = scan.cursor(i).flatBatch();
                 installValues(field, batch.values);
                 flatValidity[field] = batch.validity != null ? batch.validity : ALL_PRESENT;
             }

@@ -22,9 +22,9 @@ import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.LeafCompaction;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
@@ -362,7 +362,7 @@ public final class ColumnScan implements Closeable {
     /// `values[]` allocation on the common path. Variable-length
     /// (`BinaryBatchValues`) leaves can't gather in place and get a compacted
     /// copy; validity is rebuilt only when a kept record is null.
-    private static void compactFlatBatchInPlace(FlatBatch batch, int[] kept, int count) {
+    private static void compactFlatBatchInPlace(FlatColumnBatch batch, int[] kept, int count) {
         Object values = batch.values;
         if (values instanceof BinaryBatchValues binary) {
             batch.values = binary.compact(kept, count);
@@ -387,7 +387,7 @@ public final class ColumnScan implements Closeable {
 
     /// Gathers the present/null bits at the kept record positions into a fresh
     /// bitmap. Mirrors the set-bit-=-present polarity of
-    /// [FlatBatch#validity]; returns `null` when no kept record is
+    /// [FlatColumnBatch#validity]; returns `null` when no kept record is
     /// null (the sparse "all present" representation).
     private static long[] compactValidity(long[] src, int[] kept, int count) {
         if (src == null) {
@@ -419,7 +419,7 @@ public final class ColumnScan implements Closeable {
     /// each record is the contiguous level run `[recordOffsets[r], end)`. The
     /// compacted batch carries no real-items view; [ColumnReader] rebuilds it
     /// lazily from the sliced raw arrays, so no layer bookkeeping is rebuilt here.
-    private static NestedBatch compactNestedBatch(NestedBatch src, int[] kept, int count) {
+    private static NestedColumnBatch compactNestedBatch(NestedColumnBatch src, int[] kept, int count) {
         int[] recordOffsets = src.recordOffsets;
 
         // Total kept leaf slots, to size the gather index up front.
@@ -441,7 +441,7 @@ public final class ColumnScan implements Closeable {
         }
         newRecordOffsets[count] = total;
 
-        NestedBatch out = new NestedBatch();
+        NestedColumnBatch out = new NestedColumnBatch();
         out.fileName = src.fileName;
         out.fixedListK = src.fixedListK;
         out.recordCount = count;

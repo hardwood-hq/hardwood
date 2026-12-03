@@ -36,7 +36,7 @@ import dev.hardwood.internal.predicate.matcher.binaries.BinaryShortEqBatchMatche
 import dev.hardwood.internal.predicate.matcher.binaries.BinaryShortInBatchMatcher;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.Dictionary;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.metadata.PhysicalType;
 
 /// Compares [DictionaryBinaryBatchMatcher] with the ordinary per-value loop of its delegate over
@@ -85,10 +85,10 @@ public class DictionarySpacePredicateBenchmark {
     @Param({"65536"})
     private int rows;
 
-    private FlatBatch batch;
+    private FlatColumnBatch batch;
     /// The same values as [#batch] without their dictionary, for the packed contender, which reads
     /// every value's view.
-    private FlatBatch packedBatch;
+    private FlatColumnBatch packedBatch;
     private BinaryBatchMatcher packedMatcher;
     private BinaryBatchMatcher coldDictionaryMatcher;
     private BinaryBatchMatcher hotDictionaryMatcher;
@@ -139,10 +139,10 @@ public class DictionarySpacePredicateBenchmark {
                 Arrays.copyOf(offsets, rows), Arrays.copyOfRange(offsets, 1, rows + 1));
         values.dictionary = dictionary;
         values.dictIndices = dictionaryIndices;
-        batch = new FlatBatch();
+        batch = new FlatColumnBatch();
         batch.values = values;
         batch.recordCount = rows;
-        packedBatch = new FlatBatch();
+        packedBatch = new FlatColumnBatch();
         packedBatch.values = new BinaryBatchValues(bytes,
                 Arrays.copyOf(offsets, rows), Arrays.copyOfRange(offsets, 1, rows + 1));
         packedBatch.recordCount = rows;

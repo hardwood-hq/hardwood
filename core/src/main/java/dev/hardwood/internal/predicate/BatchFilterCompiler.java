@@ -191,7 +191,7 @@ public final class BatchFilterCompiler {
 
     /// `matcher`'s tree rebuilt with its compound matchers numbered from `next[0]` on, so that
     /// each keeps its child's mask in a batch scratch bitmap of its own
-    /// ([dev.hardwood.internal.reader.batch.FlatBatch#matchScratch(int, int)]).
+    /// ([dev.hardwood.internal.reader.batch.FlatColumnBatch#matchScratch(int, int)]).
     private static ColumnBatchMatcher numberSlots(ColumnBatchMatcher matcher, int[] next) {
         if (matcher instanceof AndBatchMatcher and) {
             ColumnBatchMatcher first = numberSlots(and.first(), next);
@@ -253,7 +253,7 @@ public final class BatchFilterCompiler {
         // matchers during recursion; we just splice their sub-plans in. Two
         // mixed-column siblings claiming the same column, or a single-column
         // bucket whose column was already claimed elsewhere, both reject —
-        // `FlatBatch.matches[c]` can hold only one per-row bitmap.
+        // `FlatColumnBatch.matches[c]` can hold only one per-row bitmap.
         Map<Integer, ColumnBatchMatcher> singleColumnBuckets = new LinkedHashMap<>(n);
         Set<Integer> touchedColumns = new HashSet<>(n);
         List<Result> mixedResults = new ArrayList<>(n);

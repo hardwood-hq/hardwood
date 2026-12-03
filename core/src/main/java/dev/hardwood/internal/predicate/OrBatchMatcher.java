@@ -7,7 +7,7 @@
  */
 package dev.hardwood.internal.predicate;
 
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 
 /// Composes two [ColumnBatchMatcher]s evaluated against the same column and
 /// word-OR merges their bit masks. Used when an eligible subtree has multiple
@@ -38,7 +38,7 @@ public final class OrBatchMatcher implements ColumnBatchMatcher {
     }
 
     @Override
-    public void test(FlatBatch batch, long[] outWords) {
+    public void test(FlatColumnBatch batch, long[] outWords) {
         long[] scratch = batch.matchScratch(slot, outWords.length);
         first.test(batch, outWords);
         second.test(batch, scratch);

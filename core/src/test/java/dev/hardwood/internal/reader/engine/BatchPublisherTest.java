@@ -16,7 +16,7 @@ import java.util.function.LongUnaryOperator;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.reader.batch.BatchExchange;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.reader.pipeline.BatchCell;
 import dev.hardwood.internal.reader.plan.BatchPlan;
@@ -204,25 +204,25 @@ class BatchPublisherTest {
     }
 
     private static TestCell cell(BatchExchange exchange, long firstRow) {
-        return new TestCell(firstRow, (FlatBatch) exchange.newBatch());
+        return new TestCell(firstRow, (FlatColumnBatch) exchange.newBatch());
     }
 
     /// The batches the exchange holds, in publish order, up to its end.
-    private static List<FlatBatch> drain(BatchExchange exchange) throws IOException, InterruptedException {
-        List<FlatBatch> batches = new ArrayList<>();
-        for (FlatBatch b = (FlatBatch) exchange.poll(); b != null; b = (FlatBatch) exchange.poll()) {
+    private static List<FlatColumnBatch> drain(BatchExchange exchange) throws IOException, InterruptedException {
+        List<FlatColumnBatch> batches = new ArrayList<>();
+        for (FlatColumnBatch b = (FlatColumnBatch) exchange.poll(); b != null; b = (FlatColumnBatch) exchange.poll()) {
             batches.add(b);
         }
         return batches;
     }
 
     /// A cell holding a batch of its exchange, complete as soon as it is marked so.
-    private static final class TestCell implements BatchCell<FlatBatch> {
+    private static final class TestCell implements BatchCell<FlatColumnBatch> {
         private final long firstRow;
-        private final FlatBatch batch;
+        private final FlatColumnBatch batch;
         private long batchIndex = -1;
 
-        TestCell(long firstRow, FlatBatch batch) {
+        TestCell(long firstRow, FlatColumnBatch batch) {
             this.firstRow = firstRow;
             this.batch = batch;
         }
@@ -243,7 +243,7 @@ class BatchPublisherTest {
         }
 
         @Override
-        public FlatBatch columnBatch() {
+        public FlatColumnBatch columnBatch() {
             return batch;
         }
 

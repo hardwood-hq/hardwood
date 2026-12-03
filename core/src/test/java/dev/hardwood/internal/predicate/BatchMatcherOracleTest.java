@@ -31,7 +31,7 @@ import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.internal.predicate.ResolvedPredicate.BinaryPredicate.Comparison;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryBatchValuesFixtures;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
@@ -892,8 +892,8 @@ class BatchMatcherOracleTest {
                     moments[i], momentNulls.get(i));
         }
 
-        FlatBatch batch(int projectedIdx) {
-            FlatBatch b = new FlatBatch();
+        FlatColumnBatch batch(int projectedIdx) {
+            FlatColumnBatch b = new FlatColumnBatch();
             switch (projectedIdx) {
                 case COL_ID -> {
                     b.values = ids;

@@ -13,7 +13,7 @@ Related documents:
 
 ## Which columns are nested
 
-A column is decoded through its levels into `NestedBatch`es when:
+A column is decoded through its levels into `NestedColumnBatch`es when:
 
 | Reader | Condition |
 |---|---|
@@ -105,7 +105,7 @@ Invariants:
 - **Cells are filled on the decode pool only.** No thread applying a result fills a cell, so the pool size bounds the read's decode parallelism ([THREADING.md](THREADING.md#thread-inventory)).
 - **Every column chunk begins with a record.** A chunk's first page with values whose first repetition level is not `0` fails the read with a `ParquetReadException`, placed at that page: a record never spans two row groups. Later pages may begin inside a record, unless masked, since trimming needs each masked page to open a record ([Masked pages](#masked-pages)), and unless the page before it in the chunk is skipped or drops its last record by its mask: those leading values belong to no record the column holds, so the page fails the read with a `ParquetReadException`. The placer tells a skipped page from the ordinal each page carries within its chunk.
 
-`NestedBatch.allPresent` records whether every page with a segment in the batch passed the all-present gate.
+`NestedColumnBatch.allPresent` records whether every page with a segment in the batch passed the all-present gate.
 
 Tests: `NestedColumnTest`, which compares each read, at several batch capacities, with the records `ReferencePageDecoder` decodes, `ColumnPlacerTest`, `ShuffledTaskOrderTest`, which decodes pages ahead of the pages before them, `NestedV1MidRecordPagesTest`, `NestedDictBatchBoundaryTest`, `ColumnReaderBatchArrayIdentityTest`, `FileLogicalTypeTest`, `NestedV2NoIndexMaskingTest`, `NestedV1NoIndexFallbackTest`, `WideListBatchBoundTest`, `BadDataHandlingTest` (parquet-testing-runner).
 

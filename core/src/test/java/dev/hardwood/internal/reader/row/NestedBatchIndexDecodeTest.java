@@ -9,7 +9,7 @@ package dev.hardwood.internal.reader.row;
 
 import org.junit.jupiter.api.Test;
 
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.metadata.FieldPath;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
@@ -52,7 +52,7 @@ class NestedBatchIndexDecodeTest {
     }
 
     private static NestedBatchIndex int8Batch(int... values) {
-        NestedBatch col = new NestedBatch();
+        NestedColumnBatch col = new NestedColumnBatch();
         col.values = values;
         col.valueCount = values.length;
         col.recordCount = values.length;
@@ -60,7 +60,7 @@ class NestedBatchIndexDecodeTest {
         col.fileName = "nested.parquet";
         ColumnSchema schema = new ColumnSchema(FieldPath.of("s", "i8"), PhysicalType.INT32,
                 RepetitionType.REQUIRED, null, 0, 0, 0, INT_8, null);
-        return NestedBatchIndex.buildFromBatches(new NestedBatch[] { col }, new ColumnSchema[] { schema },
+        return NestedBatchIndex.buildFromBatches(new NestedColumnBatch[] { col }, new ColumnSchema[] { schema },
                 null, null, null);
     }
 }

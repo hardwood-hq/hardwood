@@ -19,7 +19,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryBatchValuesFixtures;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.variant.ShredLevel;
 import dev.hardwood.internal.variant.ShredLevel.Typed;
 import dev.hardwood.internal.variant.VariantMetadata;
@@ -118,13 +118,13 @@ class VariantShredReassemblerTest {
         ShredLevel root = new ShredLevel(-1, 0,
                 new Typed.Primitive(0, 1, PhysicalType.BYTE_ARRAY, LogicalType.decimal(20, 2)));
 
-        NestedBatch typedCol = new NestedBatch();
+        NestedColumnBatch typedCol = new NestedColumnBatch();
         typedCol.values = BinaryBatchValuesFixtures.contiguous(new byte[0], new int[] { 0, 0 });
         typedCol.valueCount = 1;
         typedCol.recordCount = 1;
         typedCol.definitionLevels = new int[] { 1 };
         NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(
-                new NestedBatch[] { typedCol }, null, null, null, null);
+                new NestedColumnBatch[] { typedCol }, null, null, null, null);
 
         VariantShredReassembler reassembler = new VariantShredReassembler();
         reassembler.setCurrentMetadata(new VariantMetadata(METADATA_DUP));
@@ -231,18 +231,18 @@ class VariantShredReassemblerTest {
         ShredLevel root = new ShredLevel(0, 1,
                 new Typed.Primitive(1, 1, PhysicalType.INT64, null));
 
-        NestedBatch valueCol = new NestedBatch();
+        NestedColumnBatch valueCol = new NestedColumnBatch();
         valueCol.values = BinaryBatchValuesFixtures.contiguous(new byte[0], new int[] { 0, 0 });
         valueCol.valueCount = 1;
         valueCol.recordCount = 1;
         valueCol.definitionLevels = new int[] { 0 };
-        NestedBatch typedCol = new NestedBatch();
+        NestedColumnBatch typedCol = new NestedColumnBatch();
         typedCol.values = new long[] { 0L };
         typedCol.valueCount = 1;
         typedCol.recordCount = 1;
         typedCol.definitionLevels = new int[] { 0 };
         NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(
-                new NestedBatch[] { valueCol, typedCol }, null, null, null, null);
+                new NestedColumnBatch[] { valueCol, typedCol }, null, null, null, null);
 
         VariantShredReassembler reassembler = new VariantShredReassembler();
         reassembler.setCurrentMetadata(new VariantMetadata(METADATA_DUP));
@@ -258,7 +258,7 @@ class VariantShredReassemblerTest {
         ShredLevel element = new ShredLevel(-1, 0, new Typed.Primitive(1, 3, PhysicalType.INT64, null));
         ShredLevel root = new ShredLevel(0, 1, new Typed.Array(1, 2, 1, element));
 
-        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedBatch[] {
+        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedColumnBatch[] {
                 binaryColumn(encode(buf -> VariantValueEncoder.writeInt8(buf, 0, 5)), 1),
                 longColumn(7L, 3, null) }, null, null, null, null);
 
@@ -274,7 +274,7 @@ class VariantShredReassemblerTest {
         ShredLevel outerElement = new ShredLevel(1, 3, new Typed.Array(3, 4, 2, innerElement));
         ShredLevel root = new ShredLevel(0, 1, new Typed.Array(1, 2, 1, outerElement));
 
-        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedBatch[] {
+        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedColumnBatch[] {
                 binaryColumn(new byte[0], 0),
                 binaryColumn(encode(buf -> VariantValueEncoder.writeInt8(buf, 0, 5)), 3),
                 longColumn(7L, 5, new int[][] { { 0, 1 }, { 0, 1 } }) }, null, null, null, null);
@@ -295,7 +295,7 @@ class VariantShredReassemblerTest {
         ShredLevel root = new ShredLevel(0, 1, new Typed.Array(1, 2, 1, element));
 
         byte[] variantNull = encode(buf -> VariantValueEncoder.writeNull(buf, 0));
-        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedBatch[] {
+        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedColumnBatch[] {
                 binaryColumn(new byte[0], 0),
                 binaryColumn(variantNull, 3),
                 longColumn(0L, 3, null) }, null, null, null, null);
@@ -318,7 +318,7 @@ class VariantShredReassemblerTest {
 
         // col 1 = the element's `value`, null; col 2 = field "a"'s typed_value, defined up to
         // the element's struct
-        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedBatch[] {
+        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedColumnBatch[] {
                 binaryColumn(new byte[0], 0),
                 binaryColumn(new byte[0], 2),
                 longColumn(0L, 4, null) }, null, null, null, null);
@@ -340,7 +340,7 @@ class VariantShredReassemblerTest {
                 new Typed.Object(4, new String[] { "a" }, new ShredLevel[] { fieldA }));
         ShredLevel root = new ShredLevel(0, 1, new Typed.Array(1, 2, 1, element));
 
-        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedBatch[] {
+        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedColumnBatch[] {
                 binaryColumn(new byte[0], 0),
                 binaryColumn(encode(buf -> VariantValueEncoder.writeNull(buf, 0)), 3),
                 longColumn(7L, 6, null) }, null, null, null, null);
@@ -370,17 +370,17 @@ class VariantShredReassemblerTest {
 
     /// Build a single-row batch of one non-null, non-repeated column holding `values`.
     private static NestedBatchIndex singleValueBatch(Object values) {
-        NestedBatch col = new NestedBatch();
+        NestedColumnBatch col = new NestedColumnBatch();
         col.values = values;
         col.valueCount = 1;
         col.recordCount = 1;
         col.definitionLevels = new int[] { 1 };
-        return NestedBatchIndex.buildFromBatches(new NestedBatch[] { col }, null, null, null, null);
+        return NestedBatchIndex.buildFromBatches(new NestedColumnBatch[] { col }, null, null, null, null);
     }
 
     /// A one-value BYTE_ARRAY column holding `value` at definition level `defLevel`.
-    private static NestedBatch binaryColumn(byte[] value, int defLevel) {
-        NestedBatch col = new NestedBatch();
+    private static NestedColumnBatch binaryColumn(byte[] value, int defLevel) {
+        NestedColumnBatch col = new NestedColumnBatch();
         col.values = binary(value);
         col.valueCount = 1;
         col.recordCount = 1;
@@ -390,8 +390,8 @@ class VariantShredReassemblerTest {
 
     /// A one-value INT64 column holding `value` at definition level `defLevel`, with the
     /// `multiLevelOffsets` of the lists it is nested in, by repetition level (`null` for none).
-    private static NestedBatch longColumn(long value, int defLevel, int[][] multiLevelOffsets) {
-        NestedBatch col = new NestedBatch();
+    private static NestedColumnBatch longColumn(long value, int defLevel, int[][] multiLevelOffsets) {
+        NestedColumnBatch col = new NestedColumnBatch();
         col.values = new long[] { value };
         col.valueCount = 1;
         col.recordCount = 1;
@@ -415,20 +415,20 @@ class VariantShredReassemblerTest {
     /// the shredded field's INT64 `typed_value`. Both are non-null at def level
     /// 1. Repetition/record offsets are left null (non-repeated columns).
     private static NestedBatchIndex singleRowObjectBatch(byte[] valueObject, long typedFieldValue) {
-        NestedBatch valueCol = new NestedBatch();
+        NestedColumnBatch valueCol = new NestedColumnBatch();
         valueCol.values = BinaryBatchValuesFixtures.contiguous(valueObject, new int[] { 0, valueObject.length });
         valueCol.valueCount = 1;
         valueCol.recordCount = 1;
         valueCol.definitionLevels = new int[] { 1 };
 
-        NestedBatch typedCol = new NestedBatch();
+        NestedColumnBatch typedCol = new NestedColumnBatch();
         typedCol.values = new long[] { typedFieldValue };
         typedCol.valueCount = 1;
         typedCol.recordCount = 1;
         typedCol.definitionLevels = new int[] { 1 };
 
         return NestedBatchIndex.buildFromBatches(
-                new NestedBatch[] { valueCol, typedCol },
+                new NestedColumnBatch[] { valueCol, typedCol },
                 null, null, null, null);
     }
 }

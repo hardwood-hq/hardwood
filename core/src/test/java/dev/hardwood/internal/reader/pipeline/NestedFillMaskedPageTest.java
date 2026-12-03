@@ -19,7 +19,7 @@ import dev.hardwood.internal.TestDecodeBuffers;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
@@ -58,7 +58,7 @@ class NestedFillMaskedPageTest {
         NestedCell cell = cell(regular, 0, 2);
         add(cell, fixed, 0, 2);
 
-        NestedBatch batch = column.fill(cell);
+        NestedColumnBatch batch = column.fill(cell);
 
         assertThat(batch.fixedListK).isZero();
         assertThat(batch.recordCount).isEqualTo(4);
@@ -74,7 +74,7 @@ class NestedFillMaskedPageTest {
         Column column = column(PhysicalType.INT32);
         NestedPageTask fixed = page(intPage(new int[]{ 10, 11, 20, 21, 30, 31 }, null, null, 2), new int[]{ 0, 1, 2, 3 });
 
-        NestedBatch batch = column.fill(cell(fixed, 0, 2));
+        NestedColumnBatch batch = column.fill(cell(fixed, 0, 2));
 
         assertThat(batch.fixedListK).isEqualTo(2);
         assertThat(batch.definitionLevels).isNull();
@@ -93,8 +93,8 @@ class NestedFillMaskedPageTest {
                 new int[]{ 3, 2, 1, 3, 3, 2, 3, 3, 3, 3 }, new int[]{ 0, 1, 0, 0, 1, 0, 1, 0, 0, 1 }, 0),
                 new int[]{ 2, 3, 4, 6 });
 
-        NestedBatch first = column.fill(cell(page, 0, 2));
-        NestedBatch second = column.fill(cell(page, 2, 3));
+        NestedColumnBatch first = column.fill(cell(page, 0, 2));
+        NestedColumnBatch second = column.fill(cell(page, 2, 3));
 
         assertThat(first.recordOffsets).containsExactly(0, 2, 3);
         assertThat(first.repetitionLevels).containsExactly(0, 1, 0);
@@ -119,8 +119,8 @@ class NestedFillMaskedPageTest {
         NestedPageTask page = page(new PageDecoder.DecodedPage(def.length, def, rep, 0, null, values, null),
                 new int[]{ 1, 2, 3, 5 }, scratch);
 
-        NestedBatch first = column.fill(cell(page, 0, 2));
-        NestedBatch second = column.fill(cell(page, 2, 3));
+        NestedColumnBatch first = column.fill(cell(page, 0, 2));
+        NestedColumnBatch second = column.fill(cell(page, 2, 3));
 
         assertThat(strings(first)).containsExactly("bb", "ccc", "dd");
         assertThat(first.recordOffsets).containsExactly(0, 1, 3);
@@ -167,7 +167,7 @@ class NestedFillMaskedPageTest {
 
     private record Column(ColumnSchema schema, NestedLevelComputer.Layers layers) {
 
-        NestedBatch fill(NestedCell cell) {
+        NestedColumnBatch fill(NestedCell cell) {
             return NestedFill.fill(cell, BatchExchange.detachingNested(schema.name(), 16), schema, BatchValueForm.of(schema), layers,
                     NestedIndexMode.ALL_ITEMS, new BinaryBatchValues.ViewDemand(), TestDecodeBuffers.create());
         }
@@ -219,13 +219,13 @@ class NestedFillMaskedPageTest {
     }
 
     /// The batch's values at its present elements.
-    private static int[] presentInts(NestedBatch batch) {
+    private static int[] presentInts(NestedColumnBatch batch) {
         int[] values = (int[]) batch.values;
         return IntStream.range(0, batch.valueCount).filter(v -> batch.definitionLevels[v] == MAX_DEF)
                 .map(v -> values[v]).toArray();
     }
 
-    private static String[] strings(NestedBatch batch) {
+    private static String[] strings(NestedColumnBatch batch) {
         BinaryBatchValues values = (BinaryBatchValues) batch.values;
         String[] strings = new String[batch.valueCount];
         for (int i = 0; i < batch.valueCount; i++) {

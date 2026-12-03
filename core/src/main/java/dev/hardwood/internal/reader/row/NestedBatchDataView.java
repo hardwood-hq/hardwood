@@ -17,7 +17,7 @@ import java.util.UUID;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.variant.PqVariantImpl;
 import dev.hardwood.internal.variant.VariantMetadata;
@@ -86,11 +86,11 @@ public final class NestedBatchDataView {
         }
     }
 
-    /// Install batch data from [NestedBatch] objects whose index fields are
+    /// Install batch data from [NestedColumnBatch] objects whose index fields are
     /// already computed: by the cell's fill before publish, or, for the
     /// predicate columns of an exact-filtered `ColumnReader`, by the
     /// `SelectionEngine`.
-    public void setBatchData(NestedBatch[] batches, ColumnSchema[] columnSchemas, String fileName) {
+    public void setBatchData(NestedColumnBatch[] batches, ColumnSchema[] columnSchemas, String fileName) {
         this.batchIndex = NestedBatchIndex.buildFromBatches(
                 batches, columnSchemas, schema, projectedSchema, fieldMap);
         this.currentFileName = fileName;

@@ -21,8 +21,8 @@ import java.util.function.IntPredicate;
 
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
-import dev.hardwood.internal.reader.batch.FlatBatch;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ColumnRequests;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -72,7 +72,7 @@ public final class PredicateView implements InPlaceBinaryAccessor {
     /// Decoded column index of each nested predicate column, in the nested projection's order.
     private final int[] nestedProjected;
     private final ColumnSchema[] nestedSchemas;
-    private final NestedBatch[] nestedBatches;
+    private final NestedColumnBatch[] nestedBatches;
     /// Whether the nested batches arrive without element validity, so that [#refresh] derives it
     /// from the definition levels.
     private final boolean deriveElementValidity;
@@ -99,7 +99,7 @@ public final class PredicateView implements InPlaceBinaryAccessor {
         this.nestedView = nestedView;
         this.nestedProjected = nestedProjected;
         this.nestedSchemas = nestedSchemas;
-        this.nestedBatches = new NestedBatch[nestedProjected.length];
+        this.nestedBatches = new NestedColumnBatch[nestedProjected.length];
         this.deriveElementValidity = deriveElementValidity;
         this.indexByColumn = indexByColumn;
         this.variantLeafBase = variantLeafBase;
@@ -112,9 +112,9 @@ public final class PredicateView implements InPlaceBinaryAccessor {
     /// @param decoded the columns the reader decodes, predicate columns included ([dev.hardwood.internal.schema.ReadProjection#decoded()])
     /// @param resolved the predicate
     /// @param nestedAt whether the column at an decoded column index arrives as a
-    ///        [NestedBatch] rather than a flat [FlatBatch]
+    ///        [NestedColumnBatch] rather than a flat [FlatColumnBatch]
     /// @param deriveElementValidity whether the nested batches arrive without
-    ///        [NestedBatch#elementValidity], for [#refresh] to derive it
+    ///        [NestedColumnBatch#elementValidity], for [#refresh] to derive it
     public static PredicateView create(FileSchema schema, ProjectedSchema decoded,
                                        ResolvedPredicate resolved, IntPredicate nestedAt,
                                        boolean deriveElementValidity) {
@@ -285,15 +285,15 @@ public final class PredicateView implements InPlaceBinaryAccessor {
     /// @param nestedBatches the nested batches by decoded column index; only the nested
     ///        predicate columns' entries are read
     /// @param fileName the file the batches came from
-    public void refresh(FlatBatch[] flatBatches, NestedBatch[] nestedBatches, String fileName) {
+    public void refresh(FlatColumnBatch[] flatBatches, NestedColumnBatch[] nestedBatches, String fileName) {
         for (int slot = 0; slot < flatProjected.length; slot++) {
-            FlatBatch batch = flatBatches[flatProjected[slot]];
+            FlatColumnBatch batch = flatBatches[flatProjected[slot]];
             flatValues[slot] = batch.values;
             flatValidity[slot] = batch.validity;
         }
         if (nestedView != null) {
             for (int j = 0; j < nestedProjected.length; j++) {
-                NestedBatch batch = nestedBatches[nestedProjected[j]];
+                NestedColumnBatch batch = nestedBatches[nestedProjected[j]];
                 if (deriveElementValidity) {
                     batch.elementValidity = NestedLevelComputer.computeElementValidity(
                             batch.definitionLevels, batch.valueCount, nestedSchemas[j].maxDefinitionLevel());

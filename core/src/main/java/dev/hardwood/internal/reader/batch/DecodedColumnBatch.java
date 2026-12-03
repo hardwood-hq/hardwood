@@ -9,12 +9,12 @@ package dev.hardwood.internal.reader.batch;
 
 /// A decoded column's batch: the column's values for one batch of the read's batch plan, as its
 /// cell fills it and its [BatchExchange] publishes it to the consumer. A column without levels
-/// fills a [FlatBatch], one decoded through levels a [NestedBatch].
+/// fills a [FlatColumnBatch], one decoded through levels a [NestedColumnBatch].
 ///
 /// The two are subclasses of this class and not of each other, so that each stays a leaf type
 /// for the JIT's class hierarchy analysis; the fields below are not dispatched, and reading
 /// them through either type costs what a field of its own does.
-public abstract sealed class DecodedBatch permits FlatBatch, NestedBatch {
+public abstract sealed class DecodedColumnBatch permits FlatColumnBatch, NestedColumnBatch {
 
     /// The column's values: a typed primitive array (`int[]`, `long[]`, …) for a fixed-width
     /// physical type, a [BinaryBatchValues] for a byte-array type.

@@ -23,7 +23,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.row.ColumnScan;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,7 +48,7 @@ class DictionarySpaceEvaluationTest {
                      .build()) {
             assertThat(rows.hasNext()).isTrue();
 
-            FlatBatch batch = currentFlatBatch(rows);
+            FlatColumnBatch batch = currentFlatBatch(rows);
             BinaryBatchValues values = (BinaryBatchValues) batch.values;
             int[] activeIndices = Arrays.copyOf(values.dictIndices, batch.recordCount);
             assertThat(activeIndices).contains(-1);
@@ -130,7 +130,7 @@ class DictionarySpaceEvaluationTest {
         return labels;
     }
 
-    private static FlatBatch currentFlatBatch(RowReader reader)
+    private static FlatColumnBatch currentFlatBatch(RowReader reader)
             throws ReflectiveOperationException {
         Field field = reader.getClass().getDeclaredField("scan");
         field.setAccessible(true);

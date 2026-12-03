@@ -21,7 +21,7 @@ package dev.hardwood.internal.reader.batch;
 /// `multiLevelOffsets[k]` holds the offsets of the `REPEATED` layer at repetition level `k + 1`,
 /// sentinel-suffixed: length `count(k) + 1`, with the final entry equal to the count at the next
 /// inner level (or [#valueCount] for the innermost).
-public final class NestedBatch extends DecodedBatch {
+public final class NestedColumnBatch extends DecodedColumnBatch {
     // Raw arrays (written by the cell's fill, NestedFill). `values` holds one value per leaf
     // position; on the REAL_VIEW path it holds the real leaf values alone, as `realValues` does,
     // and `recordOffsets` is null.

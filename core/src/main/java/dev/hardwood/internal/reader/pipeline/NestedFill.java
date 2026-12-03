@@ -14,7 +14,7 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.batch.PlainBytes;
@@ -62,7 +62,7 @@ final class NestedFill {
     ///
     /// @throws IllegalStateException if the cell's values draw on two dictionaries, or its bytes
     ///         would exceed 2 GB
-    static NestedBatch fill(NestedCell cell, BatchExchange exchange, ColumnSchema column,
+    static NestedColumnBatch fill(NestedCell cell, BatchExchange exchange, ColumnSchema column,
                             BatchValueForm form,
                             NestedLevelComputer.Layers layers, NestedIndexMode mode,
                             BinaryBatchValues.ViewDemand viewDemand, DecodeBuffers buffers) {
@@ -132,7 +132,7 @@ final class NestedFill {
             requireAllSlots(dest, slots);
         }
 
-        NestedBatch batch = (NestedBatch) exchange.newBatch();
+        NestedColumnBatch batch = (NestedColumnBatch) exchange.newBatch();
         batch.values = out;
         batch.recordCount = records;
         batch.valueCount = values;

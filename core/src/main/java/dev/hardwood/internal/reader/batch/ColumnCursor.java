@@ -13,8 +13,8 @@ import java.io.InterruptedIOException;
 import dev.hardwood.schema.ColumnSchema;
 
 /// One decoded column of a read, as its consumer takes it: the [BatchExchange] the column
-/// publishes into, and the batch most recently taken from it, a [FlatBatch] or, where
-/// [#isNested()], a [NestedBatch]. The column readers and both row readers take their batches
+/// publishes into, and the batch most recently taken from it, a [FlatColumnBatch] or, where
+/// [#isNested()], a [NestedColumnBatch]. The column readers and both row readers take their batches
 /// through cursors, and advance a read's cursors together through
 /// [#advance(ColumnCursor\[\], int)], which holds them to one batch plan.
 ///
@@ -28,7 +28,7 @@ public final class ColumnCursor {
     private final BatchExchange exchange;
     private final boolean nested;
 
-    private DecodedBatch batch;
+    private DecodedColumnBatch batch;
     private boolean exhausted;
     /// The failure of a step this cursor led, which every later step raises again.
     private Throwable failure;
@@ -46,8 +46,8 @@ public final class ColumnCursor {
         return layers.count() > 0 || column.maxRepetitionLevel() > 0;
     }
 
-    /// The cursor over `exchange`, which publishes [NestedBatch]es where `nested` is set and
-    /// [FlatBatch]es otherwise.
+    /// The cursor over `exchange`, which publishes [NestedColumnBatch]es where `nested` is set and
+    /// [FlatColumnBatch]es otherwise.
     public static ColumnCursor of(BatchExchange exchange, boolean nested) {
         return new ColumnCursor(exchange, nested);
     }
@@ -153,7 +153,7 @@ public final class ColumnCursor {
         if (exhausted) {
             return false;
         }
-        DecodedBatch next;
+        DecodedColumnBatch next;
         try {
             next = exchange.poll();
         }
@@ -188,22 +188,22 @@ public final class ColumnCursor {
     }
 
     /// The current batch; `null` when no batch is current.
-    public DecodedBatch batch() {
+    public DecodedColumnBatch batch() {
         return batch;
     }
 
     /// The current flat batch; `null` for a nested column or when no batch is current.
-    public FlatBatch flatBatch() {
-        return nested ? null : (FlatBatch) batch;
+    public FlatColumnBatch flatBatch() {
+        return nested ? null : (FlatColumnBatch) batch;
     }
 
     /// The current nested batch; `null` for a flat column or when no batch is current.
-    public NestedBatch nestedBatch() {
-        return nested ? (NestedBatch) batch : null;
+    public NestedColumnBatch nestedBatch() {
+        return nested ? (NestedColumnBatch) batch : null;
     }
 
     /// Replaces the current nested batch with a compacted copy of it.
-    public void replaceNestedBatch(NestedBatch batch) {
+    public void replaceNestedBatch(NestedColumnBatch batch) {
         this.batch = batch;
     }
 

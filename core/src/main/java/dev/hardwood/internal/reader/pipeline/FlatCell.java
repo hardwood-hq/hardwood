@@ -17,10 +17,10 @@ import java.util.concurrent.locks.ReentrantLock;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 
 /// A flat column's batch under construction: the work of one column for one batch of the
-/// batch plan, the [FlatBatch] it fills and the [FlatSegment]s placed into it in page order.
+/// batch plan, the [FlatColumnBatch] it fills and the [FlatSegment]s placed into it in page order.
 ///
 /// A cell goes through these steps, each once:
 ///
@@ -40,7 +40,7 @@ import dev.hardwood.internal.reader.batch.FlatBatch;
 /// the cell's values without a lock; the validity words at the edges of a segment's bits are
 /// merged atomically ([FlatFill]). A binary column's segments copy their plain bytes into chunks
 /// of their own ([BinaryFill]), so no fill waits for another.
-public final class FlatCell implements BatchCell<FlatBatch> {
+public final class FlatCell implements BatchCell<FlatColumnBatch> {
 
     /// [#plannedRecords] of a cell whose batch the plan leaves open past the row group it opens in.
     static final int UNKNOWN_RECORDS = -1;
@@ -72,7 +72,7 @@ public final class FlatCell implements BatchCell<FlatBatch> {
     private long batchIndex = -1;
 
     /// The column's batch, created by [#allocate].
-    private FlatBatch columnBatch;
+    private FlatColumnBatch columnBatch;
     /// Set once [#columnBatch] holds its arrays.
     private volatile boolean allocated;
     private final ReentrantLock allocation = new ReentrantLock();
@@ -122,12 +122,12 @@ public final class FlatCell implements BatchCell<FlatBatch> {
     /// did: a returned holder's array when it is large enough, a new one otherwise. Runs on the first task that reaches the cell; another that reaches it
     /// meanwhile parks on the cell's lock until the array exists, rather than spinning while it is
     /// zeroed, and the lock orders the array's creation before its writes into it.
-    public FlatBatch allocate(BatchExchange exchange, BatchValueForm form) {
+    public FlatColumnBatch allocate(BatchExchange exchange, BatchValueForm form) {
         if (!allocated) {
             allocation.lock();
             try {
                 if (!allocated) {
-                    FlatBatch taken = (FlatBatch) exchange.newBatch();
+                    FlatColumnBatch taken = (FlatColumnBatch) exchange.newBatch();
                     if (taken.values == null || taken.capacity < capacity) {
                         taken.values = form.allocate(capacity);
                         taken.capacity = capacity;
@@ -166,7 +166,7 @@ public final class FlatCell implements BatchCell<FlatBatch> {
 
     /// The column's batch, once [#allocate] ran.
     @Override
-    public FlatBatch columnBatch() {
+    public FlatColumnBatch columnBatch() {
         return columnBatch;
     }
 

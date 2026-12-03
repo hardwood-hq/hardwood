@@ -11,7 +11,7 @@ import java.util.Arrays;
 
 /// Word-shape bitmap helpers: shared by the validity producers
 /// ([dev.hardwood.internal.reader.pipeline.FlatFill], [NestedLevelComputer]), whose set bit is a
-/// present value, matching [FlatBatch#validity]; and by the readers of a batch's selection,
+/// present value, matching [FlatColumnBatch#validity]; and by the readers of a batch's selection,
 /// whose set bit is a matching record. A bitmap may hold stale bits past the records of its
 /// batch, so every reading helper takes the bound it reads up to.
 public final class BitmapWords {

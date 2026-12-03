@@ -17,9 +17,9 @@ import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.LeafCompaction;
-import dev.hardwood.internal.reader.batch.NestedBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.row.ColumnScan;
 import dev.hardwood.internal.reader.row.LogicalAccessorKind;
@@ -87,9 +87,9 @@ public class ColumnReader implements Closeable {
     private final boolean groupMember;
 
     // Current batch state, adopted from the payload cursor (flat uses
-    // FlatBatch, nested uses NestedBatch)
-    private FlatBatch currentFlatBatch;
-    private NestedBatch currentNestedBatch;
+    // FlatColumnBatch, nested uses NestedColumnBatch)
+    private FlatColumnBatch currentFlatBatch;
+    private NestedColumnBatch currentNestedBatch;
     private int recordCount;
 
     // Real-items-only view for nested batches, computed lazily and cached per
@@ -483,7 +483,7 @@ public class ColumnReader implements Closeable {
         else {
             // A batch derived by consumer-side record selection carries no precomputed
             // view; build it from the sliced levels.
-            NestedBatch b = currentNestedBatch;
+            NestedColumnBatch b = currentNestedBatch;
             currentRealView = NestedLevelComputer.realView(b.definitionLevels, b.repetitionLevels, b.valueCount,
                     b.recordCount, b.fixedListK, false, column.maxDefinitionLevel(), layers, true);
         }
@@ -516,7 +516,7 @@ public class ColumnReader implements Closeable {
         if (!nested) {
             return currentFlatBatch.values;
         }
-        NestedBatch batch = currentNestedBatch;
+        NestedColumnBatch batch = currentNestedBatch;
         if (batch.realValues != null) {
             return batch.realValues;               // written at the real positions by the cell's fill
         }

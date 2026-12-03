@@ -9,7 +9,7 @@ package dev.hardwood.internal.reader.row;
 
 import java.util.List;
 
-import dev.hardwood.internal.reader.batch.FlatBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.row.PqStruct;
@@ -26,7 +26,7 @@ import dev.hardwood.schema.SchemaNode;
 /// A flat batch reduces each leaf's definition levels to a present bit, which cannot tell a
 /// null leaf from a null struct above it. For every struct that can be null, the leaf the
 /// struct's nullness is read from (its first projected leaf, as [PqStructImpl] reads it) keeps
-/// its definition levels in [FlatBatch#definitionLevels]. From them each batch
+/// its definition levels in [FlatColumnBatch#definitionLevels]. From them each batch
 /// derives, for a top-level struct, a bitmap of the rows that hold it, which the reader keeps in
 /// the struct field's validity slot.
 ///
@@ -114,7 +114,7 @@ final class FlatStructs {
         long[][] columnValidity = new long[columnCount][];
         int[][] levels = new int[columnCount][];
         for (int column = 0; column < columnCount; column++) {
-            FlatBatch columnBatch = scan.cursor(column).flatBatch();
+            FlatColumnBatch columnBatch = scan.cursor(column).flatBatch();
             values[column] = columnBatch.values;
             columnValidity[column] = columnBatch.validity;
             levels[column] = keepsLevels[column] ? columnBatch.definitionLevels : null;
@@ -137,7 +137,7 @@ final class FlatStructs {
     /// @param scan the scan whose current batches these are, the payload's columns first
     void detach(ColumnScan scan) {
         for (int column = 0; column < belowStruct.length; column++) {
-            FlatBatch columnBatch = scan.cursor(column).flatBatch();
+            FlatColumnBatch columnBatch = scan.cursor(column).flatBatch();
             if (belowStruct[column] && columnBatch != null) {
                 columnBatch.values = null;
                 if (columnBatch.definitionLevels != null) {

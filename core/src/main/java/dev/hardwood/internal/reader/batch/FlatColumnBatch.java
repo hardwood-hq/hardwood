@@ -20,7 +20,7 @@ import java.util.Arrays;
 /// representation of "every leaf in this batch is present."
 ///
 /// `values` holds one value per record.
-public final class FlatBatch extends DecodedBatch {
+public final class FlatColumnBatch extends DecodedColumnBatch {
     public long[] validity;
     /// The definition level of each row, for a leaf whose levels tell a reader more than
     /// [#validity] does: whether a struct above it is null. `null` for any other column,

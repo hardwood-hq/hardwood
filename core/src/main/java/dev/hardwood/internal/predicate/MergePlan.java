@@ -8,7 +8,7 @@
 package dev.hardwood.internal.predicate;
 
 /// Plan describing how to merge per-column
-/// [FlatBatch#matches][dev.hardwood.internal.reader.batch.FlatBatch#matches]
+/// [FlatColumnBatch#matches][dev.hardwood.internal.reader.batch.FlatColumnBatch#matches]
 /// bitmaps into a single per-batch combined survivor mask.
 ///
 /// Produced by [BatchFilterCompiler] alongside the per-column
