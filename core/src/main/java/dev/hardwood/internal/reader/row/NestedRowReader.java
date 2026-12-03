@@ -378,7 +378,8 @@ public final class NestedRowReader implements FileAwareRowReader {
 
     /// Takes the next batch of each column in `[from, to)` into [#previousBatches].
     ///
-    /// @return `false` at the end of the stream, or when interrupted
+    /// @return `false` at the end of the stream
+    /// @throws java.io.InterruptedIOException if the thread is interrupted while it waits for a batch
     /// @throws IllegalStateException if a column other than the first has no batch, or a
     ///         batch of another size than the first column's
     private boolean pollColumns(int from, int to) throws IOException {
@@ -388,8 +389,7 @@ public final class NestedRowReader implements FileAwareRowReader {
                 batch = exchanges[i].poll();
             }
             catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
+                throw exchanges[i].interrupted(e);
             }
             if (batch == null || batch.recordCount == 0) {
                 for (int j = 0; j < columnCount; j++) {

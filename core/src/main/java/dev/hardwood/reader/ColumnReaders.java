@@ -146,6 +146,8 @@ public class ColumnReaders implements Closeable {
     ///
     /// @return true if a new aligned batch is available across all readers, false if exhausted
     /// @throws IOException if the bytes could not be read
+    /// @throws java.io.InterruptedIOException if the calling thread is interrupted while it waits
+    ///         for the next batch; its interrupt status stays set
     /// @throws dev.hardwood.reader.ParquetReadException if the file's bytes are not what a
     ///         Parquet file can say: a footer or a page index that will not parse, a
     ///         dictionary page the metadata places outside its column chunk, a page whose
