@@ -110,45 +110,22 @@ final class UnitPageIndex implements PageFilterEvaluator.IndexLookup {
     /// The pages of `allPages` that hold a row of `matchingRows`, each with its mask.
     ///
     /// `allPages` must start at non-decreasing rows, as an OffsetIndex parsed with its chunk's
-    /// checks lists them. Under a filter the pages and the matching intervals are walked together:
-    /// from each interval not yet reached, a binary search finds the page holding its first row,
-    /// and the pages from there to the interval's end are visited, so the pages between two
-    /// intervals are skipped and each interval is passed once. Pages out of order would be missed.
+    /// checks lists them. The pages and the matching intervals are walked together
+    /// ([RowRanges.Walk]): where the next interval starts past a page, a binary search finds the
+    /// page holding its first row, so the pages between two intervals are skipped.
     static List<NeededPage> select(List<PageLocation> allPages, RowRanges matchingRows, long rowGroupRowCount) {
-        if (matchingRows.isAll()) {
-            List<NeededPage> needed = new ArrayList<>(allPages.size());
-            for (int i = 0; i < allPages.size(); i++) {
-                needed.add(new NeededPage(allPages.get(i), PageRowMask.ALL, i, pageRows(allPages, i, rowGroupRowCount)));
+        List<NeededPage> needed = new ArrayList<>(matchingRows.isAll() ? allPages.size() : 8);
+        RowRanges.Walk walk = matchingRows.walk();
+        for (int page = 0; page < allPages.size() && !walk.done(); page++) {
+            if (walk.next() > allPages.get(page).firstRowIndex()) {
+                page = pageHolding(allPages, walk.next(), page);
             }
-            return needed;
-        }
-        List<NeededPage> needed = new ArrayList<>(8);
-        int intervals = matchingRows.intervalCount();
-        int pageCount = allPages.size();
-        int page = 0;
-        for (int interval = 0; interval < intervals && page < pageCount; ) {
-            long intervalStart = matchingRows.intervalStart(interval);
-            long intervalEnd = matchingRows.intervalEnd(interval);
-            page = pageHolding(allPages, intervalStart, page);
-            PageLocation location = allPages.get(page);
-            long pageFirstRow = location.firstRowIndex();
-            while (pageFirstRow < intervalEnd) {
-                PageLocation next = page + 1 < pageCount ? allPages.get(page + 1) : null;
-                long pageEndRow = next != null ? next.firstRowIndex() : rowGroupRowCount;
-                PageRowMask mask = matchingRows.maskForPage(pageFirstRow, pageEndRow, interval);
-                if (mask != null) {
-                    needed.add(new NeededPage(location, mask, page, Math.toIntExact(pageEndRow - pageFirstRow)));
-                }
-                page++;
-                if (next == null) {
-                    break;
-                }
-                location = next;
-                pageFirstRow = pageEndRow;
+            long pageFirstRow = allPages.get(page).firstRowIndex();
+            long pageEndRow = page + 1 < allPages.size() ? allPages.get(page + 1).firstRowIndex() : rowGroupRowCount;
+            PageRowMask mask = walk.mask(pageFirstRow, pageEndRow);
+            if (mask != null) {
+                needed.add(new NeededPage(allPages.get(page), mask, page, Math.toIntExact(pageEndRow - pageFirstRow)));
             }
-            // the intervals ending by the next page's first row lie in the pages visited
-            long nextPageRow = page < pageCount ? pageFirstRow : rowGroupRowCount;
-            interval = matchingRows.firstEndingAfter(nextPageRow, interval);
         }
         return needed;
     }
@@ -167,12 +144,5 @@ final class UnitPageIndex implements PageFilterEvaluator.IndexLookup {
             }
         }
         return low;
-    }
-
-    /// The rows of page `i` by the offset index: up to the next page's first row, or to the end
-    /// of the row group for the last page.
-    private static int pageRows(List<PageLocation> allPages, int i, long rowGroupRowCount) {
-        long pageLastRow = i + 1 < allPages.size() ? allPages.get(i + 1).firstRowIndex() : rowGroupRowCount;
-        return Math.toIntExact(pageLastRow - allPages.get(i).firstRowIndex());
     }
 }

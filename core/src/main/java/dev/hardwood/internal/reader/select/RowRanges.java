@@ -253,10 +253,48 @@ public class RowRanges {
         return PageRowMask.of(result);
     }
 
+    /// A walk of pages in row order over this set, which gives each page its mask.
+    public Walk walk() {
+        return new Walk();
+    }
+
+    /// The masks of pages in row order, each looked for from the first interval that can still
+    /// reach it, so that each interval is passed once rather than once per page. A walker that
+    /// skips pages moves to the one holding [#next()].
+    public final class Walk {
+
+        /// the first interval that can still reach the next page
+        private int interval;
+
+        private Walk() {
+        }
+
+        /// The mask of the page of rows `[first, end)`, as [RowRanges#maskForPage(long, long)].
+        ///
+        /// @throws IllegalArgumentException if the page starts before the previous page's end
+        public PageRowMask mask(long first, long end) {
+            PageRowMask mask = maskForPage(first, end, interval);
+            interval = firstEndingAfter(end, interval);
+            return mask;
+        }
+
+        /// Whether no page from here on holds a row of the set: every interval is passed, or the
+        /// set holds none.
+        public boolean done() {
+            return !all && interval >= intervalCount();
+        }
+
+        /// The first row the next page can still hold, which may lie before that page's first
+        /// row: the first of the interval the walk has reached, `0` for a walk of [RowRanges#ALL];
+        /// not to be called once [#done()].
+        public long next() {
+            return all ? 0 : intervalStart(interval);
+        }
+    }
+
     /// The first interval from `from` on that ends after row `row`: the first that can still reach
-    /// `row` or a later one, [#intervalCount()] where none does. A caller walking rows in order
-    /// passes the interval the previous call returned.
-    public int firstEndingAfter(long row, int from) {
+    /// `row` or a later one, [#intervalCount()] where none does.
+    private int firstEndingAfter(long row, int from) {
         int i = from;
         while (i < intervalCount() && intervalEnd(i) <= row) {
             i++;
