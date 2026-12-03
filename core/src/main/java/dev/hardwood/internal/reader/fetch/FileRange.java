@@ -15,4 +15,9 @@ public record FileRange(long start, int length, String reason) {
     public long end() {
         return start + length;
     }
+
+    /// Whether the range holds part of `[from, to)`.
+    public boolean overlaps(long from, long to) {
+        return start < to && end() > from;
+    }
 }

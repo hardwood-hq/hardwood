@@ -99,6 +99,17 @@ final class RangeFetch {
         return null;
     }
 
+    /// Those of `ranges` that hold part of `[from, to)`, in their order, in a new list the caller may add to.
+    static List<RangeFetch> overlapping(List<RangeFetch> ranges, long from, long to) {
+        List<RangeFetch> found = new ArrayList<>(2);
+        for (RangeFetch r : ranges) {
+            if (r.range.overlaps(from, to)) {
+                found.add(r);
+            }
+        }
+        return found;
+    }
+
     /// `[offset, offset + length)` from those of `ranges` that hold part of it: a slice where one
     /// holds it, a copy where it straddles several; `null` where a range holding part of it has
     /// not arrived, or the ranges leave part of it uncovered. The ranges may come in any order
@@ -107,10 +118,10 @@ final class RangeFetch {
         long end = offset + length;
         List<RangeFetch> parts = null;
         for (RangeFetch r : ranges) {
-            long start = r.range.start();
-            if (start >= end || r.range.end() <= offset) {
+            if (!r.range.overlaps(offset, end)) {
                 continue;
             }
+            long start = r.range.start();
             if (r.bytes.value() == null) {
                 return null;
             }

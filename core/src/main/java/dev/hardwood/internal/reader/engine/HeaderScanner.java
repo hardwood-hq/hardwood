@@ -256,12 +256,7 @@ final class HeaderScanner {
             dictionary = ChunkDictionary.preloaded(preloaded.values());
             start = preloaded.pageEnd();
         }
-        List<RangeFetch> overlapping = new ArrayList<>();
-        for (RangeFetch r : ranges) {
-            if (r.range().start() < end && r.range().end() > start) {
-                overlapping.add(r);
-            }
-        }
+        List<RangeFetch> overlapping = RangeFetch.overlapping(ranges, start, end);
         Scan s = new Scan(u, column, placement, overlapping, start, end, dictionary);
         // inline page statistics are bounds like any other: a column whose bounds this file records
         // in an order this reader cannot read drops no page; the leaves are in the reference file's
@@ -490,14 +485,9 @@ final class HeaderScanner {
         r.output().whenEnded(() -> next(s));
     }
 
+    /// Those of the scan's ranges that hold part of the page `f`.
     private static List<RangeFetch> within(Scan s, Found f) {
-        List<RangeFetch> found = new ArrayList<>(2);
-        for (RangeFetch r : s.ranges()) {
-            if (r.range().start() < f.offset() + f.length() && r.range().end() > f.offset()) {
-                found.add(r);
-            }
-        }
-        return found;
+        return RangeFetch.overlapping(s.ranges(), f.offset(), f.offset() + f.length());
     }
 
     /// The chunk has no page left: its value count must be the metadata's.
