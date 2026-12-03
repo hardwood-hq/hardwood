@@ -9,9 +9,11 @@ package dev.hardwood.internal.reader.batch;
 
 import java.util.Arrays;
 
-/// Word-shape bitmap helpers shared by the validity producers
-/// ([dev.hardwood.internal.reader.pipeline.FlatFill], [NestedLevelComputer]). Set-bit-= -present
-/// polarity, matching [FlatBatch#validity].
+/// Word-shape bitmap helpers: shared by the validity producers
+/// ([dev.hardwood.internal.reader.pipeline.FlatFill], [NestedLevelComputer]), whose set bit is a
+/// present value, matching [FlatBatch#validity]; and by the readers of a batch's selection,
+/// whose set bit is a matching record. A bitmap may hold stale bits past the records of its
+/// batch, so every reading helper takes the bound it reads up to.
 public final class BitmapWords {
 
     private BitmapWords() {
@@ -46,5 +48,66 @@ public final class BitmapWords {
         if (tail != 0) {
             words[fullWords] = -1L >>> (64 - tail);
         }
+    }
+
+    /// The set bits of `words` below `limit`.
+    public static int countSetBits(long[] words, int limit) {
+        int fullWords = limit >>> 6;
+        int count = 0;
+        for (int i = 0; i < fullWords; i++) {
+            count += Long.bitCount(words[i]);
+        }
+        int tail = limit & 63;
+        if (tail != 0) {
+            count += Long.bitCount(words[fullWords] & (-1L >>> (64 - tail)));
+        }
+        return count;
+    }
+
+    /// The position of the set bit below `limit` with `rank` set bits before it.
+    ///
+    /// @throws IllegalArgumentException if `words` holds no more than `rank` set bits below `limit`
+    public static int setBitOfRank(long[] words, int rank, int limit) {
+        int left = rank;
+        int wordCount = (limit + 63) >>> 6;
+        for (int w = 0; w < wordCount; w++) {
+            long word = w == wordCount - 1 ? words[w] & (-1L >>> -limit) : words[w];
+            int bits = Long.bitCount(word);
+            if (left < bits) {
+                for (int i = 0; i < left; i++) {
+                    word &= word - 1;
+                }
+                return (w << 6) + Long.numberOfTrailingZeros(word);
+            }
+            left -= bits;
+        }
+        throw new IllegalArgumentException("No set bit of rank " + rank + " among the " + (rank - left)
+                + " set bits below " + limit);
+    }
+
+    /// Writes the positions of the set bits in `[from, to)` to the start of `positions`, in
+    /// ascending order, and returns how many there are.
+    public static int collectSetBits(long[] words, int from, int to, int[] positions) {
+        int count = 0;
+        if (from >= to) {
+            return 0;
+        }
+        int firstWord = from >>> 6;
+        int lastWord = (to - 1) >>> 6;
+        for (int w = firstWord; w <= lastWord; w++) {
+            long word = words[w];
+            if (w == firstWord) {
+                word &= -1L << from;
+            }
+            if (w == lastWord) {
+                word &= -1L >>> -to;
+            }
+            int base = w << 6;
+            while (word != 0L) {
+                positions[count++] = base + Long.numberOfTrailingZeros(word);
+                word &= word - 1;
+            }
+        }
+        return count;
     }
 }
