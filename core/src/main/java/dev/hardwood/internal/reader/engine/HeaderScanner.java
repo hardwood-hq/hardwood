@@ -40,8 +40,8 @@ import dev.hardwood.reader.ParquetReadException;
 ///
 /// Where its unit's rows end before its own, a chunk's ranges are its first part only: a scan
 /// that reaches their end fetches the rest a piece at a time, and a scan stops once its column
-/// needs no further row (a flat column's pages pass the last row its unit reads, or its placement
-/// has placed its last row). Used under the read's lock, except the scan's work.
+/// needs no further row (the pages of a column without repetition pass the last row its unit
+/// reads, or its placement has placed its last row). Used under the read's lock, except the scan's work.
 final class HeaderScanner {
 
     /// The scan of one chunk: where it stands, in bytes, values and pages.
@@ -280,12 +280,12 @@ final class HeaderScanner {
         next(s);
     }
 
-    /// The failure of a scan of a flat column, its rows its values, whose chunk declares more values
-    /// than its row group holds rows: rows the row group does not hold, a file's fault, which the
+    /// The failure of a scan of a column without repetition, its rows its values, whose chunk declares
+    /// more values than its row group holds rows: rows the row group does not hold, a file's fault, which the
     /// walk would pass unchecked past the last row the read needs. `null` where it declares no more.
     private ParquetReadException valuesPastItsRowGroup(Scan s) {
         long rows = s.unit().listing().metaData().numRows();
-        if (columns.nested(s.column()) || s.values() <= rows) {
+        if (columns.repeated(s.column()) || s.values() <= rows) {
             return null;
         }
         return new ParquetReadException("Invalid column chunk: the column declares " + s.values()
@@ -416,10 +416,10 @@ final class HeaderScanner {
     /// Hands on a data page the scan found, masked to the rows its unit reads, unless it reads
     /// none of its rows.
     private void placeScanned(Scan s, Found f, int values) {
-        // a flat page's rows are its values: the unit's rows mask them, and drop a page they keep
-        // no row of
+        // the rows of a page without repetition are its values: the unit's rows mask them, and drop
+        // a page they keep no row of
         long row = row(s);
-        PageRowMask mask = columns.nested(s.column()) ? PageRowMask.ALL : s.walk.mask(row, row + values);
+        PageRowMask mask = columns.repeated(s.column()) ? PageRowMask.ALL : s.walk.mask(row, row + values);
         if (mask == null) {
             return;
         }
@@ -449,23 +449,24 @@ final class HeaderScanner {
         tracker.add(s.placement(), tracked);
     }
 
-    /// Whether the scan's column needs no further row of the chunk: a flat column's pages pass the
-    /// last row its unit reads, or the column's placement has placed its last row.
+    /// Whether the scan's column needs no further row of the chunk: the pages of a column without
+    /// repetition pass the last row its unit reads, or the column's placement has placed its last
+    /// row.
     private boolean needsNoFurtherRow(Scan s) {
         if (cells.placementEnded(s.column())) {
             return true;
         }
-        if (columns.nested(s.column())) {
+        if (columns.repeated(s.column())) {
             return false;
         }
         return row(s) >= s.unit().plan().rows().endRow();
     }
 
-    /// The first row of the chunk the scan has not passed: a flat column's rows are its values,
-    /// while a column decoded through levels stays at its unit's first, whose rows a header does
-    /// not give.
+    /// The first row of the chunk the scan has not passed: the rows of a column without repetition
+    /// are its values, while a column with repetition stays at its unit's first, whose rows a
+    /// header does not give.
     private long row(Scan s) {
-        return columns.nested(s.column()) ? 0 : s.valuesRead();
+        return columns.repeated(s.column()) ? 0 : s.valuesRead();
     }
 
     /// The key of the first row the scan has not passed.

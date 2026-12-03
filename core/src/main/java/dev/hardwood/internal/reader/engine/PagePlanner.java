@@ -85,7 +85,7 @@ final class PagePlanner {
     }
 
     /// The rows of `u` its filter keeps by the ColumnIndex, where it narrows them: all of them
-    /// where a nested column without an OffsetIndex could not take a page mask.
+    /// where a column with repetition without an OffsetIndex could not take a page mask.
     private RowRanges matching(Unit.AwaitingIndex p, UnitPageIndex indexes) {
         UnitListing u = p.listing();
         if (!pruning.pageFiltering(u)) {
