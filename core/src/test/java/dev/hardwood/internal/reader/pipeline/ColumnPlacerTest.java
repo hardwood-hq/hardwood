@@ -15,7 +15,9 @@ import org.junit.jupiter.api.Test;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageTrimmer;
 import dev.hardwood.internal.reader.plan.BatchPlan;
+import dev.hardwood.internal.reader.plan.NeededPage;
 import dev.hardwood.internal.reader.select.PageRowMask;
+import dev.hardwood.metadata.PageLocation;
 import dev.hardwood.reader.ParquetReadException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -231,7 +233,7 @@ class ColumnPlacerTest {
         ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 2, "c");
         PageDecoder.DecodedPage page = new PageDecoder.DecodedPage(9, null, null, 3, null, null, null);
 
-        placer.place(task(rowGroup, PageTask.UNKNOWN_RECORDS), page, true);
+        placer.place(nestedPage(rowGroup), page, true);
         placer.end();
 
         assertThat(sink.segments).containsExactly(
@@ -408,8 +410,7 @@ class ColumnPlacerTest {
 
     /// A page of a column with repetition, placed through its decoded page, at `pageIndex` of its chunk.
     private PageTask nestedPage(BatchPlan.RowGroupBatches batches, int pageIndex) {
-        return new PageTask(PageRowMask.ALL, PageTask.UNKNOWN_RECORDS, 0, batches.workItemIndex(), pageIndex,
-                batches, null);
+        return new PageTask(planned(pageIndex, 0), 0, true, batches.workItemIndex(), batches, null);
     }
 
     /// A decoded page of a column with repetition whose levels are `repetitionLevels`.
@@ -424,7 +425,12 @@ class ColumnPlacerTest {
     }
 
     private static PageTask task(BatchPlan.RowGroupBatches batches, int records) {
-        return new PageTask(PageRowMask.ALL, records, 0, batches.workItemIndex(), 0, batches, null);
+        return new PageTask(planned(0, records), 0, false, batches.workItemIndex(), batches, null);
+    }
+
+    /// An unmasked page at `pageIndex` of its chunk spanning `rows` rows.
+    private static NeededPage planned(int pageIndex, int rows) {
+        return new NeededPage(new PageLocation(0, 0, 0), PageRowMask.ALL, pageIndex, rows);
     }
 
     /// A cell as the placer builds it, named by the order it was opened in.

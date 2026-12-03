@@ -27,7 +27,9 @@ import dev.hardwood.internal.reader.decode.DataPages;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageTrimmer;
+import dev.hardwood.internal.reader.plan.NeededPage;
 import dev.hardwood.internal.reader.select.PageRowMask;
+import dev.hardwood.metadata.PageLocation;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.schema.ColumnSchema;
@@ -198,8 +200,8 @@ class NestedFillMaskedPageTest {
     /// A decoded page, trimmed to the records of `mask` unless it is `null`.
     private static NestedPageTask page(PageDecoder.DecodedPage decoded, int[] mask,
                                        PageDecoder.LevelScratch scratch) {
-        NestedPageTask page = new NestedPageTask(PageRowMask.ALL, PageTask.UNKNOWN_RECORDS, 0, 0, 0, null, null,
-                scratch, 0);
+        NestedPageTask page = new NestedPageTask(new NeededPage(new PageLocation(0, 0, 0), PageRowMask.ALL, 0, 0), 0,
+                true, 0, null, null, scratch, 0);
         page.decoded = mask == null ? decoded : PageTrimmer.trim(decoded, PageRowMask.of(mask), scratch, true);
         return page;
     }

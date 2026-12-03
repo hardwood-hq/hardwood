@@ -39,7 +39,6 @@ import dev.hardwood.internal.reader.pipeline.NestedCell;
 import dev.hardwood.internal.reader.pipeline.NestedPageTask;
 import dev.hardwood.internal.reader.pipeline.PageTask;
 import dev.hardwood.internal.reader.pipeline.SegmentFillException;
-import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.Encoding;
 
@@ -198,30 +197,11 @@ final class CellWriter {
         tracked.decoder(placement.decoder());
         if (!columns.nested(column)) {
             Unit.Batched u = placement.unit();
-            PageRowMask mask = mask(tracked);
-            tracked.ready(new PageTask(mask, keptRecords(column, tracked, mask), tracked.placeholder(),
-                    u.listing().rowGroup(), tracked.page().pageIndex(), u.batches(), tracked.decoder()));
+            tracked.ready(new PageTask(tracked.page(), tracked.placeholder(),
+                    columns.schema(column).maxRepetitionLevel() > 0, u.listing().rowGroup(), u.batches(),
+                    tracked.decoder()));
         }
         placement.add(tracked);
-    }
-
-    /// The records of `tracked` kept: every one of a null placeholder, which stands in for the whole page.
-    private static PageRowMask mask(TrackedPage tracked) {
-        return tracked.placeholder() > 0 ? PageRowMask.ALL : tracked.page().mask();
-    }
-
-    /// The records `tracked`, a page of `column`, contributes after `mask` ([PageTask#records()]):
-    /// those it keeps for a column without repetition, whose records are its values, and
-    /// [PageTask#UNKNOWN_RECORDS] for a column with repetition, which counts its records from its
-    /// repetition levels once decoded.
-    private int keptRecords(int column, TrackedPage tracked, PageRowMask mask) {
-        if (columns.schema(column).maxRepetitionLevel() > 0) {
-            return PageTask.UNKNOWN_RECORDS;
-        }
-        if (!mask.isAll()) {
-            return mask.totalRecords();
-        }
-        return tracked.placeholder() > 0 ? tracked.placeholder() : tracked.page().rows();
     }
 
     /// Whether `column`'s placement has ended: it has placed its last row, or met a failure.
@@ -247,10 +227,9 @@ final class CellWriter {
         long keptBytes = page == null
                 ? workingSet.keptPage(tracked.placeholder(), 0, Encoding.PLAIN)
                 : workingSet.keptPage(page.numValues(), page.header().uncompressedPageSize(), page.encoding());
-        PageRowMask mask = mask(tracked);
-        return new NestedPageTask(mask, keptRecords(tracked.column(), tracked, mask), tracked.placeholder(),
-                u.listing().rowGroup(), tracked.page().pageIndex(), u.batches(), tracked.decoder(),
-                levels != null ? levels : new PageDecoder.LevelScratch(), keptBytes);
+        return new NestedPageTask(tracked.page(), tracked.placeholder(),
+                columns.schema(tracked.column()).maxRepetitionLevel() > 0, u.listing().rowGroup(), u.batches(),
+                tracked.decoder(), levels != null ? levels : new PageDecoder.LevelScratch(), keptBytes);
     }
 
     /// Places the column's pages that can be, in order, moving on to its next chunk once one has

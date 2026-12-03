@@ -17,7 +17,7 @@ import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.plan.BatchPlan;
-import dev.hardwood.internal.reader.select.PageRowMask;
+import dev.hardwood.internal.reader.plan.NeededPage;
 
 /// A page of a column decoded through levels: its job decompresses it into scratch of its own (or
 /// leaves values stored uncompressed in the fetched page), decodes its levels and counts its records, and
@@ -44,10 +44,12 @@ public final class NestedPageTask extends PageTask {
     private BinaryPageValues parkedBinary;
     private NumericPageValues parkedNumeric;
 
-    public NestedPageTask(PageRowMask mask, int records, int placeholderNumValues, int rowGroup, int pageIndex,
+    /// The task of `page`, as [PageTask#PageTask] makes it, which keeps `scratch` and counts
+    /// `keptBytes` until its cells are filled.
+    public NestedPageTask(NeededPage page, int placeholderNumValues, boolean repeated, int rowGroup,
                           BatchPlan.RowGroupBatches batches, PageDecoder decoder, PageDecoder.LevelScratch scratch,
                           long keptBytes) {
-        super(mask, records, placeholderNumValues, rowGroup, pageIndex, batches, decoder);
+        super(page, placeholderNumValues, repeated, rowGroup, batches, decoder);
         this.scratch = scratch;
         this.keptBytes = keptBytes;
     }
