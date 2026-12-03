@@ -20,6 +20,7 @@ import dev.hardwood.internal.predicate.CompiledBatchFilter;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
+import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.LeafCompaction;
@@ -64,8 +65,8 @@ final class ColumnScan implements Closeable {
     /// The records after the filter still to drop, and still to return.
     private long dropLeft;
     private long limitLeft;
-    /// The indices of a trimmed step where every decoded record is selected, reused across steps.
-    private int[] run = new int[0];
+    /// The positions of the records a compacted step keeps, ascending, reused across steps.
+    private int[] kept = new int[0];
     /// Per-file record-filter counts for JFR. Every batch the scan takes of a filtered read
     /// passes through the selection, so the counts cover those batches: all of the read's, but
     /// where a limit ends the scan before the read's end.
@@ -227,8 +228,8 @@ final class ColumnScan implements Closeable {
     /// Computes the selection from the decoded (pre-compaction) batches, before [#trim] compacts
     /// any payload cursor: a payload column that is also a predicate column must be read first.
     ///
-    /// @return the number of matching records, whose indices occupy the start of the engine's
-    ///         selection, or `-1` when every decoded record matches
+    /// @return the number of matching records, whose bits are set in the engine's
+    ///         [SelectionEngine#words], or `-1` when every decoded record matches
     private int select(int decodedCount) {
         int matchCount = engine.computeSelection(decodedCount);
         tally.switchFile(cursors[0].batch().fileName);
@@ -238,46 +239,55 @@ final class ColumnScan implements Closeable {
 
     /// Trims the step's selection to the records the scan returns and compacts the payload
     /// cursors to them: drops the first selected records the drop still covers, then every
-    /// selected record past the limit. Each removes a run from the start or the end of the
-    /// selection, so what remains is one run of it.
+    /// selected record past the limit. Each removes selected records from the start or the
+    /// end of the selection, so what remains are the selected records of one range of the
+    /// batch, `[from, to)`: from the first kept selected record (the batch's start where none
+    /// is dropped) to the first selected record past the limit (the batch's end where none
+    /// is).
     ///
-    /// @param selected the matching records, whose indices occupy the start of the engine's
-    ///        selection, or `-1` when every decoded record is selected
+    /// @param selected the number of matching records, whose bits are set in the engine's
+    ///        [SelectionEngine#words], or `-1` when every decoded record is selected
     /// @return the number of records the step returns
     private int trim(int decodedCount, int selected) {
-        int[] kept = selected < 0 ? null : engine.selection();
+        long[] words = selected < 0 ? null : engine.words();
         int count = selected < 0 ? decodedCount : selected;
-        int from = (int) Math.min(dropLeft, count);
-        dropLeft -= from;
-        int to = from + (int) Math.min(count - from, limitLeft);
-        limitLeft -= to - from;
-        if (to == from || kept == null && to - from == decodedCount) {
+        int drop = (int) Math.min(dropLeft, count);
+        dropLeft -= drop;
+        int keep = (int) Math.min(count - drop, limitLeft);
+        limitLeft -= keep;
+        if (keep == 0 || words == null && keep == decodedCount) {
             // nothing of the step is returned, or every decoded record is, in order
-            return to - from;
+            return keep;
         }
-        int[] run = runOf(kept, from, to);
+        int from = drop == 0 ? 0 : positionOf(words, drop, decodedCount);
+        int to = drop + keep == count ? decodedCount : positionOf(words, drop + keep, decodedCount);
+        int[] positions = positionsOf(words, from, to, decodedCount);
         for (int i = 0; i < payloadCount; i++) {
-            compact(cursors[i], run, to - from);
+            compact(cursors[i], positions, keep);
         }
-        return to - from;
+        return keep;
     }
 
-    /// The indices of the selection's run `[from, to)` at the start of an array: the engine's
-    /// selection, `kept`, shifted down in place; or, where every decoded record is selected,
-    /// `from..to-1` in the scan's run buffer. Every payload cursor consumes it before the next
-    /// step overwrites it.
-    private int[] runOf(int[] kept, int from, int to) {
-        if (kept == null) {
-            if (run.length < to - from) {
-                run = new int[to - from];
-            }
-            for (int i = 0; i < to - from; i++) {
-                run[i] = from + i;
-            }
-            return run;
+    /// The position of the selected record with `rank` selected records before it, among the
+    /// `decodedCount` records of the batch.
+    private static int positionOf(long[] words, int rank, int decodedCount) {
+        return words == null ? rank : BitmapWords.setBitOfRank(words, rank, decodedCount);
+    }
+
+    /// The positions of the selected records in `[from, to)`, ascending, at the start of the
+    /// scan's buffer: the set bits of `words`, or every position where `words` is `null`. Every
+    /// payload cursor consumes them before the next step overwrites them.
+    private int[] positionsOf(long[] words, int from, int to, int decodedCount) {
+        if (kept.length < decodedCount) {
+            kept = new int[decodedCount];
         }
-        if (from > 0) {
-            System.arraycopy(kept, from, kept, 0, to - from);
+        if (words == null) {
+            for (int i = from; i < to; i++) {
+                kept[i - from] = i;
+            }
+        }
+        else {
+            BitmapWords.collectSetBits(words, from, to, kept);
         }
         return kept;
     }

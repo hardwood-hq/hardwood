@@ -12,6 +12,7 @@ import dev.hardwood.internal.predicate.CompiledBatchFilter;
 import dev.hardwood.internal.predicate.RecordFilterCompiler;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.RowMatcher;
+import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.NestedBatch;
@@ -22,9 +23,9 @@ import dev.hardwood.schema.FileSchema;
 
 /// Computes the per-batch **record selection** that makes a column-reader
 /// filter exact (#624). Given the already-decoded batches of the decoded
-/// projection (payload columns plus the predicate columns), it produces the
-/// ascending indices of the records that satisfy the predicate, which the
-/// [ColumnScan] then uses to compact each payload column.
+/// projection (payload columns plus the predicate columns), it produces a bitmap
+/// whose set bits are the records that satisfy the predicate, which the
+/// [ColumnScan] then trims and compacts each payload column to.
 ///
 /// Two backends, chosen by [ColumnScan] before the read starts:
 ///
@@ -61,13 +62,15 @@ final class SelectionEngine {
     private final FlatBatch[] flatBatches;
     private final NestedBatch[] nestedBatches;
 
-    /// Reusable buffer holding the matching record indices of the current batch
-    /// in `[0, count)`. Owned by the engine and overwritten every batch, so the
-    /// [ColumnScan] must consume it (apply it to all payload cursors)
-    /// before the next [#computeSelection]. Sized to the batch capacity, and allocated by the
-    /// first batch that evaluates the predicate: a read whose row groups are all dropped
-    /// produces no batch, and its batch capacity is sized for the rows it would have read.
-    private int[] selection;
+    /// The record matcher's bitmap of the current batch, overwritten every batch, so the
+    /// [ColumnScan] must consume it before the next [#computeSelection]. Sized to the batch
+    /// capacity, and allocated by the first batch the record matcher evaluates: a read whose
+    /// row groups are all dropped produces no batch, and its batch capacity is sized for the
+    /// rows it would have read. `null` on the batch-matcher backend, whose merger owns the
+    /// bitmap.
+    private long[] matchWords;
+    /// The bitmap of the current batch's selection, valid below its record count.
+    private long[] words;
     private final int batchSize;
 
     private SelectionEngine(BatchMatchMerger merger, int columnCount,
@@ -118,10 +121,9 @@ final class SelectionEngine {
                 cursorsByProjectedIndex, matcher, view, batchSize);
     }
 
-    /// Computes the matching records of the current batch into the reusable
-    /// [#selection] buffer and returns their count, or `-1` when every record
-    /// matches (the no-compaction fast path). The indices live in
-    /// `selection()[0, count)` until the next call.
+    /// Computes the matching records of the current batch as the set bits of [#words] below
+    /// `recordCount` and returns their count, or `-1` when every record matches (the
+    /// no-compaction fast path). The bitmap is valid until the next call.
     ///
     /// A batch whose row group statistics proved to match in full is answered
     /// `-1` without evaluating anything: a predicate column outside the
@@ -133,18 +135,16 @@ final class SelectionEngine {
         if (cursorsByProjectedIndex[0].batch().filterAlwaysMatches) {
             return -1;
         }
-        if (selection == null) {
-            selection = new int[batchSize];
-        }
-        return merger != null
+        int count = merger != null
                 ? computeBatchMatchers(recordCount)
                 : computeRecordMatcher(recordCount);
+        return count == recordCount ? -1 : count;
     }
 
-    /// The reusable selection buffer; valid in `[0, count)` for the count
-    /// returned by the most recent [#computeSelection].
-    int[] selection() {
-        return selection;
+    /// The bitmap of the most recent [#computeSelection] that did not answer `-1`: a set bit
+    /// below that call's record count is a matching record.
+    long[] words() {
+        return words;
     }
 
     private int computeBatchMatchers(int recordCount) {
@@ -152,7 +152,8 @@ final class SelectionEngine {
             int p = stagedColumns[i];
             stagedBatches[p] = cursorsByProjectedIndex[p].flatBatch();
         }
-        return collectSetBits(merger.merge(stagedBatches, recordCount), recordCount);
+        words = merger.merge(stagedBatches, recordCount);
+        return BitmapWords.countSetBits(words, recordCount);
     }
 
     private int computeRecordMatcher(int recordCount) {
@@ -166,26 +167,32 @@ final class SelectionEngine {
             }
         }
         predicateView.refresh(flatBatches, nestedBatches, cursorsByProjectedIndex[0].batch().fileName);
-        int count = 0;
-        for (int r = 0; r < recordCount; r++) {
-            predicateView.setRecord(r);
-            if (rowMatcher.test(predicateView)) {
-                selection[count++] = r;
-            }
+        if (matchWords == null) {
+            matchWords = new long[(batchSize + 63) >>> 6];
         }
-        return count == recordCount ? -1 : count;
+        words = matchWords;
+        return matchRecords(recordCount);
     }
 
-    /// Collects set bits in `[0, recordCount)` into [#selection] and returns the
-    /// count, or `-1` when all are set (the no-compaction fast path).
-    private int collectSetBits(long[] words, int recordCount) {
+    /// Evaluates the record matcher over the batch's records into [#matchWords], apart from the
+    /// per-batch setup so that the compiler spends its inlining on the matcher.
+    ///
+    /// @return the number of matching records
+    private int matchRecords(int recordCount) {
         int count = 0;
+        long word = 0L;
         for (int r = 0; r < recordCount; r++) {
-            if ((words[r >>> 6] & (1L << r)) != 0L) {
-                selection[count++] = r;
+            predicateView.setRecord(r);
+            // a match sets its bit without a branch, which would mispredict on scattered matches
+            long match = rowMatcher.test(predicateView) ? 1L : 0L;
+            word |= match << r;
+            count += (int) match;
+            if ((r & 63) == 63 || r == recordCount - 1) {
+                matchWords[r >>> 6] = word;
+                word = 0L;
             }
         }
-        return count == recordCount ? -1 : count;
+        return count;
     }
 
     // ==================== Predicate column discovery ====================

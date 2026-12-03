@@ -33,6 +33,7 @@ import dev.hardwood.internal.predicate.RowMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
+import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
@@ -1106,7 +1107,7 @@ public final class FlatRowReader implements FileAwareRowReader {
                 // The whole batch was decided as its cells completed — count it here
                 // rather than as rows are yielded, so an early exit does not leave
                 // the batch reported as all-skipped.
-                tally.recordBatch(batchSize, countMatches(combinedWords, batchSize));
+                tally.recordBatch(batchSize, BitmapWords.countSetBits(combinedWords, batchSize));
             }
             else if (activeMatcher == null) {
                 // Statistics decided this batch and there is no cap, so no row of it is
@@ -1161,22 +1162,6 @@ public final class FlatRowReader implements FileAwareRowReader {
             previousBatches[i] = batch;
         }
         return true;
-    }
-
-    /// Counts the set bits of `words` below `limit`. The words past `limit` hold
-    /// stale bits from an earlier, longer batch (see [BatchMatchMerger#merge]), so the
-    /// partial tail word is masked rather than counted whole.
-    private static int countMatches(long[] words, int limit) {
-        int fullWords = limit >>> 6;
-        int count = 0;
-        for (int i = 0; i < fullWords; i++) {
-            count += Long.bitCount(words[i]);
-        }
-        int tailBits = limit & 63;
-        if (tailBits != 0) {
-            count += Long.bitCount(words[fullWords] & (~0L >>> (64 - tailBits)));
-        }
-        return count;
     }
 
     // ==================== Close ====================
