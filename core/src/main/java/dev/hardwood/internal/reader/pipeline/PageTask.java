@@ -51,8 +51,8 @@ public class PageTask {
     /// filling it is placed with, together with the batches' file.
     final int rowGroup;
     final int pageIndex;
-    /// The batches of the page's row group, from the read's batch plan.
-    final BatchPlan.RowGroupBatches batches;
+    /// The parts of the page's row group, from the read's batch plan.
+    final BatchPlan.RowGroupParts parts;
     /// The decoder of the page's column chunk.
     final PageDecoder decoder;
     /// The segments the page was placed as, in page order.
@@ -68,7 +68,7 @@ public class PageTask {
     /// @param repeated whether the page's column has repetition
     /// @throws IllegalArgumentException if a null placeholder carries a mask other than [PageRowMask#ALL]
     public PageTask(NeededPage page, int placeholderNumValues, boolean repeated, int rowGroup,
-                    BatchPlan.RowGroupBatches batches, PageDecoder decoder) {
+                    BatchPlan.RowGroupParts parts, PageDecoder decoder) {
         PageRowMask mask = page.mask();
         if (placeholderNumValues < 0) {
             throw new IllegalArgumentException("placeholder numValues must not be negative: " + placeholderNumValues);
@@ -84,7 +84,7 @@ public class PageTask {
         this.placeholderNumValues = placeholderNumValues;
         this.rowGroup = rowGroup;
         this.pageIndex = page.pageIndex();
-        this.batches = batches;
+        this.parts = parts;
         this.decoder = decoder;
     }
 
@@ -109,7 +109,7 @@ public class PageTask {
     }
 
     public String fileName() {
-        return batches.fileName();
+        return parts.fileName();
     }
 
     public int rowGroup() {

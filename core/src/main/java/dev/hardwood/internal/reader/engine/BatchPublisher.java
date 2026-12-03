@@ -34,7 +34,7 @@ final class BatchPublisher {
 
     /// A batched unit, and the batches made of those it starts.
     private static final class Span {
-        private final BatchPlan.RowGroupBatches batches;
+        private final BatchPlan.RowGroupParts parts;
         private final BitSet skipped;
         /// the index of the first batch it starts
         private final long firstIndex;
@@ -49,16 +49,16 @@ final class BatchPublisher {
         /// whether its first part has extended the batch it continues
         private boolean continued;
 
-        Span(BatchPlan.RowGroupBatches batches, BitSet skipped, long firstIndex) {
-            this.batches = batches;
+        Span(BatchPlan.RowGroupParts parts, BitSet skipped, long firstIndex) {
+            this.parts = parts;
             this.skipped = skipped;
             this.firstIndex = firstIndex;
-            this.firstPart = batches.continuedRows() != 0 ? 1 : 0;
+            this.firstPart = parts.continuedRows() != 0 ? 1 : 0;
         }
 
         /// The number of batches it starts.
         int count() {
-            return batches.partCount() - firstPart;
+            return parts.partCount() - firstPart;
         }
 
         /// The index past its last batch.
@@ -76,13 +76,13 @@ final class BatchPublisher {
 
         /// The key its part `part` starts at.
         long key(int part) {
-            return batches.key(batches.rowsBefore(part));
+            return parts.key(parts.rowsBefore(part));
         }
 
         /// Makes its next batch, of `columns` columns.
         Batch makeNext(int columns, ColumnQueue publishable) {
             int part = firstPart + made.size();
-            Batch b = new Batch(key(part), batches.readRow(batches.rowsBefore(part)), columns);
+            Batch b = new Batch(key(part), parts.readRow(parts.rowsBefore(part)), columns);
             take(b, part, publishable);
             made.add(b);
             return b;
@@ -91,7 +91,7 @@ final class BatchPublisher {
         /// Takes its part `part` into `b`: extends it to the part's end and marks the
         /// columns that skip it.
         void take(Batch b, int part, ColumnQueue publishable) {
-            b.extendTo(key(part) + batches.partRows(part));
+            b.extendTo(key(part) + parts.partRows(part));
             for (int c = skipped.nextSetBit(0); c >= 0; c = skipped.nextSetBit(c + 1)) {
                 b.completed(c);
                 publishable.add(c);
@@ -176,15 +176,15 @@ final class BatchPublisher {
         recountConsumerNext();
     }
 
-    /// A unit is batched: its batches are `batches`, its first row at key `batches.base()`, and
+    /// A unit is batched: its parts are `parts`, its first row at key `parts.base()`, and
     /// the columns in `skipped` are not read in it. A first part that continues the batch the
     /// unit before left open extends it as soon as that batch is made.
-    void add(BatchPlan.RowGroupBatches batches, BitSet skipped) {
-        if (batches.partCount() == 0) {
+    void add(BatchPlan.RowGroupParts parts, BitSet skipped) {
+        if (parts.partCount() == 0) {
             return;
         }
-        Span span = new Span(batches, skipped, planned);
-        keptBatched = batches.readRow(batches.plannedRows());
+        Span span = new Span(parts, skipped, planned);
+        keptBatched = parts.readRow(parts.plannedRows());
         if (span.continues()) {
             Span owner = continuedSpan(spans.size());
             if (owner.madeAll()) {
@@ -482,12 +482,12 @@ final class BatchPublisher {
             return pastBatched.applyAsLong(capRows);
         }
         Span first = spans.get(spanOf(head));
-        long end = first.batches.readRow(keyOf(head) - first.batches.base()) + capRows;
+        long end = first.parts.readRow(keyOf(head) - first.parts.base()) + capRows;
         if (end >= keptBatched) {
             return pastBatched.applyAsLong(end - keptBatched);
         }
         Span span = spans.get(spanKeeping(end));
-        return span.batches.key(end - span.batches.readRowsBefore());
+        return span.parts.key(end - span.parts.readRowsBefore());
     }
 
     /// The position in `spans` of the span holding kept row `kept`, counted from the read's first:
@@ -497,7 +497,7 @@ final class BatchPublisher {
         int high = spans.size() - 1;
         while (low < high) {
             int mid = (low + high + 1) >>> 1;
-            if (spans.get(mid).batches.readRowsBefore() <= kept) {
+            if (spans.get(mid).parts.readRowsBefore() <= kept) {
                 low = mid;
             }
             else {

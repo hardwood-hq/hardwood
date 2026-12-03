@@ -57,7 +57,7 @@ class BinaryFillChunksTest {
         FlatCell cell = new FlatCell("f.parquet", false, page.size(), page.size(), 0);
         BinaryBatchValues out = (BinaryBatchValues) cell.allocate(BatchExchange.detachingFlat("v", page.size()), BatchValueForm.of(COLUMN))
                 .values;
-        BatchPlan.RowGroupBatches rowGroup = new BatchPlan(page.size(), false, false, 0)
+        BatchPlan.RowGroupParts rowGroup = new BatchPlan(page.size(), false, false, 0)
                 .plan(0, 0, "f.parquet", false, page.size(), 0);
         FlatSegment segment = place(cell, rowGroup, 0, page.size());
         BinaryFill.fill(segment, null, plain(page), out, 1);
@@ -85,7 +85,7 @@ class BinaryFillChunksTest {
     }
 
     /// Places one page of `length` values, page ordinal `index`, into `cell`.
-    private static FlatSegment place(FlatCell cell, BatchPlan.RowGroupBatches rowGroup, int index, int length) {
+    private static FlatSegment place(FlatCell cell, BatchPlan.RowGroupParts rowGroup, int index, int length) {
         PageTask task = new PageTask(new NeededPage(new PageLocation(0, 0, 0), PageRowMask.ALL, index, length), 0, false,
                 0, rowGroup, null);
         FlatSegment segment = cell.add(task, 0, length);

@@ -14,7 +14,7 @@ import dev.hardwood.reader.ParquetReadException;
 
 /// Places one column's pages, in page order, into the cells of the read's batch plan.
 ///
-/// The placer follows the plan's [BatchPlan.RowGroupBatches]: it splits each page's kept records
+/// The placer follows the plan's [BatchPlan.RowGroupParts]: it splits each page's kept records
 /// into segments, one per batch they fall into, opens a cell at a batch's first record and seals
 /// it when the batch holds every record it will hold. It checks the column against the plan, and
 /// a column that holds more or fewer rows than the plan takes from a row group fails with a
@@ -68,13 +68,13 @@ public final class ColumnPlacer<C> {
     /// The column's path, for failures.
     private final String column;
 
-    /// The batches of the row group being placed, `null` before the first page.
-    private BatchPlan.RowGroupBatches rowGroupBatches;
+    /// The parts of the row group being placed, `null` before the first page.
+    private BatchPlan.RowGroupParts rowGroupParts;
     /// The row group of the column chunk the current row group's pages come from, for failures.
     private int rowGroup = ExceptionContext.UNKNOWN_ROW_GROUP;
     /// The ordinal of the page entered last, for failures.
     private int page = ExceptionContext.UNKNOWN_PAGE;
-    /// The part of [#rowGroupBatches] the next records go to.
+    /// The part of [#rowGroupParts] the next records go to.
     private int part;
     /// Records the current plan part still takes.
     private int partRowsLeft;
@@ -130,11 +130,11 @@ public final class ColumnPlacer<C> {
         if (stopped) {
             return false;
         }
-        if (page.batches == rowGroupBatches) {
+        if (page.parts == rowGroupParts) {
             this.page = page.pageIndex;
             return true;
         }
-        if (!enterRowGroup(page.batches)) {
+        if (!enterRowGroup(page.parts)) {
             return false;
         }
         rowGroup = page.rowGroup;
@@ -149,19 +149,19 @@ public final class ColumnPlacer<C> {
     ///
     /// @param rowGroup the row group of the column chunk the column is not read in, for failures
     /// @return whether the column goes on
-    public boolean pass(BatchPlan.RowGroupBatches batches, int rowGroup) {
+    public boolean pass(BatchPlan.RowGroupParts parts, int rowGroup) {
         if (stopped) {
             return false;
         }
-        if (!enterRowGroup(batches)) {
+        if (!enterRowGroup(parts)) {
             return false;
         }
         this.rowGroup = rowGroup;
         this.page = ExceptionContext.UNKNOWN_PAGE;
-        part = Math.max(0, batches.partCount() - 1);
+        part = Math.max(0, parts.partCount() - 1);
         partRowsLeft = 0;
-        rowsPlaced = batches.plannedRows();
-        if (batches.endsRead()) {
+        rowsPlaced = parts.plannedRows();
+        if (parts.endsRead()) {
             endRead();
             return false;
         }
@@ -190,7 +190,7 @@ public final class ColumnPlacer<C> {
         }
         stopped = true;
         if (!placedRowGroup()) {
-            failure.addSuppressed(ExceptionContext.addReadContext(rowGroupBatches.fileName(), rowGroup, column,
+            failure.addSuppressed(ExceptionContext.addReadContext(rowGroupParts.fileName(), rowGroup, column,
                     shortOfPlan()));
             C cell = openCell;
             openCell = null;
@@ -202,14 +202,14 @@ public final class ColumnPlacer<C> {
 
     /// Whether the column placed every record the plan takes from its current row group.
     private boolean placedRowGroup() {
-        BatchPlan.RowGroupBatches batches = rowGroupBatches;
-        return batches == null || part >= batches.partCount() - 1 && partRowsLeft == 0;
+        BatchPlan.RowGroupParts parts = rowGroupParts;
+        return parts == null || part >= parts.partCount() - 1 && partRowsLeft == 0;
     }
 
     /// The column's rows fall short of its row group's `num_rows`: a file's fault.
     private ParquetReadException shortOfPlan() {
         return new ParquetReadException("Invalid column chunk: the column holds " + rowsPlaced + " of the "
-                + rowGroupBatches.plannedRows() + " rows the read takes from its row group");
+                + rowGroupParts.plannedRows() + " rows the read takes from its row group");
     }
 
     /// Stops without sealing the open cell, and returns it: the read failed inside a work item,
@@ -233,22 +233,22 @@ public final class ColumnPlacer<C> {
     /// group and the records placed in it, every planned record of a row group the column is not
     /// read in counted. `0` before the first page.
     public long nextRow() {
-        BatchPlan.RowGroupBatches batches = rowGroupBatches;
-        if (batches == null) {
+        BatchPlan.RowGroupParts parts = rowGroupParts;
+        if (parts == null) {
             return 0;
         }
-        return batches.readRow(rowsPlaced);
+        return parts.readRow(rowsPlaced);
     }
 
     /// The key of the column's next record: its row group's base and the records placed in it,
     /// every planned record of a row group the column is not read in counted. `0` before the first
     /// page.
     public long nextKey() {
-        BatchPlan.RowGroupBatches batches = rowGroupBatches;
-        if (batches == null) {
+        BatchPlan.RowGroupParts parts = rowGroupParts;
+        if (parts == null) {
             return 0;
         }
-        return batches.key(rowsPlaced);
+        return parts.key(rowsPlaced);
     }
 
     /// Places `records` records of a column without repetition, where record `r` is value `r`: such
@@ -263,7 +263,7 @@ public final class ColumnPlacer<C> {
             int count = Math.min(partRowsLeft, records - r);
             add(cell, page, r, r + count, r, r + count);
             r += count;
-            if (partRowsLeft == 0 && rowGroupBatches.closes(part) && !closePartBatch()) {
+            if (partRowsLeft == 0 && rowGroupParts.closes(part) && !closePartBatch()) {
                 return false;
             }
         }
@@ -325,34 +325,34 @@ public final class ColumnPlacer<C> {
     /// takes the plan's records, or a full batch when the plan leaves the batch open past this
     /// row group.
     private C open() {
-        boolean closes = rowGroupBatches.closes(part);
-        C cell = sink.open(rowGroupBatches.fileName(), rowGroupBatches.alwaysMatches(),
+        boolean closes = rowGroupParts.closes(part);
+        C cell = sink.open(rowGroupParts.fileName(), rowGroupParts.alwaysMatches(),
                 closes ? partRowsLeft : FlatCell.UNKNOWN_RECORDS, closes ? partRowsLeft : batchCapacity,
                 nextRow());
         openCell = cell;
         return cell;
     }
 
-    /// Moves to the next row group's batches: checks the column placed every record the plan takes
+    /// Moves to the next row group's parts: checks the column placed every record the plan takes
     /// from the row group it leaves, seals a batch the plan closes at that row group's end or before
-    /// the new row group, and takes the new row group's batches.
-    private boolean enterRowGroup(BatchPlan.RowGroupBatches batches) {
+    /// the new row group, and takes the new row group's parts.
+    private boolean enterRowGroup(BatchPlan.RowGroupParts parts) {
         if (!finishRowGroup()) {
             return false;
         }
-        if (batches.capacity() != batchCapacity) {
+        if (parts.capacity() != batchCapacity) {
             throw new IllegalStateException("Batch plan mismatch: the plan's batch capacity is "
-                    + batches.capacity() + ", the column's " + batchCapacity);
+                    + parts.capacity() + ", the column's " + batchCapacity);
         }
-        if (batches.closesOpenBatch()) {
+        if (parts.closesOpenBatch()) {
             sealOpen();
         }
-        rowGroupBatches = batches;
+        rowGroupParts = parts;
         rowsPlaced = 0;
         chunkStarted = false;
-        int partCount = batches.partCount();
+        int partCount = parts.partCount();
         part = 0;
-        partRowsLeft = partCount > 0 ? batches.partRows(0) : 0;
+        partRowsLeft = partCount > 0 ? parts.partRows(0) : 0;
         return true;
     }
 
@@ -360,17 +360,17 @@ public final class ColumnPlacer<C> {
     /// from it, then seals a batch the plan closes at its end that is still open, which is a
     /// batch of a column with repetition waiting for its last record to complete.
     private boolean finishRowGroup() {
-        BatchPlan.RowGroupBatches batches = rowGroupBatches;
-        if (batches == null) {
+        BatchPlan.RowGroupParts parts = rowGroupParts;
+        if (parts == null) {
             return true;
         }
-        int last = batches.partCount() - 1;
+        int last = parts.partCount() - 1;
         if (!placedRowGroup()) {
             // placed at the last page of the row group it falls short in, not at the page that
             // finds it, which may lie in the next
-            throw ExceptionContext.addReadContext(batches.fileName(), rowGroup, column, page, shortOfPlan());
+            throw ExceptionContext.addReadContext(parts.fileName(), rowGroup, column, page, shortOfPlan());
         }
-        if (last >= 0 && batches.closes(last) && openCell != null) {
+        if (last >= 0 && parts.closes(last) && openCell != null) {
             return closePartBatch();
         }
         return true;
@@ -379,7 +379,7 @@ public final class ColumnPlacer<C> {
     /// At a record start with the current plan part complete: seals its batch where the plan
     /// closes it and moves to the next part.
     private boolean closePartAtRecordStart() {
-        if (rowGroupBatches.closes(part) && openCell != null && !closePartBatch()) {
+        if (rowGroupParts.closes(part) && openCell != null && !closePartBatch()) {
             return false;
         }
         nextPart();
@@ -390,7 +390,7 @@ public final class ColumnPlacer<C> {
     /// there.
     private boolean closePartBatch() {
         sealOpen();
-        if (rowGroupBatches.endsRead() && part == rowGroupBatches.partCount() - 1) {
+        if (rowGroupParts.endsRead() && part == rowGroupParts.partCount() - 1) {
             endRead();
             return false;
         }
@@ -402,12 +402,12 @@ public final class ColumnPlacer<C> {
     /// @throws ParquetReadException if the plan takes no more records from the row group: the
     ///         column holds more rows than its row group's `num_rows`, a file's fault
     private void nextPart() {
-        if (part + 1 >= rowGroupBatches.partCount()) {
+        if (part + 1 >= rowGroupParts.partCount()) {
             throw new ParquetReadException("Invalid column chunk: the column holds more than the "
-                    + rowGroupBatches.plannedRows() + " rows the read takes from its row group");
+                    + rowGroupParts.plannedRows() + " rows the read takes from its row group");
         }
         part++;
-        partRowsLeft = rowGroupBatches.partRows(part);
+        partRowsLeft = rowGroupParts.partRows(part);
     }
 
     /// Seals the open cell, if any.

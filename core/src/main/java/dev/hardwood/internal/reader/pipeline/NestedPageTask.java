@@ -47,9 +47,9 @@ public final class NestedPageTask extends PageTask {
     /// The task of `page`, as [PageTask#PageTask] makes it, which keeps `scratch` and counts
     /// `keptBytes` until its cells are filled.
     public NestedPageTask(NeededPage page, int placeholderNumValues, boolean repeated, int rowGroup,
-                          BatchPlan.RowGroupBatches batches, PageDecoder decoder, PageDecoder.LevelScratch scratch,
+                          BatchPlan.RowGroupParts parts, PageDecoder decoder, PageDecoder.LevelScratch scratch,
                           long keptBytes) {
-        super(page, placeholderNumValues, repeated, rowGroup, batches, decoder);
+        super(page, placeholderNumValues, repeated, rowGroup, parts, decoder);
         this.scratch = scratch;
         this.keptBytes = keptBytes;
     }
