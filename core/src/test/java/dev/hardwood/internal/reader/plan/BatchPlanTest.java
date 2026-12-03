@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// Verifies the batch boundaries [BatchPlan] decides for a read, row group by row group, by
-/// replaying the planned segments the way a column places them.
+/// replaying the planned parts the way a column places them.
 class BatchPlanTest {
 
     /// A row group's batches are counted in an `int`; a footer declaring more rows than that many
@@ -46,7 +46,7 @@ class BatchPlanTest {
         RowGroupBatches first = plan.plan(0, 0, "a", false, 10, 0);
         RowGroupBatches second = plan.plan(1, 0, "a", false, 3, 0);
 
-        assertThat(first.segmentCount()).isEqualTo(3);
+        assertThat(first.partCount()).isEqualTo(3);
         assertThat(first.lastOpen()).isTrue();
         assertThat(second.closesOpenBatch()).isFalse();
         assertThat(replay(first, second)).containsExactly("a:4", "a:4", "a:4", "a:1");
@@ -120,7 +120,7 @@ class BatchPlanTest {
         RowGroupBatches emptied = plan.plan(1, 0, "a", false, 0, 0);
         RowGroupBatches provenAgain = plan.plan(2, 0, "a", true, 5, 0);
 
-        assertThat(emptied.segmentCount()).isZero();
+        assertThat(emptied.partCount()).isZero();
         assertThat(emptied.closesOpenBatch()).isFalse();
         assertThat(provenAgain.closesOpenBatch()).isFalse();
         assertThat(provenAgain.endsRead()).isTrue();
@@ -204,16 +204,16 @@ class BatchPlanTest {
     }
 
     @Test
-    void segmentsDescribeTheirRows() {
+    void partsDescribeTheirRows() {
         BatchPlan plan = new BatchPlan(4, false, false, 0);
         plan.plan(0, 0, "a", false, 1, 0);
 
         RowGroupBatches batches = plan.plan(1, 0, "a", false, 12, 0);
 
-        assertThat(batches.segmentRows(0)).isEqualTo(3);
-        assertThat(batches.segmentRows(1)).isEqualTo(4);
-        assertThat(batches.segmentRows(2)).isEqualTo(4);
-        assertThat(batches.segmentRows(3)).isEqualTo(1);
+        assertThat(batches.partRows(0)).isEqualTo(3);
+        assertThat(batches.partRows(1)).isEqualTo(4);
+        assertThat(batches.partRows(2)).isEqualTo(4);
+        assertThat(batches.partRows(3)).isEqualTo(1);
         assertThat(batches.rowsBefore(3)).isEqualTo(11);
         assertThat(batches.closes(2)).isTrue();
         assertThat(batches.closes(3)).isFalse();
@@ -246,7 +246,7 @@ class BatchPlanTest {
 
     private static final Path DICT_CROSS_CHUNK = Path.of("src/test/resources/dict_cross_chunk.parquet");
 
-    /// Replays row groups' segments as a column places them, describing each batch as
+    /// Replays row groups' parts as a column places them, describing each batch as
     /// `file:rows`, with `:proven` when its always-match flag is set.
     private static List<String> replay(RowGroupBatches... rowGroups) {
         List<String> batches = new ArrayList<>();
@@ -257,8 +257,8 @@ class BatchPlanTest {
                 batches.add(describe(openIn, open));
                 open = 0;
             }
-            for (int i = 0; i < rowGroup.segmentCount(); i++) {
-                open += rowGroup.segmentRows(i);
+            for (int i = 0; i < rowGroup.partCount(); i++) {
+                open += rowGroup.partRows(i);
                 openIn = rowGroup;
                 if (rowGroup.closes(i)) {
                     batches.add(describe(rowGroup, open));

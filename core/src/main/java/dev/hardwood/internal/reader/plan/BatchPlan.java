@@ -156,14 +156,14 @@ public final class BatchPlan {
         int firstRows = (int) Math.min(capacity - openRows, rows);
         long rest = rows - firstRows;
         int lastRows = rest == 0 ? firstRows : (int) (rest % capacity == 0 ? capacity : rest % capacity);
-        long segments = 1 + rest / capacity + (rest % capacity == 0 ? 0 : 1);
-        if (segments > Integer.MAX_VALUE) {
+        long parts = 1 + rest / capacity + (rest % capacity == 0 ? 0 : 1);
+        if (parts > Integer.MAX_VALUE) {
             // the footer's count, which no page has confirmed yet
             throw new ParquetReadException("Malformed Parquet metadata: the read takes " + keptRows + " rows from the row group, more than "
                     + Integer.MAX_VALUE + " batches of " + capacity + " rows");
         }
-        int segmentCount = (int) segments;
-        int rowsInLastBatch = segmentCount == 1 ? openRows + firstRows : lastRows;
+        int partCount = (int) parts;
+        int rowsInLastBatch = partCount == 1 ? openRows + firstRows : lastRows;
         boolean lastOpen = !endsRead && !endsAtRowGroups && rowsInLastBatch < capacity;
 
         openRows = lastOpen ? rowsInLastBatch : 0;
@@ -172,34 +172,36 @@ public final class BatchPlan {
         long rowsBefore = plannedRows;
         plannedRows += rows;
         return new RowGroupBatches(fileName, flag, closesOpenBatch, keptRows,
-                firstRows, capacity, segmentCount, lastOpen ? -lastRows : lastRows, endsRead, rowsBefore, base,
+                firstRows, capacity, partCount, lastOpen ? -lastRows : lastRows, endsRead, rowsBefore, base,
                 continuedRows);
     }
 
-    /// The batches of one row group, as segments of its kept rows in row order. The first segment
+    /// The batches of one row group, as parts of its kept rows in row order. The first part
     /// continues the batch the previous row group left open, unless [#closesOpenBatch()] closes
-    /// that batch first, and every later segment starts a batch. Every segment closes its batch at
-    /// its end, except a last segment [#lastOpen()] leaves open for the next row group.
+    /// that batch first, and every later part starts a batch. Every part closes its batch at
+    /// its end, except a last part [#lastOpen()] leaves open for the next row group. A part is the
+    /// row group's share of one batch, the same in every column; a column's share of a batch from
+    /// one page is a segment (`FlatSegment`, `NestedSegment`).
     ///
     /// @param fileName the file every batch holding rows of the row group is attributed to
     /// @param alwaysMatches the always-match flag of every batch holding rows of the row group
     /// @param closesOpenBatch whether the batch the previous row group left open closes before
     ///        this row group's first row
     /// @param keptRows the rows the row group's unit reads
-    /// @param firstRows rows of the first segment
-    /// @param capacity rows of every segment between the first and the last
-    /// @param segmentCount number of segments, `0` when the row group contributes no row
-    /// @param signedLastRows rows of the last segment, negated when the segment leaves its batch
+    /// @param firstRows rows of the first part
+    /// @param capacity rows of every part between the first and the last
+    /// @param partCount number of parts, `0` when the row group contributes no row
+    /// @param signedLastRows rows of the last part, negated when the part leaves its batch
     ///        open
-    /// @param endsRead whether the row cap ends the read at the end of the last segment
+    /// @param endsRead whether the row cap ends the read at the end of the last part
     /// @param readRowsBefore the rows the plan takes from every row group before this one, which
     ///        is the read's row this row group's first planned row is at
     /// @param base the key of the row group's first row: the rows of the row groups listed before it
-    /// @param continuedRows rows the batch the first segment continues holds from earlier row
-    ///        groups, `0` when the first segment starts a batch
+    /// @param continuedRows rows the batch the first part continues holds from earlier row
+    ///        groups, `0` when the first part starts a batch
     public record RowGroupBatches(String fileName, boolean alwaysMatches,
                            boolean closesOpenBatch, long keptRows, int firstRows, int capacity,
-                           int segmentCount, int signedLastRows, boolean endsRead, long readRowsBefore,
+                           int partCount, int signedLastRows, boolean endsRead, long readRowsBefore,
                            long base, int continuedRows) {
 
         /// The key of the row group's kept row `kept`, counted in the rows it keeps from its first,
@@ -219,25 +221,25 @@ public final class BatchPlan {
             return readRowsBefore - continuedRows;
         }
 
-        /// Rows of segment `i`.
-        public int segmentRows(int i) {
-            if (i == segmentCount - 1) {
+        /// Rows of part `i`.
+        public int partRows(int i) {
+            if (i == partCount - 1) {
                 return Math.abs(signedLastRows);
             }
             return i == 0 ? firstRows : capacity;
         }
 
-        /// Whether segment `i` closes its batch at its end.
+        /// Whether part `i` closes its batch at its end.
         public boolean closes(int i) {
-            return i < segmentCount - 1 || signedLastRows > 0;
+            return i < partCount - 1 || signedLastRows > 0;
         }
 
-        /// Whether the last segment leaves its batch open for the next row group.
+        /// Whether the last part leaves its batch open for the next row group.
         public boolean lastOpen() {
-            return segmentCount > 0 && signedLastRows < 0;
+            return partCount > 0 && signedLastRows < 0;
         }
 
-        /// Rows of the segments before segment `i`.
+        /// Rows of the parts before part `i`.
         public long rowsBefore(int i) {
             if (i == 0) {
                 return 0;
@@ -248,7 +250,7 @@ public final class BatchPlan {
         /// The rows the plan takes from the row group: its kept rows, or fewer where the row cap
         /// ends the read inside it.
         public long plannedRows() {
-            return segmentCount == 0 ? 0 : rowsBefore(segmentCount - 1) + segmentRows(segmentCount - 1);
+            return partCount == 0 ? 0 : rowsBefore(partCount - 1) + partRows(partCount - 1);
         }
     }
 }
