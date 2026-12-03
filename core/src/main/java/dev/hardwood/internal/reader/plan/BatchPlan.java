@@ -93,6 +93,18 @@ public final class BatchPlan {
         return false;
     }
 
+    /// A row cap of `limit` rows and `more` beside them: `0`, no cap, stays so, and a sum past
+    /// `Long.MAX_VALUE` caps nothing either.
+    ///
+    /// @param limit the cap, `0` for none
+    /// @param more the rows to raise it by, not negative
+    public static long raiseCap(long limit, long more) {
+        if (limit == 0) {
+            return 0;
+        }
+        return limit > Long.MAX_VALUE - more ? Long.MAX_VALUE : limit + more;
+    }
+
     public int capacity() {
         return capacity;
     }

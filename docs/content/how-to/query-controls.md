@@ -190,6 +190,8 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
 
 When combined with a filter, the limit applies to the number of **matching** rows, not the total number of scanned rows.
 
+`ColumnReaderBuilder` and `ColumnReadersBuilder` take `head(long)` with the same meaning.
+
 ## Split-Aware Reading
 
 When you partition a file across parallel readers (Flink `BulkFormat`, Spark file source, MapReduce-style splits), each reader is assigned a byte range and is responsible for only the row groups owned by it. Express this with `RowGroupPredicate.byteRange(start, end)`, passed to any builder's `filter(...)`:
@@ -266,6 +268,8 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
 `skip == 0` is the no-op default. `skip >= totalRows` produces an empty reader. The seek lands at row-group granularity: rows before the offset within the target row group are read and discarded.
 
 For multi-file readers, physical `skip(N)` is a global offset across the input files in order. Hardwood reads the footers of skipped files to count their rows, but skipped files' data pages are not fetched or decoded.
+
+`ColumnReaderBuilder` and `ColumnReadersBuilder` take `skip(long)` with the same meaning, with and without a filter.
 
 **With a filter,** `skip(n)` discards the first `n` rows that match the predicate. The reader decodes earlier row groups to count matches, pruning only those whose statistics prove no match. A `skip` past the number of matching rows yields an empty reader rather than throwing.
 
