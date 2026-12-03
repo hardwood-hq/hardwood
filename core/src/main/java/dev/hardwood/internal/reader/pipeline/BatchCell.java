@@ -27,12 +27,6 @@ public interface BatchCell<B extends DecodedBatch> {
 
     void batchIndex(long index);
 
-    /// Whether the cell is completed and waits to be published; read and set under the column
-    /// lock.
-    boolean isCompleted();
-
-    void markCompleted();
-
     /// The column's batch, once the cell is completed.
     B columnBatch();
 
