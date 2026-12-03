@@ -19,9 +19,11 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.io.HeldBytes;
+import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.fetch.FileRange;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
 import dev.hardwood.internal.reader.plan.BatchPlan;
+import dev.hardwood.internal.reader.plan.DictionaryPlan;
 import dev.hardwood.internal.reader.plan.IndexWindow;
 import dev.hardwood.internal.reader.plan.RowGroupPruning;
 import dev.hardwood.internal.reader.plan.UnitListing;
@@ -528,10 +530,10 @@ final class RowGroupPlanner {
 
     /// Charges the dictionary `u`'s dictionary pruning decoded for `column` as the column takes it,
     /// against the batches `u` places; a charge over the read's limit fails the read at the unit.
-    private void chargePreloaded(Unit.Batched u, int column) {
+    private void chargePreloaded(Unit.Batched u, int column, Dictionary dictionary) {
         try {
             columns.chargeDictionary(column, u, () -> {
-                columns.workingSet(column).dictionary(u.plan().preloaded()[column]);
+                columns.workingSet(column).dictionary(dictionary);
                 return null;
             });
         }
@@ -585,8 +587,8 @@ final class RowGroupPlanner {
         }
         publisher.add(batches, u.base(), skipped);
         for (int c = 0; c < schemas.length; c++) {
-            if (p.plan().preloaded()[c] != null) {
-                chargePreloaded(p, c);
+            if (p.plan().dictionaries()[c] instanceof DictionaryPlan.Preloaded preloaded) {
+                chargePreloaded(p, c, preloaded.values());
             }
         }
         PageTracker.ScanInput scans = tracker.track(p, skipped);

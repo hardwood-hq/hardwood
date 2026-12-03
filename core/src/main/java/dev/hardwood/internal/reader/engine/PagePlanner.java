@@ -22,6 +22,7 @@ import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.DictionaryParser;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
+import dev.hardwood.internal.reader.plan.DictionaryPlan;
 import dev.hardwood.internal.reader.plan.NeededPage;
 import dev.hardwood.internal.reader.plan.RowGroupPruning;
 import dev.hardwood.internal.reader.plan.UnitListing;
@@ -122,10 +123,7 @@ final class PagePlanner {
         }
         int n = schemas.length;
         List<NeededPage>[] pages = new List[n];
-        long[] dictionaryStart = new long[n];
-        long[] firstDataPage = new long[n];
-        Dictionary[] preloaded = new Dictionary[n];
-        long[] dictionaryEnd = new long[n];
+        DictionaryPlan[] dictionaries = new DictionaryPlan[n];
         List<CoalescingPolicy.Need> needs = new ArrayList<>();
         // pages are read alone where a filter or the row limit leaves some of them out
         boolean pageRanges = !matching.isAll() || u.limit() < u.metaData().numRows();
@@ -136,12 +134,14 @@ final class PagePlanner {
             String path = schemas[c].fieldPath().toString();
             names[c] = schemas[c].name();
             int ordinal = u.columnOrdinals().fileOrdinal(schemas[c].columnIndex());
+            long extentStart = chunk.chunkStartOffset();
             if (p.dictionaries() != null && p.dictionaries().loaded(ordinal) != null) {
-                preloaded[c] = Dictionary.inForm(p.dictionaries().loaded(ordinal), schemas[c], forms[c]);
-                dictionaryEnd[c] = p.dictionaries().loadedPageEnd(ordinal);
+                long pageEnd = p.dictionaries().loadedPageEnd(ordinal);
+                dictionaries[c] = new DictionaryPlan.Preloaded(
+                        Dictionary.inForm(p.dictionaries().loaded(ordinal), schemas[c], forms[c]), pageEnd);
+                extentStart = pageEnd;
             }
-            extents[c] = new CoalescingPolicy.Extent(c, path,
-                    dictionaryEnd[c] > 0 ? dictionaryEnd[c] : chunk.chunkStartOffset(),
+            extents[c] = new CoalescingPolicy.Extent(c, path, extentStart,
                     chunk.chunkStartOffset() + chunk.metaData().totalCompressedSize());
             if (skips(u, c)) {
                 pages[c] = List.of();
@@ -161,12 +161,15 @@ final class PagePlanner {
                 if (pageFiltered) {
                     events.add(pageFilterEvent(u, schemas[c].name(), all.size(), pages[c].size()));
                 }
-                if (!all.isEmpty()) {
-                    firstDataPage[c] = all.getFirst().offset();
-                    dictionaryStart[c] = preloaded[c] != null ? 0
-                            : DictionaryParser.dictionaryPageStart(chunk, firstDataPage[c]);
-                    if (pageRanges && dictionaryStart[c] > 0 && !pages[c].isEmpty()) {
-                        needs.add(new CoalescingPolicy.Need(c, dictionaryStart[c], firstDataPage[c]));
+                if (!all.isEmpty() && dictionaries[c] == null) {
+                    long firstDataPage = all.getFirst().offset();
+                    long dictionaryStart = DictionaryParser.dictionaryPageStart(chunk, firstDataPage);
+                    if (dictionaryStart > 0) {
+                        dictionaries[c] = new DictionaryPlan.Read(NeededPage.dictionary(dictionaryStart,
+                                Math.toIntExact(firstDataPage - dictionaryStart)));
+                        if (pageRanges && !pages[c].isEmpty()) {
+                            needs.add(new CoalescingPolicy.Need(c, dictionaryStart, firstDataPage));
+                        }
                     }
                 }
                 for (NeededPage page : pages[c]) {
@@ -198,7 +201,7 @@ final class PagePlanner {
                 needs.add(new CoalescingPolicy.Need(extent.column(), piece, Math.min(end, piece + maxSpan)));
             }
         }
-        return new UnitPlan(matching, pages, dictionaryStart, firstDataPage, preloaded, dictionaryEnd,
+        return new UnitPlan(matching, pages, dictionaries,
                 CoalescingPolicy.coalesce(needs, names, u.rowGroup(), maxSpan, HeldBytes.heldFrom(u.file())));
     }
 

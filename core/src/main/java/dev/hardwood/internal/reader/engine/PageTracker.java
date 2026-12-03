@@ -27,6 +27,7 @@ import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.reader.pipeline.FlatCell;
 import dev.hardwood.internal.reader.pipeline.NestedPageTask;
+import dev.hardwood.internal.reader.plan.DictionaryPlan;
 import dev.hardwood.internal.reader.plan.NeededPage;
 import dev.hardwood.jfr.RowGroupScannedEvent;
 import dev.hardwood.metadata.Encoding;
@@ -110,12 +111,15 @@ final class PageTracker {
             }
             long firstKey = u.key(needed.getFirst().location().firstRowIndex());
             first = Math.min(first, firstKey);
-            if (u.plan().preloaded()[c] != null) {
+            DictionaryPlan plan = u.plan().dictionaries()[c];
+            if (plan instanceof DictionaryPlan.Preloaded preloaded) {
                 // decoded by the unit's dictionary pruning
-                slices.dictionaries()[c] = ChunkDictionary.preloaded(u.plan().preloaded()[c]);
+                slices.dictionaries()[c] = ChunkDictionary.preloaded(preloaded.values());
             }
-            else if (u.plan().dictionaryStart()[c] > 0) {
-                int length = Math.toIntExact(u.plan().firstDataPage()[c] - u.plan().dictionaryStart()[c]);
+            else if (plan instanceof DictionaryPlan.Read read) {
+                NeededPage page = read.page();
+                long start = page.location().offset();
+                int length = page.location().compressedPageSize();
                 Exception tooLarge = tooLarge(u, c, length, ExceptionContext.DICTIONARY_PAGE, "Dictionary page");
                 if (tooLarge != null) {
                     // its data pages cannot decode without it, so none of the chunk is read
@@ -125,10 +129,9 @@ final class PageTracker {
                 }
                 ChunkDictionary dictionary = new ChunkDictionary();
                 slices.dictionaries()[c] = dictionary;
-                lowerKeys(ranges, keys, keyColumns, c, firstKey, u.plan().dictionaryStart()[c], length);
-                TrackedPage dictionaryPage = new TrackedPage(u, c, firstKey,
-                        NeededPage.dictionary(u.plan().dictionaryStart()[c], length),
-                        overlapping(ranges, u.plan().dictionaryStart()[c], length), dictionary);
+                lowerKeys(ranges, keys, keyColumns, c, firstKey, start, length);
+                TrackedPage dictionaryPage = new TrackedPage(u, c, firstKey, page, overlapping(ranges, start, length),
+                        dictionary);
                 addDictionaryPage(dictionaryPage);
             }
             reportPagesLocated(u.listing().file().name(), u.listing().rowGroup(), columns.schema(c), needed.size(),
