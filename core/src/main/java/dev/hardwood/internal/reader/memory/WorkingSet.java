@@ -312,10 +312,11 @@ public final class WorkingSet {
 
         /// The buffers the task decoding a data page of `schema`'s column, into values of `form`,
         /// takes: the `decodedBytes` it decompresses or copies the page into, an `int` per value for
-        /// each level array, and the `int`s per value its encoding decodes through ([#scratchInts]).
+        /// each level array and, for a column with repetition, for the page's record starts, and the
+        /// `int`s per value its encoding decodes through ([#scratchInts]).
         public static long pageBuffers(ColumnSchema schema, BatchValueForm form, int numValues, long decodedBytes,
                                        Encoding encoding) {
-            int intArrays = (schema.maxDefinitionLevel() > 0 ? 1 : 0) + (schema.maxRepetitionLevel() > 0 ? 1 : 0)
+            int intArrays = (schema.maxDefinitionLevel() > 0 ? 1 : 0) + (schema.maxRepetitionLevel() > 0 ? 2 : 0)
                     + scratchInts(form, encoding);
             return decodedBytes + (long) numValues * Integer.BYTES * intArrays;
         }

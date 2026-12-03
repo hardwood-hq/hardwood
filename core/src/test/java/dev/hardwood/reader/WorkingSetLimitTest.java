@@ -176,7 +176,7 @@ class WorkingSetLimitTest {
     /// same each run, so the same charges are made and the same page fails.
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
-            compat_maxrep_list.parquet                | 119  | [compat_maxrep_list.parquet: row group 0, column 'g.list.element', page 0] Batch of values from 1 pages needs 120 bytes to decode, which takes the read's working set to 120 bytes, more than its limit of 119 (hardwood.internal.maxWorkingSetBytes)
+            compat_maxrep_list.parquet                | 131  | [compat_maxrep_list.parquet: row group 0, column 'g.list.element', page 0] Batch of values from 1 pages needs 132 bytes to decode, which takes the read's working set to 132 bytes, more than its limit of 131 (hardwood.internal.maxWorkingSetBytes)
             misaligned_pages_nested_v2.parquet        | 2127 | [misaligned_pages_nested_v2.parquet: row group 0, column 'narrow', page 0] Data page needs 2128 bytes to decode, which takes the read's working set to 2128 bytes, more than its limit of 2127 (hardwood.internal.maxWorkingSetBytes)
             dict_string_map.parquet                   | 1599 | [dict_string_map.parquet: row group 0, column 'id', dictionary page] Dictionary page needs 1600 bytes to decode, which takes the read's working set to 1600 bytes, more than its limit of 1599 (hardwood.internal.maxWorkingSetBytes)
             page_index_test.parquet                   | 9375 | [page_index_test.parquet: row group 0, column 'id', page 0] Data page needs 8192 bytes to decode, which takes the read's working set to 9376 bytes, more than its limit of 9375 (hardwood.internal.maxWorkingSetBytes)
@@ -338,8 +338,8 @@ class WorkingSetLimitTest {
 
         assertThatThrownBy(() -> readAll(InputFile.of(out.buffer())))
                 .isInstanceOf(ParquetReadException.class)
-                .hasMessage("[<memory>: row group 0, column 'values.list.element', page 0] Data page needs 289027 bytes "
-                        + "to decode, which takes the read's working set to 289027 bytes, more than its limit of 1024 "
+                .hasMessage("[<memory>: row group 0, column 'values.list.element', page 0] Data page needs 321027 bytes "
+                        + "to decode, which takes the read's working set to 321027 bytes, more than its limit of 1024 "
                         + "(hardwood.internal.maxWorkingSetBytes)");
     }
 
