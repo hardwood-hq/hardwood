@@ -11,11 +11,13 @@ import java.util.Arrays;
 
 /// Builds a column-chunk dictionary for `INT32` values, assigning indices in first-seen
 /// order: the first distinct value is index `0`, the next new value index `1`, and so on.
+/// `FLOAT` columns intern through the same table on the value's raw bit pattern.
 ///
 /// Backed by an open-addressed value → index hash table (primitive, no boxing); the distinct
 /// values are also kept in index order so the dictionary page can be `PLAIN`-encoded directly
-/// from [#values]. The writer interns each present value through [#indexOf] / [#add] and
-/// consults [#byteSize] to decide when to fall back to `PLAIN`.
+/// from [#values]. The writer interns a run of present values through
+/// [#internRun(int\[\], int, int, int\[\], int)] or its `float[]` counterpart, a single one
+/// through [#indexOf] / [#add], and consults [#byteSize] to decide when to fall back to `PLAIN`.
 public final class DictionaryEncoder {
 
     private static final int EMPTY = -1;
@@ -69,6 +71,79 @@ public final class DictionaryEncoder {
             resizeTable();
         }
         return index;
+    }
+
+    /// Interns `input[from, from + count)`, writing each value's index to `indices` from `at`:
+    /// what [#indexOf] and, for a value not yet seen, [#add] give for each of them in turn. The
+    /// caller bounds `count` so that the dictionary cannot pass [#MAX_SIZE] part way through.
+    public void internRun(int[] input, int from, int count, int[] indices, int at) {
+        int done = 0;
+        while (done < count) {
+            done += indexSeenPrefix(input, from + done, count - done, indices, at + done);
+            if (done < count) {
+                indices[at + done] = add(input[from + done]);
+                done++;
+            }
+        }
+    }
+
+    /// Writes the indices of the leading values of `input[from, from + count)` that have been seen
+    /// to `indices` from `at`, and returns how many there are: `count`, or the offset of the first
+    /// value not yet seen. Stopping there keeps [#add], and the reload of the table a call to it
+    /// forces, out of this loop, which holds the table in locals for the whole run.
+    private int indexSeenPrefix(int[] input, int from, int count, int[] indices, int at) {
+        int[] slotValue = this.slotValue;
+        int[] slotIndex = this.slotIndex;
+        int mask = this.mask;
+        int shift = this.shift;
+        for (int i = 0; i < count; i++) {
+            int value = input[from + i];
+            int slot = DictionarySlots.home(value, shift);
+            int index;
+            while ((index = slotIndex[slot]) != EMPTY && slotValue[slot] != value) {
+                slot = (slot + 1) & mask;
+            }
+            if (index == EMPTY) {
+                return i;
+            }
+            indices[at + i] = index;
+        }
+        return count;
+    }
+
+    /// [#internRun(int\[\], int, int, int\[\], int)] for `FLOAT` values, which intern by their raw bit pattern.
+    public void internRun(float[] input, int from, int count, int[] indices, int at) {
+        int done = 0;
+        while (done < count) {
+            done += indexSeenPrefix(input, from + done, count - done, indices, at + done);
+            if (done < count) {
+                indices[at + done] = add(Float.floatToRawIntBits(input[from + done]));
+                done++;
+            }
+        }
+    }
+
+    /// [#indexSeenPrefix(int\[\], int, int, int\[\], int)] for `FLOAT` values, by their raw bit
+    /// pattern. A loop of its own rather than a conversion of the run into `int` values first, which
+    /// would cost every `FLOAT` column an array to convert into.
+    private int indexSeenPrefix(float[] input, int from, int count, int[] indices, int at) {
+        int[] slotValue = this.slotValue;
+        int[] slotIndex = this.slotIndex;
+        int mask = this.mask;
+        int shift = this.shift;
+        for (int i = 0; i < count; i++) {
+            int value = Float.floatToRawIntBits(input[from + i]);
+            int slot = DictionarySlots.home(value, shift);
+            int index;
+            while ((index = slotIndex[slot]) != EMPTY && slotValue[slot] != value) {
+                slot = (slot + 1) & mask;
+            }
+            if (index == EMPTY) {
+                return i;
+            }
+            indices[at + i] = index;
+        }
+        return count;
     }
 
     /// Empties the dictionary for a new column chunk, keeping the hash table and value array
