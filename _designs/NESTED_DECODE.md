@@ -6,28 +6,21 @@ Related documents:
 
 - [READ_PIPELINE.md](READ_PIPELINE.md): the decoded columns, threading, the batch plan and batch sizing
 - [COLUMN_READER.md](COLUMN_READER.md): what `ColumnReader` exposes (layers, offsets, `Validity`, variable-length leaves, the cursor and scan)
-- [ROW_READER.md](ROW_READER.md): how `NestedRowReader` reads the all-items batch
+- [ROW_READER.md](ROW_READER.md): how the row reader reads the all-items batch
 - [VALUE_DECODE.md](VALUE_DECODE.md): value decoders, dictionaries and leaf kinds
 - [RECORD_FILTERING.md](RECORD_FILTERING.md): record selection on a filtered column read
 - [docs/content/concepts/nested-columns.md](../docs/content/concepts/nested-columns.md): the user-facing layer model
 
 ## Which columns are nested
 
-A column is decoded through its levels into `NestedColumnBatch`es when:
-
-| Reader | Condition |
-|---|---|
-| `ColumnReader` / `ColumnReaders` | the column has `maxRepetitionLevel > 0` (`ColumnCursor.isNested`). A leaf of non-repeated structs is flat; below an optional struct it keeps its definition levels, from which the reader builds the struct layers ([COLUMN_READER.md](COLUMN_READER.md#real-view)). |
-| `NestedRowReader` | every decoded column, flat or not, when some decoded column has `maxRepetitionLevel > 0` or some decoded top-level field is a variant or `FILE` group. A column only the predicate references counts. See [ROW_READER.md](ROW_READER.md#flat-and-nested-readers). |
-
-All other columns are flat columns (see [READ_PIPELINE.md](READ_PIPELINE.md#decoded-columns)).
+A column is decoded through its levels into `NestedColumnBatch`es when it has `maxRepetitionLevel > 0` (`ColumnCursor.isNested`), on the column readers and the row reader alike, whatever else the read projects or filters. All other columns are flat columns (see [READ_PIPELINE.md](READ_PIPELINE.md#decoded-columns)). A leaf of non-repeated structs is flat; where a reader reads the nullness of a struct above it from it, it keeps its definition levels: the column readers build the struct layers from them ([COLUMN_READER.md](COLUMN_READER.md#real-view)), the row reader a struct's presence and its view's null tests ([ROW_READER.md](ROW_READER.md#one-reader)).
 
 Being decoded through levels and having repetition are two questions, and the engine asks each under its own name (`ColumnContext`):
 
 - **`throughLevels`**: whether the column is decoded through levels, by the table above. It decides when a page is placed: after its decode, rather than from its metadata before it.
 - **`repeated`**: whether `maxRepetitionLevel > 0`, so that a record can hold several values and a page's values are not its rows. It decides every rule that counts a page's rows: whether a page's metadata gives its records before decode, whether placement counts one record per value, whether a unit can take a page mask ([FETCH_PLANNING.md](FETCH_PLANNING.md#the-mask-capability-gate)), and how the scan of a chunk without an OffsetIndex counts its rows, masks its pages, checks the chunk's values against its row group and stops.
 
-A column decoded through levels without repetition, such as a column without repetition in a nested row read, keeps one record per value.
+No reader decodes a column without repetition through levels; the engine keeps the two questions apart, and a column so decoded keeps one record per value.
 
 ## Schema to layers
 
@@ -53,7 +46,7 @@ From the thresholds `Layers.of` derives, per layer, the minimum definition level
 The Parquet format reads a repeated field that is neither `LIST`/`MAP`-annotated nor inside such a group as a required list of required elements whose element type is the field's type ([LogicalTypes, Nested Types](https://parquet.apache.org/docs/file-format/types/logicaltypes/#nested-types)). The reader applies this on both paths:
 
 - **Layers** (`ColumnReader`): the field contributes a `REPEATED` layer whose threshold is one below the field's own definition level, the level of the implicit required container. A repeated primitive then has its leaf items at its own max definition level; a repeated group has its children's items at the group's definition level.
-- **Row assembly** (`NestedRowReader`): `TopLevelFieldMap.buildBareRepeatedListDesc` wraps the field in a synthetic required `LIST` group whose levels are one below the field's, and builds a `FieldDesc.ListOf` with `nullDefLevel = maxDef − 1` and `elementDefLevel = maxDef`. The element is the field itself, never unwrapped: a repeated primitive is a list of scalars, a repeated group a list of structs. Detection is `repetitionType() == REPEATED` at the two sites that build top-level fields and struct children; list elements and map values never reach them with their repeated wrapper intact.
+- **Row assembly** (the row reader's view): `TopLevelFieldMap.buildBareRepeatedListDesc` wraps the field in a synthetic required `LIST` group whose levels are one below the field's, and builds a `FieldDesc.ListOf` with `nullDefLevel = maxDef − 1` and `elementDefLevel = maxDef`. The element is the field itself, never unwrapped: a repeated primitive is a list of scalars, a repeated group a list of structs. Detection is `repetitionType() == REPEATED` at the two sites that build top-level fields and struct children; list elements and map values never reach them with their repeated wrapper intact.
 
 These levels coincide with a legacy 2-level list, so `PqListImpl` needs no special case.
 
@@ -122,7 +115,7 @@ Before a cell's batch is published, the fill derives per-batch structures on the
 
 | Mode | Reader | Batch carries | Derived before publish |
 |---|---|---|---|
-| `ALL_ITEMS` | `NestedRowReader` | raw definition and repetition levels | `elementValidity` and `multiLevelOffsets`, the offsets of each `REPEATED` layer by repetition level (a column with one such layer shares its record offsets), over **all items**: a null or empty container keeps a phantom position in the next layer's index |
+| `ALL_ITEMS` | the row reader | raw definition and repetition levels | `elementValidity` and `multiLevelOffsets`, the offsets of each `REPEATED` layer by repetition level (a column with one such layer shares its record offsets), over **all items**: a null or empty container keeps a phantom position in the next layer's index |
 | `REAL_VIEW` | unfiltered `ColumnReader` (`ColumnScan.open` without a filter) | no levels, no record offsets; `realView`, and the real leaf values as both `values` and `realValues` | the real-items view ([Real view](#real-view)); the all-items index is skipped |
 | `REAL_VIEW_KEEP_LEVELS` | filtered `ColumnReader` | raw levels | nothing: the batch is compacted by record selection before any view is built |
 

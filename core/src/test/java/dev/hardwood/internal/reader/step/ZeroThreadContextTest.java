@@ -494,7 +494,7 @@ class ZeroThreadContextTest {
     }
 
     /// A row reader interrupted while it waits for a held read ends its `hasNext()` with an
-    /// [InterruptedIOException] rather than as the end of the rows, on the flat reader (`id`) and the
+    /// [InterruptedIOException] rather than as the end of the rows, on a flat column (`id`) and a
     /// nested one (`v`) alike; a later `hasNext()` fails rather than go on from columns the failed
     /// step may have left apart, and the read closes afterwards.
     @ParameterizedTest

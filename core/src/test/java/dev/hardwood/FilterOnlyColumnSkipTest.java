@@ -27,8 +27,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.hardwood.internal.io.CountingInputFile;
-import dev.hardwood.internal.reader.row.FlatRowReader;
-import dev.hardwood.internal.reader.row.NestedRowReader;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.LogicalType;
@@ -177,13 +175,13 @@ class FilterOnlyColumnSkipTest {
 
     @Test
     void flatRowReaderSkipsTheFilterOnlyColumnInTheFullyMatchingRowGroup() throws Exception {
-        assertFlatRowReaderReadsTheMatchingRows(FilterPredicate.lt("id", THRESHOLD));
+        assertRowReaderReadsTheMatchingRows(FilterPredicate.lt("id", THRESHOLD));
         assertSkipped(flatFile, "id", "label");
     }
 
     @Test
     void flatRowReaderSkipsTheFilterOnlyColumnOnTheRecordMatcherPath() throws Exception {
-        assertFlatRowReaderReadsTheMatchingRows(forRecordMatcher(
+        assertRowReaderReadsTheMatchingRows(forRecordMatcher(
                 FilterPredicate.lt("id", THRESHOLD), FilterPredicate.lt("id", -5L)));
         assertSkipped(flatFile, "id", "label");
     }
@@ -248,7 +246,7 @@ class FilterOnlyColumnSkipTest {
         }
     }
 
-    private void assertFlatRowReaderReadsTheMatchingRows(FilterPredicate filter) throws IOException {
+    private void assertRowReaderReadsTheMatchingRows(FilterPredicate filter) throws IOException {
         List<String> labels = new ArrayList<>();
         List<Double> amounts = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(flatFile);
@@ -383,20 +381,19 @@ class FilterOnlyColumnSkipTest {
     // ==================== Row readers over a struct ====================
 
     @Test
-    void nestedRowReaderSkipsATopLevelFilterOnlyColumn() throws Exception {
+    void structReadSkipsATopLevelFilterOnlyColumn() throws Exception {
         List<Double> amounts = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(nestedFile);
              RowReader rows = reader.buildRowReader()
                      .projection(ColumnProjection.columns("s"))
                      .filter(FilterPredicate.lt("id", THRESHOLD))
                      .build()) {
-            assertThat(rows).isInstanceOf(NestedRowReader.class);
             while (rows.hasNext()) {
                 rows.next();
                 amounts.add(rows.getStruct("s").getDouble("amount"));
                 assertThatThrownBy(() -> rows.getLong("id"))
                         .isInstanceOf(IllegalArgumentException.class)
-                        .hasMessage("Field 'id' not in projection");
+                        .hasMessage("[filter_only_nested.parquet] Field 'id' not in projection");
             }
         }
         assertThat(amounts).isEqualTo(expectedAmounts(THRESHOLD, id -> false));
@@ -412,7 +409,6 @@ class FilterOnlyColumnSkipTest {
                      .filter(FilterPredicate.lt("s.code", THRESHOLD))
                      .head(1200)
                      .build()) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             while (rows.hasNext()) {
                 rows.next();
                 PqStruct s = rows.getStruct("s");
@@ -437,7 +433,6 @@ class FilterOnlyColumnSkipTest {
                      .filter(FilterPredicate.lt("id", THRESHOLD))
                      .head(head)
                      .build()) {
-            assertThat(rows).isInstanceOf(NestedRowReader.class);
             while (rows.hasNext()) {
                 rows.next();
                 amounts.add(rows.getStruct("s").getDouble("amount"));
@@ -656,7 +651,6 @@ class FilterOnlyColumnSkipTest {
                      .projection(ColumnProjection.columns("s.amount"))
                      .filter(between("s.code"))
                      .build()) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             while (rows.hasNext()) {
                 rows.next();
                 amounts.add(rows.getStruct("s").getDouble("amount"));

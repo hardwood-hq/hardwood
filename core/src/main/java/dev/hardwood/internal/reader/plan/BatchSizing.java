@@ -31,7 +31,7 @@ public final class BatchSizing {
     /// widest per-value array has 4-byte elements (an `int` level, a reference of
     /// `ColumnReader.getStrings()`) that fit in [#MAX_ARRAY_BYTES]. Other components that pre-size
     /// structures around the worst-case batch size (e.g. the `ALL_PRESENT` sentinel in
-    /// `FlatRowReader`) read this constant.
+    /// `RowReaderImpl`) read this constant.
     ///
     /// Batches from about 64K rows up read equally fast, so the bound costs no throughput.
     public static final int MAX_BATCH = MAX_ARRAY_BYTES / Integer.BYTES;

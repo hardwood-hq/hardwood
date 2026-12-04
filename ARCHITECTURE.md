@@ -96,8 +96,8 @@ Implementation plans for work spanning several PRs are in `_plans/`.
 ### Custom Thrift Parser
 The Thrift Compact Protocol is implemented from scratch (`internal/thrift/`) instead of using the Thrift library. This removes a heavyweight dependency and gives control over parsing policy and memory allocation ([FILE_METADATA.md](_designs/FILE_METADATA.md)).
 
-### Flat vs Nested Split
-A file whose top-level fields are all primitive and whose columns have no repetition is read by `FlatRowReader`, which serves accessors straight from each column's typed value array and validity bitmap. Any other schema is read by `NestedRowReader`, which navigates offsets derived from the repetition and definition levels ([ROW_READER.md](_designs/ROW_READER.md)).
+### Flat and Nested Columns
+Every row read goes through `RowReaderImpl`, which decodes each column by its own repetition. A top-level primitive, and a struct whose leaves have no repetition, are served straight from each column's typed value array and validity bitmap; a list, a map, a variant or a struct holding one is navigated through offsets derived from the repetition and definition levels ([ROW_READER.md](_designs/ROW_READER.md)).
 
 ### Primitive-First API
 The public API (`PqIntList`, `getLong()`, `ColumnReader`'s typed arrays) avoids boxing wherever possible. Internal code uses primitive arrays (`int[]`, `long[]`) rather than `List<Integer>`.

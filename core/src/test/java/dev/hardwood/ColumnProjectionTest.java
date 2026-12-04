@@ -15,8 +15,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.metadata.SchemaElements;
-import dev.hardwood.internal.reader.row.FlatRowReader;
-import dev.hardwood.internal.reader.row.NestedRowReader;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
@@ -267,8 +265,6 @@ public class ColumnProjectionTest {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("id")).build()) {
 
-            // The unselected struct does not keep this scalar projection on the nested reader.
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             assertThat(rows.getFieldCount()).isEqualTo(1);
             assertThat(rows.getFieldName(0)).isEqualTo("id");
 
@@ -560,7 +556,6 @@ public class ColumnProjectionTest {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("tags")).build()) {
 
-            assertThat(rows).isInstanceOf(NestedRowReader.class);
             assertThat(rows.getFieldCount()).isEqualTo(1);
 
             // Row 0: tags=["a","b","c"]
@@ -573,7 +568,17 @@ public class ColumnProjectionTest {
             // Accessing non-projected column should throw
             assertThatThrownBy(() -> rows.getInt("id"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Field 'id' not in projection");
+                    .hasMessage("[list_basic_test.parquet] Field 'id' not in projection");
+            // A group accessor of another kind names the field's kind and the file
+            assertThatThrownBy(() -> rows.getFile("tags"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[list_basic_test.parquet] Field 'tags' is not annotated as FILE");
+            assertThatThrownBy(() -> rows.getStruct("tags"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[list_basic_test.parquet] Field 'tags' is not a struct");
+            assertThatThrownBy(() -> rows.getInt("tags"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[list_basic_test.parquet] Field 'tags' is a list, which cannot be read as an int; read it with getList");
 
             // Row 1: tags=[]
             rows.next();
@@ -590,15 +595,14 @@ public class ColumnProjectionTest {
         }
     }
 
-    /// Projecting every column of a file that mixes a scalar with lists stays on the nested reader.
+    /// Projecting every column of a file that mixes a scalar with lists exposes every field.
     @Test
-    void testListFileAllColumnsStaysNested() throws Exception {
+    void testListFileAllColumns() throws Exception {
         Path parquetFile = Paths.get("src/test/resources/list_basic_test.parquet");
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.all()).build()) {
 
-            assertThat(rows).isInstanceOf(NestedRowReader.class);
             assertThat(rows.getFieldCount()).isEqualTo(3);
             rows.next();
             assertThat(rows.getInt("id")).isEqualTo(1);
@@ -615,7 +619,6 @@ public class ColumnProjectionTest {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("id")).build()) {
 
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             assertThat(rows.getFieldCount()).isEqualTo(1);
             assertThat(rows.getFieldName(0)).isEqualTo("id");
             assertThat(readIds(rows)).containsExactly(1, 2, 3, 4);
@@ -632,7 +635,6 @@ public class ColumnProjectionTest {
                      .filter(FilterPredicate.gt("id", 2))
                      .build()) {
 
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             assertThat(readIds(rows)).containsExactly(3, 4);
         }
     }
@@ -648,7 +650,6 @@ public class ColumnProjectionTest {
                      .tail(2)
                      .build()) {
 
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             assertThat(readIds(rows)).containsExactly(3, 4);
         }
     }
@@ -664,7 +665,6 @@ public class ColumnProjectionTest {
              RowReader rows = reader.buildRowReader()
                      .projection(ColumnProjection.columns("labels", "ints")).build()) {
 
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             assertThat(rows.getFieldCount()).isEqualTo(2);
             assertThat(rows.getFieldName(0)).isEqualTo("labels");
             assertThat(rows.getFieldName(1)).isEqualTo("ints");
@@ -698,9 +698,9 @@ public class ColumnProjectionTest {
         }
     }
 
-    /// Filtering on another top-level primitive keeps the flat reader, and that column stays unexposed.
+    /// Filtering on another top-level primitive leaves that column unexposed.
     @Test
-    void testFlatFilterOnlyColumnStaysOnFlatRowReader() throws Exception {
+    void testFlatFilterOnlyColumnStaysUnexposed() throws Exception {
         Path parquetFile = Paths.get("src/test/resources/batch_array_identity_test.parquet");
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile));
@@ -709,7 +709,6 @@ public class ColumnProjectionTest {
                      .filter(FilterPredicate.gt("ints", 20))
                      .build()) {
 
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             assertThat(rows.getFieldCount()).isEqualTo(1);
             assertThat(rows.getFieldName(0)).isEqualTo("labels");
             assertThat(rows.hasNext()).isTrue();
@@ -725,10 +724,10 @@ public class ColumnProjectionTest {
         }
     }
 
-    /// A list the predicate references and the projection does not is still decoded, so the read stays nested.
+    /// A list the predicate references and the projection does not is decoded beside the projection.
     /// `tags` is null on id 3 and empty on id 2; the two predicates keep those rows apart, and `tags` stays unexposed.
     @Test
-    void testNestedFilterOnlyColumnStaysOnNestedRowReader() throws Exception {
+    void testNestedFilterOnlyColumnStaysUnexposed() throws Exception {
         Path parquetFile = Paths.get("src/test/resources/list_basic_test.parquet");
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile))) {
@@ -737,7 +736,6 @@ public class ColumnProjectionTest {
                     .filter(FilterPredicate.isNull("tags"))
                     .build()) {
 
-                assertThat(nullTags).isInstanceOf(NestedRowReader.class);
                 assertTagsUnexposed(nullTags);
                 assertThat(readIds(nullTags)).containsExactly(3);
             }
@@ -747,7 +745,6 @@ public class ColumnProjectionTest {
                     .filter(FilterPredicate.isNotNull("tags"))
                     .build()) {
 
-                assertThat(presentTags).isInstanceOf(NestedRowReader.class);
                 assertTagsUnexposed(presentTags);
                 assertThat(readIds(presentTags)).containsExactly(1, 2, 4);
             }
@@ -761,8 +758,7 @@ public class ColumnProjectionTest {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("account")).build()) {
 
-            // No column below `account` repeats, so the flat reader serves its nested structs.
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
+            // No column below `account` repeats, so its nested structs are read at the row.
             assertThat(rows.getFieldCount()).isEqualTo(1);
 
             // Row 0: Alice with full nested structure
@@ -793,8 +789,7 @@ public class ColumnProjectionTest {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("account.id")).build()) {
 
-            // `account` is a group, but no column below it repeats: the flat reader serves it.
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
+            // `account` is a group, but no column below it repeats: it is read at the row.
             assertThat(rows.getFieldCount()).isEqualTo(1);
 
             // Row 0: Alice — account.id = "ACC-001"
@@ -833,7 +828,6 @@ public class ColumnProjectionTest {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("value")).build()) {
 
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             assertThat(rows.getFieldCount()).isEqualTo(1);
             assertThat(rows.getFieldName(0)).isEqualTo("value");
 
@@ -879,6 +873,6 @@ public class ColumnProjectionTest {
         assertThat(rows.getFieldName(0)).isEqualTo("id");
         assertThatThrownBy(() -> rows.getList("tags"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Field 'tags' not in projection");
+                .hasMessage("[list_basic_test.parquet] Field 'tags' not in projection");
     }
 }

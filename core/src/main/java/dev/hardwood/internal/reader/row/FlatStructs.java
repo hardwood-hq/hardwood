@@ -16,9 +16,9 @@ import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
 
-/// The top-level struct fields of a [FlatRowReader]'s projection.
+/// The top-level struct fields of a [RowReaderImpl]'s projection whose every leaf is flat.
 ///
-/// No column of the projection repeats, so every leaf below a struct holds one value per row,
+/// No column below these structs repeats, so every leaf below one holds one value per row,
 /// at the row's index in its batch. A struct is read through a [PqStructImpl] over a
 /// [NestedBatchIndex] of the current batches, without offsets.
 ///
@@ -62,11 +62,8 @@ final class FlatStructs {
         this.payload = payload;
     }
 
-    /// The struct fields of `payload`, or `null` when every top-level field it projects is a
-    /// primitive.
-    ///
-    /// @throws IllegalStateException if a top-level group of `payload` is not a plain struct,
-    ///         which no flat read projects
+    /// The struct fields of `payload` whose every leaf is flat ([RowReaderImpl#isFlatField]), or
+    /// `null` when it projects none.
     static FlatStructs create(FileSchema schema, ProjectedSchema payload) {
         int[] fieldIndices = payload.getProjectedFieldIndices();
         List<SchemaNode> rootChildren = schema.getRootNode().children();
@@ -76,16 +73,15 @@ final class FlatStructs {
         boolean[] keepsLevels = new boolean[payload.getProjectedColumnCount()];
         for (int field = 0; field < fieldIndices.length; field++) {
             presenceColumn[field] = -1;
-            if (rootChildren.get(fieldIndices[field]) instanceof SchemaNode.PrimitiveNode) {
+            SchemaNode node = rootChildren.get(fieldIndices[field]);
+            if (node instanceof SchemaNode.PrimitiveNode || !RowReaderImpl.isFlatField(node, payload)) {
                 continue;
             }
             if (fieldMap == null) {
                 fieldMap = TopLevelFieldMap.build(schema, payload);
             }
-            if (!(fieldMap.getByOriginalIndex(fieldIndices[field]) instanceof TopLevelFieldMap.FieldDesc.Struct struct)) {
-                throw new IllegalStateException("Field '" + rootChildren.get(fieldIndices[field]).name()
-                        + "' is not a struct, which a flat read cannot hold");
-            }
+            TopLevelFieldMap.FieldDesc.Struct struct =
+                    (TopLevelFieldMap.FieldDesc.Struct) fieldMap.getByOriginalIndex(fieldIndices[field]);
             byField[field] = struct;
             presenceColumn[field] = nullableWitness(struct);
             keepLevels(struct, keepsLevels);
@@ -111,7 +107,7 @@ final class FlatStructs {
     }
 
     /// Takes the current batches of the payload columns, and writes the presence bitmap of each
-    /// struct field into `validity` at its position, [FlatRowReader#ALL_PRESENT] for a struct no
+    /// struct field into `validity` at its position, [RowReaderImpl#ALL_PRESENT] for a struct no
     /// row leaves null.
     ///
     /// @param scan the scan whose current batches these are, the payload's columns first
@@ -123,15 +119,17 @@ final class FlatStructs {
         int[][] levels = new int[columnCount][];
         for (int column = 0; column < columnCount; column++) {
             FlatColumnBatch columnBatch = scan.cursor(column).flatBatch();
-            values[column] = columnBatch.values;
-            columnValidity[column] = columnBatch.validity;
-            levels[column] = keepsLevels[column] ? columnBatch.definitionLevels : null;
+            if (columnBatch != null) {
+                values[column] = columnBatch.values;
+                columnValidity[column] = columnBatch.validity;
+                levels[column] = keepsLevels[column] ? columnBatch.definitionLevels : null;
+            }
         }
         batch = NestedBatchIndex.rowAligned(values, levels, columnValidity, columnSchemas, payload, fileName, records);
         for (int field = 0; field < byField.length; field++) {
             if (byField[field] != null) {
                 int column = presenceColumn[field];
-                validity[field] = column < 0 ? FlatRowReader.ALL_PRESENT : scan.cursor(column).flatBatch().presence;
+                validity[field] = column < 0 ? RowReaderImpl.ALL_PRESENT : scan.cursor(column).flatBatch().presence;
             }
         }
     }

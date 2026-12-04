@@ -103,8 +103,7 @@ class RecordFilterEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void nestedReaderReportsCountsForItsFile() throws Exception {
-        // The nested reader wires the tally separately from the flat one — its own
-        // constructor and its own batch-swap hook — so it needs its own coverage.
+        // A nested file, filtered on a struct's leaf.
         // 9 rows in 3 row groups of 3: zip > 81000 drops the first group on
         // statistics, leaves one match in the second and all three in the third.
         Path nested = Paths.get("src/test/resources/filter_pushdown_nested.parquet");

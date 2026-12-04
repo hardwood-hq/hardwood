@@ -27,8 +27,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.internal.predicate.BatchFilterCompiler;
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
-import dev.hardwood.internal.reader.row.FlatRowReader;
-import dev.hardwood.internal.reader.row.NestedRowReader;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
@@ -59,7 +57,7 @@ class FlatStructRowReaderTest {
 
     /// `id`, an optional struct `s` holding an optional struct `inner`, a required struct `r` of
     /// the remaining physical types, a required struct `q` of one optional leaf, and a `tags`
-    /// list, which puts a projection that includes it on the nested reader.
+    /// list, which a projection may hold beside the structs.
     private static Path structs;
 
     @BeforeAll
@@ -153,9 +151,9 @@ class FlatStructRowReaderTest {
         assertThat(readFlatAndNested(null)).hasSize(ROWS);
     }
 
-    /// Filters on leaves below a struct, which the flat reader evaluates with batch matchers, and
+    /// Filters on leaves below a struct, which the row reader evaluates with batch matchers, and
     /// a filter on a top-level leaf, which prunes row groups and leaves one undecided, so that
-    /// the struct batches the flat reader serves are the ones the merger keeps rows of.
+    /// the struct batches the row reader serves are the ones the merger keeps rows of.
     static Stream<FilterPredicate> filters() {
         return Stream.of(
                 FilterPredicate.gt("id", 4_000L),
@@ -182,7 +180,7 @@ class FlatStructRowReaderTest {
         assertThat(readFlatAndNested(filter)).isNotEmpty();
     }
 
-    /// A null test on a group takes the per-row matcher on the flat reader: `q` is required, so
+    /// A null test on a group takes the per-row matcher: `q` is required, so
     /// `q IS NULL` holds on no row, though its leaf `o` is null on every fifth.
     @Test
     void nullTestOnARequiredStructIsAConstant() throws Exception {
@@ -190,7 +188,7 @@ class FlatStructRowReaderTest {
         assertThat(readFlatAndNested(FilterPredicate.isNotNull("q"))).hasSize(ROWS);
     }
 
-    /// Null tests on an optional struct, which the flat reader answers from the definition levels
+    /// Null tests on an optional struct, which the row reader answers from the definition levels
     /// its leaves keep: `s` is null on every sixth row, and `inner` on some rows where `s` is
     /// present.
     static Stream<FilterPredicate> structNullFilters() {
@@ -209,7 +207,7 @@ class FlatStructRowReaderTest {
     }
 
     /// `s.a` and `id` each appear in both arms of the `OR`, which no batch matcher can hold, so
-    /// the flat reader evaluates the leaf below `s` through its per-row matcher.
+    /// the row reader evaluates the leaf below `s` through its per-row matcher.
     @Test
     void filtersOnAStructLeafWithThePerRowMatcherAsTheNestedReaderDoes() throws Exception {
         FilterPredicate filter = FilterPredicate.or(
@@ -231,7 +229,6 @@ class FlatStructRowReaderTest {
         List<Long> ids = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs));
              RowReader rows = filtered(reader, filter, "id")) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             while (rows.hasNext()) {
                 rows.next();
                 ids.add(rows.getLong("id"));
@@ -240,16 +237,14 @@ class FlatStructRowReaderTest {
         assertThat(ids).isEqualTo(expected);
     }
 
-    /// Reads `id`, `s` and `r` under `filter` through the flat reader, and through the nested
-    /// reader by adding `tags` to the projection, and returns the rows once both agree.
+    /// Reads `id`, `s` and `r` under `filter` without and with `tags`, a list, in the projection,
+    /// and returns the rows once both agree.
     private static List<String> readFlatAndNested(FilterPredicate filter) throws IOException {
         List<String> flat = new ArrayList<>();
         List<String> nested = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs));
              RowReader flatRows = filtered(reader, filter, "id", "s", "r");
              RowReader nestedRows = filtered(reader, filter, "id", "s", "r", "tags")) {
-            assertThat(flatRows).isInstanceOf(FlatRowReader.class);
-            assertThat(nestedRows).isInstanceOf(NestedRowReader.class);
             while (flatRows.hasNext()) {
                 flatRows.next();
                 flat.add(render(flatRows));
@@ -296,15 +291,13 @@ class FlatStructRowReaderTest {
     /// `s` projected through `inner` alone holds no primitive of its own, so the one leaf below
     /// `inner` decides both whether `s` is null and whether `inner` is.
     @Test
-    void readsAStructOfStructsAsTheNestedReaderDoes() throws Exception {
+    void readsAStructOfStructsAlikeBesideAList() throws Exception {
         List<String> flat = new ArrayList<>();
         List<String> nested = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs));
              RowReader flatRows = reader.buildRowReader().projection(ColumnProjection.columns("s.inner.x")).build();
              RowReader nestedRows = reader.buildRowReader()
                      .projection(ColumnProjection.columns("s.inner.x", "tags")).build()) {
-            assertThat(flatRows).isInstanceOf(FlatRowReader.class);
-            assertThat(nestedRows).isInstanceOf(NestedRowReader.class);
             while (flatRows.hasNext()) {
                 flatRows.next();
                 flat.add(renderInner(flatRows));
@@ -335,7 +328,6 @@ class FlatStructRowReaderTest {
     void tellsANullStructFromAStructOfNullLeaves() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("s")).build()) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
 
             rows.next(); // id 0: `s` is null
             assertThat(rows.isNull("s")).isTrue();
@@ -377,7 +369,6 @@ class FlatStructRowReaderTest {
         try (HardwoodContext context = HardwoodContext.create(0);
              ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs), context);
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("s", "r")).build()) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             while (rows.hasNext()) {
                 rows.next();
                 PqStruct s = rows.getStruct("s");
@@ -399,7 +390,6 @@ class FlatStructRowReaderTest {
     void addressesTopLevelFieldsByTheirPositionInTheProjection() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(NESTED_STRUCT));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("address", "id")).build()) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             assertThat(rows.getFieldCount()).isEqualTo(2);
             assertThat(rows.getFieldName(0)).isEqualTo("address");
             assertThat(rows.getFieldName(1)).isEqualTo("id");
@@ -415,7 +405,6 @@ class FlatStructRowReaderTest {
     void readsAStructNestedThreeDeep() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(DEEP_NESTED_STRUCT));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("account")).build()) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
 
             rows.next(); // Alice
             assertThat(rows.getStruct("account").getStruct("organization").getStruct("address").getString("city"))
@@ -433,7 +422,6 @@ class FlatStructRowReaderTest {
     void accessorOfAnotherKindFails() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(NESTED_STRUCT));
              RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("id", "address")).build()) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             rows.next();
 
             assertThatThrownBy(() -> rows.getStruct("id"))
@@ -474,7 +462,6 @@ class FlatStructRowReaderTest {
                      .projection(ColumnProjection.columns("id"))
                      .filter(FilterPredicate.gt("s.inner.x", 2_000.0))
                      .build()) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             while (rows.hasNext()) {
                 rows.next();
                 ids.add(rows.getLong("id"));
@@ -484,17 +471,15 @@ class FlatStructRowReaderTest {
                 || (id % 6 == 4 && id * 0.25 > 2_000.0)));
     }
 
-    /// A null test on a struct reads the definition levels its leaf keeps, so the flat reader
-    /// serves it.
+    /// A null test on a struct reads the definition levels its leaf keeps.
     @Test
-    void filterTestingAStructForNullIsReadByTheFlatReader() throws Exception {
+    void filterTestingAStructForNullReadsItsLeafsLevels() throws Exception {
         List<Long> ids = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs));
              RowReader rows = reader.buildRowReader()
                      .projection(ColumnProjection.columns("id", "s"))
                      .filter(FilterPredicate.isNull("s.inner"))
                      .build()) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
             while (rows.hasNext()) {
                 rows.next();
                 ids.add(rows.getLong("id"));

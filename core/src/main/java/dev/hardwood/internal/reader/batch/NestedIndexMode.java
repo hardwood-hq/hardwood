@@ -10,7 +10,7 @@ package dev.hardwood.internal.reader.batch;
 /// Which derived structures a nested column computes for each batch as its cell completes,
 /// selected by the constructing reader:
 ///
-/// - `ALL_ITEMS` — the [dev.hardwood.internal.reader.row.NestedRowReader] path: the all-items
+/// - `ALL_ITEMS` — the [dev.hardwood.internal.reader.row.RowReaderImpl] path: the all-items
 ///   element-validity / multi-level-offset index and raw def/rep levels, which
 ///   [dev.hardwood.internal.reader.row.NestedBatchIndex] and its consumers read.
 /// - `REAL_VIEW` — a [dev.hardwood.reader.ColumnReader] whose scan compacts nothing: the

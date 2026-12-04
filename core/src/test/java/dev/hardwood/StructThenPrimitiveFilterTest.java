@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.predicate.BatchFilterCompiler;
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
-import dev.hardwood.internal.reader.row.FlatRowReader;
+import dev.hardwood.internal.reader.row.RowReaderImpl;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// accessors (`getInt(int)`, `isNull(int)`) take a top-level FIELD index, while
 /// value arrays are addressed by projected LEAF-column index. They coincide for
 /// pure-flat schemas but diverge for a top-level primitive after a struct. `point`
-/// repeats nothing, so the file is read by `FlatRowReader`, which addresses the
+/// repeats nothing, so the file is read by `RowReaderImpl`, which addresses the
 /// fields and the batch matchers the columns. This test pins filtering on such a
 /// primitive through both filter paths, so that a reader that confuses the two
 /// spaces fails loudly here instead of returning wrong rows.
@@ -108,7 +108,7 @@ class StructThenPrimitiveFilterTest {
         List<Integer> matchedIds = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(FILE));
              RowReader rows = reader.buildRowReader().filter(filter).build()) {
-            assertThat(rows).isInstanceOf(FlatRowReader.class);
+            assertThat(rows).isInstanceOf(RowReaderImpl.class);
             while (rows.hasNext()) {
                 rows.next();
                 matchedIds.add(rows.getInt("id"));

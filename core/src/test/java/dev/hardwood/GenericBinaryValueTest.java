@@ -36,7 +36,7 @@ import dev.hardwood.writer.StructBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The generic accessors on binary logical types: `getValue` returns what the typed accessor
-/// returns, on the flat and the nested reader, over plain and dictionary-encoded pages, and decodes
+/// returns, in a flat and in a nested read, over plain and dictionary-encoded pages, and decodes
 /// from the batch's bytes without first copying them out; and a map lookup by key, which compares
 /// the keys where they lie.
 class GenericBinaryValueTest {
@@ -101,7 +101,7 @@ class GenericBinaryValueTest {
     }
 
     /// Each call of `getValue` on a `DECIMAL` allocates what `getDecimal` allocates, and no copy of
-    /// the value's bytes besides, on the flat and the nested reader.
+    /// the value's bytes besides, in a flat and in a nested read.
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void getValueOnADecimalCopiesNoBytes(boolean nested) throws IOException {

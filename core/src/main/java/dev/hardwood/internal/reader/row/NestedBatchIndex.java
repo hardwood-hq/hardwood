@@ -12,6 +12,8 @@ import java.util.Arrays;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
+import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.schema.ColumnSchema;
@@ -60,9 +62,10 @@ final class NestedBatchIndex {
         this.fileName = fileName;
     }
 
-    /// Build the batch index from [NestedColumnBatch] objects whose index fields
-    /// have been pre-computed by the cell's fill before publish.
-    static NestedBatchIndex buildFromBatches(NestedColumnBatch[] batches, ColumnSchema[] columnSchemas,
+    /// Build the batch index from the columns' batches: a [NestedColumnBatch] with its index
+    /// fields pre-computed by the cell's fill before publish, or a [FlatColumnBatch] of a column
+    /// without repetition, which holds one value per record and has no offsets.
+    static NestedBatchIndex buildFromBatches(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas,
                                               FileSchema schema, ProjectedSchema projectedSchema,
                                               TopLevelFieldMap fieldMap) {
         int colCount = batches.length;
@@ -74,13 +77,22 @@ final class NestedBatchIndex {
         long[][] elementValidity = new long[colCount][];
 
         for (int col = 0; col < colCount; col++) {
-            NestedColumnBatch batch = batches[col];
-            valueArrays[col] = batch.values;
-            defLevels[col] = batch.definitionLevels;
-            valueCounts[col] = batch.valueCount;
-            offsets[col] = batch.recordOffsets;
-            multiOffsets[col] = batch.multiLevelOffsets;
-            elementValidity[col] = batch.elementValidity;
+            switch (batches[col]) {
+                case NestedColumnBatch batch -> {
+                    valueArrays[col] = batch.values;
+                    defLevels[col] = batch.definitionLevels;
+                    valueCounts[col] = batch.valueCount;
+                    offsets[col] = batch.recordOffsets;
+                    multiOffsets[col] = batch.multiLevelOffsets;
+                    elementValidity[col] = batch.elementValidity;
+                }
+                case FlatColumnBatch batch -> {
+                    valueArrays[col] = batch.values;
+                    defLevels[col] = batch.definitionLevels;
+                    valueCounts[col] = batch.recordCount;
+                    elementValidity[col] = batch.validity;
+                }
+            }
         }
 
         return new NestedBatchIndex(valueArrays, defLevels, columnSchemas,
@@ -110,10 +122,16 @@ final class NestedBatchIndex {
 
     // ==================== Value Access ====================
 
-    /// Get the definition level at the given value index.
+    /// Get the definition level at the given value index. A flat column keeps its levels only where
+    /// they tell more than its validity; for any other column every group above the leaf is
+    /// required, so a null value is one level below the column's maximum.
     int getDefLevel(int projectedCol, int valueIndex) {
         int[] dl = defLevels[projectedCol];
-        return dl != null ? dl[valueIndex] : columnSchemas[projectedCol].maxDefinitionLevel();
+        if (dl != null) {
+            return dl[valueIndex];
+        }
+        int max = columnSchemas[projectedCol].maxDefinitionLevel();
+        return isElementNull(projectedCol, valueIndex) ? max - 1 : max;
     }
 
     /// Get the maximum repetition level for a column.

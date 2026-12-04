@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// A primitive accessor called on a column of another physical type names the file, the column
 /// and its type, the type it was asked for, and the accessor that reads the column.
-class FlatRowReaderTypeMismatchTest {
+class RowReaderTypeMismatchTest {
 
     private static final String PREFIX = "[primitive_types_test.parquet] ";
 
@@ -67,9 +67,9 @@ class FlatRowReaderTypeMismatchTest {
     }
 
     /// `getFloat` reads a column that is not a `FLOAT` as a `FLOAT16`, so on any other column it
-    /// fails through the same check the nested reader makes, with the same message.
+    /// fails through the same check as in a nested file, with the same message.
     @Test
-    void getFloatOnAnotherTypeFailsAsTheNestedReaderDoes() throws Exception {
+    void getFloatOnAnotherTypeFailsAsInANestedFile() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(
                 InputFile.of(Paths.get("src/test/resources/primitive_types_test.parquet")));
              RowReader rows = reader.rowReader()) {

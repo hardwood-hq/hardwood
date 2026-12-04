@@ -103,7 +103,7 @@ public final class LogicalAccessorKind {
     }
 
     /// The rejection [#requireText] raises, for a caller that has already established the
-    /// column does not hold text: `FlatRowReader` asks [TextColumns] once per column and
+    /// column does not hold text: `RowReaderImpl` asks [TextColumns] once per column and
     /// keeps the question off the accessor itself.
     static IllegalArgumentException notText(
             String fileName, String column, PhysicalType type, LogicalType logicalType) {

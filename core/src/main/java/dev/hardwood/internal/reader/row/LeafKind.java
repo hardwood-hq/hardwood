@@ -16,7 +16,7 @@ import dev.hardwood.schema.SchemaNode;
 /// How a leaf decodes to the value a generic accessor hands back, as its physical
 /// type and its annotation decide between them.
 ///
-/// Both read paths classify through [#of(PhysicalType, LogicalType)]: `FlatRowReader` once per
+/// Both read paths classify through [#of(PhysicalType, LogicalType)]: `RowReaderImpl` once per
 /// column at construction, [LeafDecoder] per leaf. Stating the rules here is what keeps them from
 /// drifting apart, and it is what lets the string gate on the recording side
 /// ([dev.hardwood.internal.reader.batch.BatchExchange]) and the one on the consumer side ask the

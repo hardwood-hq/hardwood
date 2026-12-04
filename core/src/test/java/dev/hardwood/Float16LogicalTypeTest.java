@@ -240,10 +240,7 @@ class Float16LogicalTypeTest {
         return bytes;
     }
 
-    /// The nested reader answers a caller the same way the flat one does. The two decide it
-    /// from the same facts by different routes — the flat reader per projected column, the
-    /// nested view per primitive — so a test that only exercised one would not notice them
-    /// drifting apart.
+    /// A read of a nested file answers a caller the same way a flat one does.
     @Test
     void testNestedReaderRejectsAFloatReadTheSameWay() throws IOException {
         Path nested = Paths.get("src/test/resources/nested_struct_test.parquet");

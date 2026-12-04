@@ -1,6 +1,6 @@
 # Record filtering
 
-Describes how a filtered read tests the rows that survive statistics pruning and returns exactly the matching ones, on the row readers (`FlatRowReader`, `NestedRowReader`) and the column readers (`ColumnReader`, `ColumnReaders`). It covers the augmented projection, the per-row matcher, the batch matchers, record selection and how each reader consumes it, the consumption of row groups statistics proved to match in full, and how `head`, `skip` and `tail` count over the filtered relation.
+Describes how a filtered read tests the rows that survive statistics pruning and returns exactly the matching ones, on the row reader (`RowReaderImpl`) and the column readers (`ColumnReader`, `ColumnReaders`). It covers the augmented projection, the per-row matcher, the batch matchers, record selection and how each reader consumes it, the consumption of row groups statistics proved to match in full, and how `head`, `skip` and `tail` count over the filtered relation.
 
 Related documents:
 
@@ -41,7 +41,7 @@ A filtered read decodes more than it exposes. `ReadProjection` (`internal.schema
 
 Everything downstream relies on this prefix property: readers take the payload batches as the prefix `[0, payloadColumnCount)` of the batch array, and poll filter-only columns only after the payload (see [Always-match row groups](#always-match-row-groups)).
 
-**Two accessor surfaces.** A row reader builds its accessor state from `payload()` alone: `FlatRowReader`'s name-to-index map and value arrays, and `NestedRowReader`'s `NestedBatchDataView`, have no entry for a filter-only column, so no accessor reaches one and no accessor branches on whether a column is filter-only. The per-row matcher evaluates against `PredicateView` (`internal.reader.row`) instead, a `StructAccessor` over the predicate columns alone, whether projected or filter-only:
+**Two accessor surfaces.** The row reader builds its accessor state from `payload()` alone: `RowReaderImpl`'s name-to-index map and value arrays, its flat structs' slots and its `NestedBatchDataView` have no entry for a filter-only column, so no accessor reaches one and no accessor branches on whether a column is filter-only. The per-row matcher evaluates against `PredicateView` (`internal.reader.row`) instead, a `StructAccessor` over the predicate columns alone, whether projected or filter-only:
 
 - Flat predicate columns are served from their typed arrays; nested ones through a `NestedBatchDataView` over a projection of the predicate paths.
 - Its indexed accessors use the view's own index space: flat predicate columns first, then the top-level fields of the nested projection, then the nested leaves below a `VARIANT` group. `PredicateView#indexOf` maps a file leaf column into that space, or returns `-1`. A name walk cannot descend into a variant, whose field descriptor is no struct, so a leaf below one is always reached by index, and `isNull(int)` answers it from the leaf's own column. The resolver admits only null predicates on such a leaf and rejects them on a group below the variant, so `isNull(int)` is the one accessor these indices reach.
@@ -54,7 +54,7 @@ Tests: `ReadProjectionTest`, `RequiredStructPredicateTest`.
 
 ## Per-row matcher
 
-`RecordFilterCompiler` (`internal.predicate`) compiles a `ResolvedPredicate` once per reader into a `RowMatcher`, a single-method `test(StructAccessor)`. Field paths, leaf names, operators and literals are resolved at compile time; the per-row work is value reads and comparisons. It is the fallback for every shape the batch compiler refuses, and the only path on `NestedRowReader`.
+`RecordFilterCompiler` (`internal.predicate`) compiles a `ResolvedPredicate` once per reader into a `RowMatcher`, a single-method `test(StructAccessor)`. Field paths, leaf names, operators and literals are resolved at compile time; the per-row work is value reads and comparisons. It is the fallback for every shape the batch compiler refuses.
 
 **One lambda per `(type, operator)`.** Each leaf factory switches on the operator at compile time and returns a distinct lambda class per pair. Comparison semantics per type (NaN and signed-zero ordering through `Float.compare`/`Double.compare`, unsigned orders, the binary `Comparison`) are those of [PREDICATE_MODEL.md](PREDICATE_MODEL.md). A boolean leaf takes `EQ`/`NOT_EQ` only; any ordered operator reaching it raises `IllegalStateException`, since the resolver answers those as an equality or a constant.
 
@@ -64,24 +64,24 @@ Tests: `ReadProjectionTest`, `RequiredStructPredicateTest`.
 
 **Fields that share a name.** A name-keyed leaf walks its path by name, and the view it walks holds the filter's columns only, so the walk is ambiguous exactly when two of the filter's columns lie under two sibling fields of one name. `FilterPredicateResolver.requireDistinctlyNamedPaths` refuses such a filter once, when the reader is built, so every reader refuses the same filters whichever of its leaves it matches by index. The compiler finds the nodes on a column's path by its column index (`SchemaPathResolver.nodesOnPath`), and top-level columns map to the view by position (`PredicateView`).
 
-**Missing intermediate structs.** A name-keyed leaf walks the intermediate struct path; if any struct on it is null the walk yields no accessor. A value leaf then does not match, `IS NULL` matches and `IS NOT NULL` does not. A group null predicate (`IsNullPredicate.group()`) tests the first field on the path at the predicate's definition level, which separates a null group from a present group with a null child. Where the view holds the leaf as a flat column with its definition levels, as a column read's and the flat row reader's do, the predicate compares the leaf's level with its own instead, without a walk: the group is absent where the level stays below it (`DefinitionLevels`, which `PredicateView` implements). A null predicate on a node required from the root, whose maximum definition level is 0, compiles to a constant, `false` for `IS NULL` and `true` for `IS NOT NULL`: no row lacks the node. The matcher reads no field for it: the leaves of such a struct can decode as flat columns, and a view over flat batches, the flat row reader's or a column reader's, offers them by index only, with no struct to look up by name.
+**Missing intermediate structs.** A name-keyed leaf walks the intermediate struct path; if any struct on it is null the walk yields no accessor. A value leaf then does not match, `IS NULL` matches and `IS NOT NULL` does not. A group null predicate (`IsNullPredicate.group()`) tests the first field on the path at the predicate's definition level, which separates a null group from a present group with a null child. Where the view holds the leaf as a flat column with its definition levels, as a column read's and the row reader's do, the predicate compares the leaf's level with its own instead, without a walk: the group is absent where the level stays below it (`DefinitionLevels`, which `PredicateView` implements). A null predicate on a node required from the root, whose maximum definition level is 0, compiles to a constant, `false` for `IS NULL` and `true` for `IS NOT NULL`: no row lacks the node. The matcher reads no field for it: the leaves of such a struct can decode as flat columns, and a view over flat batches, the row reader's or a column reader's, offers them by index only, with no struct to look up by name.
 
 Tests: `RecordFilterCompilerTest`, `RecordFilterIndexedTest`, `ColumnReaderExactFilterTest`, `RequiredGroupNullPruningTest`.
 
 ## Batch matchers
 
-For an eligible predicate the flat row reader and the column readers evaluate it on each column's batches as they complete, on the job that completes the batch, usually the decode that fills it last ([READ_PIPELINE.md](READ_PIPELINE.md#decoded-columns)). On one thread the batch matchers are slower per row than the per-row matcher; they pay off because each column's fragment runs in parallel with the other columns and while the values just assembled are still in that core's cache. Evaluating them on the consumer thread keeps the answer and forfeits the gain. `BatchFilterCompiler.tryCompile` decides once, at reader construction, and returns either a `CompiledBatchFilter` (per-column `ColumnBatchMatcher` fragments plus a `MergePlan`) or `null`, in which case the reader falls back to the per-row matcher. There is no configuration switch.
+For an eligible predicate the row reader and the column readers evaluate it on each column's batches as they complete, on the job that completes the batch, usually the decode that fills it last ([READ_PIPELINE.md](READ_PIPELINE.md#decoded-columns)). On one thread the batch matchers are slower per row than the per-row matcher; they pay off because each column's fragment runs in parallel with the other columns and while the values just assembled are still in that core's cache. Evaluating them on the consumer thread keeps the answer and forfeits the gain. `BatchFilterCompiler.tryCompile` decides once, at reader construction, and returns either a `CompiledBatchFilter` (per-column `ColumnBatchMatcher` fragments plus a `MergePlan`) or `null`, in which case the reader falls back to the per-row matcher. There is no configuration switch.
 
 ### Eligibility
 
 A predicate is eligible when every leaf is:
 
-- on a column present in `decoded()` that is top-level (field path of length one), or, on the flat row reader, any column, and
+- on a column present in `decoded()` that is top-level (field path of length one), or, on the row reader and the column readers, any column without repetition (a predicate names no repeated leaf, [PREDICATE_MODEL.md](PREDICATE_MODEL.md)), and
 - a supported `(type, op)`: `int`, `long`, `float`, `double`, unsigned `int`/`long`, and binary × the six comparison operators; `boolean` × `EQ`/`NOT_EQ`; the `IN` forms of those types; `IS NULL`/`IS NOT NULL` on a leaf; and the constant leaves `EveryNonNullRow`/`NoRow` that negation produces,
 
 and no column appears in two independent subtrees. `Not` never reaches the compiler, since resolution lowers it to operator inversion.
 
-A leaf below a struct is eligible on the flat row reader and on a column reader because both decode a column without repetition flat, and a flat batch's validity is clear wherever the leaf or a group above it is absent. A value test then fails and a leaf's `IS NULL` holds on exactly the rows where the per-row matcher's walk finds no accessor ([Missing intermediate structs](#per-row-matcher)). The caller states which applies (`tryCompile`'s `structLeaves`), since the compiler sees the schema and not how the reader decodes it.
+A leaf below a struct is eligible on the row reader and on a column reader because both decode a column without repetition flat, and a flat batch's validity is clear wherever the leaf or a group above it is absent. A value test then fails and a leaf's `IS NULL` holds on exactly the rows where the per-row matcher's walk finds no accessor ([Missing intermediate structs](#per-row-matcher)). The caller states which applies (`tryCompile`'s `structLeaves`), since the compiler sees the schema and not how the reader decodes it.
 
 | Falls back to the per-row matcher | Reason |
 |---|---|
@@ -89,7 +89,6 @@ A leaf below a struct is eligible on the flat row reader and on a column reader 
 | `FLOAT16` comparison or `IN` | No batch matcher |
 | `intersects` | Row-group decision only |
 | A column in two independent subtrees, e.g. `(a > 5 AND b > 5) OR (a < 0 AND b < 0)` | One column holds one bitmap per batch |
-| Any predicate on `NestedRowReader` | That reader has no batch-matcher path |
 
 `isSupported` is an exhaustive switch over the `ResolvedPredicate` hierarchy with no `default`, so a new predicate type cannot reach or silently skip the batch path without an answer there.
 
@@ -103,7 +102,7 @@ Tests: `BatchFilterCompilerTest`, `FlatStructRowReaderTest`.
 
 A matcher writes bit `i` of a per-batch `long[]` when row `i` **definitely** satisfies its leaf; a null row's bit is clear. Under SQL three-valued logic a row is returned exactly when the predicate is definitely true, and "definitely true" composes word-wise: `def(A AND B) = def(A) & def(B)` and `def(A OR B) = def(A) | def(B)`. Unknown behaves as false in both, and the only case where that could matter, `NOT unknown`, never occurs because negation is lowered to leaves before compilation. No null tracking beyond the bitmaps is needed.
 
-**Stale bits.** Bitmaps are sized to the batch capacity and reused across batches. A matcher and `MergePlanEvaluator` write only the words covering `[0, recordCount)`, and bits past `recordCount` may hold values from an earlier, longer batch. Every consumer bounds its reads by the record count: the `BitmapWords` helpers through which the scan counts a selection's matches, finds the match of a rank and collects positions, and the row readers walk the selection a run at a time, take the bound they read up to (`countSetBits`, `setBitOfRank`, `collectSetBits`, `nextSetBit`, `runEnd`), which for the row readers' walk is the end of the scan's selection. A new consumer of these bitmaps must do the same. Tested by `BitmapWordsTest` for the helpers and by `BatchMatcherRowReaderTest` for `FlatRowReader`'s walk.
+**Stale bits.** Bitmaps are sized to the batch capacity and reused across batches. A matcher and `MergePlanEvaluator` write only the words covering `[0, recordCount)`, and bits past `recordCount` may hold values from an earlier, longer batch. Every consumer bounds its reads by the record count: the `BitmapWords` helpers through which the scan counts a selection's matches, finds the match of a rank and collects positions, and the row readers walk the selection a run at a time, take the bound they read up to (`countSetBits`, `setBitOfRank`, `collectSetBits`, `nextSetBit`, `runEnd`), which for the row readers' walk is the end of the scan's selection. A new consumer of these bitmaps must do the same. Tested by `BitmapWordsTest` for the helpers and by `BatchMatcherRowReaderTest` for `RowReaderImpl`'s walk.
 
 **Binary leaves.** Byte-array matchers compare each value's slice of the batch's `BinaryBatchValues` in place, in the `ByteColumnOrder` that `BinaryComparator.order` gives for the leaf's `Comparison`, the order the writer collected the column's bounds in. Every binary leaf is eligible but one on a `FLOAT16` column of a row read, which holds the column as floats ([VALUE_DECODE.md](VALUE_DECODE.md#batch-value-forms)): the switch has no `default` and every `Comparison` names an order with a slice comparison, so a new `Comparison` is answered there and nothing falls back for want of a comparison.
 
@@ -140,7 +139,7 @@ Every reader consumes a read through `ColumnScan` (`internal.reader.row`): a fil
 
 `SelectionEngine` has one of two backends, fixed before the read starts:
 
-- `BatchFilterCompiler.tryCompile` accepts the predicate: a `BatchMatchMerger` over the bitmaps the predicate columns' fragments wrote. The reader compiles the filter before it starts the read and hands each fragment to its column, whose exchange gives every batch a `matches` array, so the fragments run on the jobs that complete the cells. A column reader and the flat row reader accept a leaf below non-repeated structs as they accept a top-level one, since both decode it flat ([Eligibility](#eligibility)).
+- `BatchFilterCompiler.tryCompile` accepts the predicate: a `BatchMatchMerger` over the bitmaps the predicate columns' fragments wrote. The reader compiles the filter before it starts the read and hands each fragment to its column, whose exchange gives every batch a `matches` array, so the fragments run on the jobs that complete the cells. A column reader and the row reader accept a leaf below non-repeated structs as they accept a top-level one, since both decode it flat ([Eligibility](#eligibility)).
 - Otherwise: the `RowMatcher` compiled against a `PredicateView` over the cursors' batches, evaluated for every record of the batch, setting a bit per match. Nested predicate columns of a column read arrive without element validity on this path, and the view derives it from the definition levels.
 
 Both backends produce the same selection representation, so its consumers do not depend on the backend.
@@ -220,7 +219,7 @@ Tests: `RowGroupFilterTest`, `PredicatePushDownTest`, `BuilderCombinationTest`.
 
 ## Boundaries
 
-- **Nested and remaining leaf shapes as batch matchers (#485).** Nested-path leaves, `FLOAT16`, `intersects` and every predicate on `NestedRowReader` are evaluated a row at a time on the consumer thread. Moving them to batch matchers would let `RecordFilterCompiler` go.
+- **Nested and remaining leaf shapes as batch matchers (#485).** Null tests on a group, `FLOAT16`, `intersects` and a column in two independent subtrees are evaluated a row at a time on the consumer thread. Moving them to batch matchers would let `RecordFilterCompiler` go.
 - **Late materialization (#500).** Payload columns are decoded in full for every undecided row group and then compacted; decoding them only for matching rows is a different pipeline shape.
 - **Fixed-width dictionary-space evaluation (#1447).** Binary matchers decide referenced dictionary entries once; fixed-width primitive matchers still evaluate dictionary-encoded columns per row.
 - **Fused same-column range matchers (#454)** and **Vector API matchers (#456).** `id >= a AND id < b` runs two passes over the column and one word-wise AND.

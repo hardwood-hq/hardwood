@@ -235,7 +235,7 @@ class FileLogicalTypeTest {
 
             assertThatThrownBy(() -> rows.getFile("meta"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Field 'meta' is not annotated as FILE");
+                    .hasMessage("[<memory>] Field 'meta' is not annotated as FILE");
         }
     }
 

@@ -35,7 +35,6 @@ import dev.hardwood.internal.predicate.ColumnBatchMatcher;
 import dev.hardwood.internal.predicate.CompiledBatchFilter;
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
-import dev.hardwood.internal.reader.row.FlatRowReader;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
@@ -130,7 +129,6 @@ class RecordFilterBenchmarkTest {
     private static final String PATH_BATCH = "(Batch Matcher Filtration)";
     private static final String PATH_CONSUMER = "(Consumer Side Filtration)";
     private static final String PATH_NONE = "";
-    private static final String PATH_NESTED = "(Nested Row Reader)";
 
     private static final Path STRUCT_FILE = Path.of("target/record_filter_benchmark_structs.parquet");
     /// Rows whose struct `s` is null.
@@ -548,13 +546,10 @@ class RecordFilterBenchmarkTest {
         return new Run(times, rows, path);
     }
 
-    /// The reader the read takes and, on the flat reader, the filter's path.
+    /// The filter's path.
     private String structPath(FilterPredicate filter, ColumnProjection projection) throws IOException {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(STRUCT_FILE));
              RowReader rows = structReader(reader, filter, projection)) {
-            if (!(rows instanceof FlatRowReader)) {
-                return PATH_NESTED;
-            }
             // The read decodes the filter's columns too, which a filter-only contender leaves
             // out of its projection, so the probe takes every column.
             return filter == null ? PATH_NONE : probePath(filter, ColumnProjection.all(), reader.getFileSchema());
@@ -741,7 +736,7 @@ class RecordFilterBenchmarkTest {
 
     /// Probes whether `filter` is batch-eligible by calling [BatchFilterCompiler.tryCompile] once
     /// against the file schema and the contender's projection. Mirrors the gate in
-    /// [dev.hardwood.internal.reader.row.FlatRowReader]: `tryCompile` returns `null` →
+    /// [dev.hardwood.internal.reader.row.RowReaderImpl]: `tryCompile` returns `null` →
     /// consumer-side; all-null matcher array → consumer-side; otherwise → batch-matcher.
     private static String probePath(FilterPredicate filter, ColumnProjection projection, FileSchema schema) {
         ResolvedPredicate resolved = FilterPredicateResolver.resolve(filter, schema);
