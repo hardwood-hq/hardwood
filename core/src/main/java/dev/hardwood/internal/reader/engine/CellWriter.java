@@ -22,7 +22,6 @@ import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.KeptRuns;
@@ -134,7 +133,6 @@ final class CellWriter {
     private final ReadFailure readFailure;
     private final ColumnContext columns;
     private final List<BatchExchange> exchanges;
-    private final NestedIndexMode indexMode;
     private final boolean fixedListFastPathEnabled;
     private final DecompressorFactory decompressors;
     private final List<ColumnPlacer<? extends BatchCell<?>>> placers = new ArrayList<>();
@@ -153,7 +151,7 @@ final class CellWriter {
     private int endScanned;
 
     CellWriter(JobScheduler scheduler, BatchPublisher publisher, ReadFailure readFailure, ColumnContext columns,
-               List<BatchExchange> exchanges, NestedIndexMode indexMode, boolean fixedListFastPathEnabled, int batchCapacity,
+               List<BatchExchange> exchanges, boolean fixedListFastPathEnabled, int batchCapacity,
                DecompressorFactory decompressors, ColumnBatchMatcher[] filters) {
         this.scheduler = scheduler;
         this.filters = filters;
@@ -161,7 +159,6 @@ final class CellWriter {
         this.readFailure = readFailure;
         this.columns = columns;
         this.exchanges = exchanges;
-        this.indexMode = indexMode;
         this.fixedListFastPathEnabled = fixedListFastPathEnabled;
         this.decompressors = decompressors;
         int n = columns.count();
@@ -442,7 +439,7 @@ final class CellWriter {
         scheduler.add(new JobScheduler.Job<Void>(sequence, 0, JobScheduler.Kind.CPU, null, buffers -> {
             cell.fill(exchanges.get(column), columns.schema(column), columns.form(column),
                     columns.layers(column),
-                    indexMode, views[column], buffers, scratch.get(column));
+                    views[column], buffers, scratch.get(column));
             return null;
         }, filled -> publisher.completed(column, cell), t -> {
             PageTask page = t instanceof SegmentFillException s ? s.page() : cell.lastPage();

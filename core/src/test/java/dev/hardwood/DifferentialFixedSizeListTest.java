@@ -45,7 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// single uncompressed, single-page, single-row-group file cannot reach:
 /// snappy/zstd compression, small pages and multiple row groups, a column mixing
 /// fixed-width and null pages (the batch-homogeneity flush), and a row filter over a
-/// fast-path column (`compactNestedBatch`). All are checked against an external
+/// fast-path column (`BatchCompaction`). All are checked against an external
 /// reader rather than only against hardwood's own reconstruction path.
 @Tag("differential")
 class DifferentialFixedSizeListTest {
@@ -66,8 +66,8 @@ class DifferentialFixedSizeListTest {
                 DIR.resolve("diff_fixed_size_list_" + codec + ".parquet"), null, EXPECTED_ROWS);
     }
 
-    /// A row filter over the fast-path columns forces the compaction path
-    /// (`compactNestedBatch` with `fixedListK`); the surviving vectors must still
+    /// A row filter over the fast-path columns compacts their fixed-width batches
+    /// (`BatchCompaction` over the arithmetic view); the surviving vectors must still
     /// match the oracle's `WHERE`-filtered result.
     @Test
     void filteredFixedSizeListValuesMatchOracle() throws Exception {

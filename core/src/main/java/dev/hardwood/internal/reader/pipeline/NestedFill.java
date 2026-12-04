@@ -15,7 +15,6 @@ import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.batch.PlainBytes;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
@@ -26,8 +25,8 @@ import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.schema.ColumnSchema;
 
 /// Fills a sealed [NestedCell]: allocates its batch's arrays at their final size from its
-/// segments' decoded pages, writes each segment from its page, and, on the `REAL_VIEW` path,
-/// builds the batch's real view.
+/// segments' decoded pages, writes each segment from its page, and builds the batch's real-items
+/// view.
 ///
 /// Each segment's values are one contiguous run of its page's kept values, read in place from the
 /// page's bytes through a cursor of its own, and through its kept runs for a masked page. A segment
@@ -36,17 +35,15 @@ import dev.hardwood.schema.ColumnSchema;
 /// - values: decoded straight into the cell for primitive values; for binary values each value's
 ///   bytes at the segment's place in the cell's plain bytes, or its dictionary entry id;
 /// - definition levels: copied, or filled with the column's maximum for an all-present page;
-/// - repetition levels: copied, or filled with `0` for a column without repetition;
-/// - the record offsets of the records it starts, unless the index mode reads none (`REAL_VIEW`).
+/// - repetition levels: copied, or filled with `0` for a column without repetition.
 ///
 /// A fixed-size-list page writes no levels into a cell whose every segment is from a page of the
 /// same `k`: the batch is fixed-width, its boundaries implicit. In any other cell it writes the
 /// levels it omits: every element present, `0` at each record start and `1` for the record's
 /// other `k - 1` elements.
 ///
-/// The batch keeps its levels unless its index mode drops them (`REAL_VIEW`), which builds the
-/// real-items view from levels written to the filling task's scratch instead, and only the
-/// levels the view reads: the repetition levels of a column with repetition, and the definition
+/// The batch keeps no levels: the real-items view is built from levels written to the filling
+/// task's scratch, and only the levels the view reads: the repetition levels of a column with repetition, and the definition
 /// levels of a batch that is not all present. Every segment writes its levels before any writes
 /// its values, so the view is built first; where the batch has phantom positions (null or empty
 /// parents), its values are allocated at the real leaf count and each segment writes only its
@@ -64,7 +61,7 @@ final class NestedFill {
     ///         would exceed 2 GB
     static NestedColumnBatch fill(NestedCell cell, BatchExchange exchange, ColumnSchema column,
                             BatchValueForm form,
-                            NestedLevelComputer.Layers layers, NestedIndexMode mode,
+                            NestedLevelComputer.Layers layers,
                             BinaryBatchValues.ViewDemand viewDemand, DecodeBuffers buffers) {
         List<NestedSegment> segments = cell.segments();
         int values = cell.values();
@@ -78,16 +75,11 @@ final class NestedFill {
             allPresent &= page.definitionLevels() == null;
         }
         boolean fixedWidth = k > 0;
-        boolean keepLevels = mode != NestedIndexMode.REAL_VIEW;
 
         int[] definitionLevels = null;
         int[] repetitionLevels = null;
         PageDecoder.LevelScratch viewLevels = null;
-        if (!fixedWidth && keepLevels) {
-            definitionLevels = new int[values];
-            repetitionLevels = new int[values];
-        }
-        else if (!fixedWidth) {
+        if (!fixedWidth) {
             viewLevels = buffers.get(VIEW_LEVELS);
             if (viewLevels == null) {
                 viewLevels = new PageDecoder.LevelScratch();
@@ -104,14 +96,13 @@ final class NestedFill {
             requireVectorLength(segments, layers.vectorLength(), fixedWidth ? k : 0, definitionLevels,
                     repetitionLevels, values, maxDefinitionLevel, column.maxRepetitionLevel());
         }
-        NestedLevelComputer.RealView realView = keepLevels ? null
-                : NestedLevelComputer.realView(definitionLevels, repetitionLevels, values, records,
-                        fixedWidth ? k : 0, allPresent, maxDefinitionLevel, layers, false);
+        NestedLevelComputer.RealView realView = NestedLevelComputer.realView(definitionLevels, repetitionLevels,
+                values, records, fixedWidth ? k : 0, allPresent, maxDefinitionLevel, layers);
         // A row below the leaf's item threshold is a phantom position, which takes no value slot.
         // The leaf's item repetition threshold is the number of REPEATED layers, which is the
         // column's maximum repetition level, so the definition level alone tells a phantom; each
         // write is checked against the view's count all the same.
-        int slots = realView != null ? realView.valueCount() : values;
+        int slots = realView.valueCount();
         int slotLevel = slots != values ? layers.itemDefThresholds()[layers.count()] : 0;
 
         Object out = form.allocate(slots);
@@ -135,16 +126,9 @@ final class NestedFill {
         NestedColumnBatch batch = (NestedColumnBatch) exchange.newBatch();
         batch.values = out;
         batch.recordCount = records;
-        batch.valueCount = values;
-        batch.recordOffsets = keepLevels ? recordOffsets(segments, records, values) : null;
-        batch.definitionLevels = keepLevels ? definitionLevels : null;
-        batch.repetitionLevels = keepLevels ? repetitionLevels : null;
-        batch.fixedListK = fixedWidth ? k : 0;
-        batch.allPresent = allPresent;
         batch.fileName = cell.fileName;
         batch.filterAlwaysMatches = cell.alwaysMatches;
         batch.realView = realView;
-        batch.realValues = realView != null ? out : null;
         if (viewLevels != null) {
             // A cell of very long lists holds more values than a batch has rows
             viewLevels.trim();
@@ -178,21 +162,6 @@ final class NestedFill {
             throw new IllegalStateException("A cell's segments wrote " + written + " leaf values where the batch has "
                     + slots);
         }
-    }
-
-    /// The cell value offset of each record the segments start, followed by the cell's `values`.
-    private static int[] recordOffsets(List<NestedSegment> segments, int records, int values) {
-        int[] recordOffsets = new int[records + 1];
-        recordOffsets[records] = values;
-        for (int i = 0; i < segments.size(); i++) {
-            NestedSegment segment = segments.get(i);
-            PageDecoder.DecodedPage page = segment.page.decoded;
-            int shift = segment.cellValueOffset - segment.valueStart;
-            for (int r = segment.recordStart; r < segment.recordEnd; r++) {
-                recordOffsets[segment.cellRecordOffset + r - segment.recordStart] = page.recordStart(r) + shift;
-            }
-        }
-        return recordOffsets;
     }
 
     /// Writes every segment's binary values: the plain values' bytes, copied into the batch's

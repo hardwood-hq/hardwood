@@ -31,7 +31,6 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.decode.ChunkPages;
 import dev.hardwood.internal.reader.decode.ReferencePageDecoder;
@@ -89,12 +88,10 @@ class NestedColumnTest {
                 "deep_nested_struct_test.parquet", "fixed_size_list_k4_v1.parquet", "fixed_size_list_k4_leadfast_v2.parquet",
                 "misaligned_pages_nested_v2.parquet", "nested_in_place_encodings_v1.parquet",
                 "nested_in_place_encodings_v2.parquet", ALP_FIXTURE)) {
-            for (NestedIndexMode mode : NestedIndexMode.values()) {
-                for (int batchSize : new int[]{ 1, 3, 64 }) {
-                    reads.add(Arguments.of(fixture, mode, batchSize, 0));
-                }
-                reads.add(Arguments.of(fixture, mode, 3, 7));
+            for (int batchSize : new int[]{ 1, 3, 64 }) {
+                reads.add(Arguments.of(fixture, batchSize, 0));
             }
+            reads.add(Arguments.of(fixture, 3, 7));
         }
         return reads.stream();
     }
@@ -154,11 +151,10 @@ class NestedColumnTest {
         }
     }
 
-    @ParameterizedTest(name = "{0} {1} batch {2} cap {3}")
+    @ParameterizedTest(name = "{0} batch {1} cap {2}")
     @MethodSource("reads")
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
-    void publishesTheReferenceRecordsAtEveryBatchCapacity(String fixture, NestedIndexMode mode, int batchSize,
-                                                          int maxRows) throws Exception {
+    void publishesTheReferenceRecordsAtEveryBatchCapacity(String fixture, int batchSize, int maxRows) throws Exception {
         Path file = fixture.equals(ALP_FIXTURE) ? written.resolve(fixture) : Path.of(RESOURCES + fixture);
         FileSchema schema;
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
@@ -171,17 +167,16 @@ class NestedColumnTest {
                 continue;
             }
             NestedLevelComputer.Layers layers = NestedLevelComputer.computeLayers(schema)[c];
-            List<String> expected = reference(file, c, mode, layers);
+            List<String> expected = reference(file, c, layers);
             if (maxRows > 0 && expected.size() > maxRows) {
                 expected = expected.subList(0, maxRows);
             }
             for (int capacity : new int[]{ batchSize, WHOLE_ROW_GROUPS }) {
-                List<NestedColumnBatch> batches = read(file, c, mode, capacity, maxRows);
+                List<NestedColumnBatch> batches = read(file, c, capacity, maxRows);
                 for (int b = 0; b < batches.size(); b++) {
-                    assertWellFormed(batches.get(b), column.maxDefinitionLevel(),
-                            "column " + c + " capacity " + capacity + " batch " + b);
+                    assertWellFormed(batches.get(b), "column " + c + " capacity " + capacity + " batch " + b);
                 }
-                assertThat(records(batches, column.maxDefinitionLevel(), layers))
+                assertThat(records(batches, layers))
                         .as("column %d (%s) records at capacity %d", c, column.name(), capacity)
                         .isEqualTo(expected);
             }
@@ -216,8 +211,7 @@ class NestedColumnTest {
 
     /// Reads one column of `file`, decoded through levels, with the fixed-size-list fast path on,
     /// ending at `maxRows` rows unless it is `0`.
-    private static List<NestedColumnBatch> read(Path file, int columnIndex, NestedIndexMode mode, int batchSize,
-                                          long maxRows) throws Exception {
+    private static List<NestedColumnBatch> read(Path file, int columnIndex, int batchSize, long maxRows) throws Exception {
         FileSchema schema;
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
             schema = reader.getFileSchema();
@@ -231,7 +225,7 @@ class NestedColumnTest {
             BatchExchange exchange = BatchExchange.detachingNested(column.name(), batchSize);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context,
                     ignored -> ReadProjection.of(decoded), null, maxRows);
-            try (ReadEngine engine = prepared.start(decoded, List.of(layers), mode, true, false, batchSize, batchSize,
+            try (ReadEngine engine = prepared.start(decoded, List.of(layers), true, false, batchSize, batchSize,
                     List.of(exchange), null)) {
                 List<NestedColumnBatch> batches = new ArrayList<>();
                 NestedColumnBatch batch;
@@ -248,8 +242,7 @@ class NestedColumnTest {
 
     /// The column's records as [#records] renders them, from the column's pages decoded whole by
     /// the reference decoder and joined per record, row group by row group.
-    private static List<String> reference(Path file, int columnIndex, NestedIndexMode mode,
-                                          NestedLevelComputer.Layers layers) throws Exception {
+    private static List<String> reference(Path file, int columnIndex, NestedLevelComputer.Layers layers) throws Exception {
         List<String> records = new ArrayList<>();
         InputFile inputFile = InputFile.of(file);
         inputFile.open();
@@ -264,7 +257,7 @@ class NestedColumnTest {
                     chunk.add(new ReferencePageDecoder(column, page.columnMetaData().codec(),
                             context.decompressorFactory()).decode(page.pageData(), page.dictionary()));
                 }
-                records.addAll(mode == NestedIndexMode.REAL_VIEW ? chunk.realViewRecords(layers) : chunk.levelRecords());
+                records.addAll(chunk.realViewRecords(layers));
             }
         }
         finally {
@@ -309,65 +302,37 @@ class NestedColumnTest {
             return starts.stream().mapToInt(Integer::intValue).toArray();
         }
 
-        List<String> levelRecords() {
-            int[] starts = recordStarts();
-            List<String> records = new ArrayList<>();
-            for (int r = 0; r + 1 < starts.length; r++) {
-                StringBuilder record = new StringBuilder();
-                for (int v = starts[r]; v < starts[r + 1]; v++) {
-                    levelEntry(record, definitionLevels.get(v), repetitionLevels.get(v), values.get(v));
-                }
-                records.add(record.toString());
-            }
-            return records;
-        }
-
         List<String> realViewRecords(NestedLevelComputer.Layers layers) {
             int[] starts = recordStarts();
             int count = definitionLevels.size();
             int[] def = definitionLevels.stream().mapToInt(Integer::intValue).toArray();
             int[] rep = repetitionLevels.stream().mapToInt(Integer::intValue).toArray();
             NestedLevelComputer.RealView view = NestedLevelComputer.computeRealView(def, repeated ? rep : null, count,
-                    starts.length - 1, maxDefinitionLevel, layers, true);
-            int[] map = view.realToRawLeaf();
-            return NestedColumnTest.realRecords(view, layers, starts.length - 1,
-                    leaf -> values.get(map != null ? map[leaf] : leaf));
+                    starts.length - 1, maxDefinitionLevel, layers);
+            // a position is a real leaf where it reaches the leaf's item thresholds
+            int leafRep = layers.itemRepThresholds()[layers.count()];
+            int leafDef = layers.itemDefThresholds()[layers.count()];
+            List<String> leaves = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                if ((!repeated || rep[i] <= leafRep) && def[i] >= leafDef) {
+                    leaves.add(values.get(i));
+                }
+            }
+            assertThat(leaves).hasSize(view.valueCount());
+            return NestedColumnTest.realRecords(view, layers, starts.length - 1, leaves::get);
         }
     }
 
     // ==================== Rendering ====================
 
-    /// The batches' records, one string each: the record's levels and values where the batch keeps
-    /// its levels, its real-items view where it keeps only that. A fixed-width batch of
-    /// fixed-size lists keeps no levels; its records show the levels they imply: every value
-    /// present, `0` at a record's start and `1` after.
-    private static List<String> records(List<NestedColumnBatch> batches, int maxDefinitionLevel,
-                                        NestedLevelComputer.Layers layers) {
+    /// The batches' records, one string each, rendered from each batch's real-items view.
+    private static List<String> records(List<NestedColumnBatch> batches, NestedLevelComputer.Layers layers) {
         List<String> records = new ArrayList<>();
         for (NestedColumnBatch batch : batches) {
-            if (batch.realView != null) {
-                Object realValues = batch.realValues;
-                records.addAll(realRecords(batch.realView, layers, batch.recordCount,
-                        leaf -> value(realValues, leaf)));
-                continue;
-            }
-            for (int r = 0; r < batch.recordCount; r++) {
-                int from = batch.recordOffsets[r];
-                int to = batch.recordOffsets[r + 1];
-                StringBuilder record = new StringBuilder();
-                for (int v = from; v < to; v++) {
-                    int def = batch.definitionLevels != null ? batch.definitionLevels[v] : maxDefinitionLevel;
-                    int rep = batch.definitionLevels != null ? batch.repetitionLevels[v] : v == from ? 0 : 1;
-                    levelEntry(record, def, rep, def == maxDefinitionLevel ? value(batch.values, v) : null);
-                }
-                records.add(record.toString());
-            }
+            Object values = batch.values;
+            records.addAll(realRecords(batch.realView, layers, batch.recordCount, leaf -> value(values, leaf)));
         }
         return records;
-    }
-
-    private static void levelEntry(StringBuilder record, int def, int rep, String value) {
-        record.append(" [").append(def).append('/').append(rep).append(' ').append(value).append(']');
     }
 
     /// The records of a real-items view, each as its nested structure: a struct as `{…}`, a list
@@ -432,26 +397,12 @@ class NestedColumnTest {
         };
     }
 
-    /// Checks what a batch's arrays must satisfy whatever its capacity: they hold exactly its
-    /// values and records, and an all-present batch holds no null. A batch with a real-items view
-    /// holds its real leaf values alone, and no record offsets.
-    private static void assertWellFormed(NestedColumnBatch actual, int maxDefinitionLevel, String what) {
-        if (actual.allPresent && actual.definitionLevels != null) {
-            assertThat(actual.definitionLevels).as(what + " all present levels").containsOnly(maxDefinitionLevel);
+    /// Checks that a batch holds its real leaf values alone, exactly as many as its real-items view
+    /// counts.
+    private static void assertWellFormed(NestedColumnBatch actual, String what) {
+        if (!(actual.values instanceof BinaryBatchValues)) {
+            assertThat(Array.getLength(actual.values)).as(what + " real value array")
+                    .isEqualTo(actual.realView.valueCount());
         }
-        if (actual.definitionLevels != null) {
-            assertThat(actual.definitionLevels).as(what + " definition level array").hasSize(actual.valueCount);
-            assertThat(actual.repetitionLevels).as(what + " repetition level array").hasSize(actual.valueCount);
-        }
-        if (actual.realView != null) {
-            assertThat(actual.recordOffsets).as(what + " record offset array").isNull();
-            assertThat(actual.realValues).as(what + " real values").isSameAs(actual.values);
-            if (!(actual.values instanceof BinaryBatchValues)) {
-                assertThat(Array.getLength(actual.values)).as(what + " real value array")
-                        .isEqualTo(actual.realView.valueCount());
-            }
-            return;
-        }
-        assertThat(actual.recordOffsets).as(what + " record offset array").hasSize(actual.recordCount + 1);
     }
 }

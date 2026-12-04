@@ -57,8 +57,7 @@ class NestedBatchIndexDecodeTest {
         NestedColumnBatch col = new NestedColumnBatch();
         col.values = new int[leaves];
         col.recordCount = 1;
-        col.realView = new NestedLevelComputer.RealView(new int[][]{ { 0, leaves } }, new long[1][], null, leaves,
-                null);
+        col.realView = new NestedLevelComputer.RealView(new int[][]{ { 0, leaves } }, new long[1][], null, leaves);
         col.fileName = "nested.parquet";
         ColumnSchema schema = new ColumnSchema(FieldPath.of("l", "list", "element"), PhysicalType.INT32,
                 RepetitionType.REQUIRED, null, 0, 1, 1, null, null);
@@ -79,15 +78,15 @@ class NestedBatchIndexDecodeTest {
 
     private static NestedBatchIndex int8Batch(int... values) {
         NestedColumnBatch col = new NestedColumnBatch();
+        NestedLevelComputer.Layers layers = NestedLevelComputer.Layers.of(new LayerKind[0], new int[0]);
         col.values = values;
-        col.valueCount = values.length;
         col.recordCount = values.length;
-        col.definitionLevels = new int[values.length];
+        col.realView = NestedLevelComputer.realView(new int[values.length], null, values.length, values.length, 0, false,
+                0, layers);
         col.fileName = "nested.parquet";
         ColumnSchema schema = new ColumnSchema(FieldPath.of("s", "i8"), PhysicalType.INT32,
                 RepetitionType.REQUIRED, null, 0, 0, 0, INT_8, null);
         return NestedBatchIndex.buildFromBatches(new NestedColumnBatch[] { col }, new ColumnSchema[] { schema },
-                new NestedLevelComputer.Layers[] { NestedLevelComputer.Layers.of(new LayerKind[0], new int[0]) }, null,
-                new TopLevelFieldMap.SiblingCheck[0]);
+                new NestedLevelComputer.Layers[] { layers }, null, new TopLevelFieldMap.SiblingCheck[0]);
     }
 }

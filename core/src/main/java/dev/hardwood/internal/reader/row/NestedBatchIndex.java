@@ -14,7 +14,6 @@ import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.batch.LeafCompaction;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -105,9 +104,6 @@ final class NestedBatchIndex {
     /// Builds the batch index from the columns' batches: a [NestedColumnBatch] whose real view
     /// the cell's fill built, or a [FlatColumnBatch] of a column without repetition, which holds
     /// one value per record and the validity of the `STRUCT` layers a flyweight reads from it.
-    /// A nested batch that keeps its raw levels instead, as a column read that compacts its
-    /// batches has them, gets its real view built here, and its values gathered to its real leaf
-    /// positions.
     ///
     /// @param layers the layers of each column, by projected column
     /// @param siblingChecks the pairs of columns whose structure at a shared layer must agree
@@ -127,16 +123,7 @@ final class NestedBatchIndex {
             switch (batches[col]) {
                 case NestedColumnBatch batch -> {
                     NestedLevelComputer.RealView view = batch.realView;
-                    Object values = batch.values;
-                    if (view == null) {
-                        view = NestedLevelComputer.realView(batch.definitionLevels, batch.repetitionLevels,
-                                batch.valueCount, batch.recordCount, batch.fixedListK, false,
-                                columnSchemas[col].maxDefinitionLevel(), layers[col], true);
-                        if (view.realToRawLeaf() != null) {
-                            values = LeafCompaction.compact(values, view.realToRawLeaf());
-                        }
-                    }
-                    valueArrays[col] = values;
+                    valueArrays[col] = batch.values;
                     leafCounts[col] = view.valueCount();
                     layerOffsets[col] = view.layerOffsets();
                     layerValidity[col] = view.layerValidity();

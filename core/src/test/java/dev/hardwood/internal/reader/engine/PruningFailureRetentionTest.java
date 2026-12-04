@@ -21,7 +21,6 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.batch.BatchExchange;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.plan.ReadEngines;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -57,7 +56,7 @@ class PruningFailureRetentionTest {
             PreparedRead prepared = ReadEngines.prepared(List.of(file), context, ColumnProjection.columns("code"),
                     FilterPredicate.or(FilterPredicate.eq("value", 8015L), FilterPredicate.eq("id", 50L)), 0);
             try (ReadEngine engine = prepared.start(ProjectedSchema.create(prepared.schema(),
-                    ColumnProjection.columns("code")), layers, NestedIndexMode.REAL_VIEW, false, false, BATCH_SIZE,
+                    ColumnProjection.columns("code")), layers, false, false, BATCH_SIZE,
                     BATCH_SIZE, List.of(exchange), null)) {
                 assertThatThrownBy(() -> {
                     while (exchange.poll() != null) {

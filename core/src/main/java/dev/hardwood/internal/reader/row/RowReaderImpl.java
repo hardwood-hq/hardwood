@@ -306,7 +306,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
                     && ((structs != null && structs.carriesLayers(i)) || (viewLeaf && view.carriesLayers(i)));
         }
         ColumnScan scan = ColumnScan.open(read, ColumnScan.Reader.ROWS, fixedListFastPathEnabled, schema, layers,
-                projection, new ColumnScan.FlatLevels(new boolean[columnCount], carriesLayers), filter, batchSize, budgetRows,
+                projection, carriesLayers, filter, batchSize, budgetRows,
                 drop, limit);
         // a build that fails once the read has started, its first batch's included, closes the read
         try {

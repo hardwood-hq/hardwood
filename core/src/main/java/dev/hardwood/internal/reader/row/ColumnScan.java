@@ -25,9 +25,7 @@ import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.batch.LeafCompaction;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
@@ -77,6 +75,8 @@ public final class ColumnScan implements Closeable {
     private long limitLeft;
     /// The positions of the records a compacted step keeps, ascending, reused across steps.
     private int[] kept = new int[0];
+    /// Compacts the nested payload batches, reusing its buffers across steps.
+    private final BatchCompaction compaction = new BatchCompaction();
     /// Per-file record-filter counts for JFR. Every batch the scan takes of a filtered read
     /// passes through the selection, so the counts cover those batches: all of the read's, but
     /// where a limit ends the scan before the read's end.
@@ -123,22 +123,16 @@ public final class ColumnScan implements Closeable {
         ROWS
     }
 
-    /// What the flat batches of each decoded column carry beside their values and validity, by
-    /// decoded index: whether they keep the column's definition levels, and whether they carry the
-    /// validity of the column's `STRUCT` layers, which the task completing a batch derives from the
-    /// levels. A flat column a filter's null test on a group names carries its layers' validity in
-    /// any read, whatever these say.
-    public record FlatLevels(boolean[] keepsLevels, boolean[] carriesLayers) {
-
-        /// The levels a column read keeps: those of every leaf whose levels tell more than its
-        /// validity ([ColumnCursor#keepsDefinitionLevels]), whose layers the reader exposes.
-        public static FlatLevels ofColumnRead(FileSchema schema, ProjectedSchema decoded) {
-            boolean[] keepsLevels = new boolean[decoded.getProjectedColumnCount()];
-            for (int c = 0; c < keepsLevels.length; c++) {
-                keepsLevels[c] = ColumnCursor.keepsDefinitionLevels(schema.getColumn(decoded.toOriginalIndex(c)));
-            }
-            return new FlatLevels(keepsLevels, new boolean[keepsLevels.length]);
+    /// The flat columns of `decoded` that carry the validity of their `STRUCT` layers in a column
+    /// read: every leaf whose definition levels tell more than its validity
+    /// ([ColumnCursor#keepsDefinitionLevels]), since the reader exposes its layers. The task
+    /// completing a batch derives the validity from the levels, by decoded index.
+    public static boolean[] layersOfColumnRead(FileSchema schema, ProjectedSchema decoded) {
+        boolean[] carriesLayers = new boolean[decoded.getProjectedColumnCount()];
+        for (int c = 0; c < carriesLayers.length; c++) {
+            carriesLayers[c] = ColumnCursor.keepsDefinitionLevels(schema.getColumn(decoded.toOriginalIndex(c)));
         }
+        return carriesLayers;
     }
 
     /// A scan over every decoded column of `projection` for `reader`, driven by the engine `read`
@@ -158,15 +152,10 @@ public final class ColumnScan implements Closeable {
     /// @throws IOException if the first file cannot be read as its row groups are listed
     public static ColumnScan open(PreparedRead read, Reader reader, boolean fixedListFastPathEnabled,
                                   FileSchema schema, NestedLevelComputer.Layers[] layers, ReadProjection projection,
-                                  FlatLevels flatLevels, ResolvedPredicate filter, int batchSize, long budgetRows,
+                                  boolean[] carriesLayers, ResolvedPredicate filter, int batchSize, long budgetRows,
                                   long drop, long limit)
             throws IOException {
         boolean rows = reader == Reader.ROWS;
-        // a column scan that compacts its batches keeps the raw levels a nested batch is compacted on
-        boolean compacts = !rows && (filter != null || drop > 0 || limit != Long.MAX_VALUE);
-        NestedIndexMode indexMode = compacts
-                ? NestedIndexMode.REAL_VIEW_KEEP_LEVELS
-                : NestedIndexMode.REAL_VIEW;
         ProjectedSchema decoded = projection.decoded();
         int columnCount = decoded.getProjectedColumnCount();
         ColumnSchema[] columns = new ColumnSchema[columnCount];
@@ -195,12 +184,12 @@ public final class ColumnScan implements Closeable {
         List<BatchExchange> exchanges = new ArrayList<>(columnCount);
         for (int c = 0; c < columnCount; c++) {
             boolean matched = matchers != null && c < matchers.length && matchers[c] != null;
-            boolean carriesLayers = flatLevels.carriesLayers()[c] || groupNullTests.get(decoded.toOriginalIndex(c));
-            int[] layerThresholds = carriesLayers ? columnLayers[c].defThresholds() : null;
-            exchanges.add(exchange(reader, columns[c], nestedLayers.get(c) != null, matched,
-                    flatLevels.keepsLevels()[c] || layerThresholds != null, layerThresholds, batchSize));
+            boolean layered = carriesLayers[c] || groupNullTests.get(decoded.toOriginalIndex(c));
+            int[] layerThresholds = layered ? columnLayers[c].defThresholds() : null;
+            exchanges.add(exchange(reader, columns[c], nestedLayers.get(c) != null, matched, layerThresholds,
+                    batchSize));
         }
-        ReadEngine engine = read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, rows, batchSize,
+        ReadEngine engine = read.start(decoded, nestedLayers, fixedListFastPathEnabled, rows, batchSize,
                 budgetRows, exchanges, matchers);
         ColumnCursor[] cursors = new ColumnCursor[columnCount];
         for (int i = 0; i < cursors.length; i++) {
@@ -212,15 +201,15 @@ public final class ColumnScan implements Closeable {
     /// The exchange `reader` takes the batches of `column` through: a detaching one for a column
     /// read, a recycling one for a row read, which keeps every holder of a flat column, its value
     /// arrays allocated once, and at most three of a nested one, whose arrays each fill allocates.
-    /// A flat batch carries a `matches` array where `matched`, and the column's definition levels
-    /// where `keepsLevels`.
+    /// A flat batch carries a `matches` array where `matched`.
     ///
     /// @param layerThresholds the thresholds of every `STRUCT` layer of the column, whose validity
-    ///        the batches carry in the layers' order, `null` for none
+    ///        the batches carry in the layers' order, derived from the definition levels they
+    ///        keep; `null` for none
     /// @throws IllegalStateException if a matcher is compiled for a column decoded through levels,
     ///         whose batches carry no `matches` array
     private static BatchExchange exchange(Reader reader, ColumnSchema column, boolean nested, boolean matched,
-                                          boolean keepsLevels, int[] layerThresholds, int batchSize) {
+                                          int[] layerThresholds, int batchSize) {
         String name = column.name();
         if (nested) {
             if (matched) {
@@ -232,7 +221,7 @@ public final class ColumnScan implements Closeable {
                     : BatchExchange.detachingNested(name, batchSize);
         }
         if (reader == Reader.COLUMNS) {
-            return BatchExchange.detachingFlat(name, batchSize, matched, keepsLevels, layerThresholds);
+            return BatchExchange.detachingFlat(name, batchSize, matched, layerThresholds);
         }
         int matchWords = (batchSize + 63) >>> 6;
         BatchValueForm form = BatchValueForm.of(column, true);
@@ -246,7 +235,7 @@ public final class ColumnScan implements Closeable {
             if (matched) {
                 batch.matches = new long[matchWords];
             }
-            batch.keepsDefinitionLevels = keepsLevels;
+            batch.keepsDefinitionLevels = layerThresholds != null;
             batch.layerThresholds = layerThresholds;
             return batch;
         });
@@ -416,129 +405,13 @@ public final class ColumnScan implements Closeable {
 
     /// Compacts `cursor`'s current batch down to the `count` records whose
     /// ascending indices occupy `kept[0..count)`.
-    private static void compact(ColumnCursor cursor, int[] kept, int count) {
+    private void compact(ColumnCursor cursor, int[] kept, int count) {
         if (cursor.isNested()) {
-            cursor.replaceNestedBatch(compactNestedBatch(cursor.nestedBatch(), kept, count));
+            compaction.compact(cursor.nestedBatch(), kept, count);
         }
         else {
-            compactFlatBatchInPlace(cursor.flatBatch(), kept, count);
+            compaction.compact(cursor.flatBatch(), kept, count);
         }
-    }
-
-    /// Compacts a flat batch to the kept records. The fixed-width value array is
-    /// gathered **in place** — `kept` is strictly ascending with `kept[j] >= j`,
-    /// so `values[j] = values[kept[j]]` never overwrites a slot still to be
-    /// read. The batch is detached (consumer-owned, never recycled) and not yet
-    /// observed by a view, so mutating it is safe and avoids a fresh per-batch
-    /// `values[]` allocation on the common path. Variable-length
-    /// (`BinaryBatchValues`) leaves can't gather in place and get a compacted
-    /// copy; validity is rebuilt only when a kept record is null. Kept definition
-    /// levels are gathered in place as the values are.
-    private static void compactFlatBatchInPlace(FlatColumnBatch batch, int[] kept, int count) {
-        Object values = batch.values;
-        if (values instanceof BinaryBatchValues binary) {
-            batch.values = binary.compact(kept, count);
-        }
-        else {
-            compactPrimitiveInPlace(values, kept, count);
-        }
-        if (batch.definitionLevels != null) {
-            compactPrimitiveInPlace(batch.definitionLevels, kept, count);
-        }
-        batch.validity = compactValidity(batch.validity, kept, count);
-        // read by the selection alone, before the batch is compacted
-        batch.layerValidity = null;
-        batch.recordCount = count;
-    }
-
-    private static void compactPrimitiveInPlace(Object values, int[] kept, int count) {
-        switch (values) {
-            case int[] a -> { for (int j = 0; j < count; j++) a[j] = a[kept[j]]; }
-            case long[] a -> { for (int j = 0; j < count; j++) a[j] = a[kept[j]]; }
-            case float[] a -> { for (int j = 0; j < count; j++) a[j] = a[kept[j]]; }
-            case double[] a -> { for (int j = 0; j < count; j++) a[j] = a[kept[j]]; }
-            case boolean[] a -> { for (int j = 0; j < count; j++) a[j] = a[kept[j]]; }
-            default -> throw new IllegalStateException("Unexpected leaf array type: " + values.getClass());
-        }
-    }
-
-    /// Gathers the present/null bits at the kept record positions into a fresh
-    /// bitmap. Mirrors the set-bit-=-present polarity of
-    /// [FlatColumnBatch#validity]; returns `null` when no kept record is
-    /// null (the sparse "all present" representation).
-    private static long[] compactValidity(long[] src, int[] kept, int count) {
-        if (src == null) {
-            return null;
-        }
-        long[] out = null;
-        for (int j = 0; j < count; j++) {
-            int idx = kept[j];
-            boolean present = (src[idx >>> 6] & (1L << idx)) != 0L;
-            if (present) {
-                if (out != null) {
-                    out[j >>> 6] |= 1L << j;
-                }
-            }
-            else if (out == null) {
-                // First null encountered: materialise the bitmap and mark every
-                // earlier kept record present.
-                out = new long[(count + 63) >>> 6];
-                for (int b = 0; b < j; b++) {
-                    out[b >>> 6] |= 1L << b;
-                }
-            }
-        }
-        return out;
-    }
-
-    /// Compacts a nested batch to the selected top-level records by slicing the
-    /// raw `(definitionLevels, repetitionLevels, values)` triplet per record —
-    /// each record is the contiguous level run `[recordOffsets[r], end)`. The
-    /// compacted batch carries no real-items view; [ColumnReader] rebuilds it
-    /// lazily from the sliced raw arrays, so no layer bookkeeping is rebuilt here.
-    private static NestedColumnBatch compactNestedBatch(NestedColumnBatch src, int[] kept, int count) {
-        int[] recordOffsets = src.recordOffsets;
-
-        // Total kept leaf slots, to size the gather index up front.
-        int total = 0;
-        for (int j = 0; j < count; j++) {
-            int r = kept[j];
-            total += recordOffsets[r + 1] - recordOffsets[r];
-        }
-
-        int[] keptLeaves = new int[total];
-        int[] newRecordOffsets = new int[count + 1];
-        int pos = 0;
-        for (int j = 0; j < count; j++) {
-            int r = kept[j];
-            newRecordOffsets[j] = pos;
-            for (int k = recordOffsets[r]; k < recordOffsets[r + 1]; k++) {
-                keptLeaves[pos++] = k;
-            }
-        }
-        newRecordOffsets[count] = total;
-
-        NestedColumnBatch out = new NestedColumnBatch();
-        out.fileName = src.fileName;
-        out.fixedListK = src.fixedListK;
-        out.recordCount = count;
-        out.valueCount = total;
-        out.values = LeafCompaction.compact(src.values, keptLeaves);
-        // A fixed-width batch carries no level arrays; selection keeps whole
-        // k-element records, so it stays fixed-width and the real view is rebuilt
-        // arithmetically from the new record count.
-        out.definitionLevels = src.definitionLevels != null ? gather(src.definitionLevels, keptLeaves) : null;
-        out.repetitionLevels = src.repetitionLevels != null ? gather(src.repetitionLevels, keptLeaves) : null;
-        out.recordOffsets = newRecordOffsets;
-        return out;
-    }
-
-    private static int[] gather(int[] src, int[] indices) {
-        int[] out = new int[indices.length];
-        for (int i = 0; i < indices.length; i++) {
-            out[i] = src[indices[i]];
-        }
-        return out;
     }
 
     /// Closes the read, which stops every cursor's column, even when closing the tally fails.

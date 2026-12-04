@@ -18,7 +18,6 @@ import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.batch.LeafCompaction;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.row.ColumnScan;
@@ -474,34 +473,47 @@ public class ColumnReader implements Closeable {
             return currentRealView;
         }
         if (!nested) {
-            // A leaf of non-repeated structs: each struct layer's validity from the levels the
-            // batch keeps, or none absent where no struct above the leaf can be
+            // A leaf of non-repeated structs: each struct layer's validity as the task completing
+            // the batch derived it, or none absent where no struct above the leaf can be
             FlatColumnBatch flat = currentFlatBatch;
-            currentRealView = NestedLevelComputer.computeRealView(flat.definitionLevels, null, recordCount,
-                    recordCount, column.maxDefinitionLevel(), layers, false);
-        }
-        else if (currentNestedBatch.realView != null) {
-            // Computed as the cell was filled, before publish (real-items ColumnReader path).
-            currentRealView = currentNestedBatch.realView;
+            int layerCount = layers.count();
+            long[][] layerValidity = new long[layerCount][];
+            if (flat.layerValidity != null) {
+                for (int k = 0; k < layerCount; k++) {
+                    layerValidity[k] = nullWhereAllPresent(flat.layerValidity[k], recordCount);
+                }
+            }
+            currentRealView = new NestedLevelComputer.RealView(new int[layerCount][], layerValidity, flat.validity,
+                    recordCount);
         }
         else {
-            // A batch derived by consumer-side record selection carries no precomputed
-            // view; build it from the sliced levels.
-            NestedColumnBatch b = currentNestedBatch;
-            currentRealView = NestedLevelComputer.realView(b.definitionLevels, b.repetitionLevels, b.valueCount,
-                    b.recordCount, b.fixedListK, false, column.maxDefinitionLevel(), layers, true);
+            // Computed as the cell was filled, and compacted with it where the scan drops records
+            currentRealView = currentNestedBatch.realView;
         }
         realViewComputed = true;
         return currentRealView;
     }
 
-    /// Returns the leaf-values backing array sized to [#getValueCount()].
-    /// For flat columns this is the underlying batch array. For nested columns
-    /// it is, in order: the `realValues` the cell's fill wrote when present;
-    /// otherwise pass-through of the batch values when no compaction is needed
-    /// (no `REPEATED` layer, or an all-present batch with no phantom positions);
-    /// otherwise a freshly compacted typed array (batches derived by record
-    /// selection). Cached per batch.
+    /// `validity`, or `null` where each of its first `count` bits is set: the task completing a
+    /// batch marks a layer's validity whether or not any struct is absent.
+    private static long[] nullWhereAllPresent(long[] validity, int count) {
+        if (validity == null) {
+            return null;
+        }
+        int present = 0;
+        int words = count >>> 6;
+        for (int w = 0; w < words; w++) {
+            present += Long.bitCount(validity[w]);
+        }
+        int tail = count & 63;
+        if (tail != 0) {
+            present += Long.bitCount(validity[words] & (-1L >>> (64 - tail)));
+        }
+        return present == count ? null : validity;
+    }
+
+    /// Returns the leaf-values backing array sized to [#getValueCount()]: the batch's values, which
+    /// for a nested column the cell's fill wrote at the real leaf positions. Cached per batch.
     private Object realLeafValues() {
         if (cachedRealValues != null) {
             return cachedRealValues;
@@ -510,24 +522,9 @@ public class ColumnReader implements Closeable {
         return cachedRealValues;
     }
 
-    /// The untrimmed leaf-values backing store. For flat columns this is the
-    /// underlying batch array. For nested columns it is, in order: the
-    /// `realValues` the cell's fill wrote when present; otherwise pass-through of the
-    /// batch values when no compaction is needed (no `REPEATED` layer, or an
-    /// all-present batch with no phantom positions); otherwise a freshly
-    /// compacted typed array (batches derived by record selection).
+    /// The untrimmed leaf-values backing store.
     private Object rawLeafValues() {
-        if (!nested) {
-            return currentFlatBatch.values;
-        }
-        NestedColumnBatch batch = currentNestedBatch;
-        if (batch.realValues != null) {
-            return batch.realValues;               // written at the real positions by the cell's fill
-        }
-        int[] map = ensureRealView().realToRawLeaf();
-        return map == null
-                ? batch.values                     // pass-through, no compaction
-                : LeafCompaction.compact(batch.values, map);
+        return nested ? currentNestedBatch.values : currentFlatBatch.values;
     }
 
     /// Trims a primitive leaf array to exactly [#getValueCount()] entries so the

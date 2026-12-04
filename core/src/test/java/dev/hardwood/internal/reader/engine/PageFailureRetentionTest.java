@@ -20,7 +20,6 @@ import org.junit.jupiter.api.Timeout;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.batch.BatchExchange;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.plan.ReadEngines;
@@ -66,7 +65,7 @@ class PageFailureRetentionTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2)) {
             PreparedRead prepared = ReadEngines.prepared(List.of(file), context, ColumnProjection.all(), null, 0);
             try (ReadEngine engine = prepared.start(ProjectedSchema.create(prepared.schema(), ColumnProjection.all()),
-                    layers, NestedIndexMode.REAL_VIEW, false, false, PAGE_VALUES, PAGE_VALUES, List.of(exchange), null)) {
+                    layers, false, false, PAGE_VALUES, PAGE_VALUES, List.of(exchange), null)) {
                 assertThatThrownBy(() -> {
                     while (exchange.poll() != null) {
                         // drains to the failure

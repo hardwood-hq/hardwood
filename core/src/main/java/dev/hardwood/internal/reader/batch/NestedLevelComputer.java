@@ -10,6 +10,7 @@ package dev.hardwood.internal.reader.batch;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.schema.FiniteVectors;
@@ -414,18 +415,9 @@ public final class NestedLevelComputer {
     /// `leafValidity` is over `valueCount` real leaf positions; `null` means
     /// every real leaf is present.
     ///
-    /// `realToRawLeaf` maps each real-leaf index to the raw position in the
-    /// batch's value array (so `compactInts(rawValues, realToRawLeaf)` etc.
-    /// produces real-items-only typed arrays). `null` means the leaf is in
-    /// 1-to-1 correspondence with the raw value stream — either the chain has
-    /// no `REPEATED` layers, or this batch has no phantom (null/empty parent)
-    /// positions, so the map would be the identity — and the raw values array
-    /// can pass through without compaction. A view built without the map
-    /// (see [#computeRealView(int\[\], int\[\], int, int, int, Layers, boolean)])
-    /// has `null` here too; its batch's values are already the real leaf values.
+    /// The batch's values hold one value per real leaf, at its real position.
     public record RealView(int[][] layerOffsets, long[][] layerValidity,
-                           long[] leafValidity, int valueCount,
-                           int[] realToRawLeaf) {}
+                           long[] leafValidity, int valueCount) {}
 
     /// Builds the real-items-only view from raw def/rep arrays. Phantom
     /// positions (those representing null/empty parents at any `REPEATED`
@@ -439,39 +431,33 @@ public final class NestedLevelComputer {
     /// stores unconditionally at the next free slot and advances it by the item predicate, so a
     /// position that is no item writes a slot the next item overwrites. No pass branches on the
     /// levels.
-    ///
-    /// The real-to-raw map is built only where `withMap` asks for it: a batch whose values are
-    /// written at their real positions has no use for it.
     public static RealView computeRealView(int[] defLevels, int[] repLevels,
                                            int rawValueCount, int recordCount,
-                                           int maxDefLevel, Layers layers, boolean withMap) {
-        return repLevels == null
-                ? repetitionFreeView(defLevels, rawValueCount, maxDefLevel, layers)
-                : repeatedView(defLevels, repLevels, rawValueCount, maxDefLevel, layers, withMap);
+                                           int maxDefLevel, Layers layers) {
+        return repeatedView(defLevels, Objects.requireNonNull(repLevels, "repLevels"), rawValueCount, maxDefLevel,
+                layers);
     }
 
     /// The real-items view of a batch whose levels are `defLevels` and `repLevels` over
     /// `valueCount` positions. An all-present batch has no phantom positions, so its offsets equal
     /// the all-items offsets and only those are built; so are a fixed-size list's, at multiples of
-    /// its `fixedListK` elements. Any other batch builds the full view ([#computeRealView]), with
-    /// the real-to-raw map where `withMap` asks for it.
+    /// its `fixedListK` elements. Any other batch builds the full view ([#computeRealView]).
     ///
     /// @param defLevels `null` for a fixed-width or an all-present batch
-    /// @param repLevels `null` for a fixed-width batch or a column without repetition
+    /// @param repLevels `null` for a fixed-width batch
     /// @param fixedListK the elements of every record of a fixed-size list batch, `0` otherwise
     /// @param allPresent whether every leaf is known to be present without a look at `defLevels`
     public static RealView realView(int[] defLevels, int[] repLevels, int valueCount, int recordCount,
-                                    int fixedListK, boolean allPresent, int maxDefLevel, Layers layers,
-                                    boolean withMap) {
+                                    int fixedListK, boolean allPresent, int maxDefLevel, Layers layers) {
         if (fixedListK > 0) {
             return new RealView(fixedListLayerOffsets(fixedListK, recordCount, layers), new long[layers.count()][],
-                    null, Math.multiplyExact(recordCount, fixedListK), null);
+                    null, Math.multiplyExact(recordCount, fixedListK));
         }
         if (allPresent || allDefsMax(defLevels, valueCount, maxDefLevel)) {
             return new RealView(computeLayerOffsets(repLevels, valueCount, recordCount, layers),
-                    new long[layers.count()][], null, valueCount, null);
+                    new long[layers.count()][], null, valueCount);
         }
-        return computeRealView(defLevels, repLevels, valueCount, recordCount, maxDefLevel, layers, withMap);
+        return computeRealView(defLevels, repLevels, valueCount, recordCount, maxDefLevel, layers);
     }
 
     /// Whether every one of the `n` definition levels is `maxDefLevel`; `null` levels are.
@@ -490,13 +476,12 @@ public final class NestedLevelComputer {
     /// The view of a column with repetition levels, built layer by layer as
     /// [#computeRealView] describes.
     private static RealView repeatedView(int[] defLevels, int[] reps, int rawValueCount, int maxDefLevel,
-                                         Layers layers, boolean withMap) {
+                                         Layers layers) {
         int layerCount = layers.count();
         int[] itemDef = layers.itemDefThresholds();
         int[] itemRep = layers.itemRepThresholds();
         int[] defThresholds = layers.defThresholds();
-        // Only a batch derived by record selection whose levels are all at the maximum comes
-        // without definition levels next to repetition levels.
+        // Levels all at the maximum may come without definition levels next to repetition levels
         int[] defs = defLevels != null ? defLevels : constantLevels(rawValueCount, maxDefLevel);
 
         int[][] offsets = new int[layerCount][];
@@ -522,50 +507,11 @@ public final class NestedLevelComputer {
             leaves += item;
             absentLeaves += item & (atLeast(def, maxDefLevel) ^ 1);
         }
-        // `leaves == rawValueCount` means every raw position is a real leaf: no phantom
-        // (null/empty parent) positions, and the map would be the identity. It stays null, the
-        // pass-through signal a REPEATED-free chain uses, so the consumer reads the batch's
-        // (already per-batch fresh) value array directly instead of gathering a copy.
-        int[] realToRaw = withMap && leaves != rawValueCount ? new int[leaves] : null;
         long[] leafValidity = absentLeaves != 0 ? new long[(leaves + 63) >>> 6] : null;
-        if (realToRaw != null || leafValidity != null) {
-            leafPass(defs, reps, leaves, leafRep, leafDef, maxDefLevel, realToRaw, leafValidity);
+        if (leafValidity != null) {
+            leafPass(defs, reps, leaves, leafRep, leafDef, maxDefLevel, leafValidity);
         }
-        return new RealView(offsets, layerValidity, leafValidity, leaves, realToRaw);
-    }
-
-    /// The view of a column without repetition levels, whose layers are all `STRUCT` layers: every
-    /// position is an item of every layer and a leaf, so there are no offsets and no real-to-raw
-    /// map, and each validity marks the positions whose definition level reaches the layer's
-    /// threshold. `null` definition levels are all at the maximum.
-    private static RealView repetitionFreeView(int[] defs, int n, int maxDefLevel, Layers layers) {
-        int layerCount = layers.count();
-        int[] defThresholds = layers.defThresholds();
-        long[][] layerValidity = new long[layerCount][];
-        for (int k = 0; k < layerCount; k++) {
-            if (layers.kinds()[k] != LayerKind.STRUCT) {
-                throw new IllegalStateException("Layer " + k + " is " + layers.kinds()[k]
-                        + " but the batch has no repetition levels");
-            }
-            layerValidity[k] = defs != null ? reaching(defs, n, defThresholds[k]) : null;
-        }
-        long[] leafValidity = defs != null ? reaching(defs, n, maxDefLevel) : null;
-        return new RealView(new int[layerCount][], layerValidity, leafValidity, n, null);
-    }
-
-    /// The validity over all `n` positions marking those whose definition level is at least
-    /// `threshold`, `null` when every position reaches it.
-    private static long[] reaching(int[] defs, int n, int threshold) {
-        int absent = 0;
-        for (int i = 0; i < n; i++) {
-            absent += atLeast(defs[i], threshold) ^ 1;
-        }
-        if (absent == 0) {
-            return null;
-        }
-        long[] validity = new long[(n + 63) >>> 6];
-        markReaching(defs, n, threshold, validity);
-        return validity;
+        return new RealView(offsets, layerValidity, leafValidity, leaves);
     }
 
     /// Writes into the first `(n + 63) >>> 6` words of `validity` the validity over all `n`
@@ -583,28 +529,23 @@ public final class NestedLevelComputer {
         }
     }
 
-    /// Fills the real-to-raw map of the `leaves` leaves and their validity, either of which may be
-    /// `null`. The pass ends at the last leaf, so every store is in bounds of arrays sized exactly.
+    /// Fills the validity of the `leaves` leaves. The pass ends at the last leaf, so every store is
+    /// in bounds of the validity sized exactly.
     private static void leafPass(int[] defs, int[] reps, int leaves, int leafRep, int leafDef, int maxDefLevel,
-                                 int[] realToRaw, long[] validity) {
+                                 long[] validity) {
         int slot = 0;
         long word = 0;
         for (int i = 0; slot < leaves; i++) {
             int def = defs[i];
             int item = reached(reps[i], leafRep, def, leafDef);
-            if (realToRaw != null) {
-                realToRaw[slot] = i;
-            }
-            if (validity != null) {
-                word |= (long) (item & atLeast(def, maxDefLevel)) << slot;
-                if ((((slot + item) & 63) | (item ^ 1)) == 0) {
-                    validity[slot >>> 6] = word;
-                    word = 0;
-                }
+            word |= (long) (item & atLeast(def, maxDefLevel)) << slot;
+            if ((((slot + item) & 63) | (item ^ 1)) == 0) {
+                validity[slot >>> 6] = word;
+                word = 0;
             }
             slot += item;
         }
-        if (validity != null && (slot & 63) != 0) {
+        if ((slot & 63) != 0) {
             validity[slot >>> 6] = word;
         }
     }

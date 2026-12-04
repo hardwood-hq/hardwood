@@ -395,6 +395,28 @@ class ColumnReaderLayerModelTest {
         }
     }
 
+    /// A batch in which no struct above the leaf is null reports the struct layer without nulls,
+    /// filtered or not: here the unfiltered batches of one row each, of which only row 0 holds a
+    /// null `point`.
+    @Test
+    void structLayerWithoutANullStructHasNoNulls() throws Exception {
+        Path file = Paths.get("src/test/resources/optional_struct_optional_leaf_test.parquet");
+
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns("point.x"))
+                     .batchSize(1).build()) {
+            ColumnReader col = columns.getColumnReader("point.x");
+            assertThat(columns.nextBatch()).isTrue();
+            assertThat(col.getLayerValidity(0).hasNulls()).isTrue();
+            assertThat(columns.nextBatch()).isTrue();
+            assertThat(col.getLayerValidity(0).hasNulls()).isFalse();
+            assertThat(col.getLeafValidity().isNull(0)).isTrue();
+            assertThat(columns.nextBatch()).isTrue();
+            assertThat(col.getLayerValidity(0).hasNulls()).isFalse();
+            assertThat(col.getLeafValidity().hasNulls()).isFalse();
+        }
+    }
+
     /// `list_of_optional_struct_test.parquet` is the full element-wrapper
     /// gate: row 0 contains a list with three entries — one with a present
     /// leaf (`age=10`), one with a present struct but null leaf

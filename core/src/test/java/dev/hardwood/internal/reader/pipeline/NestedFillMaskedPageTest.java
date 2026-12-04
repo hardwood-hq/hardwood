@@ -11,7 +11,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +19,6 @@ import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPages;
@@ -60,13 +58,11 @@ class NestedFillMaskedPageTest {
 
         NestedColumnBatch batch = column.fill(cell);
 
-        assertThat(batch.fixedListK).isZero();
         assertThat(batch.recordCount).isEqualTo(4);
-        assertThat(batch.valueCount).isEqualTo(7);
-        assertThat(batch.definitionLevels).containsExactly(3, 3, 0, 3, 3, 3, 3);
-        assertThat(batch.repetitionLevels).containsExactly(0, 1, 0, 0, 1, 0, 1);
-        assertThat(batch.recordOffsets).containsExactly(0, 2, 3, 5, 7);
-        assertThat(presentInts(batch)).containsExactly(1, 2, 10, 11, 30, 31);
+        assertThat(recordOffsets(batch)).containsExactly(0, 2, 2, 4, 6);
+        assertThat(batch.realView.layerValidity()[0]).containsExactly(0b1101L);
+        assertThat(batch.realView.leafValidity()).isNull();
+        assertThat((int[]) batch.values).containsExactly(1, 2, 10, 11, 30, 31);
     }
 
     @Test
@@ -76,10 +72,7 @@ class NestedFillMaskedPageTest {
 
         NestedColumnBatch batch = column.fill(cell(fixed, 0, 2));
 
-        assertThat(batch.fixedListK).isEqualTo(2);
-        assertThat(batch.definitionLevels).isNull();
-        assertThat(batch.repetitionLevels).isNull();
-        assertThat(batch.recordOffsets).containsExactly(0, 2, 4);
+        assertThat(recordOffsets(batch)).containsExactly(0, 2, 4);
         assertThat((int[]) batch.values).containsExactly(10, 11, 30, 31);
     }
 
@@ -96,11 +89,9 @@ class NestedFillMaskedPageTest {
         NestedColumnBatch first = column.fill(cell(page, 0, 2));
         NestedColumnBatch second = column.fill(cell(page, 2, 3));
 
-        assertThat(first.recordOffsets).containsExactly(0, 2, 3);
-        assertThat(first.repetitionLevels).containsExactly(0, 1, 0);
+        assertThat(recordOffsets(first)).containsExactly(0, 2, 3);
         assertThat((int[]) first.values).containsExactly(30, 31, 50);
-        assertThat(second.recordOffsets).containsExactly(0, 2);
-        assertThat(second.repetitionLevels).containsExactly(0, 1);
+        assertThat(recordOffsets(second)).containsExactly(0, 2);
         assertThat((int[]) second.values).containsExactly(60, 61);
     }
 
@@ -123,7 +114,7 @@ class NestedFillMaskedPageTest {
         NestedColumnBatch second = column.fill(cell(page, 2, 3));
 
         assertThat(strings(first)).containsExactly("bb", "ccc", "dd");
-        assertThat(first.recordOffsets).containsExactly(0, 1, 3);
+        assertThat(recordOffsets(first)).containsExactly(0, 1, 3);
         assertThat(strings(second)).containsExactly("e");
     }
 
@@ -169,7 +160,7 @@ class NestedFillMaskedPageTest {
 
         NestedColumnBatch fill(NestedCell cell) {
             return NestedFill.fill(cell, BatchExchange.detachingNested(schema.name(), 16), schema, BatchValueForm.of(schema), layers,
-                    NestedIndexMode.REAL_VIEW_KEEP_LEVELS, new BinaryBatchValues.ViewDemand(), TestDecodeBuffers.create());
+                    new BinaryBatchValues.ViewDemand(), TestDecodeBuffers.create());
         }
     }
 
@@ -218,17 +209,15 @@ class NestedFillMaskedPageTest {
                 0);
     }
 
-    /// The batch's values at its present elements.
-    private static int[] presentInts(NestedColumnBatch batch) {
-        int[] values = (int[]) batch.values;
-        return IntStream.range(0, batch.valueCount).filter(v -> batch.definitionLevels[v] == MAX_DEF)
-                .map(v -> values[v]).toArray();
+    /// The offsets of the batch's records into its elements, followed by its element count.
+    private static int[] recordOffsets(NestedColumnBatch batch) {
+        return batch.realView.layerOffsets()[0];
     }
 
     private static String[] strings(NestedColumnBatch batch) {
         BinaryBatchValues values = (BinaryBatchValues) batch.values;
-        String[] strings = new String[batch.valueCount];
-        for (int i = 0; i < batch.valueCount; i++) {
+        String[] strings = new String[batch.realView.valueCount()];
+        for (int i = 0; i < strings.length; i++) {
             strings[i] = new String(values.byteArrayAt(i), StandardCharsets.UTF_8);
         }
         return strings;
