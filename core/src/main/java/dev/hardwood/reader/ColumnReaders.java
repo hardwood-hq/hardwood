@@ -15,7 +15,8 @@ import java.util.List;
 import java.util.Map;
 
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
-import dev.hardwood.internal.reader.row.ColumnScan;
+import dev.hardwood.internal.reader.row.BatchCursor;
+import dev.hardwood.internal.reader.row.ColumnBatches;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.ColumnSchema;
@@ -50,7 +51,7 @@ import dev.hardwood.schema.FileSchema;
 public class ColumnReaders implements Closeable {
 
     /// The pipeline every reader of this group is a view of.
-    private final ColumnScan scan;
+    private final BatchCursor cursor;
     /// One reader per column, in the order the projection first requests them.
     private final List<ColumnReader> readers;
     /// One reader per column, by dot-separated field path. A path that the fields of several
@@ -60,11 +61,11 @@ public class ColumnReaders implements Closeable {
     /// requested more than once has the same reader at each of its positions.
     private final ColumnReader[] readersByIndex;
 
-    /// A group of views over the payload columns of `scan`, the columns of `payload`.
+    /// A group of views over the payload columns of `cursor`, the columns of `payload`.
     /// `layers` holds the layers of every column of `schema`, indexed by column index.
-    ColumnReaders(ColumnScan scan, FileSchema schema, ProjectedSchema payload, NestedLevelComputer.Layers[] layers) {
+    ColumnReaders(BatchCursor cursor, FileSchema schema, ProjectedSchema payload, NestedLevelComputer.Layers[] layers) {
         int positionCount = payload.requestedColumnCount();
-        this.scan = scan;
+        this.cursor = cursor;
         this.readers = new ArrayList<>(positionCount);
         this.readersByName = new HashMap<>(positionCount);
         this.readersByIndex = new ColumnReader[positionCount];
@@ -74,7 +75,7 @@ public class ColumnReaders implements Closeable {
             ColumnReader reader = readersByProjected[projectedIndex];
             if (reader == null) {
                 ColumnSchema columnSchema = schema.getColumn(payload.toOriginalIndex(projectedIndex));
-                reader = new ColumnReader(scan, projectedIndex, layers[columnSchema.columnIndex()], columnSchema,
+                reader = new ColumnReader(cursor, projectedIndex, layers[columnSchema.columnIndex()], columnSchema,
                         true);
                 readersByProjected[projectedIndex] = reader;
                 readers.add(reader);
@@ -159,9 +160,9 @@ public class ColumnReaders implements Closeable {
     ///         group was closed, on this thread or on another while it read, or an earlier call
     ///         failed and left the read unable to go on
     public boolean nextBatch() throws IOException {
-        boolean advanced = scan.advance();
+        boolean advanced = cursor.advance();
         for (ColumnReader reader : readers) {
-            reader.adoptCurrentStep();
+            reader.adoptCurrentBatch();
         }
         return advanced;
     }
@@ -174,11 +175,12 @@ public class ColumnReaders implements Closeable {
     /// @throws IllegalStateException if no batch is currently available — call
     ///         [#nextBatch()] first
     public int getRecordCount() {
-        if (!scan.hasBatch()) {
+        ColumnBatches batch = cursor.batch();
+        if (batch == null) {
             throw new IllegalStateException(
                     "No batch available — call nextBatch() first, and check that it returned true");
         }
-        return scan.recordCount();
+        return batch.selectedCount();
     }
 
     /// Releases the resources held by every reader of this group, after which [#nextBatch()]
@@ -187,7 +189,7 @@ public class ColumnReaders implements Closeable {
     /// [ParquetFileReader]'s, returns once that close has completed.
     @Override
     public void close() throws IOException {
-        scan.close();
+        cursor.close();
     }
 
 }

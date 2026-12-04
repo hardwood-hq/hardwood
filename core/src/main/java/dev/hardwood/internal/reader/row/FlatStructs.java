@@ -47,7 +47,8 @@ final class FlatStructs {
     /// The layers of each payload column, by decoded index.
     private final NestedLevelComputer.Layers[] layers;
     private final ProjectedSchema payload;
-    private NestedBatchIndex batch;
+    /// The index over the current batch's column batches the struct fields read.
+    private NestedBatchIndex index;
 
     private FlatStructs(TopLevelFieldMap.FieldDesc.Struct[] byField, boolean[] witnesses,
                         NestedLevelComputer.Layers[] layers, ProjectedSchema payload) {
@@ -93,43 +94,39 @@ final class FlatStructs {
         return column < witnesses.length && witnesses[column];
     }
 
-    /// Takes the current batches of the payload columns, and writes the validity of each struct
-    /// field into `validity` at its position, [RowReaderImpl#ALL_PRESENT] for a struct no row
-    /// leaves null.
-    ///
-    /// @param scan the scan whose current batches these are, the payload's columns first
-    void load(ColumnScan scan, String fileName, long[][] validity) {
+    /// Takes the payload columns' column batches of `batch`, the payload's columns first, and
+    /// writes the validity of each struct field into `validity` at its position,
+    /// [RowReaderImpl#ALL_PRESENT] for a struct no row leaves null.
+    void load(ColumnBatches batch, long[][] validity) {
         int columnCount = columnSchemas.length;
         Object[] values = new Object[columnCount];
         long[][] columnValidity = new long[columnCount][];
         long[][][] layerValidity = new long[columnCount][][];
         for (int column = 0; column < columnCount; column++) {
-            FlatColumnBatch columnBatch = scan.cursor(column).flatBatch();
+            FlatColumnBatch columnBatch = batch.flatBatch(column);
             if (columnBatch != null) {
                 values[column] = columnBatch.values;
                 columnValidity[column] = columnBatch.validity;
                 layerValidity[column] = columnBatch.layerValidity;
             }
         }
-        batch = NestedBatchIndex.rowAligned(values, layerValidity, columnValidity, columnSchemas, layers, payload,
-                fileName);
+        index = NestedBatchIndex.rowAligned(values, layerValidity, columnValidity, columnSchemas, layers, payload,
+                batch.fileName());
         for (int field = 0; field < byField.length; field++) {
             TopLevelFieldMap.FieldDesc.Struct struct = byField[field];
             if (struct != null) {
-                long[] structValidity = batch.layerValidity(struct.firstLeafProjCol(), struct.layer());
+                long[] structValidity = index.layerValidity(struct.firstLeafProjCol(), struct.layer());
                 validity[field] = structValidity != null ? structValidity : RowReaderImpl.ALL_PRESENT;
             }
         }
     }
 
-    /// Takes the arrays off the current batches of the leaves below a struct, ahead of their
+    /// Takes the arrays off `batch`'s column batches of the leaves below a struct, ahead of their
     /// holders going back to their exchanges, so that no later fill writes into arrays a held
-    /// struct reads. The validity bitmap is the batch's own already.
-    ///
-    /// @param scan the scan whose current batches these are, the payload's columns first
-    void detach(ColumnScan scan) {
+    /// struct reads. The validity bitmap is the column batch's own already.
+    void detach(ColumnBatches batch) {
         for (int column = 0; column < belowStruct.length; column++) {
-            FlatColumnBatch columnBatch = scan.cursor(column).flatBatch();
+            FlatColumnBatch columnBatch = batch.flatBatch(column);
             if (belowStruct[column] && columnBatch != null) {
                 columnBatch.values = null;
                 columnBatch.definitionLevels = null;
@@ -143,9 +140,9 @@ final class FlatStructs {
         return byField.clone();
     }
 
-    /// The index over the current batches the struct fields read.
+    /// The index over the current batch's column batches the struct fields read.
     NestedBatchIndex index() {
-        return batch;
+        return index;
     }
 
     /// Marks the leaf each struct at or below `struct` reads its nullness from, for every one of

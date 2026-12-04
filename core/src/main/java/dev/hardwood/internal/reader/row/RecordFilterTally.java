@@ -15,13 +15,13 @@ import dev.hardwood.jfr.RecordFilterEvent;
 /// A file is the finest granularity the read pipeline maintains below the whole
 /// read: batches are flushed at file boundaries, so a batch — and every record in
 /// it — belongs to exactly one file, while a batch may span row groups. The
-/// scan calls [#switchFile] as it advances onto a batch from the next file,
+/// [BatchCursor] calls [#switchFile] as it advances onto a batch from the next file,
 /// which closes out the counts gathered so far, and counts each batch whole.
 ///
 /// Counts are closed out on each *change* of file, so a read that lists the same
 /// path twice in a row reports one event covering both passes over it.
 ///
-/// Not thread-safe, and does not need to be: the scan's selection, which feeds it,
+/// Not thread-safe, and does not need to be: the cursor's selection, which feeds it,
 /// runs on the consumer thread. Moving any of that onto a decode thread would need
 /// this revisited.
 public final class RecordFilterTally {
@@ -32,7 +32,7 @@ public final class RecordFilterTally {
 
     /// Attributes subsequent counts to `fileName`, emitting the counts gathered
     /// for the previous file. Idempotent for repeated calls naming the same file,
-    /// which is the common case: the scan calls this on every batch.
+    /// which is the common case: the cursor calls this on every batch.
     public void switchFile(String fileName) {
         if (file != null && !file.equals(fileName)) {
             emit();

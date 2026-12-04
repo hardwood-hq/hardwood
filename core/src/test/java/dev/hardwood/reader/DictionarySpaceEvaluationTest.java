@@ -24,7 +24,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.row.ColumnScan;
+import dev.hardwood.internal.reader.row.BatchCursor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -132,8 +132,8 @@ class DictionarySpaceEvaluationTest {
 
     private static FlatColumnBatch currentFlatBatch(RowReader reader)
             throws ReflectiveOperationException {
-        Field field = reader.getClass().getDeclaredField("scan");
+        Field field = reader.getClass().getDeclaredField("cursor");
         field.setAccessible(true);
-        return ((ColumnScan) field.get(reader)).cursor(0).flatBatch();
+        return ((BatchCursor) field.get(reader)).batch().flatBatch(0);
     }
 }

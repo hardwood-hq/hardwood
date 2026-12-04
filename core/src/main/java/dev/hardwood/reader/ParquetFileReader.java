@@ -43,7 +43,7 @@ import dev.hardwood.internal.reader.footer.ParquetMetadataReader.FooterRead;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.plan.BatchSizing;
 import dev.hardwood.internal.reader.plan.FileMetadataCache;
-import dev.hardwood.internal.reader.row.ColumnScan;
+import dev.hardwood.internal.reader.row.BatchCursor;
 import dev.hardwood.internal.reader.row.RowReaderImpl;
 import dev.hardwood.internal.reader.row.PredicateView;
 import dev.hardwood.internal.schema.ColumnRequests;
@@ -666,7 +666,7 @@ public class ParquetFileReader implements Closeable {
 
         PreparedRead read = prepare(filteredRowGroups, readProjection, resolved, metadataFilteringEnabled,
                 bounds.limit(), bounds.skip());
-        // The reader's scan drops the rows before a physical skip that the read cannot mask out,
+        // The reader's cursor drops the rows before a physical skip that the read cannot mask out,
         // which the read returns and counts against its limit, and the leading matches a filtered
         // read's offset covers.
         return createRowReader(read, schema, readProjection, resolved, read.leadingRows() + bounds.offset(),
@@ -676,13 +676,13 @@ public class ParquetFileReader implements Closeable {
     /// How a read takes `head` and `skip`, as [RowReaderBuilder] and the column builders take them.
     /// Without a filter they are a row limit and a physical skip. With one they count matching rows
     /// (SQL `LIMIT` and `OFFSET`): row-group statistics bound values, not match counts, so there is
-    /// no seek; the read is capped at `skip + head` matching rows, and its scan drops the first
+    /// no seek; the read is capped at `skip + head` matching rows, and its cursor drops the first
     /// `skip` of them.
     ///
     /// @param limit the read's row limit, `0` for none; under a filter it counts matching rows
     /// @param skip the read's physical skip, `0` for none
-    /// @param offset the matching rows the scan drops before the first it returns
-    /// @param consumerLimit the rows after the offset the scan returns at most,
+    /// @param offset the matching rows the cursor drops before the first it returns
+    /// @param consumerLimit the rows after the offset the cursor returns at most,
     ///        `Long.MAX_VALUE` for no limit
     private record RowBounds(long limit, long skip, long offset, long consumerLimit) {
 
@@ -794,14 +794,14 @@ public class ParquetFileReader implements Closeable {
                 head, skip);
     }
 
-    /// A single-column read is the one view of a one-column scan, and advances that scan itself.
+    /// A single-column read is the one view of a one-column cursor, and advances that cursor itself.
     private ColumnReader buildSingleColumnReader(
             ColumnRequests requests, FilterPredicate filter, RowGroupPredicate rowGroupFilter, int batchSize,
             long head, long skip) throws IOException {
         ColumnRead read = openColumnRead(requests, filter, rowGroupFilter, batchSize, head, skip);
         int payloadIndex = read.payload().requestedColumn(0);
         ColumnSchema column = schema.getColumn(read.payload().toOriginalIndex(payloadIndex));
-        return new ColumnReader(read.scan(), payloadIndex, read.layers()[column.columnIndex()], column, false);
+        return new ColumnReader(read.cursor(), payloadIndex, read.layers()[column.columnIndex()], column, false);
     }
 
     ColumnReaders buildColumnReaders(ColumnProjection projection, FilterPredicate filter) throws IOException {
@@ -817,12 +817,12 @@ public class ParquetFileReader implements Closeable {
             long skip) throws IOException {
         ColumnRead read = openColumnRead(ColumnRequests.of(projection), filter, rowGroupFilter, batchSize, head,
                 skip);
-        return new ColumnReaders(read.scan(), schema, read.payload(), read.layers());
+        return new ColumnReaders(read.cursor(), schema, read.payload(), read.layers());
     }
 
-    /// A column-reader scan, the payload columns its views expose, and the layers of every
+    /// A column-reader cursor, the payload columns its views expose, and the layers of every
     /// column of the schema, indexed by column index.
-    private record ColumnRead(ColumnScan scan, ProjectedSchema payload, NestedLevelComputer.Layers[] layers) {
+    private record ColumnRead(BatchCursor cursor, ProjectedSchema payload, NestedLevelComputer.Layers[] layers) {
     }
 
     private ColumnRead openColumnRead(
@@ -864,8 +864,8 @@ public class ParquetFileReader implements Closeable {
     /// A column read of `projection` driven by the [ReadEngine], filtered by `resolved` unless it
     /// is `null`, returning the rows `bounds` leave. The batches are sized against the decoded
     /// columns: the predicate columns allocate per-batch arrays too, so they count toward the byte
-    /// budget. Where pruning drops every row group, the columns publish their end and the scan's
-    /// first batch finds it. The scan drops the rows before a physical skip that the read cannot
+    /// budget. Where pruning drops every row group, the columns publish their end and the cursor's
+    /// first batch finds it. The cursor drops the rows before a physical skip that the read cannot
     /// mask out, and the matching rows a filtered read's offset covers.
     private ColumnRead openRead(ReadProjection projection, ResolvedPredicate resolved,
                                       List<RowGroup> rowGroups, int batchSize, RowBounds bounds)
@@ -874,11 +874,11 @@ public class ParquetFileReader implements Closeable {
                 bounds.limit(), bounds.skip());
         ProjectedSchema decoded = projection.decoded();
         NestedLevelComputer.Layers[] layers = this.layers.get();
-        ColumnScan scan = trackedChild(read, ColumnScan.open(read, ColumnScan.Reader.COLUMNS,
-                fixedListFastPathEnabled, schema, layers, projection, ColumnScan.layersOfColumnRead(schema, decoded),
+        BatchCursor cursor = trackedChild(read, BatchCursor.open(read, BatchCursor.Reader.COLUMNS,
+                fixedListFastPathEnabled, schema, layers, projection, BatchCursor.layersOfColumnRead(schema, decoded),
                 resolved, resolveBatchSize(batchSize, decoded, rowGroups), readAheadBudgetRows(decoded, rowGroups),
                 read.leadingRows() + bounds.offset(), bounds.consumerLimit()));
-        return new ColumnRead(scan, projection.payload(), layers);
+        return new ColumnRead(cursor, projection.payload(), layers);
     }
 
     /// Reads still tracked for teardown by [#close()]. Visible for testing.

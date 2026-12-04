@@ -12,7 +12,7 @@ import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 
-/// Compacts the batches of a column-reader scan to the records a step keeps.
+/// Compacts the column batches of a column read's batch to the records its selection keeps.
 ///
 /// A flat batch holds one value per record: its values and its validity are gathered at the kept
 /// positions, and the validity of its layers, which the task completing it derived from its

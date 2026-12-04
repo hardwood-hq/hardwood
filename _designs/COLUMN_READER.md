@@ -1,6 +1,6 @@
 # Column reader
 
-Describes what `ColumnReader` exposes and how a batch reaches it: the layer model of a column's schema chain, sentinel-suffixed layer offsets, the `Validity` bitmap, fixed-width and variable-length leaf values and dictionary ids, the real-items view that turns the pipeline's raw batches into that shape, and the cursor/scan/view split that advances one or several readers over one decode pipeline, and how a column read takes `head` and `skip`.
+Describes what `ColumnReader` exposes and how a batch reaches it: the layer model of a column's schema chain, sentinel-suffixed layer offsets, the `Validity` bitmap, fixed-width and variable-length leaf values and dictionary ids, the real-items view that turns the pipeline's raw batches into that shape, and the cursor, batch and view split that advances one or several readers over one decode pipeline, and how a column read takes `head` and `skip`.
 
 Related documents:
 
@@ -134,15 +134,16 @@ The view is built on the thread that fills the batch, before publish, which keep
 
 Tests: `ColumnReaderLayerModelTest`, `FixedSizeListFastPathReadTest`, `ColumnReaderExactFilterTest`.
 
-## Access: cursor and scan
+## Access: cursors and batches
 
 Every column-reader read (one `ColumnReader`, an unfiltered `ColumnReaders` group, a filtered group, a filtered single column) runs on one model:
 
-- **`ColumnCursor`** (`internal.reader.batch`, shared with the row readers) owns the `BatchExchange` one decoded column of the read publishes into and its current raw batch, a `DecodedColumnBatch`. `ColumnCursor.advance(cursors, payloadCount)` advances a read's cursors one step, as [ROW_READER.md](ROW_READER.md#loading-a-batch) describes for the row readers, and returns `-1` at end of stream. A cursor holds no accessor or cache state; the read's close stops its column.
-- **`ColumnScan`** (`internal.reader.row`, shared with the row reader, which opens it for rows: through recycling exchanges, serving its selection in place rather than compacted, [RECORD_FILTERING.md](RECORD_FILTERING.md#selection)) owns the cursors of every decoded column, in `ReadProjection.decoded()` order (payload columns first, then filter-only predicate columns), the shared `ReadEngine`, and for a filtered read the `SelectionEngine`. One read feeds every cursor, which is what keeps the columns row-aligned; the scan's close closes the read.
-- **Views.** `ColumnReader` holds its scan and the index of its payload cursor plus per-batch caches (the real view, trimmed or gathered leaf arrays, the binary window, trimmed dictionary ids, materialised binaries and strings). `ColumnReaders` holds the scan and one `ColumnReader` per payload column. Views own no pipeline state.
+- **`ColumnCursor`** (`internal.reader.batch`, shared with the row reader) owns the `BatchExchange` one decoded column of the read publishes into and its current column batch, a `DecodedColumnBatch`. `ColumnCursor.advance(cursors, payloadCount)` advances a read's column cursors to their next column batches, as [ROW_READER.md](ROW_READER.md#loading-a-batch) describes for the row reader, and returns `-1` at end of stream. A column cursor holds no accessor or cache state; the read's close stops its column.
+- **`BatchCursor`** (`internal.reader.row`, shared with the row reader, which opens it for rows: through recycling exchanges, serving its selection in place rather than compacted, [RECORD_FILTERING.md](RECORD_FILTERING.md#selection)) owns the column cursors of every decoded column, in `ReadProjection.decoded()` order (payload columns first, then filter-only predicate columns), the shared `ReadEngine`, and for a filtered read the `SelectionEngine`. One read feeds every column cursor, which is what keeps the columns row-aligned; the cursor's close closes the read.
+- **`ColumnBatches`** (`internal.reader.row`) is the batch a `BatchCursor` currently holds, as the readers take it: the column batch of each decoded column, in decoded order, and the batch's selection and record count. One instance serves every batch of a cursor and is valid until its next advance.
+- **Views.** `ColumnReader` holds its cursor and the index of its payload column plus per-batch caches (the real view, trimmed or gathered leaf arrays, the binary window, trimmed dictionary ids, materialised binaries and strings). `ColumnReaders` holds the cursor and one `ColumnReader` per payload column. Views own no pipeline state.
 
-Each scan has one owner, which advances and closes it. A single `ColumnReader` owns a one-column scan (`ParquetFileReader.buildSingleColumnReader`) and is its only view; a filtered single column's scan also holds the predicate columns' cursors, which have no view. A `ColumnReaders` owns its scan, and its `ColumnReader`s are group members: views that neither advance nor close it. Single-column readers are single-file; `ColumnReaders` spans the files of an `openAll` reader.
+Each cursor has one owner, which advances and closes it. A single `ColumnReader` owns a one-column cursor (`ParquetFileReader.buildSingleColumnReader`) and is its only view; a filtered single column's cursor also holds the predicate columns' column cursors, which have no view. A `ColumnReaders` owns its cursor, and its `ColumnReader`s are group members: views that neither advance nor close it. Single-column readers are single-file; `ColumnReaders` spans the files of an `openAll` reader.
 
 ### Index order
 
@@ -150,32 +151,32 @@ Each scan has one owner, which advances and closes it. A single `ColumnReader` o
 
 Tests: `ProjectionOrderTest`.
 
-### Advancing the scan
+### Advancing the cursor
 
-`ColumnScan.advance()` advances the cursors one step through `ColumnCursor.advance`: every payload cursor once, then every filter-only cursor unless the first cursor's batch is proven by statistics (see [RECORD_FILTERING.md](RECORD_FILTERING.md#filter-only-column-skip)). The polled cursors must agree: every one produced a batch, all with the same record count. A cursor exhausted early or a differing record count throws `IllegalStateException`. When the first cursor reaches the end, every other cursor is drained, and one that still produces a batch throws `IllegalStateException`. A step that failed fails every later one, as the row readers' do ([ROW_READER.md](ROW_READER.md#loading-a-batch)). With a filter, it then computes the selection and compacts each payload cursor's batch to the matching records. A batch the selection keeps no record of is passed over: `advance()` polls the cursors again, so a batch it hands the readers holds at least one record.
+`BatchCursor.advance()` advances the column cursors to their next column batches through `ColumnCursor.advance`: every payload column once, then every filter-only column unless the first column's column batch is proven by statistics (see [RECORD_FILTERING.md](RECORD_FILTERING.md#filter-only-column-skip)). The polled column cursors must agree: every one produced a column batch, all with the same record count. A column exhausted early or a differing record count throws `IllegalStateException`. When the first column reaches the end, every other column is drained, and one that still produces a column batch throws `IllegalStateException`. An advance that failed fails every later one, as the row reader's does ([ROW_READER.md](ROW_READER.md#loading-a-batch)). With a filter, it then computes the selection and compacts each payload column batch to the matching records. A batch the selection keeps no record of is passed over: `advance()` polls the column cursors again, so a batch it hands the readers holds at least one record.
 
-A read with no row group left, because statistics, Bloom filters or dictionaries drop every one, such as a point lookup of an absent key, ends every column at once, and the scan's first `advance()` returns `false`.
+A read with no row group left, because statistics, Bloom filters or dictionaries drop every one, such as a point lookup of an absent key, ends every column at once, and the cursor's first `advance()` returns `false`.
 
 Tests: `EmptyFilesReadTest`, `EmptyOffsetIndexTest`.
 
-**View advance.** Only the owner advances a scan. `ColumnReaders.nextBatch()` advances it and has every member take up the new step; a single `ColumnReader`'s `nextBatch()` does the same for itself. A member's `nextBatch()` throws `IllegalStateException`. A member therefore always shows the group's current step, and no member can pair rows from a different step or drop one.
+**View advance.** Only the owner advances a cursor. `ColumnReaders.nextBatch()` advances it and has every member take up the new batch; a single `ColumnReader`'s `nextBatch()` does the same for itself. A member's `nextBatch()` throws `IllegalStateException`. A member therefore always shows the group's current batch, and no member can pair rows from a different batch or drop one.
 
-Readers built separately, each from its own `buildColumnReader`, are separate scans with their own batch sizes; their nth batches cover different rows. Row-aligned multi-column access requires one `ColumnReaders`.
+Readers built separately, each from its own `buildColumnReader`, are separate cursors with their own batch sizes; their nth batches cover different rows. Row-aligned multi-column access requires one `ColumnReaders`.
 
-**Closing.** Closing the owner closes the scan: it emits the record-filter counts, then closes the read, which stops every cursor's column, even when emitting the counts fails. Afterwards `nextBatch()` throws `IllegalStateException`, as does one waiting on another thread when the scan closes: the close stops the columns' streams, which end as stopped rather than finished. Closing a member has no effect. Close is idempotent, and a close on another thread while one runs, such as the parent reader's, waits for it to finish.
+**Closing.** Closing the owner closes the cursor: it emits the record-filter counts, then closes the read, which stops every column, even when emitting the counts fails. Afterwards `nextBatch()` throws `IllegalStateException`, as does one waiting on another thread when the cursor closes: the close stops the columns' streams, which end as stopped rather than finished. Closing a member has no effect. Close is idempotent, and a close on another thread while one runs, such as the parent reader's, waits for it to finish.
 
-Tests: `ColumnReadersTest`, `EngineTrackingTest`, `PrunedToEmptyReadTest`. The lockstep checks of `ColumnCursor.advance` (early exhaustion, diverging record counts, a batch after the first cursor ended) are defensive guards. Untested.
+Tests: `ColumnReadersTest`, `EngineTrackingTest`, `PrunedToEmptyReadTest`. The lockstep checks of `ColumnCursor.advance` (early exhaustion, diverging record counts, a column batch after the first column ended) are defensive guards. Untested.
 
 ### Row selection
 
-`ColumnReaderBuilder` and `ColumnReadersBuilder` take `head` and `skip` with the row reader's meaning ([ROW_READER.md](ROW_READER.md#positioning-head-tail-skip), [RECORD_FILTERING.md](RECORD_FILTERING.md#row-selection-over-the-filtered-relation)). `ParquetFileReader` turns them into the read's row limit and physical skip (`PreparedRead.prepare`), as for a row read, and the scan's drop and limit:
+`ColumnReaderBuilder` and `ColumnReadersBuilder` take `head` and `skip` with the row reader's meaning ([ROW_READER.md](ROW_READER.md#positioning-head-tail-skip), [RECORD_FILTERING.md](RECORD_FILTERING.md#row-selection-over-the-filtered-relation)). `ParquetFileReader` turns them into the read's row limit and physical skip (`PreparedRead.prepare`), as for a row read, and the cursor's drop and limit:
 
-| Controls | Read | Scan |
+| Controls | Read | Cursor |
 |---|---|---|
 | `head(n)`, `skip(m)`, no filter | row limit `n`, physical skip `m` | drops the rows before the skip that the read publishes (`PreparedRead.leadingRows()`) |
 | `head(n)`, `skip(m)`, a filter | a cap of `m + n` matching rows | drops the first `m` matching records and returns at most `n` |
 
-Each step, after the selection, the scan drops the first selected records the drop still covers, then the selected records past the limit. Each removes selected records at one end of the selection, so what remains are the selected records of one range of the batch: from the first kept one to the first past the limit, or the batch's end. The scan compacts the payload cursors to them as it does to a filter's selection. A scan compacts a nested column's batches through their real-items view ([RECORD_FILTERING.md](RECORD_FILTERING.md#selection)); an unfiltered read whose skip the plan masks out, or with a `head` alone, compacts nothing, since the read itself ends at its limit. Once the limit is reached the scan returns `false` without polling again, and the read's close stops it. A count is of records, so on a repeated column a record is kept or dropped with all its leaf values.
+Each batch, after the selection, the cursor drops the first selected records the drop still covers, then the selected records past the limit. Each removes selected records at one end of the selection, so what remains are the selected records of one range of the batch: from the first kept one to the first past the limit, or the batch's end. The cursor compacts the payload column batches to them as it does to a filter's selection. A cursor compacts a nested column's column batches through their real-items view ([RECORD_FILTERING.md](RECORD_FILTERING.md#selection)); an unfiltered read whose skip the plan masks out, or with a `head` alone, compacts nothing, since the read itself ends at its limit. Once the limit is reached the cursor returns `false` without polling again, and the read's close stops it. A count is of records, so on a repeated column a record is kept or dropped with all its leaf values.
 
 Tests: `DifferentialColumnReadTest`, `ColumnReaderRowSelectionTest`, `BuilderCombinationTest`.
 
@@ -185,10 +186,10 @@ Column-reader cursors publish through a **detaching** `BatchExchange`: every pub
 
 Two mechanisms rely on this ownership and must keep it:
 
-- Filtered flat compaction gathers fixed-width values in place in the published batch. This is safe because the batch is consumer-owned and no view has observed it yet when the scan compacts it.
+- Filtered flat compaction gathers fixed-width values in place in the published column batch. This is safe because the column batch is consumer-owned and no view has observed it yet when the cursor compacts it.
 - A nested cell allocates its batch's arrays at their final size and writes each value into them once ([NESTED_DECODE.md](NESTED_DECODE.md#cells)), so no array is shared with another batch or written after publish.
 
-The reader is a single-threaded cursor: one consumer thread calls `nextBatch()` and the accessors. Per-batch caches on the view are dropped whenever the view adopts a new step. `Validity.NO_NULLS` is shared across batches, and is immutable.
+The reader is single-threaded: one consumer thread calls `nextBatch()` and the accessors. Per-batch caches on the view are dropped whenever the view adopts a new batch. `Validity.NO_NULLS` is shared across batches, and is immutable.
 
 Tests: `ColumnReaderBatchArrayIdentityTest`. Freshness on the filtered path is untested.
 

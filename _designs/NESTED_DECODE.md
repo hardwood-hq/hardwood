@@ -5,7 +5,7 @@ Describes how the reader turns a nested column's repetition and definition level
 Related documents:
 
 - [READ_PIPELINE.md](READ_PIPELINE.md): the decoded columns, threading, the batch plan and batch sizing
-- [COLUMN_READER.md](COLUMN_READER.md): what `ColumnReader` exposes (layers, offsets, `Validity`, variable-length leaves, the cursor and scan)
+- [COLUMN_READER.md](COLUMN_READER.md): what `ColumnReader` exposes (layers, offsets, `Validity`, variable-length leaves, the column and batch cursors)
 - [ROW_READER.md](ROW_READER.md): how the row reader navigates a batch's real view
 - [VALUE_DECODE.md](VALUE_DECODE.md): value decoders, dictionaries and leaf kinds
 - [RECORD_FILTERING.md](RECORD_FILTERING.md): record selection on a filtered column read

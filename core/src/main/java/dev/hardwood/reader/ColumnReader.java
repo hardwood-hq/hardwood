@@ -20,7 +20,8 @@ import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
-import dev.hardwood.internal.reader.row.ColumnScan;
+import dev.hardwood.internal.reader.row.BatchCursor;
+import dev.hardwood.internal.reader.row.ColumnBatches;
 import dev.hardwood.internal.reader.row.LogicalAccessorKind;
 import dev.hardwood.schema.ColumnSchema;
 
@@ -75,29 +76,29 @@ import dev.hardwood.schema.ColumnSchema;
 @Experimental
 public class ColumnReader implements Closeable {
 
-    private final ColumnScan scan;
+    private final BatchCursor cursor;
     private final int payloadIndex;
     private final ColumnSchema column;
     private final boolean nested;
     private final NestedLevelComputer.Layers layers;
 
     /// Whether this view belongs to a [ColumnReaders] group, which advances and closes the
-    /// scan; otherwise this view is the scan's only one and does both itself.
+    /// cursor; otherwise this view is the cursor's only one and does both itself.
     private final boolean groupMember;
 
-    // Current batch state, adopted from the payload cursor (flat uses
+    // Current batch state, adopted from the payload column's column batch (flat uses
     // FlatColumnBatch, nested uses NestedColumnBatch)
     private FlatColumnBatch currentFlatBatch;
     private NestedColumnBatch currentNestedBatch;
     private int recordCount;
 
     // Real-items-only view, computed lazily and cached per batch: of a nested batch, or of the
-    // struct layers above a flat leaf. Invalidated when a step is adopted.
+    // struct layers above a flat leaf. Invalidated when a batch is adopted.
     private NestedLevelComputer.RealView currentRealView;
     private boolean realViewComputed;
 
     // Cached real-items-only typed leaf arrays for nested batches. Allocated
-    // on first access and invalidated when a step is adopted.
+    // on first access and invalidated when a batch is adopted.
     private Object cachedRealValues;
     private BinaryValues cachedBinaryValues;
     private boolean dictionaryResolved;
@@ -112,11 +113,11 @@ public class ColumnReader implements Closeable {
     // File name from the current batch — used for exception enrichment
     private String currentFileName;
 
-    /// A view of payload column `payloadIndex` of `scan`, advanced by a [ColumnReaders] group
+    /// A view of payload column `payloadIndex` of `cursor`, advanced by a [ColumnReaders] group
     /// when `groupMember` is set and by its own [#nextBatch()] otherwise.
-    ColumnReader(ColumnScan scan, int payloadIndex, NestedLevelComputer.Layers layers, ColumnSchema column,
+    ColumnReader(BatchCursor cursor, int payloadIndex, NestedLevelComputer.Layers layers, ColumnSchema column,
                  boolean groupMember) {
-        this.scan = scan;
+        this.cursor = cursor;
         this.payloadIndex = payloadIndex;
         this.groupMember = groupMember;
         this.column = column;
@@ -166,27 +167,27 @@ public class ColumnReader implements Closeable {
             throw new IllegalStateException("ColumnReader '" + column.fieldPath()
                     + "' belongs to a ColumnReaders group: advance the group with ColumnReaders.nextBatch()");
         }
-        scan.advance();
-        return adoptCurrentStep();
+        cursor.advance();
+        return adoptCurrentBatch();
     }
 
-    /// Takes up the scan's current step: points this view at the payload cursor's
-    /// current batch, or at none once the scan is exhausted, and drops the
-    /// per-batch caches of the previous step.
+    /// Takes up the cursor's current batch: points this view at its payload column's column
+    /// batch, or at none once the cursor is exhausted, and drops the per-batch caches of the
+    /// previous batch.
     ///
-    /// @return whether the step holds a batch
-    boolean adoptCurrentStep() {
+    /// @return whether the cursor holds a batch
+    boolean adoptCurrentBatch() {
         invalidatePerBatchCaches();
-        if (!scan.hasBatch()) {
+        ColumnBatches batch = cursor.batch();
+        if (batch == null) {
             currentFlatBatch = null;
             currentNestedBatch = null;
             return false;
         }
-        ColumnCursor cursor = scan.cursor(payloadIndex);
-        currentFlatBatch = cursor.flatBatch();
-        currentNestedBatch = cursor.nestedBatch();
-        recordCount = cursor.batch().recordCount;
-        currentFileName = cursor.batch().fileName;
+        currentFlatBatch = batch.flatBatch(payloadIndex);
+        currentNestedBatch = batch.nestedBatch(payloadIndex);
+        recordCount = batch.columnBatch(payloadIndex).recordCount;
+        currentFileName = batch.fileName();
         return true;
     }
 
@@ -458,7 +459,7 @@ public class ColumnReader implements Closeable {
     @Override
     public void close() throws IOException {
         if (!groupMember) {
-            scan.close();
+            cursor.close();
         }
     }
 
@@ -487,7 +488,7 @@ public class ColumnReader implements Closeable {
                     recordCount);
         }
         else {
-            // Computed as the cell was filled, and compacted with it where the scan drops records
+            // Computed as the cell was filled, and compacted with it where the cursor drops records
             currentRealView = currentNestedBatch.realView;
         }
         realViewComputed = true;

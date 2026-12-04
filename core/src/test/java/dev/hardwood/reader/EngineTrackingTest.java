@@ -139,7 +139,7 @@ class EngineTrackingTest {
     }
 
     /// The filtered paths decode the payload and predicate columns through one
-    /// `ColumnScan`, whose close releases the shared engine.
+    /// `BatchCursor`, whose close releases the shared engine.
     @Test
     void closingAFilteredChildReaderStopsTrackingItsEngine() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(Paths.get(FILE)))) {
@@ -164,8 +164,8 @@ class EngineTrackingTest {
     }
 
     /// A filtered single-column read decodes its predicate columns through the same
-    /// scan as its payload column, so closing the reader has to release the engine
-    /// that scan was built around.
+    /// cursor as its payload column, so closing the reader has to release the engine
+    /// that cursor was built around.
     @Test
     void closingAFilteredSingleColumnReaderStopsTrackingItsEngine() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(Paths.get(FILE)))) {
@@ -216,8 +216,8 @@ class EngineTrackingTest {
         }
     }
 
-    /// A read whose row groups are all pruned is served by a scan with no cursors.
-    /// The scan still holds the engine, so closing the group releases it.
+    /// A read whose row groups are all pruned is served by a cursor with no column cursors.
+    /// The cursor still holds the engine, so closing the group releases it.
     @Test
     void closingAPrunedColumnReadersGroupStopsTrackingItsEngine() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(Paths.get(FILE)))) {

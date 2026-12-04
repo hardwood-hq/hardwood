@@ -107,7 +107,7 @@ class BatchMatcherRowReaderTest {
 
     @Test
     void matchAllPredicate_batchMatcherPath_returnsAllRows() throws Exception {
-        // Match-all serves every batch whole through the plain cursor: the selection
+        // Match-all serves every batch whole through the plain loop: the selection
         // answers that every record matches.
         FilterPredicate filter = FilterPredicate.and(
                 FilterPredicate.gtEq("id", 0),
@@ -174,7 +174,7 @@ class BatchMatcherRowReaderTest {
     void cap_endsMidRunOrAtRunEnd_yieldsTheFirstMatches(int cap) throws Exception {
         // Runs of one, two and three matches, two of them in the same row group (rows 1..5,
         // 6..10, 11..15): every cap ends the read inside a run or exactly at its end, after
-        // the reader handed the run to its plain cursor.
+        // the reader handed the run to its plain loop.
         FilterPredicate filter = FilterPredicate.or(
                 FilterPredicate.or(
                         FilterPredicate.and(FilterPredicate.gtEq("id", 2), FilterPredicate.ltEq("id", 3)),

@@ -14,9 +14,9 @@ import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.schema.ColumnSchema;
 
 /// One decoded column of a read, as its consumer takes it: the [BatchExchange] the column
-/// publishes into, and the batch most recently taken from it, a [FlatColumnBatch] or, where
-/// [#isNested()], a [NestedColumnBatch]. The column readers and both row readers take their batches
-/// through cursors, and advance a read's cursors together through
+/// publishes into, and the column batch most recently taken from it, a [FlatColumnBatch] or,
+/// where [#isNested()], a [NestedColumnBatch]. The column readers and the row reader take their
+/// column batches through cursors, and advance a read's cursors together through
 /// [#advance(ColumnCursor\[\], int)], which holds them to one batch plan.
 ///
 /// A cursor carries no accessor or cache state. The read's close stops its column.
@@ -31,7 +31,7 @@ public final class ColumnCursor {
 
     private DecodedColumnBatch batch;
     private boolean exhausted;
-    /// The failure of a step this cursor led, which every later step raises again.
+    /// The failure of an advance this cursor led, which every later advance raises again.
     private Throwable failure;
 
     private ColumnCursor(BatchExchange exchange, boolean nested) {
@@ -61,26 +61,27 @@ public final class ColumnCursor {
         return new ColumnCursor(exchange, nested);
     }
 
-    /// Advances a read's `cursors` to their next step: the first `payloadCount`, which every step
-    /// takes a batch of, then the filter-only ones past them, unless statistics proved the step's
-    /// batch, for which those columns publish none. Every column of a read cuts its batches from
-    /// one batch plan, so `cursors[0]` leads: every other cursor's batch must hold as many
-    /// records as the lead's, and when the lead has no further batch, neither may any other.
+    /// Advances a read's `cursors` to the column batches of its next batch: the first
+    /// `payloadCount`, which every batch takes a column batch of, then the filter-only ones past
+    /// them, unless statistics proved the batch, for which those columns publish none. Every
+    /// column of a read cuts its column batches from one batch plan, so `cursors[0]` leads: every
+    /// other cursor's column batch must hold as many records as the lead's, and when the lead has
+    /// no further column batch, neither may any other.
     ///
-    /// A step that fails partway leaves the cursors it advanced a step ahead of the others, so
-    /// every later step raises its failure again rather than pair their batches with an earlier
-    /// step's; an interrupt as an [IllegalStateException], since the thread is no longer
-    /// interrupted.
+    /// An advance that fails partway leaves the cursors it advanced a column batch ahead of the
+    /// others, so every later advance raises its failure again rather than pair their column
+    /// batches with an earlier batch's; an interrupt as an [IllegalStateException], since the
+    /// thread is no longer interrupted.
     ///
-    /// @return the records of the step's batches, `-1` once the lead has none further
+    /// @return the records of the batch, `-1` once the lead has no further column batch
     /// @throws IOException if a column's read failed, or [InterruptedIOException] if the thread
     ///         was interrupted while it waited for a batch
     /// @throws IllegalStateException if the read is closed, an earlier call failed, or a
-    ///         cursor's batches do not follow the lead's
+    ///         cursor's column batches do not follow the lead's
     public static int advance(ColumnCursor[] cursors, int payloadCount) throws IOException {
         if (payloadCount < 1 || payloadCount > cursors.length) {
-            throw new IllegalArgumentException("A step of " + cursors.length + " cursors cannot lead with "
-                    + payloadCount + " payload cursors");
+            throw new IllegalArgumentException("A batch of " + cursors.length + " columns cannot lead with "
+                    + payloadCount + " payload columns");
         }
         ColumnCursor lead = cursors[0];
         if (lead.failure != null) {
@@ -104,7 +105,7 @@ public final class ColumnCursor {
         }
     }
 
-    /// Advances cursors `[from, to)` of `cursors` to batches of the lead's `records`.
+    /// Advances cursors `[from, to)` of `cursors` to column batches of the lead's `records`.
     private static void advance(ColumnCursor[] cursors, int from, int to, int records) throws IOException {
         ColumnCursor lead = cursors[0];
         for (int i = from; i < to; i++) {
@@ -113,11 +114,11 @@ public final class ColumnCursor {
                 // a column's failure can end its stream early; it explains a misaligned end
                 checkErrors(cursors);
                 throw new IllegalStateException(lead.prefix() + "Column '" + cursor.name()
-                        + "' ended where column '" + lead.name() + "' has a batch of " + records + " records");
+                        + "' ended where column '" + lead.name() + "' has a column batch of " + records + " records");
             }
             int count = cursor.batch.recordCount;
             if (count != records) {
-                throw new IllegalStateException(lead.prefix() + "Column '" + cursor.name() + "' has a batch of "
+                throw new IllegalStateException(lead.prefix() + "Column '" + cursor.name() + "' has a column batch of "
                         + count + " records where column '" + lead.name() + "' has one of " + records);
             }
         }
@@ -130,12 +131,12 @@ public final class ColumnCursor {
         for (int i = 1; i < cursors.length; i++) {
             if (cursors[i].advance()) {
                 throw new IllegalStateException(cursors[i].prefix() + "Column '" + cursors[i].name()
-                        + "' has a batch after column '" + cursors[0].name() + "' ended");
+                        + "' has a column batch after column '" + cursors[0].name() + "' ended");
             }
         }
     }
 
-    /// Raises the failure of an earlier step this cursor led.
+    /// Raises the failure of an earlier advance this cursor led.
     private void raiseFailure() throws IOException {
         switch (failure) {
             case InterruptedIOException e -> throw new IllegalStateException("The read failed earlier and cannot go on", e);
@@ -152,7 +153,7 @@ public final class ColumnCursor {
         }
     }
 
-    /// Takes the next batch from the exchange.
+    /// Takes the next column batch from the exchange.
     ///
     /// @return `false` at the end of the stream, and on every call after it
     /// @throws IOException if the pipeline failed to read or decode the column, or
@@ -182,7 +183,7 @@ public final class ColumnCursor {
         return true;
     }
 
-    /// The file of the current batch, as a message prefix; empty when no batch is current.
+    /// The file of the current column batch, as a message prefix; empty when none is current.
     private String prefix() {
         return batch == null ? "" : "[" + batch.fileName + "] ";
     }
@@ -196,23 +197,23 @@ public final class ColumnCursor {
         return nested;
     }
 
-    /// The current batch; `null` when no batch is current.
+    /// The current column batch; `null` when none is current.
     public DecodedColumnBatch batch() {
         return batch;
     }
 
-    /// The current flat batch; `null` for a nested column or when no batch is current.
+    /// The current flat column batch; `null` for a nested column or when none is current.
     public FlatColumnBatch flatBatch() {
         return nested ? null : (FlatColumnBatch) batch;
     }
 
-    /// The current nested batch; `null` for a flat column or when no batch is current.
+    /// The current nested column batch; `null` for a flat column or when none is current.
     public NestedColumnBatch nestedBatch() {
         return nested ? (NestedColumnBatch) batch : null;
     }
 
-    /// Hands the current batch back to a recycling exchange, for a later cell to reuse; a
-    /// detaching exchange's consumer keeps its batches and does not call this.
+    /// Hands the current column batch back to a recycling exchange, for a later cell to reuse; a
+    /// detaching exchange's consumer keeps its column batches and does not call this.
     public void recycle() {
         if (batch != null) {
             exchange.recycle(batch);
