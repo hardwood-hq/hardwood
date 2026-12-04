@@ -6483,6 +6483,29 @@ print("Generated fixed_size_list_k4_leadfast_v2.parquet: 40 rows x 4 float32, "
       "3 null lists, present run then null across a row-group boundary")
 
 
+# A list column, every list present and every element present, whose first 40 rows hold 4
+# elements each and whose next 40 hold 1 to 6. Small V2 pages put the first rows on
+# fixed-size-list fast-path pages and the rest on pages of varying lengths, so a batch spanning
+# both is all present but not fixed-width: its record offsets come from each page's record
+# starts, arithmetic on a fast-path page.
+def write_fixed_then_varying_list(path):
+    values_field = pa.field('element', pa.float32(), nullable=False)
+    schema = pa.schema([('vec', pa.list_(values_field))])
+    lengths = [4] * 40 + [1 + (r * 5) % 6 for r in range(40)]
+    data = []
+    v = 0
+    for n in lengths:
+        data.append([v + i + 0.5 for i in range(n)])
+        v += n
+    table = pa.table({'vec': pa.array(data, type=pa.list_(values_field))}, schema=schema)
+    pq.write_table(table, path, use_dictionary=False, compression=None,
+                   data_page_version='2.0', data_page_size=256, write_batch_size=8)
+
+
+write_fixed_then_varying_list('core/src/test/resources/fixed_then_varying_list_v2.parquet')
+print("Generated fixed_then_varying_list_v2.parquet: 40 rows x 4 float32, then 40 rows of 1-6, all present")
+
+
 # CLI native-image compression codec fixtures (#804).
 # One small file per supported codec, read by cli's NativeCompressionCodecIT to
 # prove the native binary decodes each codec. JVM tests can't catch native-image

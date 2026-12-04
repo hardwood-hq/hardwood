@@ -460,6 +460,20 @@ public final class NestedLevelComputer {
         return computeRealView(defLevels, repLevels, valueCount, recordCount, maxDefLevel, layers);
     }
 
+    /// The real-items view of an all-present batch of `valueCount` values of a column with one
+    /// `REPEATED` layer, whose sentinel-suffixed record offsets are `recordOffsets`: an all-present
+    /// batch has no phantom positions, so its record offsets are its only offsets.
+    ///
+    /// @throws IllegalArgumentException if `layers` has other than one `REPEATED` layer
+    public static RealView recordOffsetsView(int[] recordOffsets, int valueCount, Layers layers) {
+        if (repeatedLayers(layers) != 1) {
+            throw new IllegalArgumentException("Record offsets give the view of one REPEATED layer, the column has "
+                    + repeatedLayers(layers));
+        }
+        return new RealView(byLayer(new int[][]{ recordOffsets }, layers), new long[layers.count()][], null,
+                valueCount);
+    }
+
     /// Whether every one of the `n` definition levels is `maxDefLevel`; `null` levels are.
     private static boolean allDefsMax(int[] defLevels, int n, int maxDefLevel) {
         if (defLevels == null) {

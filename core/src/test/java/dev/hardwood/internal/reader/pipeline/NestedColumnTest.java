@@ -86,6 +86,7 @@ class NestedColumnTest {
                 "nested_v1_no_index.parquet", "list_of_list_of_struct_test.parquet", "map_with_list_value_test.parquet",
                 "nested_binary_test.parquet", "nested_dict_batch_boundary.parquet", "dict_nested_repeats.parquet",
                 "deep_nested_struct_test.parquet", "fixed_size_list_k4_v1.parquet", "fixed_size_list_k4_leadfast_v2.parquet",
+                "fixed_then_varying_list_v2.parquet",
                 "misaligned_pages_nested_v2.parquet", "nested_in_place_encodings_v1.parquet",
                 "nested_in_place_encodings_v2.parquet", ALP_FIXTURE)) {
             for (int batchSize : new int[]{ 1, 3, 64 }) {
