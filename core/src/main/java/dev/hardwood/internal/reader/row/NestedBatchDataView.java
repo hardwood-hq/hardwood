@@ -20,6 +20,8 @@ import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedLevelComputer;
+import dev.hardwood.internal.reader.plan.BatchSizing;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.variant.PqVariantImpl;
 import dev.hardwood.internal.variant.VariantMetadata;
@@ -61,10 +63,14 @@ public final class NestedBatchDataView {
     /// `null` means every leaf for that field in the current batch is present.
     private long[][] fieldElementValidity;
 
+    /// The layers of each projected column.
+    private final NestedLevelComputer.Layers[] columnLayers;
+
     public NestedBatchDataView(FileSchema schema, ProjectedSchema projectedSchema) {
         this.schema = schema;
         this.projectedSchema = projectedSchema;
         this.fieldMap = TopLevelFieldMap.build(schema, projectedSchema);
+        this.columnLayers = NestedBatchIndex.layersOf(schema, projectedSchema);
         this.projectedFieldToOriginal = projectedSchema.getProjectedFieldIndices().clone();
 
         // Build direct-access mappings from projected field index
@@ -84,13 +90,13 @@ public final class NestedBatchDataView {
         }
     }
 
-    /// Install batch data from the columns' batches: [NestedColumnBatch] objects whose index fields
-    /// are already computed (by the cell's fill before publish, or, for the predicate columns of an
-    /// exact-filtered `ColumnReader`, by the `SelectionEngine`), and flat batches of columns without
-    /// repetition, read at the row.
+    /// Install batch data from the columns' batches: [NestedColumnBatch] objects with their real
+    /// view (built by the cell's fill before publish, or, for the predicate columns of a
+    /// `ColumnReader` whose batches keep their raw levels, by the batch index), and flat batches of
+    /// columns without repetition, read at the row.
     public void setBatchData(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas, String fileName) {
-        this.batchIndex = NestedBatchIndex.buildFromBatches(
-                batches, columnSchemas, schema, projectedSchema, fieldMap);
+        this.batchIndex = NestedBatchIndex.buildFromBatches(batches, columnSchemas, columnLayers, projectedSchema,
+                fieldMap.siblingChecks());
         this.currentFileName = fileName;
         cacheFieldArrays();
     }
@@ -104,66 +110,29 @@ public final class NestedBatchDataView {
         return fieldDescs[projectedIndex];
     }
 
-    /// A bitmap of the rows among the first `records` of the current batch in which the top-level
-    /// group field at `projectedIndex` is present (set bit = present), written into `reuse` where
-    /// it is large enough. A group is present where the definition level of its witness column at
-    /// the record's first leaf (the column's record offset) reaches the group's threshold, as
-    /// [#isNull(int)] tests it a row at a time.
-    long[] presence(int projectedIndex, int records, long[] reuse) {
-        int words = (records + 63) >>> 6;
-        long[] bits = reuse != null && reuse.length >= words ? reuse : new long[words];
-        int column;
-        int threshold;
-        switch (fieldDescs[projectedIndex]) {
-            case TopLevelFieldMap.FieldDesc.Struct s -> {
-                column = s.firstLeafProjCol();
-                threshold = s.schema().maxDefinitionLevel();
-            }
-            case TopLevelFieldMap.FieldDesc.ListOf l -> {
-                column = l.firstLeafProjCol();
-                threshold = l.nullDefLevel();
-            }
-            case TopLevelFieldMap.FieldDesc.MapOf m -> {
-                column = m.keyProjCol();
-                threshold = m.nullDefLevel();
-            }
+    /// The validity over the current batch's rows (set bit = present) of the top-level group field
+    /// at `projectedIndex`: its layer's validity, `null` where every row holds it, or
+    /// [#NONE_PRESENT] for a variant whose binary children are both pruned.
+    long[] validity(int projectedIndex) {
+        TopLevelFieldMap.FieldDesc desc = fieldDescs[projectedIndex];
+        return switch (desc) {
+            case TopLevelFieldMap.FieldDesc.Struct s -> batchIndex.layerValidity(s.firstLeafProjCol(), s.layer());
+            case TopLevelFieldMap.FieldDesc.ListOf l -> batchIndex.layerValidity(l.firstLeafProjCol(), l.layer());
+            case TopLevelFieldMap.FieldDesc.MapOf m -> batchIndex.layerValidity(m.keyProjCol(), m.layer());
             case TopLevelFieldMap.FieldDesc.Variant v -> {
-                column = v.metadataCol() >= 0 ? v.metadataCol() : v.valueCol();
-                threshold = v.nullDefLevel();
+                int col = v.metadataCol() >= 0 ? v.metadataCol() : v.valueCol();
+                yield col < 0 ? NONE_PRESENT : batchIndex.layerValidity(col, v.layer());
             }
             case TopLevelFieldMap.FieldDesc.Primitive p ->
                     throw new IllegalStateException("Field '" + p.name() + "' is a primitive, not a group");
-        }
-        if (column < 0) {
-            // a struct with no projected leaf is present wherever its row is; a variant without
-            // a projected binary child is absent
-            Arrays.fill(bits, 0, words, fieldDescs[projectedIndex] instanceof TopLevelFieldMap.FieldDesc.Struct ? ~0L : 0L);
-            return bits;
-        }
-        int[] recordOffsets = batchIndex.offsets[column];
-        for (int w = 0; w < words; w++) {
-            long word = 0L;
-            int end = Math.min(records, (w + 1) << 6);
-            for (int row = w << 6; row < end; row++) {
-                int first = recordOffsets != null ? recordOffsets[row] : row;
-                if (batchIndex.getDefLevel(column, first) >= threshold) {
-                    word |= 1L << row;
-                }
-            }
-            bits[w] = word;
-        }
-        return bits;
+        };
     }
+
+    /// A validity in which no row of a batch is present.
+    static final long[] NONE_PRESENT = new long[(BatchSizing.MAX_BATCH + 63) >>> 6];
 
     public void setRowIndex(int rowIndex) {
         this.rowIndex = rowIndex;
-    }
-
-    /// The position of the current row's first value in column `projCol`: through its record
-    /// offsets, or the row itself for a column holding one value per row.
-    private int valueIndex(int projCol) {
-        int[] recordOffsets = batchIndex.offsets[projCol];
-        return recordOffsets != null ? recordOffsets[rowIndex] : rowIndex;
     }
 
     // ==================== Index Lookup ====================
@@ -188,7 +157,7 @@ public final class NestedBatchDataView {
     public boolean isNull(int projectedIndex) {
         int projCol = fieldToProjCol[projectedIndex];
         if (projCol >= 0) {
-            int valueIdx = valueIndex(projCol);
+            int valueIdx = rowIndex;
             long[] validity = fieldElementValidity[projectedIndex];
             return validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L;
         }
@@ -198,40 +167,19 @@ public final class NestedBatchDataView {
     /// Whether the leaf at projected column `projCol` is null in the current row. The leaf must
     /// not be below a repeated field, so that it holds one entry per row.
     public boolean isLeafNull(int projCol) {
-        return batchIndex.isElementNull(projCol, valueIndex(projCol));
+        return batchIndex.isElementNull(projCol, rowIndex);
     }
 
     private boolean isFieldNull(TopLevelFieldMap.FieldDesc desc) {
-        return switch (desc) {
-            case TopLevelFieldMap.FieldDesc.Primitive p -> {
-                int valueIdx = valueIndex(p.projectedCol());
-                yield batchIndex.isElementNull(p.projectedCol(), valueIdx);
-            }
-            case TopLevelFieldMap.FieldDesc.Struct s -> isStructNull(s);
-            case TopLevelFieldMap.FieldDesc.ListOf l ->
-                    PqListImpl.isListNull(batchIndex, l, rowIndex, -1);
-            case TopLevelFieldMap.FieldDesc.MapOf m ->
-                    PqMapImpl.isMapNull(batchIndex, m, rowIndex, -1);
-            case TopLevelFieldMap.FieldDesc.Variant v -> isVariantNull(v);
-        };
+        return batchIndex.isNull(desc, rowIndex);
     }
 
     private boolean isVariantNull(TopLevelFieldMap.FieldDesc.Variant desc) {
-        // Variant nullness is determined by the def level of one of its binary
-        // children — pick whichever is projected.
-        int col = desc.metadataCol() >= 0 ? desc.metadataCol() : desc.valueCol();
-        if (col < 0) {
-            return true;
-        }
-        int valueIdx = valueIndex(col);
-        int defLevel = batchIndex.getDefLevel(col, valueIdx);
-        return defLevel < desc.nullDefLevel();
+        return batchIndex.isNull(desc, rowIndex);
     }
 
     private boolean isStructNull(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        int col = structDesc.firstLeafProjCol();
-        // the row's first leaf in every column, through its record offsets
-        return col >= 0 && batchIndex.getDefLevel(col, valueIndex(col)) < structDesc.schema().maxDefinitionLevel();
+        return batchIndex.isNull(structDesc, rowIndex);
     }
 
     // ==================== Primitive Type Accessors (by name) ====================
@@ -239,7 +187,7 @@ public final class NestedBatchDataView {
     public int getInt(String name) {
         TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
         int projCol = p.projectedCol();
-        int valueIdx = valueIndex(projCol);
+        int valueIdx = rowIndex;
         if (batchIndex.isElementNull(projCol, valueIdx)) {
             throw new NullPointerException(prefix() + "Column '" + name + "' is null");
         }
@@ -249,7 +197,7 @@ public final class NestedBatchDataView {
     public long getLong(String name) {
         TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
         int projCol = p.projectedCol();
-        int valueIdx = valueIndex(projCol);
+        int valueIdx = rowIndex;
         if (batchIndex.isElementNull(projCol, valueIdx)) {
             throw new NullPointerException(prefix() + "Column '" + name + "' is null");
         }
@@ -259,7 +207,7 @@ public final class NestedBatchDataView {
     public float getFloat(String name) {
         TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
         int projCol = p.projectedCol();
-        int valueIdx = valueIndex(projCol);
+        int valueIdx = rowIndex;
         if (batchIndex.isElementNull(projCol, valueIdx)) {
             throw new NullPointerException(prefix() + "Column '" + name + "' is null");
         }
@@ -277,7 +225,7 @@ public final class NestedBatchDataView {
     public double getDouble(String name) {
         TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
         int projCol = p.projectedCol();
-        int valueIdx = valueIndex(projCol);
+        int valueIdx = rowIndex;
         if (batchIndex.isElementNull(projCol, valueIdx)) {
             throw new NullPointerException(prefix() + "Column '" + name + "' is null");
         }
@@ -287,7 +235,7 @@ public final class NestedBatchDataView {
     public boolean getBoolean(String name) {
         TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
         int projCol = p.projectedCol();
-        int valueIdx = valueIndex(projCol);
+        int valueIdx = rowIndex;
         if (batchIndex.isElementNull(projCol, valueIdx)) {
             throw new NullPointerException(prefix() + "Column '" + name + "' is null");
         }
@@ -297,7 +245,7 @@ public final class NestedBatchDataView {
     // ==================== Primitive Type Accessors (by index) ====================
 
     public int getInt(int projectedIndex) {
-        int valueIdx = valueIndex(fieldToProjCol[projectedIndex]);
+        int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
             throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
@@ -306,7 +254,7 @@ public final class NestedBatchDataView {
     }
 
     public long getLong(int projectedIndex) {
-        int valueIdx = valueIndex(fieldToProjCol[projectedIndex]);
+        int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
             throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
@@ -315,7 +263,7 @@ public final class NestedBatchDataView {
     }
 
     public float getFloat(int projectedIndex) {
-        int valueIdx = valueIndex(fieldToProjCol[projectedIndex]);
+        int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
             throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
@@ -333,7 +281,7 @@ public final class NestedBatchDataView {
     }
 
     public double getDouble(int projectedIndex) {
-        int valueIdx = valueIndex(fieldToProjCol[projectedIndex]);
+        int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
             throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
@@ -342,7 +290,7 @@ public final class NestedBatchDataView {
     }
 
     public boolean getBoolean(int projectedIndex) {
-        int valueIdx = valueIndex(fieldToProjCol[projectedIndex]);
+        int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
             throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
@@ -400,7 +348,7 @@ public final class NestedBatchDataView {
     // ==================== Object Type Accessors (by index) ====================
 
     public String getString(int projectedIndex) {
-        int valueIdx = valueIndex(fieldToProjCol[projectedIndex]);
+        int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
             return null;
@@ -410,7 +358,7 @@ public final class NestedBatchDataView {
     }
 
     public byte[] getBinary(int projectedIndex) {
-        int valueIdx = valueIndex(fieldToProjCol[projectedIndex]);
+        int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
             return null;
@@ -426,7 +374,7 @@ public final class NestedBatchDataView {
     /// Tests the value of the binary field at `projectedIndex`; see
     /// [InPlaceBinaryAccessor#testBinary(int, BinaryValueTest)].
     public boolean testBinary(int projectedIndex, BinaryValueTest test) {
-        int valueIdx = valueIndex(fieldToProjCol[projectedIndex]);
+        int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
             throw new IllegalStateException("Field '" + lookupPrimitiveByIndex(projectedIndex).schema().name() + "' is null");
@@ -561,7 +509,7 @@ public final class NestedBatchDataView {
 
     private String getString(TopLevelFieldMap.FieldDesc.Primitive p) {
         int projCol = p.projectedCol();
-        int valueIdx = valueIndex(projCol);
+        int valueIdx = rowIndex;
         if (batchIndex.isElementNull(projCol, valueIdx)) {
             return null;
         }
@@ -570,7 +518,7 @@ public final class NestedBatchDataView {
 
     private byte[] getBinary(TopLevelFieldMap.FieldDesc.Primitive p) {
         int projCol = p.projectedCol();
-        int valueIdx = valueIndex(projCol);
+        int valueIdx = rowIndex;
         if (batchIndex.isElementNull(projCol, valueIdx)) {
             return null;
         }
@@ -580,13 +528,13 @@ public final class NestedBatchDataView {
     /// The value index of `p` in the current record, or -1 when the field is null.
     private int valueIndexOrNull(TopLevelFieldMap.FieldDesc.Primitive p) {
         int projCol = p.projectedCol();
-        int valueIdx = valueIndex(projCol);
+        int valueIdx = rowIndex;
         return batchIndex.isElementNull(projCol, valueIdx) ? -1 : valueIdx;
     }
 
     private boolean testBinary(TopLevelFieldMap.FieldDesc.Primitive p, BinaryValueTest test) {
         int projCol = p.projectedCol();
-        int valueIdx = valueIndex(projCol);
+        int valueIdx = rowIndex;
         if (batchIndex.isElementNull(projCol, valueIdx)) {
             throw new IllegalStateException("Field '" + p.schema().name() + "' is null");
         }
@@ -688,17 +636,17 @@ public final class NestedBatchDataView {
     }
 
     private PqList createList(TopLevelFieldMap.FieldDesc.ListOf listDesc) {
-        return PqListImpl.createGenericList(batchIndex, listDesc, rowIndex, -1);
+        return PqListImpl.createGenericList(batchIndex, listDesc, rowIndex);
     }
 
     private PqMap createMap(TopLevelFieldMap.FieldDesc.MapOf mapDesc) {
-        return PqMapImpl.create(batchIndex, mapDesc, rowIndex, -1);
+        return PqMapImpl.create(batchIndex, mapDesc, rowIndex);
     }
 
     private Object readValueImpl(TopLevelFieldMap.FieldDesc desc, boolean decode) {
         return switch (desc) {
             case TopLevelFieldMap.FieldDesc.Primitive p -> {
-                int valueIdx = valueIndex(p.projectedCol());
+                int valueIdx = rowIndex;
                 if (batchIndex.isElementNull(p.projectedCol(), valueIdx)) {
                     yield null;
                 }
@@ -765,7 +713,7 @@ public final class NestedBatchDataView {
         if (isVariantNull(desc)) {
             return null;
         }
-        int metaIdx = valueIndex(desc.metadataCol());
+        int metaIdx = rowIndex;
         byte[] metadataBytes = batchIndex.getBinary(desc.metadataCol(), metaIdx);
 
         // Shredded when the top-level ShredLevel has a typed_value component.
@@ -779,7 +727,7 @@ public final class NestedBatchDataView {
                 return new PqVariantImpl(meta, value, 0);
             }
             // Unshredded: the raw value bytes ARE the canonical value bytes.
-            byte[] value = batchIndex.getBinary(valueCol, valueIndex(valueCol));
+            byte[] value = batchIndex.getBinary(valueCol, rowIndex);
             return new PqVariantImpl(metadataBytes, value);
         }
         catch (RuntimeException e) {

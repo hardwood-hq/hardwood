@@ -169,7 +169,7 @@ class NestedFillMaskedPageTest {
 
         NestedColumnBatch fill(NestedCell cell) {
             return NestedFill.fill(cell, BatchExchange.detachingNested(schema.name(), 16), schema, BatchValueForm.of(schema), layers,
-                    NestedIndexMode.ALL_ITEMS, new BinaryBatchValues.ViewDemand(), TestDecodeBuffers.create());
+                    NestedIndexMode.REAL_VIEW_KEEP_LEVELS, new BinaryBatchValues.ViewDemand(), TestDecodeBuffers.create());
         }
     }
 

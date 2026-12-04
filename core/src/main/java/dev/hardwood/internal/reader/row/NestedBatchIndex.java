@@ -14,130 +14,144 @@ import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.LeafCompaction;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ProjectedSchema;
+import dev.hardwood.reader.LayerKind;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
 
-/// Pre-computed batch-level index for all projected columns.
+/// The batches of one step of a row read, as the flyweights navigate them: each column's values
+/// at its real leaf positions and its real view ([NestedLevelComputer.RealView]).
 ///
-/// Computed once per `setBatchData()` call. Holds multi-level offset arrays,
-/// null bitmaps, and raw value arrays that enable flyweight cursors to
-/// navigate directly over column data without per-row tree assembly.
+/// A position is an item's index among the real items of its layer. Sibling columns share it at
+/// every layer they share, so a flyweight reads a group's structure from one column and its
+/// leaves from others. A record is item `r` of a column's outermost layer, and every position of
+/// a column without repetition is a record. A null list or map is a clear bit of its `REPEATED`
+/// layer's validity, an empty one equal offsets; a null struct or variant is a clear bit of its
+/// `STRUCT` layer's validity; a null value a clear bit of the leaf validity.
 final class NestedBatchIndex {
 
     final Object[] valueArrays;    // [projectedCol] -> typed value array (int[], long[], etc.)
-    final int[][] defLevels;       // [projectedCol] -> definition levels
     final ColumnSchema[] columnSchemas; // [projectedCol] -> column schema
-    final int[] valueCounts;       // [projectedCol] -> number of values
-    final int[][] offsets;         // [projectedCol] -> record-level offsets
-    /// `[projectedCol] -> int[repCount][]`, **rep-level-indexed** offsets
-    /// compacted from the layer-indexed [NestedColumnBatch#multiLevelOffsets]
-    /// produced by the cell's fill. `STRUCT`-layer slots (`null`) are dropped so
-    /// the remaining `REPEATED`-layer offsets are addressable by the
-    /// 0-indexed rep level used by internal consumers
-    /// ([PqListImpl] / [PqMapImpl] / [PqStructImpl]). Each per-rep-level
-    /// `int[]` is sentinel-suffixed (length `count + 1`).
-    final int[][][] multiOffsets;
+    /// `[projectedCol][layer]`: the sentinel-suffixed offsets of each `REPEATED` layer, `null`
+    /// for a `STRUCT` layer; `null` for a column without repetition.
+    private final int[][][] layerOffsets;
+    /// `[projectedCol][layer]`: each layer's validity over its items (set bit = present), `null`
+    /// where every item is present; `null` for a column whose layers no flyweight reads.
+    private final long[][][] layerValidity;
     final long[][] elementValidity; // [projectedCol] -> leaf validity bitmap (set bit = present)
+    /// `[projectedCol]`: the column's layers.
+    private final NestedLevelComputer.Layers[] layers;
     final ProjectedSchema projectedSchema;
     /// The file these batches came from, for the failures that name one. Batches never
     /// straddle files.
     final String fileName;
 
-    private NestedBatchIndex(Object[] valueArrays, int[][] defLevels,
-                             ColumnSchema[] columnSchemas, int[] valueCounts, int[][] offsets,
-                             int[][][] multiOffsets,
-                             long[][] elementValidity, ProjectedSchema projectedSchema,
+    private NestedBatchIndex(Object[] valueArrays, ColumnSchema[] columnSchemas, int[][][] layerOffsets,
+                             long[][][] layerValidity, long[][] elementValidity,
+                             NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema,
                              String fileName) {
         this.valueArrays = valueArrays;
-        this.defLevels = defLevels;
         this.columnSchemas = columnSchemas;
-        this.valueCounts = valueCounts;
-        this.offsets = offsets;
-        this.multiOffsets = multiOffsets;
+        this.layerOffsets = layerOffsets;
+        this.layerValidity = layerValidity;
         this.elementValidity = elementValidity;
+        this.layers = layers;
         this.projectedSchema = projectedSchema;
         this.fileName = fileName;
     }
 
-    /// Build the batch index from the columns' batches: a [NestedColumnBatch] with its index
-    /// fields pre-computed by the cell's fill before publish, or a [FlatColumnBatch] of a column
-    /// without repetition, which holds one value per record and has no offsets.
+    /// The layers of each column of `projection`, by projected index.
+    static NestedLevelComputer.Layers[] layersOf(FileSchema schema, ProjectedSchema projection) {
+        NestedLevelComputer.Layers[] schemaLayers = NestedLevelComputer.computeLayers(schema);
+        NestedLevelComputer.Layers[] result = new NestedLevelComputer.Layers[projection.getProjectedColumnCount()];
+        for (int c = 0; c < result.length; c++) {
+            result[c] = schemaLayers[projection.toOriginalIndex(c)];
+        }
+        return result;
+    }
+
+    /// Builds the batch index from the columns' batches: a [NestedColumnBatch] whose real view
+    /// the cell's fill built, or a [FlatColumnBatch] of a column without repetition, which holds
+    /// one value per record and the validity of the `STRUCT` layers a flyweight reads from it.
+    /// A nested batch that keeps its raw levels instead, as a column read that compacts its
+    /// batches has them, gets its real view built here, and its values gathered to its real leaf
+    /// positions.
+    ///
+    /// @param layers the layers of each column, by projected column
+    /// @param siblingChecks the pairs of columns whose structure at a shared layer must agree
+    /// @throws ParquetReadException if two columns disagree on the structure of a list or map both
+    ///         lie below
     static NestedBatchIndex buildFromBatches(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas,
-                                              FileSchema schema, ProjectedSchema projectedSchema,
-                                              TopLevelFieldMap fieldMap) {
+                                             NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema,
+                                             TopLevelFieldMap.SiblingCheck[] siblingChecks) {
         int colCount = batches.length;
         Object[] valueArrays = new Object[colCount];
-        int[][] defLevels = new int[colCount][];
-        int[] valueCounts = new int[colCount];
-        int[][] offsets = new int[colCount][];
-        int[][][] multiOffsets = new int[colCount][][];
+        int[][][] layerOffsets = new int[colCount][][];
+        long[][][] layerValidity = new long[colCount][][];
         long[][] elementValidity = new long[colCount][];
 
         for (int col = 0; col < colCount; col++) {
             switch (batches[col]) {
                 case NestedColumnBatch batch -> {
-                    valueArrays[col] = batch.values;
-                    defLevels[col] = batch.definitionLevels;
-                    valueCounts[col] = batch.valueCount;
-                    offsets[col] = batch.recordOffsets;
-                    multiOffsets[col] = batch.multiLevelOffsets;
-                    elementValidity[col] = batch.elementValidity;
+                    NestedLevelComputer.RealView view = batch.realView;
+                    Object values = batch.values;
+                    if (view == null) {
+                        view = NestedLevelComputer.realView(batch.definitionLevels, batch.repetitionLevels,
+                                batch.valueCount, batch.recordCount, batch.fixedListK, false,
+                                columnSchemas[col].maxDefinitionLevel(), layers[col], true);
+                        if (view.realToRawLeaf() != null) {
+                            values = LeafCompaction.compact(values, view.realToRawLeaf());
+                        }
+                    }
+                    valueArrays[col] = values;
+                    layerOffsets[col] = view.layerOffsets();
+                    layerValidity[col] = view.layerValidity();
+                    elementValidity[col] = view.leafValidity();
                 }
                 case FlatColumnBatch batch -> {
                     valueArrays[col] = batch.values;
-                    defLevels[col] = batch.definitionLevels;
-                    valueCounts[col] = batch.recordCount;
+                    layerValidity[col] = batch.layerValidity;
                     elementValidity[col] = batch.validity;
                 }
             }
         }
 
-        return new NestedBatchIndex(valueArrays, defLevels, columnSchemas,
-                valueCounts, offsets, multiOffsets,
-                elementValidity, projectedSchema,
-                colCount > 0 ? batches[0].fileName : null);
+        String fileName = colCount > 0 ? batches[0].fileName : null;
+        for (TopLevelFieldMap.SiblingCheck check : siblingChecks) {
+            int layer = check.layer();
+            if (!Arrays.equals(layerOffsets[check.witness()][layer], layerOffsets[check.sibling()][layer])
+                    || !Arrays.equals(layerValidity[check.witness()][layer], layerValidity[check.sibling()][layer])) {
+                throw ExceptionContext.addFileContext(fileName, new ParquetReadException("Columns '"
+                        + columnSchemas[check.witness()].fieldPath() + "' and '"
+                        + columnSchemas[check.sibling()].fieldPath() + "' disagree on the structure of '"
+                        + check.group() + "'"));
+            }
+        }
+        return new NestedBatchIndex(valueArrays, columnSchemas, layerOffsets, layerValidity, elementValidity,
+                layers, projectedSchema, fileName);
     }
 
     /// Builds the batch index over row-aligned batches, in which no column repeats: every column
     /// holds one value per record, at the record's index, so no column has offsets.
     ///
     /// @param valueArrays each column's values, by projected column
-    /// @param defLevels each column's definition levels, or `null` for a column whose levels no
-    ///        reader of the index consults
+    /// @param layerValidity each column's `STRUCT` layers' validity, or `null` for a column whose
+    ///        layers no reader of the index consults
     /// @param elementValidity each column's validity (set bit = present), or `null` for a
     ///        column every value of which is present
-    /// @param recordCount the records every column holds
-    static NestedBatchIndex rowAligned(Object[] valueArrays, int[][] defLevels, long[][] elementValidity,
-                                       ColumnSchema[] columnSchemas, ProjectedSchema projectedSchema,
-                                       String fileName, int recordCount) {
-        int colCount = valueArrays.length;
-        int[] counts = new int[colCount];
-        Arrays.fill(counts, recordCount);
-        return new NestedBatchIndex(valueArrays, defLevels, columnSchemas, counts,
-                new int[colCount][], new int[colCount][][], elementValidity, projectedSchema, fileName);
+    static NestedBatchIndex rowAligned(Object[] valueArrays, long[][][] layerValidity, long[][] elementValidity,
+                                       ColumnSchema[] columnSchemas, NestedLevelComputer.Layers[] layers,
+                                       ProjectedSchema projectedSchema, String fileName) {
+        return new NestedBatchIndex(valueArrays, columnSchemas, new int[valueArrays.length][][], layerValidity,
+                elementValidity, layers, projectedSchema, fileName);
     }
 
     // ==================== Value Access ====================
-
-    /// Get the definition level at the given value index. A flat column keeps its levels only where
-    /// they tell more than its validity; for any other column every group above the leaf is
-    /// required, so a null value is one level below the column's maximum.
-    int getDefLevel(int projectedCol, int valueIndex) {
-        int[] dl = defLevels[projectedCol];
-        if (dl != null) {
-            return dl[valueIndex];
-        }
-        int max = columnSchemas[projectedCol].maxDefinitionLevel();
-        return isElementNull(projectedCol, valueIndex) ? max - 1 : max;
-    }
-
-    /// Get the maximum repetition level for a column.
-    int getMaxRepLevel(int projectedCol) {
-        return columnSchemas[projectedCol].maxRepetitionLevel();
-    }
 
     /// Get the boxed physical value at the given index (for generic access paths).
     /// For byte-array physical types this materialises a fresh `byte[]`
@@ -195,58 +209,70 @@ final class NestedBatchIndex {
 
     // ==================== Index Navigation ====================
 
-    /// Get the value index for a non-repeated column at the given record.
-    int getValueIndex(int projectedCol, int recordIndex) {
-        int[] recordOffsets = offsets[projectedCol];
-        return recordOffsets != null ? recordOffsets[recordIndex] : recordIndex;
+    /// The layer of `kind` at definition level `threshold` among the layers of `projCol`.
+    ///
+    /// @throws IllegalStateException if the column has no such layer
+    int layerOf(int projCol, LayerKind kind, int threshold) {
+        return layers[projCol].indexOf(kind, threshold);
     }
 
-    /// Get the start value index for a repeated column's list at the given record.
-    int getListStart(int projectedCol, int recordIndex) {
-        int[][] ml = multiOffsets[projectedCol];
-        if (ml == null) {
-            int[] recordOffsets = offsets[projectedCol];
-            return recordOffsets != null ? recordOffsets[recordIndex] : recordIndex;
+    /// [#layerOf], or `-1` where the column has no such layer: a group without a layer of its
+    /// own, present wherever its parent is.
+    int layerOfOrNone(int projCol, LayerKind kind, int threshold) {
+        return layers[projCol].find(kind, threshold);
+    }
+
+    /// Whether item `position` of layer `layer` of column `projCol` is absent: a null list, map,
+    /// struct or variant. A group without a layer of its own (`layer < 0`) is never null where
+    /// its parent is present.
+    boolean isLayerNull(int projCol, int layer, int position) {
+        if (layer < 0) {
+            return false;
         }
-        return ml[0][recordIndex];
-    }
-
-    /// Get the end index (exclusive) for a repeated column's list at the given record. Both
-    /// `multiOffsets[k]` and the record offsets are sentinel-suffixed (length `count + 1`), so the
-    /// last record's end is the next slot.
-    int getListEnd(int projectedCol, int recordIndex) {
-        int[][] ml = multiOffsets[projectedCol];
-        if (ml == null) {
-            int[] recordOffsets = offsets[projectedCol];
-            return recordOffsets != null ? recordOffsets[recordIndex + 1] : recordIndex + 1;
+        long[][] columnLayers = layerValidity[projCol];
+        if (columnLayers == null) {
+            throw new IllegalStateException("Column '" + columnSchemas[projCol].fieldPath()
+                    + "' was read without the validity of its layers");
         }
-        return ml[0][recordIndex + 1];
+        long[] validity = columnLayers[layer];
+        return validity != null && (validity[position >>> 6] & (1L << position)) == 0L;
     }
 
-    /// The position among column `projCol`'s values of the first leaf of item `index` at offsets
-    /// level `fromLevel`: the column's offsets followed from that level inward to its values. An
-    /// item at the column's own repetition level, or of a column without offsets, is its first
-    /// leaf already.
-    int firstLeaf(int projCol, int fromLevel, int index) {
-        int[][] levels = multiOffsets[projCol];
-        if (levels != null) {
-            for (int level = fromLevel; level < levels.length; level++) {
-                index = levels[level][index];
+    /// Whether the field `desc` describes is null at `position`: a primitive by its leaf
+    /// validity, a group by its layer's validity, read from the column the descriptor names.
+    boolean isNull(TopLevelFieldMap.FieldDesc desc, int position) {
+        return switch (desc) {
+            case TopLevelFieldMap.FieldDesc.Primitive p -> isElementNull(p.projectedCol(), position);
+            case TopLevelFieldMap.FieldDesc.Struct s ->
+                    s.firstLeafProjCol() >= 0 && isLayerNull(s.firstLeafProjCol(), s.layer(), position);
+            case TopLevelFieldMap.FieldDesc.ListOf l -> isLayerNull(l.firstLeafProjCol(), l.layer(), position);
+            case TopLevelFieldMap.FieldDesc.MapOf m ->
+                    m.keyProjCol() >= 0 && isLayerNull(m.keyProjCol(), m.layer(), position);
+            case TopLevelFieldMap.FieldDesc.Variant v -> {
+                // a variant whose binary children are both pruned reads as null
+                int col = v.metadataCol() >= 0 ? v.metadataCol() : v.valueCol();
+                yield col < 0 || isLayerNull(col, v.layer(), position);
             }
-        }
-        return index;
+        };
     }
 
-    /// Get the start index at a given multi-level offset level.
-    int getLevelStart(int projectedCol, int level, int itemIndex) {
-        return multiOffsets[projectedCol][level][itemIndex];
+    /// The validity of layer `layer` of column `projCol` over its items, `null` where every item
+    /// is present or the group has no layer of its own (`layer < 0`).
+    long[] layerValidity(int projCol, int layer) {
+        return layer < 0 || projCol < 0 ? null : layerValidity[projCol][layer];
     }
 
-    /// Get the end index (exclusive) at a given multi-level offset level.
-    /// `multiOffsets[level]` is sentinel-suffixed (length `count + 1`), so
-    /// the next slot is always available.
-    int getLevelEnd(int projectedCol, int level, int itemIndex) {
-        return multiOffsets[projectedCol][level][itemIndex + 1];
+    /// The first position, among the items of the next layer, of item `position` of `REPEATED`
+    /// layer `layer` of column `projCol`.
+    int start(int projCol, int layer, int position) {
+        return layerOffsets[projCol][layer][position];
+    }
+
+    /// The position past the last, among the items of the next layer, of item `position` of
+    /// `REPEATED` layer `layer` of column `projCol`. The offsets are sentinel-suffixed, so the
+    /// next slot is always there.
+    int end(int projCol, int layer, int position) {
+        return layerOffsets[projCol][layer][position + 1];
     }
 
     /// Check if a value at the given position is null at the leaf level.

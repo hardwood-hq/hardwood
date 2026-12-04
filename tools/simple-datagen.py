@@ -8212,3 +8212,127 @@ pq.write_table(pa.table({
 annotate_group_at_path_as_finite_vector(map_value_vector_path, ['vectors', 'key_value', 'value'], 2)
 print("\nGenerated finite_vector_map_value.parquet:")
 print("  - a MAP of string to FINITE_VECTOR(2) of float, with a null value, an empty map and a null map")
+
+# ============================================================================
+# Sibling columns that disagree on the structure of the list they lie below
+# ============================================================================
+
+# `pairs: list<struct<x: int, y: int>>`, in which `x` and `y` hold the same number of values and
+# records but split them into elements differently: row 0 holds two elements by `x` and one by
+# `y`. A reader takes a list's structure from one column and its leaves from all of them, so
+# the file is malformed. Written as two lists of the same levels, `x: list<int>` and
+# `y: list<int>`, whose footer then names them leaves of one list of structs.
+sibling_base_path = '/tmp/_sibling_base.parquet'
+pq.write_table(pa.table({
+    'x': [[1, 2], [3]],
+    'y': [[10], [20, 30]],
+}, schema=pa.schema([('x', pa.list_(pa.field('element', pa.int32(), nullable=False))),
+                     ('y', pa.list_(pa.field('element', pa.int32(), nullable=False)))])),
+    sibling_base_path, use_dictionary=False, compression=None, data_page_version='1.0',
+    write_statistics=False)
+with open(sibling_base_path, 'rb') as f:
+    sibling_base = f.read()
+sibling_footer_len = struct.unpack('<I', sibling_base[-8:-4])[0]
+sibling_pre_footer = sibling_base[:len(sibling_base) - 8 - sibling_footer_len]
+sibling_rg = pq.ParquetFile(sibling_base_path).metadata.row_group(0)
+
+fm = _ThriftWriter()
+fm.f(1, _T_I32).i32(2)
+fm.f(2, _T_LIST).lst(_T_STRUCT, 6)
+fm.raw(_schema_elem("schema", num_children=1))
+fm.raw(_schema_elem("pairs", rep=1, num_children=1, ct=3))
+fm.raw(_schema_elem("list", rep=2, num_children=1))
+fm.raw(_schema_elem("element", rep=0, num_children=2))
+fm.raw(_schema_elem("x", type_val=1, rep=0))
+fm.raw(_schema_elem("y", type_val=1, rep=0))
+fm.f(3, _T_I64).i64(2)
+fm.f(4, _T_LIST).lst(_T_STRUCT, 1)
+rw = _ThriftWriter()
+rw.f(1, _T_LIST).lst(_T_STRUCT, 2)
+for ci, leaf in enumerate(['x', 'y']):
+    col = sibling_rg.column(ci)
+    cc = _ThriftWriter()
+    cc.f(2, _T_I64).i64(col.file_offset)
+    cc.f(3, _T_STRUCT)
+    md = _ThriftWriter()
+    md.f(1, _T_I32).i32(1)
+    md.f(2, _T_LIST).lst(_T_I32, 2).i32(0).i32(3)
+    md.f(3, _T_LIST).lst(_T_BIN, 4).s('pairs').s('list').s('element').s(leaf)
+    md.f(4, _T_I32).i32(0)
+    md.f(5, _T_I64).i64(col.num_values)
+    md.f(6, _T_I64).i64(col.total_uncompressed_size)
+    md.f(7, _T_I64).i64(col.total_compressed_size)
+    md.f(9, _T_I64).i64(col.data_page_offset)
+    md.end()
+    cc.raw(md.out()).end()
+    rw.raw(cc.out())
+rw.f(2, _T_I64).i64(sibling_rg.total_byte_size)
+rw.f(3, _T_I64).i64(sibling_rg.num_rows)
+rw.end()
+fm.raw(rw.out())
+fm.f(6, _T_BIN).s("hardwood-test-datagen")
+fm.end()
+sibling_footer = fm.out()
+with open('core/src/test/resources/list_siblings_disagree.parquet', 'wb') as f:
+    f.write(sibling_pre_footer + sibling_footer + struct.pack('<I', len(sibling_footer)) + b'PAR1')
+print("\nGenerated list_siblings_disagree.parquet:")
+print("  - list<struct<x, y>> whose x and y split the same values into elements differently")
+
+# The same for a map: `m: map<string, int>`, whose key and value columns hold the same number of
+# entries and records but split them into rows differently, row 0 holding two entries by its keys
+# and one by its values. Written as `x: list<string>` and `y: list<int>` of the levels a map's key
+# and optional value have.
+map_sibling_base_path = '/tmp/_map_sibling_base.parquet'
+pq.write_table(pa.table({
+    'x': [['a', 'b'], ['c']],
+    'y': [[1], [2, 3]],
+}, schema=pa.schema([('x', pa.list_(pa.field('element', pa.string(), nullable=False))),
+                     ('y', pa.list_(pa.field('element', pa.int32(), nullable=True)))])),
+    map_sibling_base_path, use_dictionary=False, compression=None, data_page_version='1.0',
+    write_statistics=False)
+with open(map_sibling_base_path, 'rb') as f:
+    map_sibling_base = f.read()
+map_sibling_footer_len = struct.unpack('<I', map_sibling_base[-8:-4])[0]
+map_sibling_pre_footer = map_sibling_base[:len(map_sibling_base) - 8 - map_sibling_footer_len]
+map_sibling_rg = pq.ParquetFile(map_sibling_base_path).metadata.row_group(0)
+
+fm = _ThriftWriter()
+fm.f(1, _T_I32).i32(2)
+fm.f(2, _T_LIST).lst(_T_STRUCT, 5)
+fm.raw(_schema_elem("schema", num_children=1))
+fm.raw(_schema_elem("m", rep=1, num_children=1, ct=1))
+fm.raw(_schema_elem("key_value", rep=2, num_children=2))
+fm.raw(_schema_elem("key", type_val=6, rep=0, ct=0))
+fm.raw(_schema_elem("value", type_val=1, rep=1))
+fm.f(3, _T_I64).i64(2)
+fm.f(4, _T_LIST).lst(_T_STRUCT, 1)
+rw = _ThriftWriter()
+rw.f(1, _T_LIST).lst(_T_STRUCT, 2)
+for ci, (leaf, physical) in enumerate([('key', 6), ('value', 1)]):
+    col = map_sibling_rg.column(ci)
+    cc = _ThriftWriter()
+    cc.f(2, _T_I64).i64(col.file_offset)
+    cc.f(3, _T_STRUCT)
+    md = _ThriftWriter()
+    md.f(1, _T_I32).i32(physical)
+    md.f(2, _T_LIST).lst(_T_I32, 2).i32(0).i32(3)
+    md.f(3, _T_LIST).lst(_T_BIN, 3).s('m').s('key_value').s(leaf)
+    md.f(4, _T_I32).i32(0)
+    md.f(5, _T_I64).i64(col.num_values)
+    md.f(6, _T_I64).i64(col.total_uncompressed_size)
+    md.f(7, _T_I64).i64(col.total_compressed_size)
+    md.f(9, _T_I64).i64(col.data_page_offset)
+    md.end()
+    cc.raw(md.out()).end()
+    rw.raw(cc.out())
+rw.f(2, _T_I64).i64(map_sibling_rg.total_byte_size)
+rw.f(3, _T_I64).i64(map_sibling_rg.num_rows)
+rw.end()
+fm.raw(rw.out())
+fm.f(6, _T_BIN).s("hardwood-test-datagen")
+fm.end()
+map_sibling_footer = fm.out()
+with open('core/src/test/resources/map_siblings_disagree.parquet', 'wb') as f:
+    f.write(map_sibling_pre_footer + map_sibling_footer + struct.pack('<I', len(map_sibling_footer)) + b'PAR1')
+print("\nGenerated map_siblings_disagree.parquet:")
+print("  - map<string, int> whose key and value split the same entries into rows differently")

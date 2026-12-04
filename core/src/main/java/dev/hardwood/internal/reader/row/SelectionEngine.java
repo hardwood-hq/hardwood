@@ -97,18 +97,16 @@ final class SelectionEngine {
     ///        matcher into its batches' `matches` arrays
     /// @param nestedAt whether the column at a decoded column index arrives as a
     ///        [NestedColumnBatch] rather than a [FlatColumnBatch]
-    /// @param deriveElementValidity whether those nested batches arrive without
-    ///        [NestedColumnBatch#elementValidity], for the predicate view to derive it
     static SelectionEngine create(FileSchema schema, ProjectedSchema decoded,
                                   ResolvedPredicate resolved, CompiledBatchFilter compiled,
-                                  IntPredicate nestedAt, boolean deriveElementValidity, int batchSize) {
+                                  IntPredicate nestedAt, int batchSize) {
         int columnCount = decoded.getProjectedColumnCount();
         PredicateView.requireSupportedShredding(schema, decoded, resolved, nestedAt);
         if (compiled != null) {
             BatchMatchMerger merger = new BatchMatchMerger(compiled.mergePlan(), columnCount, (batchSize + 63) >>> 6);
             return new SelectionEngine(merger, columnCount, null, null, batchSize);
         }
-        PredicateView view = PredicateView.create(schema, decoded, resolved, nestedAt, deriveElementValidity);
+        PredicateView view = PredicateView.create(schema, decoded, resolved, nestedAt);
         RowMatcher matcher = RecordFilterCompiler.compile(resolved, schema, view::indexOf, view);
         return new SelectionEngine(null, columnCount, matcher, view, batchSize);
     }

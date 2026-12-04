@@ -7,15 +7,18 @@
  */
 package dev.hardwood.internal.reader.row;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.util.InternedNameMap;
 import dev.hardwood.internal.util.StringToIntMap;
 import dev.hardwood.internal.variant.ShredLevel;
 import dev.hardwood.metadata.ConvertedType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
@@ -49,11 +52,12 @@ final class TopLevelFieldMap {
         ///
         /// @param schema the Variant-annotated GroupNode
         /// @param metadataCol projected column index of the `metadata` binary child
-        /// @param nullDefLevel def level below which the Variant group itself is null
+        /// @param layer the Variant group's `STRUCT` layer among the layers of its first projected
+        ///        binary child, `-1` for a required group
         /// @param root top-level shredded tree for this Variant column
         /// @param path dotted path of the Variant group, which a failure to decode its value names
         record Variant(SchemaNode.GroupNode schema,
-                       int metadataCol, int nullDefLevel,
+                       int metadataCol, int layer,
                        ShredLevel root, String path) implements FieldDesc {
 
             @Override
@@ -78,13 +82,13 @@ final class TopLevelFieldMap {
         /// @param children          ordinal → descriptor (internal lookup)
         /// @param firstLeafProjCol  projected column of the struct's first primitive child, else of
         ///                          its first leaf at any depth, `-1` if no leaf is projected: the
-        ///                          column whose definition levels say whether the struct is null,
-        ///                          read at a struct instance's first leaf in it
-        ///                          ([NestedBatchIndex#firstLeaf], from the struct's repetition level)
+        ///                          column whose layers say whether the struct is null
+        /// @param layer             the struct's `STRUCT` layer among the layers of
+        ///                          `firstLeafProjCol`, `-1` for a required group
         record Struct(SchemaNode.GroupNode schema,
                       InternedNameMap nameToIndex,
                       FieldDesc[] children,
-                      int firstLeafProjCol) implements FieldDesc {
+                      int firstLeafProjCol, int layer) implements FieldDesc {
 
             @Override
             public SchemaNode field() {
@@ -112,21 +116,17 @@ final class TopLevelFieldMap {
 
         /// @param field            the field the list reads: `schema` itself, or the bare
         ///                         `REPEATED` field that `schema` synthetically wraps
-        /// @param nullDefLevel     def level below which the list itself is null
-        /// @param elementDefLevel  def level at or above which an actual element exists
+        /// @param layer            the list's `REPEATED` layer among the layers of `firstLeafProjCol`
         /// @param elementDesc      pre-built descriptor for struct/list/map elements, null for primitives
         record ListOf(SchemaNode field, SchemaNode.GroupNode schema, SchemaNode elementSchema,
-                      int firstLeafProjCol, int leafColCount,
-                      int nullDefLevel, int elementDefLevel,
+                      int firstLeafProjCol, int leafColCount, int layer,
                       FieldDesc elementDesc) implements FieldDesc {}
 
-        /// @param keyProjCol     projected column of the key's first leaf, whose levels count the entries
-        /// @param nullDefLevel   def level below which the map itself is null
-        /// @param entryDefLevel  def level at or above which an actual entry exists
+        /// @param keyProjCol     projected column of the key's first leaf, whose layers count the entries
+        /// @param layer          the map's `REPEATED` layer among the layers of `keyProjCol`
         /// @param keyDesc        pre-built descriptor for a group key, null for a primitive one
         /// @param valueDesc      pre-built descriptor for struct/list/map values, null for primitives
-        record MapOf(SchemaNode.GroupNode schema, int keyProjCol, int valueProjCol,
-                     int nullDefLevel, int entryDefLevel,
+        record MapOf(SchemaNode.GroupNode schema, int keyProjCol, int valueProjCol, int layer,
                      FieldDesc keyDesc, FieldDesc valueDesc) implements FieldDesc {
 
             @Override
@@ -136,14 +136,29 @@ final class TopLevelFieldMap {
         }
     }
 
+    /// A column whose structure at `layer` must agree with that of the column a descriptor reads
+    /// the layer from, `witness`: both lie below the list or map `group` contributes the layer.
+    record SiblingCheck(int witness, int sibling, int layer, String group) {
+    }
+
     private final InternedNameMap nameToIndex;
     private final FieldDesc[] byIndex;
     private final FieldDesc[] byOriginalIndex;
+    private final SiblingCheck[] siblingChecks;
 
-    private TopLevelFieldMap(InternedNameMap nameToIndex, FieldDesc[] byIndex, FieldDesc[] byOriginalIndex) {
+    private TopLevelFieldMap(InternedNameMap nameToIndex, FieldDesc[] byIndex, FieldDesc[] byOriginalIndex,
+                             SiblingCheck[] siblingChecks) {
         this.nameToIndex = nameToIndex;
         this.byIndex = byIndex;
         this.byOriginalIndex = byOriginalIndex;
+        this.siblingChecks = siblingChecks;
+    }
+
+    /// For every list and map, each projected column below it other than the one its descriptor
+    /// reads the list's or map's layer from: a flyweight reads a group's structure from one column
+    /// and its leaves from others, so a batch in which the two disagree is malformed.
+    SiblingCheck[] siblingChecks() {
+        return siblingChecks;
     }
 
     FieldDesc getByName(String name) {
@@ -165,6 +180,7 @@ final class TopLevelFieldMap {
 
     static TopLevelFieldMap build(FileSchema schema, ProjectedSchema projectedSchema) {
         List<SchemaNode> rootChildren = schema.getRootNode().children();
+        NestedLevelComputer.Layers[] layers = NestedLevelComputer.computeLayers(schema);
         int[] projectedFieldIndices = projectedSchema.getProjectedFieldIndices();
 
         int fieldCount = projectedFieldIndices.length;
@@ -178,17 +194,64 @@ final class TopLevelFieldMap {
             int projFieldIdx = projectedFieldIndices[i];
             SchemaNode topLevelNode = rootChildren.get(projFieldIdx);
             FieldDesc desc = topLevelNode.repetitionType() == RepetitionType.REPEATED
-                    ? buildBareRepeatedListDesc(topLevelNode, schema, projectedSchema)
-                    : buildDesc(topLevelNode, schema, projectedSchema);
+                    ? buildBareRepeatedListDesc(topLevelNode, layers, projectedSchema)
+                    : buildDesc(topLevelNode, layers, projectedSchema);
             names[i] = topLevelNode.name();
             byIndex[i] = desc;
             byOriginalIndex[projFieldIdx] = desc;
         }
 
-        return new TopLevelFieldMap(new InternedNameMap(names), byIndex, byOriginalIndex);
+        List<SiblingCheck> checks = new ArrayList<>();
+        for (FieldDesc desc : byIndex) {
+            collectSiblingChecks(desc, projectedSchema, checks);
+        }
+        return new TopLevelFieldMap(new InternedNameMap(names), byIndex, byOriginalIndex,
+                checks.toArray(new SiblingCheck[0]));
     }
 
-    private static FieldDesc buildDesc(SchemaNode node, FileSchema schema, ProjectedSchema projectedSchema) {
+    private static void collectSiblingChecks(FieldDesc desc, ProjectedSchema projectedSchema,
+                                             List<SiblingCheck> checks) {
+        switch (desc) {
+            case FieldDesc.ListOf list -> {
+                for (int c = list.firstLeafProjCol() + 1; c < list.firstLeafProjCol() + list.leafColCount(); c++) {
+                    checks.add(new SiblingCheck(list.firstLeafProjCol(), c, list.layer(), list.field().name()));
+                }
+                if (list.elementDesc() != null) {
+                    collectSiblingChecks(list.elementDesc(), projectedSchema, checks);
+                }
+            }
+            case FieldDesc.MapOf map -> {
+                int[] range = new int[] { Integer.MAX_VALUE, -1 };
+                collectLeafRange(map.schema(), projectedSchema, range);
+                // a map read without its key, as a predicate on its value reads it, has no entries
+                // to check against
+                for (int c = range[0]; c <= range[1] && map.keyProjCol() >= 0; c++) {
+                    if (c != map.keyProjCol()) {
+                        checks.add(new SiblingCheck(map.keyProjCol(), c, map.layer(), map.schema().name()));
+                    }
+                }
+                if (map.keyDesc() != null) {
+                    collectSiblingChecks(map.keyDesc(), projectedSchema, checks);
+                }
+                if (map.valueDesc() != null) {
+                    collectSiblingChecks(map.valueDesc(), projectedSchema, checks);
+                }
+            }
+            case FieldDesc.Struct struct -> {
+                for (FieldDesc child : struct.children()) {
+                    if (child != null) {
+                        collectSiblingChecks(child, projectedSchema, checks);
+                    }
+                }
+            }
+            case FieldDesc.Primitive primitive -> {
+            }
+            case FieldDesc.Variant variant -> {
+            }
+        }
+    }
+
+    private static FieldDesc buildDesc(SchemaNode node, NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema) {
         return switch (node) {
             case SchemaNode.PrimitiveNode prim -> {
                 int projCol = projectedSchema.toProjectedIndex(prim.columnIndex());
@@ -196,33 +259,36 @@ final class TopLevelFieldMap {
             }
             case SchemaNode.GroupNode group -> {
                 if (group.isVariant()) {
-                    yield buildVariantDesc(group, projectedSchema);
+                    yield buildVariantDesc(group, layers, projectedSchema);
                 }
                 else if (group.isList()) {
-                    yield buildListDesc(group, schema, projectedSchema);
+                    yield buildListDesc(group, layers, projectedSchema);
                 }
                 else if (group.isMap()) {
-                    yield buildMapDesc(group, schema, projectedSchema);
+                    yield buildMapDesc(group, layers, projectedSchema);
                 }
                 else {
-                    yield buildStructDesc(group, schema, projectedSchema);
+                    yield buildStructDesc(group, layers, projectedSchema);
                 }
             }
         };
     }
 
-    static FieldDesc.Variant buildVariantDesc(SchemaNode.GroupNode group, ProjectedSchema projectedSchema) {
+    static FieldDesc.Variant buildVariantDesc(SchemaNode.GroupNode group, NestedLevelComputer.Layers[] layers,
+                                              ProjectedSchema projectedSchema) {
         SchemaNode.PrimitiveNode metadataNode = (SchemaNode.PrimitiveNode) group.children().get(0);
         int metadataCol = projectedSchema.toProjectedIndex(metadataNode.columnIndex());
         ShredLevel root = ShredLevel.build(group, projectedSchema);
         List<String> metadataPath = projectedSchema.getOriginalSchema()
                 .getColumn(metadataNode.columnIndex()).fieldPath().elements();
         String path = String.join(".", metadataPath.subList(0, metadataPath.size() - 1));
-        return new FieldDesc.Variant(group, metadataCol, group.maxDefinitionLevel(), root, path);
+        int witness = metadataCol >= 0 ? metadataCol : root.valueCol();
+        return new FieldDesc.Variant(group, metadataCol, structLayer(group, witness, layers, projectedSchema), root,
+                path);
     }
 
     static FieldDesc.Struct buildStructDesc(SchemaNode.GroupNode group,
-                                            FileSchema schema,
+                                            NestedLevelComputer.Layers[] layers,
                                             ProjectedSchema projectedSchema) {
         // Children sit at the position the projection requested them in
         List<SchemaNode> projectedChildren = projectedSchema.projectedChildren(group);
@@ -231,8 +297,8 @@ final class TopLevelFieldMap {
         for (int idx = 0; idx < children.length; idx++) {
             SchemaNode child = projectedChildren.get(idx);
             children[idx] = child.repetitionType() == RepetitionType.REPEATED
-                    ? buildBareRepeatedListDesc(child, schema, projectedSchema)
-                    : buildDescForChild(child, schema, projectedSchema);
+                    ? buildBareRepeatedListDesc(child, layers, projectedSchema)
+                    : buildDescForChild(child, layers, projectedSchema);
             names[idx] = child.name();
         }
         // The first primitive child in schema order, independent of the request order
@@ -249,23 +315,18 @@ final class TopLevelFieldMap {
         int firstLeafProjCol = firstPrimitiveCol >= 0
                 ? firstPrimitiveCol
                 : findFirstLeafProjCol(group, projectedSchema);
-        return new FieldDesc.Struct(group, new InternedNameMap(names), children, firstLeafProjCol);
+        return new FieldDesc.Struct(group, new InternedNameMap(names), children, firstLeafProjCol,
+                structLayer(group, firstLeafProjCol, layers, projectedSchema));
     }
 
     static FieldDesc.ListOf buildListDesc(SchemaNode.GroupNode listGroup,
-                                          FileSchema schema,
+                                          NestedLevelComputer.Layers[] layers,
                                           ProjectedSchema projectedSchema) {
         SchemaNode elementSchema = listGroup.getListElement();
         if (elementSchema == null) {
             throw new ParquetReadException("LIST group '" + listGroup.name()
                     + "' holds no repeated field, so its rows have no elements to read");
         }
-
-        // Compute defLevel thresholds
-        int nullDefLevel = listGroup.maxDefinitionLevel();
-        // The inner repeated group's def level = threshold for element existence
-        SchemaNode innerRepeated = listGroup.children().get(0);
-        int elementDefLevel = innerRepeated.maxDefinitionLevel();
 
         int[] range = new int[] { Integer.MAX_VALUE, -1 };
         collectLeafRange(elementSchema, projectedSchema, range);
@@ -281,11 +342,13 @@ final class TopLevelFieldMap {
         // Pre-build element descriptor for nested types
         FieldDesc elementDesc = null;
         if (elementSchema instanceof SchemaNode.GroupNode group) {
-            elementDesc = buildDescForChild(elementSchema, schema, projectedSchema);
+            elementDesc = buildDescForChild(elementSchema, layers, projectedSchema);
         }
 
-        return new FieldDesc.ListOf(listGroup, listGroup, elementSchema, firstProjCol, leafCount,
-                nullDefLevel, elementDefLevel, elementDesc);
+        int layer = layerOf(firstProjCol, LayerKind.REPEATED, listGroup.maxDefinitionLevel(), layers,
+                projectedSchema);
+        return new FieldDesc.ListOf(listGroup, listGroup, elementSchema, firstProjCol, leafCount, layer,
+                elementDesc);
     }
 
     /// Builds a list descriptor for a `REPEATED` field outside `LIST`/`MAP`
@@ -305,18 +368,12 @@ final class TopLevelFieldMap {
     /// Returns `null` when no leaf under `node` is part of the projection, so a
     /// caller can treat it the same as [#buildDescForChild] for projection filtering.
     static FieldDesc.ListOf buildBareRepeatedListDesc(SchemaNode node,
-                                                      FileSchema schema,
+                                                      NestedLevelComputer.Layers[] layers,
                                                       ProjectedSchema projectedSchema) {
         if (!isChildProjected(node, projectedSchema)) {
             return null;
         }
         SchemaNode.GroupNode listGroup = syntheticListWrapper(node);
-
-        // The synthetic wrapper carries the levels "outside" the list, so the
-        // list is null exactly when its enclosing parent is absent; an element
-        // exists at or above the field's own definition level.
-        int nullDefLevel = listGroup.maxDefinitionLevel();
-        int elementDefLevel = node.maxDefinitionLevel();
 
         int[] range = new int[] { Integer.MAX_VALUE, -1 };
         collectLeafRange(node, projectedSchema, range);
@@ -330,12 +387,15 @@ final class TopLevelFieldMap {
         FieldDesc elementDesc = null;
         if (node instanceof SchemaNode.GroupNode group) {
             elementDesc = group.isMap()
-                    ? buildMapDesc(group, schema, projectedSchema)
-                    : buildStructDesc(group, schema, projectedSchema);
+                    ? buildMapDesc(group, layers, projectedSchema)
+                    : buildStructDesc(group, layers, projectedSchema);
         }
 
-        return new FieldDesc.ListOf(node, listGroup, node, firstProjCol, leafCount,
-                nullDefLevel, elementDefLevel, elementDesc);
+        // A repeated field outside LIST or MAP scaffolding is a layer at the level outside it,
+        // which is present wherever its parent is
+        int layer = layerOf(firstProjCol, LayerKind.REPEATED, listGroup.maxDefinitionLevel(), layers,
+                projectedSchema);
+        return new FieldDesc.ListOf(node, listGroup, node, firstProjCol, leafCount, layer, elementDesc);
     }
 
     /// Synthesizes the required `LIST`-annotated container wrapping an
@@ -355,18 +415,12 @@ final class TopLevelFieldMap {
     }
 
     static FieldDesc.MapOf buildMapDesc(SchemaNode.GroupNode mapGroup,
-                                        FileSchema schema,
+                                        NestedLevelComputer.Layers[] layers,
                                         ProjectedSchema projectedSchema) {
         if (mapGroup.getMapKey() == null) {
             throw new ParquetReadException("MAP group '" + mapGroup.name()
                     + "' holds no repeated group with a key, so its rows have no entries to read");
         }
-        // Compute defLevel thresholds
-        int nullDefLevel = mapGroup.maxDefinitionLevel();
-        // The inner repeated key_value group
-        SchemaNode.GroupNode keyValueGroup = (SchemaNode.GroupNode) mapGroup.children().get(0);
-        int entryDefLevel = keyValueGroup.maxDefinitionLevel();
-
         SchemaNode keyNode = mapGroup.getMapKey();
         if (!holdsColumn(keyNode)) {
             // A map's entries are counted from the levels of its key's column
@@ -381,18 +435,19 @@ final class TopLevelFieldMap {
         // Pre-build key and value descriptors for nested types
         FieldDesc keyDesc = null;
         if (keyNode instanceof SchemaNode.GroupNode) {
-            keyDesc = buildDescForChild(keyNode, schema, projectedSchema);
+            keyDesc = buildDescForChild(keyNode, layers, projectedSchema);
         }
         FieldDesc valueDesc = null;
         if (valueNode instanceof SchemaNode.GroupNode) {
-            valueDesc = buildDescForChild(valueNode, schema, projectedSchema);
+            valueDesc = buildDescForChild(valueNode, layers, projectedSchema);
         }
 
-        return new FieldDesc.MapOf(mapGroup, keyProjCol, valueProjCol, nullDefLevel, entryDefLevel,
-                keyDesc, valueDesc);
+        int layer = keyProjCol < 0 ? -1
+                : layerOf(keyProjCol, LayerKind.REPEATED, mapGroup.maxDefinitionLevel(), layers, projectedSchema);
+        return new FieldDesc.MapOf(mapGroup, keyProjCol, valueProjCol, layer, keyDesc, valueDesc);
     }
 
-    private static FieldDesc buildDescForChild(SchemaNode node, FileSchema schema,
+    private static FieldDesc buildDescForChild(SchemaNode node, NestedLevelComputer.Layers[] layers,
                                                ProjectedSchema projectedSchema) {
         return switch (node) {
             case SchemaNode.PrimitiveNode prim -> {
@@ -407,19 +462,37 @@ final class TopLevelFieldMap {
                     yield null;
                 }
                 if (group.isVariant()) {
-                    yield buildVariantDesc(group, projectedSchema);
+                    yield buildVariantDesc(group, layers, projectedSchema);
                 }
                 else if (group.isList()) {
-                    yield buildListDesc(group, schema, projectedSchema);
+                    yield buildListDesc(group, layers, projectedSchema);
                 }
                 else if (group.isMap()) {
-                    yield buildMapDesc(group, schema, projectedSchema);
+                    yield buildMapDesc(group, layers, projectedSchema);
                 }
                 else {
-                    yield buildStructDesc(group, schema, projectedSchema);
+                    yield buildStructDesc(group, layers, projectedSchema);
                 }
             }
         };
+    }
+
+    /// The `STRUCT` layer `group` contributes among the layers of projected column `witness`, or
+    /// `-1` for a group that contributes none (a required or repeated one) or has no projected
+    /// column to read it from.
+    private static int structLayer(SchemaNode.GroupNode group, int witness, NestedLevelComputer.Layers[] layers,
+                                   ProjectedSchema projectedSchema) {
+        if (witness < 0 || group.repetitionType() != RepetitionType.OPTIONAL) {
+            return -1;
+        }
+        return layerOf(witness, LayerKind.STRUCT, group.maxDefinitionLevel(), layers, projectedSchema);
+    }
+
+    /// The layer of `kind` at definition level `threshold` among the layers of projected column
+    /// `projCol`.
+    private static int layerOf(int projCol, LayerKind kind, int threshold, NestedLevelComputer.Layers[] layers,
+                               ProjectedSchema projectedSchema) {
+        return layers[projectedSchema.toOriginalIndex(projCol)].indexOf(kind, threshold);
     }
 
     private static boolean isChildProjected(SchemaNode node, ProjectedSchema projectedSchema) {

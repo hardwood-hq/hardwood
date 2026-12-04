@@ -129,7 +129,7 @@ class ShredLevelTest {
     @MethodSource("unsupportedTypedValueCarriers")
     void typedValueCarrierWithoutAVariantTypeIsRejected(PhysicalType physicalType, LogicalType logicalType,
                                                         String carrier) {
-        assertThatThrownBy(() -> new ShredLevel.Typed.Primitive(0, 1, physicalType, logicalType))
+        assertThatThrownBy(() -> new ShredLevel.Typed.Primitive(0, physicalType, logicalType))
                 .isExactlyInstanceOf(ParquetReadException.class)
                 .hasMessage("Shredded Variant typed_value has type " + carrier
                         + ", which the Variant shredding specification does not allow");

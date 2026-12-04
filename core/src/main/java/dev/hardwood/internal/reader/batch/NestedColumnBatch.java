@@ -17,10 +17,6 @@ package dev.hardwood.internal.reader.batch;
 /// **Polarity:** validity bitmaps carry set-bit-= -present semantics. A
 /// `null` reference is the sparse representation of "every item at that
 /// scope is present in this batch."
-///
-/// `multiLevelOffsets[k]` holds the offsets of the `REPEATED` layer at repetition level `k + 1`,
-/// sentinel-suffixed: length `count(k) + 1`, with the final entry equal to the count at the next
-/// inner level (or [#valueCount] for the innermost).
 public final class NestedColumnBatch extends DecodedColumnBatch {
     // Raw arrays (written by the cell's fill, NestedFill). `values` holds one value per leaf
     // position; on the REAL_VIEW path it holds the real leaf values alone, as `realValues` does,
@@ -45,18 +41,10 @@ public final class NestedColumnBatch extends DecodedColumnBatch {
     /// otherwise re-derive the same fact.
     public boolean allPresent;
 
-    // Pre-computed index. Validity bit set iff present. Null means "all items
-    // at that layer are present in this batch." The cell's fill computes both before
-    // publish, except on the exact-filtered ColumnReader path: there it leaves
-    // both null, and the SelectionEngine derives elementValidity for its
-    // predicate columns.
-    public long[] elementValidity;
-    public int[][] multiLevelOffsets;
-
-    /// Real-items view, computed by the cell's fill on the [dev.hardwood.reader.ColumnReader]
-    /// (real-items) path so the serial consumer reads it without a level scan.
-    /// `null` on the all-items path and on batches derived by consumer-side record
-    /// selection (for which the consumer builds a view lazily from the sliced levels).
+    /// Real-items view, computed by the cell's fill so the serial consumer reads it without a
+    /// level scan. `null` on a batch that keeps its raw levels (`REAL_VIEW_KEEP_LEVELS`) and on
+    /// batches derived by consumer-side record selection, for which the consumer builds a view
+    /// from the levels.
     public NestedLevelComputer.RealView realView;
 
     /// Real-items-only leaf values, set with [#realView]: [#values] itself, which the cell's fill

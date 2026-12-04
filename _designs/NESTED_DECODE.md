@@ -6,7 +6,7 @@ Related documents:
 
 - [READ_PIPELINE.md](READ_PIPELINE.md): the decoded columns, threading, the batch plan and batch sizing
 - [COLUMN_READER.md](COLUMN_READER.md): what `ColumnReader` exposes (layers, offsets, `Validity`, variable-length leaves, the cursor and scan)
-- [ROW_READER.md](ROW_READER.md): how the row reader reads the all-items batch
+- [ROW_READER.md](ROW_READER.md): how the row reader navigates a batch's real view
 - [VALUE_DECODE.md](VALUE_DECODE.md): value decoders, dictionaries and leaf kinds
 - [RECORD_FILTERING.md](RECORD_FILTERING.md): record selection on a filtered column read
 - [docs/content/concepts/nested-columns.md](../docs/content/concepts/nested-columns.md): the user-facing layer model
@@ -46,7 +46,7 @@ From the thresholds `Layers.of` derives, per layer, the minimum definition level
 The Parquet format reads a repeated field that is neither `LIST`/`MAP`-annotated nor inside such a group as a required list of required elements whose element type is the field's type ([LogicalTypes, Nested Types](https://parquet.apache.org/docs/file-format/types/logicaltypes/#nested-types)). The reader applies this on both paths:
 
 - **Layers** (`ColumnReader`): the field contributes a `REPEATED` layer whose threshold is one below the field's own definition level, the level of the implicit required container. A repeated primitive then has its leaf items at its own max definition level; a repeated group has its children's items at the group's definition level.
-- **Row assembly** (the row reader's view): `TopLevelFieldMap.buildBareRepeatedListDesc` wraps the field in a synthetic required `LIST` group whose levels are one below the field's, and builds a `FieldDesc.ListOf` with `nullDefLevel = maxDef − 1` and `elementDefLevel = maxDef`. The element is the field itself, never unwrapped: a repeated primitive is a list of scalars, a repeated group a list of structs. Detection is `repetitionType() == REPEATED` at the two sites that build top-level fields and struct children; list elements and map values never reach them with their repeated wrapper intact.
+- **Row assembly** (the row reader's view): `TopLevelFieldMap.buildBareRepeatedListDesc` wraps the field in a synthetic required `LIST` group whose levels are one below the field's, and builds a `FieldDesc.ListOf` over the `REPEATED` layer at the field's definition level less one, which no row leaves null. The element is the field itself, never unwrapped: a repeated primitive is a list of scalars, a repeated group a list of structs. Detection is `repetitionType() == REPEATED` at the two sites that build top-level fields and struct children; list elements and map values never reach them with their repeated wrapper intact.
 
 These levels coincide with a legacy 2-level list, so `PqListImpl` needs no special case.
 
@@ -111,17 +111,14 @@ Tests: `NestedColumnTest`, which compares each read, at several batch capacities
 
 ## Index modes
 
-Before a cell's batch is published, the fill derives per-batch structures on the thread that filled it, off the serial consumer: `NestedLevelComputer.realView` before the values are written, `NestedIndex.compute` after. What it derives is fixed per column by a `NestedIndexMode` the constructing reader chooses:
+Before a cell's batch is published, the fill derives the batch's real view on the thread that filled it, off the serial consumer, before the values are written. Whether it does is fixed per column by a `NestedIndexMode` the constructing reader chooses:
 
 | Mode | Reader | Batch carries | Derived before publish |
 |---|---|---|---|
-| `ALL_ITEMS` | the row reader | raw definition and repetition levels | `elementValidity` and `multiLevelOffsets`, the offsets of each `REPEATED` layer by repetition level (a column with one such layer shares its record offsets), over **all items**: a null or empty container keeps a phantom position in the next layer's index |
-| `REAL_VIEW` | unfiltered `ColumnReader` (`ColumnScan.open` without a filter) | no levels, no record offsets; `realView`, and the real leaf values as both `values` and `realValues` | the real-items view ([Real view](#real-view)); the all-items index is skipped |
+| `REAL_VIEW` | the row reader, and an unfiltered `ColumnReader` (`ColumnScan.open` without a filter) | no levels, no record offsets; `realView`, and the real leaf values as both `values` and `realValues` | the real-items view ([Real view](#real-view)) |
 | `REAL_VIEW_KEEP_LEVELS` | filtered `ColumnReader` | raw levels | nothing: the batch is compacted by record selection before any view is built |
 
-The two reader families read disjoint batch state: the all-items path reads raw levels through `NestedBatchIndex` and the row views (`PqListImpl`, `PqStructImpl`, `PqMapImpl`, `NestedBatchDataView`, `VariantShredReassembler`); the column path reads only the real-items view and values. `REAL_VIEW` drops the levels and the record offsets because no `ColumnReader` accessor reads them; adding one would require keeping them, or rebuilding them, on that mode. Cost keeps the row readers on the all-items index: every leaf builds its real view for itself, and moving them onto it pays only once sibling leaves share it ([Boundaries](#boundaries)).
-
-On a fixed-width batch every mode skips the level scans: `ALL_ITEMS` gets `multiLevelOffsets` from `fixedListRepeatedOffsets` and `null` validity.
+Both readers navigate nested structure through the real view alone: the column readers expose it, and the row reader's flyweights (`PqListImpl`, `PqStructImpl`, `PqMapImpl`, `NestedBatchDataView`, `VariantShredReassembler`) read it through `NestedBatchIndex` ([ROW_READER.md](ROW_READER.md#one-reader)). `REAL_VIEW` drops the levels and the record offsets because no reader reads them; adding an accessor that did would require keeping them, or rebuilding them, on that mode. The per-record filter of a `REAL_VIEW_KEEP_LEVELS` read evaluates batches before they are compacted, so its `NestedBatchIndex` builds the view of each nested predicate column from the raw levels, with the real-to-raw map, and gathers the column's values to their real positions (`LeafCompaction.compact`).
 
 ## Real view
 
@@ -136,7 +133,7 @@ On `REAL_VIEW` the fill builds one of two views:
 
 A raw position is a real leaf when its definition level reaches the leaf's item threshold (`Layers.itemDefThresholds()` past the innermost layer), whatever its repetition level, so a segment tells a phantom position from its page's definition levels alone: the page copy (`NumericPageValues.copy`, `BinaryPageValues.copyPlain` and `copyIds`) takes a slot level, below which a row takes no value slot, and returns the slots it wrote. The batch's largest array is allocated once, at its final size, and no gather map is built.
 
-An all-present batch has no phantom positions, so its real-items offsets equal the all-items offsets and every validity is trivially all-present; the lean view is the full view without the per-layer presence and leaf-validity work. It is built unconditionally, so a structural read (`getLayerOffsets`, `getLayerValidity`) finds its offsets ready and a flat leaf read (the embedding-vector pattern) ignores them.
+An all-present batch has no phantom positions, so its real-items offsets equal the raw-counting offsets and every validity is trivially all-present; the lean view is the full view without the per-layer presence and leaf-validity work. It is built unconditionally, so a structural read (`getLayerOffsets`, `getLayerValidity`) finds its offsets ready and a flat leaf read (the embedding-vector pattern) ignores them.
 
 **Consumer.** `ColumnReader.ensureRealView()` returns the batch's `realView` when set. Otherwise the batch came from record selection (`ColumnScan.compactNestedBatch`, which slices the raw levels and values per kept record and carries no view), and the reader builds the view lazily from the sliced levels through the same `NestedLevelComputer.realView`, arithmetically for a fixed-width batch. Leaf values resolve in the same order: the batch's `realValues`, else the batch values when `realToRawLeaf` is `null`, else a copy compacted through it by `LeafCompaction`.
 
@@ -175,8 +172,6 @@ Tests: `FixedSizeListDetectorTest`, `FixedSizeListEngagementTest`, `FixedSizeLis
 
 ## Boundaries
 
-- **Columns without repetition decoded through levels (#1169).** Every column of a nested row read is decoded through levels and pays the levels machinery, although its records are known before decode. Decoding exactly the columns with repetition through levels in the row readers too, as the column readers do, is #1169.
-- **Two representations of nested structure (#2083).** The row readers navigate the all-items index and the column readers the real view, so nested structure is derived and navigated twice.
 - **Fixed-size list, 2-level required lists and bare repeated primitives** (`maxDefinitionLevel == 1` with a `REPEATED` leaf) take the regular path; #808.
 - **Fixed-size list with null rows** takes the regular path: the definition gate accepts a single max-value run only; #809.
 - **Fixed-size list element types** are limited to fixed-width primitives; byte-array-backed leaves (`BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY`, `INT96`) and nullable elements take the regular path.

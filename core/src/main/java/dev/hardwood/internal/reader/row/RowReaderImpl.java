@@ -71,12 +71,13 @@ import dev.hardwood.schema.SchemaNode;
 /// Each column is decoded as its own repetition asks: a column without repetition flat, one value
 /// per row, and one with repetition through levels. Accessors address the projection's top-level
 /// fields. A top-level primitive repeats nothing, so it is read from its column's batch arrays at
-/// the row index. A struct whose every leaf is flat is read through a row-aligned [PqStructImpl]
-/// over the batches of those leaves, which the row index addresses as well; its own nullness
-/// is a bitmap in the same slot a primitive's validity takes, so [#isNull(int)] reads both the
-/// same way. Any other field (a list, a map, a variant, a file, or a struct holding one of them) is
-/// read through a [NestedBatchDataView] over the batches of every payload column, which reads a
-/// flat column at the row and a nested one through its offsets.
+/// the row index. A struct whose every leaf is flat is read through a [PqStructImpl] over the
+/// batches of those leaves, which the row index addresses as well; its own nullness, the validity
+/// of its `STRUCT` layer, sits in the same slot a primitive's validity takes, so [#isNull(int)]
+/// reads both the same way. Any other field (a list, a map, a variant, a file, or a struct holding
+/// one of them) is read through a [NestedBatchDataView] over the batches of every payload column,
+/// which reads a flat column at the row and a nested one through its real view; such a field's
+/// slot holds the validity of its layer.
 public final class RowReaderImpl implements FileAwareRowReader {
 
     /// Sentinel for "every leaf in the batch is present" — replaces the
@@ -144,7 +145,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// batches of every payload column; `null` when the projection holds none.
     private final NestedBatchDataView view;
     /// Per field, its descriptor where [#view] reads it, else `null`. Such a field's validity slot
-    /// holds a bitmap of the rows that hold it, which [#view] derives as each batch is installed.
+    /// holds the validity of its layer over the batch's rows, which the batch carries.
     private final TopLevelFieldMap.FieldDesc[] viewFields;
     /// Per payload column, whether its batch is flat and a field [#view] reads reaches it, so a
     /// value held past `next()` reads its arrays: they are taken off the holder before it is
@@ -309,7 +310,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
                     : BatchFilterCompiler.tryCompile(filter, schema, decoded::toProjectedIndex, true, true);
             selection = filter == null
                     ? null
-                    : SelectionEngine.create(schema, decoded, filter, compiledFilter, p -> nested[p], false, batchSize);
+                    : SelectionEngine.create(schema, decoded, filter, compiledFilter, p -> nested[p], batchSize);
         }
         catch (RuntimeException e) {
             throw ExceptionContext.addFileContext(read.referenceFileName(), e);
@@ -346,13 +347,16 @@ public final class RowReaderImpl implements FileAwareRowReader {
             // Other columns leave FlatColumnBatch.matches null; the merger reads only the columns its plan references.
             final boolean allocateMatches =
                     batchMatchers && i < columnBatchMatchers.length && columnBatchMatchers[i] != null;
-            // The leaves this read reads a group's nullness from keep their definition levels:
-            // each flat struct's witness, the leaf a filter's null test on a struct names, and any
-            // leaf the view reads whose levels tell more than its validity
-            final boolean keepsLevels = (structs != null && structs.keepsLevels(i))
-                    || groupNullTests.get(originalIndex)
+            // The leaves this read reads a group's nullness from carry their layers' validity, which
+            // the task completing a batch derives from their definition levels: each flat struct's
+            // witness, and any leaf the view reads whose levels tell more than its validity. The
+            // leaf a filter's null test on a struct names keeps its levels for the filter.
+            final boolean carriesLayers = (structs != null && structs.carriesLayers(i))
                     || (viewLeaf && ColumnCursor.keepsDefinitionLevels(columnSchema));
-            final int presenceLevel = structs != null ? structs.presenceLevel(i) : 0;
+            final boolean keepsLevels = carriesLayers || groupNullTests.get(originalIndex);
+            final int[] layerThresholds = carriesLayers
+                    ? NestedLevelComputer.layersOf(layers.get(), columnSchema, read.referenceFileName()).defThresholds()
+                    : null;
             buffers[i] = BatchExchange.recyclingEveryHolder(
                     columnSchema.name(), () -> {
                         FlatColumnBatch b = new FlatColumnBatch();
@@ -365,12 +369,12 @@ public final class RowReaderImpl implements FileAwareRowReader {
                             b.matches = new long[wordsLen];
                         }
                         b.keepsDefinitionLevels = keepsLevels;
-                        b.presenceLevel = presenceLevel;
+                        b.layerThresholds = layerThresholds;
                         return b;
                     });
             columnFilters[i] = allocateMatches ? columnBatchMatchers[i] : null;
         }
-        ReadEngine engine = read.start(decoded, columnLayers, NestedIndexMode.ALL_ITEMS, fixedListFastPathEnabled,
+        ReadEngine engine = read.start(decoded, columnLayers, NestedIndexMode.REAL_VIEW, fixedListFastPathEnabled,
                 true, batchSize, budgetRows, new ArrayList<>(Arrays.asList(buffers)), columnFilters);
         // a build that fails once the read has started, its first batch's included, closes the read
         try {
@@ -1040,7 +1044,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
             }
         }
         if (structs != null) {
-            structs.load(scan, lead.recordCount, currentFileName, flatValidity);
+            structs.load(scan, currentFileName, flatValidity);
         }
         if (view != null) {
             for (int i = 0; i < payloadCount; i++) {
@@ -1049,7 +1053,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
             view.setBatchData(payloadBatches, payloadSchemas, currentFileName);
             for (int field = 0; field < viewFields.length; field++) {
                 if (viewFields[field] != null) {
-                    flatValidity[field] = view.presence(field, lead.recordCount, flatValidity[field]);
+                    long[] validity = view.validity(field);
+                    flatValidity[field] = validity != null ? validity : ALL_PRESENT;
                 }
             }
         }
@@ -1074,6 +1079,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
                 if (batch != null) {
                     batch.values = null;
                     batch.definitionLevels = null;
+                    batch.layerValidity = null;
                 }
             }
         }

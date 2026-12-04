@@ -57,7 +57,7 @@ class PruningFailureRetentionTest {
             PreparedRead prepared = ReadEngines.prepared(List.of(file), context, ColumnProjection.columns("code"),
                     FilterPredicate.or(FilterPredicate.eq("value", 8015L), FilterPredicate.eq("id", 50L)), 0);
             try (ReadEngine engine = prepared.start(ProjectedSchema.create(prepared.schema(),
-                    ColumnProjection.columns("code")), layers, NestedIndexMode.ALL_ITEMS, false, false, BATCH_SIZE,
+                    ColumnProjection.columns("code")), layers, NestedIndexMode.REAL_VIEW, false, false, BATCH_SIZE,
                     BATCH_SIZE, List.of(exchange), null)) {
                 assertThatThrownBy(() -> {
                     while (exchange.poll() != null) {

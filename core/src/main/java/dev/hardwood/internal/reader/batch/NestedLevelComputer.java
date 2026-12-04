@@ -22,24 +22,14 @@ import dev.hardwood.schema.SchemaNode;
 
 /// Computes multi-level offsets and null bitmaps from Parquet repetition/definition levels.
 ///
-/// These algorithms are used by both [dev.hardwood.reader.ColumnReader] for columnar access and by
-/// [dev.hardwood.internal.reader.row.NestedBatchIndex] for flyweight row-level access.
+/// The real view these algorithms build is what both [dev.hardwood.reader.ColumnReader] and the row
+/// reader's flyweights ([dev.hardwood.internal.reader.row.NestedBatchIndex]) navigate.
 public final class NestedLevelComputer {
 
     /// The layers of a column with no `STRUCT` or `REPEATED` layer, shared by every such column.
     private static final Layers NO_LAYERS = Layers.of(new LayerKind[0], new int[0]);
 
     private NestedLevelComputer() {
-    }
-
-    /// Compute leaf-level validity bitmap with **set bit = present** polarity.
-    ///
-    /// Returns `null` when every leaf in the batch is present
-    /// (sparse-all-present representation, mirroring the omitted-validity
-    /// convention used at the API surface). When non-null, the array has
-    /// length `(valueCount + 63) >>> 6` words.
-    public static long[] computeElementValidity(int[] defLevels, int valueCount, int maxDefLevel) {
-        return defLevels == null || maxDefLevel == 0 ? null : reaching(defLevels, valueCount, maxDefLevel);
     }
 
     /// Compute multi-level offsets with a trailing sentinel.
@@ -136,37 +126,15 @@ public final class NestedLevelComputer {
     /// [#computeLayerOffsets] on the fast path, where record boundaries are
     /// implicit multiples of `k` rather than recovered from a repetition scan.
     public static int[][] fixedListLayerOffsets(int k, int recordCount, Layers layers) {
+        if (layers == null || layers.count() == 0) {
+            return null;
+        }
         return byLayer(fixedListRepeatedOffsets(k, recordCount, layers), layers);
     }
 
-    /// The sentinel-suffixed offsets of each `REPEATED` layer of a batch, indexed by repetition
-    /// level: [#computeMultiLevelOffsetsWithSentinel] over the column's repeated layers, the shape
-    /// the row readers navigate. A column with one repeated layer takes `recordOffsets`, the batch's
-    /// sentinel-suffixed record starts, which are that layer's offsets. `null` for a column
-    /// without layers.
-    ///
-    /// @throws IllegalArgumentException if a column with one repeated layer has no record offsets
-    public static int[][] repeatedOffsets(int[] repLevels, int valueCount, int recordCount, Layers layers,
-                                          int[] recordOffsets) {
-        if (layers == null || layers.count() == 0) {
-            return null;
-        }
-        int repeated = repeatedLayers(layers);
-        if (repeated == 1) {
-            if (recordOffsets == null) {
-                throw new IllegalArgumentException("A batch of a column with one repeated layer has no record offsets");
-            }
-            return new int[][]{ recordOffsets };
-        }
-        return computeMultiLevelOffsetsWithSentinel(repLevels, valueCount, recordCount, repeated);
-    }
-
-    /// [#repeatedOffsets] of a fixed-width fixed-size-list batch: each `REPEATED` layer's offsets
-    /// are the multiples of `k` ([#fixedListOffsets]). `null` for a column without layers.
-    public static int[][] fixedListRepeatedOffsets(int k, int recordCount, Layers layers) {
-        if (layers == null || layers.count() == 0) {
-            return null;
-        }
+    /// The sentinel-suffixed offsets of each `REPEATED` layer of a fixed-width fixed-size-list
+    /// batch, indexed by repetition level: the multiples of `k` ([#fixedListOffsets]).
+    private static int[][] fixedListRepeatedOffsets(int k, int recordCount, Layers layers) {
         int[][] result = new int[repeatedLayers(layers)][];
         for (int i = 0; i < result.length; i++) {
             result[i] = fixedListOffsets(k, recordCount);
@@ -210,6 +178,30 @@ public final class NestedLevelComputer {
                          int[] itemDefThresholds, int[] itemRepThresholds, int vectorLength) {
         public int count() {
             return kinds.length;
+        }
+
+        /// The index of the layer of `kind` whose threshold is `threshold`: the layer a schema node
+        /// contributes, whose threshold is the node's maximum definition level (one below it for a
+        /// repeated field outside `LIST` or `MAP` scaffolding). Along one column's chain the
+        /// thresholds of the layers of one kind strictly increase, so at most one layer matches.
+        ///
+        /// @throws IllegalStateException if no layer matches
+        public int indexOf(LayerKind kind, int threshold) {
+            int k = find(kind, threshold);
+            if (k < 0) {
+                throw new IllegalStateException("No " + kind + " layer at definition level " + threshold);
+            }
+            return k;
+        }
+
+        /// [#indexOf], or `-1` where no layer matches.
+        public int find(LayerKind kind, int threshold) {
+            for (int k = 0; k < kinds.length; k++) {
+                if (kinds[k] == kind && defThresholds[k] == threshold) {
+                    return k;
+                }
+            }
+            return -1;
         }
 
         /// These layers, of the element of a `FINITE_VECTOR` group of `length` elements.

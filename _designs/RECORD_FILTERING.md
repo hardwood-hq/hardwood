@@ -140,7 +140,7 @@ Every reader consumes a read through `ColumnScan` (`internal.reader.row`): a fil
 `SelectionEngine` has one of two backends, fixed before the read starts:
 
 - `BatchFilterCompiler.tryCompile` accepts the predicate: a `BatchMatchMerger` over the bitmaps the predicate columns' fragments wrote. The reader compiles the filter before it starts the read and hands each fragment to its column, whose exchange gives every batch a `matches` array, so the fragments run on the jobs that complete the cells. A column reader and the row reader accept a leaf below non-repeated structs as they accept a top-level one, since both decode it flat ([Eligibility](#eligibility)).
-- Otherwise: the `RowMatcher` compiled against a `PredicateView` over the cursors' batches, evaluated for every record of the batch, setting a bit per match. Nested predicate columns of a column read arrive without element validity on this path, and the view derives it from the definition levels.
+- Otherwise: the `RowMatcher` compiled against a `PredicateView` over the cursors' batches, evaluated for every record of the batch, setting a bit per match. Nested predicate columns of a column read arrive with their raw levels on this path, and the view builds their real view from the levels and gathers their values to it.
 
 Both backends produce the same selection representation, so its consumers do not depend on the backend.
 

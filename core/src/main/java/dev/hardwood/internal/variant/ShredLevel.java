@@ -23,11 +23,10 @@ import dev.hardwood.schema.SchemaNode;
 /// once at schema-construction time by [#build(SchemaNode.GroupNode, ProjectedSchema)].
 ///
 /// @param valueCol projected column index of this level's `value` binary, or `-1` if the column was pruned from the projection
-/// @param valueDefLevel def level at or above which `value` is non-null for this level
 /// @param typed the shredded-projection component, or `null` when this level is purely untyped (just `value`)
 ///
 /// @see <a href="https://github.com/apache/parquet-format/blob/master/VariantShredding.md">Parquet Variant Shredding</a>
-public record ShredLevel(int valueCol, int valueDefLevel, Typed typed) {
+public record ShredLevel(int valueCol, Typed typed) {
 
     /// The shredded projection at a given level. Sealed union with three
     /// variants matching the spec's three shredding shapes.
@@ -36,11 +35,10 @@ public record ShredLevel(int valueCol, int valueDefLevel, Typed typed) {
         /// typed_value is a primitive Parquet column.
         ///
         /// @param col projected column index of the typed_value column
-        /// @param defLevel def level at or above which typed_value is non-null
         /// @param physicalType Parquet physical type of typed_value
         /// @param logicalType Parquet logical type on typed_value (may be null)
         /// @param carrier the Variant type typed_value encodes to, resolved from the two types
-        record Primitive(int col, int defLevel,
+        record Primitive(int col,
                          PhysicalType physicalType,
                          LogicalType logicalType,
                          Carrier carrier) implements Typed {
@@ -49,24 +47,23 @@ public record ShredLevel(int valueCol, int valueDefLevel, Typed typed) {
             ///
             /// @throws ParquetReadException if the Variant shredding spec does not allow the
             ///         pair as a `typed_value`
-            public Primitive(int col, int defLevel, PhysicalType physicalType, LogicalType logicalType) {
-                this(col, defLevel, physicalType, logicalType, Carrier.of(physicalType, logicalType));
+            public Primitive(int col, PhysicalType physicalType, LogicalType logicalType) {
+                this(col, physicalType, logicalType, Carrier.of(physicalType, logicalType));
             }
         }
 
         /// typed_value is a LIST group whose element is itself a shredded level
         /// (so elements may carry their own `value` / `typed_value` pair).
         ///
-        /// @param listDefLevel def level at or above which the list group is non-null
-        /// @param elementDefLevel def level at or above which an actual element exists (vs. empty list)
-        /// @param elementRepLevel rep level used to terminate element runs
+        /// @param listDefLevel def level at or above which the list group is non-null: the
+        ///        threshold of the list's `REPEATED` layer
         /// @param element child shredded level for each array element
-        record Array(int listDefLevel, int elementDefLevel, int elementRepLevel,
-                     ShredLevel element) implements Typed {}
+        record Array(int listDefLevel, ShredLevel element) implements Typed {}
 
         /// typed_value is a struct whose children are named shredded levels.
         ///
-        /// @param structDefLevel def level at or above which the struct group is non-null
+        /// @param structDefLevel def level at or above which the struct group is non-null: the
+        ///        threshold of the struct's `STRUCT` layer, where it has one
         /// @param fieldNames names of the shredded fields, in dictionary order emitted by the schema
         /// @param fields matching shredded levels (indices align with `fieldNames`)
         record Object(int structDefLevel, String[] fieldNames, ShredLevel[] fields) implements Typed {}
@@ -208,27 +205,24 @@ public record ShredLevel(int valueCol, int valueDefLevel, Typed typed) {
     private static ShredLevel buildFromComponents(SchemaNode valueNode, SchemaNode typedValueNode,
                                                   ProjectedSchema projectedSchema) {
         int valueCol = -1;
-        int valueDefLevel = 0;
         if (valueNode instanceof SchemaNode.PrimitiveNode valuePrim) {
             if (valuePrim.type() != PhysicalType.BYTE_ARRAY) {
                 throw new ParquetReadException(
                         "Shredded-Variant 'value' column must be BYTE_ARRAY, got " + valuePrim.type());
             }
             valueCol = projectedSchema.toProjectedIndex(valuePrim.columnIndex());
-            valueDefLevel = valuePrim.maxDefinitionLevel();
         }
         else if (valueNode != null) {
             throw new ParquetReadException("Shredded-Variant 'value' child must be a primitive");
         }
         Typed typed = typedValueNode == null ? null : buildTyped(typedValueNode, projectedSchema);
-        return new ShredLevel(valueCol, valueDefLevel, typed);
+        return new ShredLevel(valueCol, typed);
     }
 
     private static Typed buildTyped(SchemaNode typedValueNode, ProjectedSchema projectedSchema) {
         return switch (typedValueNode) {
             case SchemaNode.PrimitiveNode prim -> new Typed.Primitive(
                     projectedSchema.toProjectedIndex(prim.columnIndex()),
-                    prim.maxDefinitionLevel(),
                     prim.type(),
                     prim.logicalType());
             case SchemaNode.GroupNode group -> buildTypedGroup(group, projectedSchema);
@@ -248,8 +242,6 @@ public record ShredLevel(int valueCol, int valueDefLevel, Typed typed) {
             ShredLevel element = buildNested(elementGroup, projectedSchema);
             return new Typed.Array(
                     group.maxDefinitionLevel(),
-                    elementGroup.maxDefinitionLevel(),
-                    elementGroup.maxRepetitionLevel(),
                     element);
         }
         // Plain struct: children are named shredded levels.

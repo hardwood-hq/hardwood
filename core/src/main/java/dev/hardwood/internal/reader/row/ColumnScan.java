@@ -147,9 +147,8 @@ public final class ColumnScan implements Closeable {
         SelectionEngine selection = null;
         if (filter != null) {
             try {
-                // the nested batches of a compacting scan arrive without element validity
                 selection = SelectionEngine.create(schema, decoded, filter, compiled,
-                        p -> nestedLayers.get(p) != null, true, batchSize);
+                        p -> nestedLayers.get(p) != null, batchSize);
             }
             catch (RuntimeException e) {
                 throw ExceptionContext.addFileContext(read.referenceFileName(), e);
