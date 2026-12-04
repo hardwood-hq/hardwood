@@ -155,7 +155,7 @@ class RecordFilterIndexedTest {
     private static void assertEquivalent(ResolvedPredicate predicate, RowReader row, FileSchema schema,
             ProjectedSchema projection, boolean expected) {
         boolean compiledName = RecordFilterCompiler.compile(predicate, schema).test(row);
-        boolean compiledIndexed = RecordFilterCompiler.compile(predicate, schema, projection::toProjectedIndex).test(row);
+        boolean compiledIndexed = RecordFilterCompiler.compile(predicate, schema, projection::toProjectedIndex, null).test(row);
         assertThat(compiledName).as("compiled-name disagreed with expected for %s", predicate).isEqualTo(expected);
         assertThat(compiledIndexed).as("compiled-indexed disagreed with expected for %s", predicate).isEqualTo(expected);
     }

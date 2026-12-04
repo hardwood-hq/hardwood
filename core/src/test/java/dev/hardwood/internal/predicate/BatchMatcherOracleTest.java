@@ -674,7 +674,7 @@ class BatchMatcherOracleTest {
 
     private static BitSet compiledSurvivors(ResolvedPredicate predicate, Workload w) {
         RowMatcher matcher = RecordFilterCompiler.compile(predicate, w.schema,
-                w.projection::toProjectedIndex);
+                w.projection::toProjectedIndex, null);
         BitSet out = new BitSet(N);
         for (int i = 0; i < N; i++) {
             if (matcher.test(w.row(i))) {

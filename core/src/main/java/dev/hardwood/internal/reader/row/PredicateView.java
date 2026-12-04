@@ -15,10 +15,14 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntPredicate;
 
+import dev.hardwood.internal.predicate.DefinitionLevels;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
@@ -28,6 +32,8 @@ import dev.hardwood.internal.schema.ColumnRequests;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.internal.util.StringToIntMap;
+import dev.hardwood.internal.variant.ShredLevel;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
 import dev.hardwood.row.PqList;
@@ -56,7 +62,7 @@ import dev.hardwood.schema.SchemaNode;
 /// into: the flat predicate columns occupy `[0, flatCount)`, the top-level fields of the
 /// nested projection follow, and the nested leaves below a `VARIANT` group come last. No name
 /// walk reaches into a variant, so those leaves answer [#isNull(int)] from their own column.
-public final class PredicateView implements InPlaceBinaryAccessor {
+public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLevels {
 
     /// Decoded column index of each flat predicate column, by slot.
     private final int[] flatProjected;
@@ -66,6 +72,8 @@ public final class PredicateView implements InPlaceBinaryAccessor {
     private final Object[] flatValues;
     /// Per-slot validity (set bit = present), or `null` when every value of the batch is present.
     private final long[][] flatValidity;
+    /// Per-slot definition levels, for a column whose batches keep them, `null` otherwise.
+    private final int[][] flatLevels;
 
     /// `null` when every predicate column is flat.
     private final NestedBatchDataView nestedView;
@@ -96,6 +104,7 @@ public final class PredicateView implements InPlaceBinaryAccessor {
         this.flatSlotByName = flatSlotByName;
         this.flatValues = new Object[flatProjected.length];
         this.flatValidity = new long[flatProjected.length][];
+        this.flatLevels = new int[flatProjected.length][];
         this.nestedView = nestedView;
         this.nestedProjected = nestedProjected;
         this.nestedSchemas = nestedSchemas;
@@ -185,12 +194,38 @@ public final class PredicateView implements InPlaceBinaryAccessor {
     }
 
     private static boolean isBelowVariant(FileSchema schema, int columnIndex) {
+        return enclosingVariant(schema, columnIndex) != null;
+    }
+
+    /// The outermost `VARIANT` group on `columnIndex`'s path, or `null` where there is none.
+    private static SchemaNode.GroupNode enclosingVariant(FileSchema schema, int columnIndex) {
         for (SchemaNode node : SchemaPathResolver.nodesOnPath(schema, columnIndex)) {
             if (node instanceof SchemaNode.GroupNode group && group.isVariant()) {
-                return true;
+                return group;
             }
         }
-        return false;
+        return null;
+    }
+
+    /// Builds the shredding tree of each `VARIANT` group above a column `resolved` references and
+    /// `nestedAt` does not hold nested, which rejects a `typed_value` the Variant shredding
+    /// specification does not allow. Such a column is tested without assembling its Variant, by a
+    /// batch matcher or through a flat slot, so nothing else checks the carriers; a nested one's are
+    /// checked as the nested view is built.
+    ///
+    /// @throws ParquetReadException if a `typed_value`'s type is not one the specification lists
+    static void requireSupportedShredding(FileSchema schema, ProjectedSchema decoded, ResolvedPredicate resolved,
+                                          IntPredicate nestedAt) {
+        Set<SchemaNode.GroupNode> checked = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (int columnIndex : predicateColumns(resolved)) {
+            if (nestedAt.test(decoded.toProjectedIndex(columnIndex))) {
+                continue;
+            }
+            SchemaNode.GroupNode variant = enclosingVariant(schema, columnIndex);
+            if (variant != null && checked.add(variant)) {
+                ShredLevel.build(variant, decoded);
+            }
+        }
     }
 
     /// The file leaf columns `resolved` references, in first-seen order.
@@ -290,6 +325,7 @@ public final class PredicateView implements InPlaceBinaryAccessor {
             FlatColumnBatch batch = flatBatches[flatProjected[slot]];
             flatValues[slot] = batch.values;
             flatValidity[slot] = batch.validity;
+            flatLevels[slot] = batch.definitionLevels;
         }
         if (nestedView != null) {
             for (int j = 0; j < nestedProjected.length; j++) {
@@ -328,6 +364,25 @@ public final class PredicateView implements InPlaceBinaryAccessor {
             throw new IllegalArgumentException(StringToIntMap.ambiguousFieldMessage(name));
         }
         return -1;
+    }
+
+    /// The slot of a flat predicate column, whose batches keep their definition levels wherever a
+    /// group above the leaf can be absent; `-1` for a nested one, whose groups the matcher walks to.
+    @Override
+    public int levelIndexOf(int columnIndex) {
+        int index = indexByColumn[columnIndex];
+        return index >= 0 && index < flatProjected.length ? index : -1;
+    }
+
+    /// @throws IllegalStateException if the column's batch keeps no definition levels
+    @Override
+    public int definitionLevel(int index) {
+        int[] levels = flatLevels[index];
+        if (levels == null) {
+            throw new IllegalStateException("Column '" + flatSchemas[index].name()
+                    + "' is held without the definition levels a null test on a group above it reads");
+        }
+        return levels[record];
     }
 
     private boolean flatNull(int slot) {
