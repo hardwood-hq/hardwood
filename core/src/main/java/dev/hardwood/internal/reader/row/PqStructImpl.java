@@ -35,11 +35,32 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     private final NestedBatchIndex batch;
     private final TopLevelFieldMap.FieldDesc.Struct desc;
     private final int position;
+    /// Per child, the projected column of a primitive one, `-1` for a group; held by the flyweight
+    /// so that an accessor reaches a child's column in one load.
+    private final int[] leafCols;
 
     PqStructImpl(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.Struct desc, int position) {
         this.batch = batch;
         this.desc = desc;
         this.position = position;
+        this.leafCols = desc.leafCols();
+    }
+
+    /// The projected column of the child at `fieldIndex`, `-1` for a group child.
+    ///
+    /// @throws IndexOutOfBoundsException for an index past the children
+    private int leafCol(int fieldIndex) {
+        int[] cols = leafCols;
+        if (fieldIndex < 0 || fieldIndex >= cols.length) {
+            childAt(fieldIndex);
+        }
+        return cols[fieldIndex];
+    }
+
+    /// Whether the value of primitive column `col` is null at this struct's position.
+    private boolean absent(int col) {
+        long[] present = batch.presence[col];
+        return (present[position >>> 6] & (1L << position)) == 0L;
     }
 
     /// The batch values of the binary field at `fieldIndex`, or `null` for a null value.
@@ -67,7 +88,13 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public int getInt(int fieldIndex) {
-        return readInt(primitiveAt(fieldIndex));
+        int col = leafCol(fieldIndex);
+        int[] values = col >= 0 ? batch.ints[col] : null;
+        if (values == null || absent(col)) {
+            // a group child, a column of another type or a null value fails as it always has
+            return readInt(primitiveAt(fieldIndex));
+        }
+        return values[position];
     }
 
     @Override
@@ -77,7 +104,13 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public long getLong(int fieldIndex) {
-        return readLong(primitiveAt(fieldIndex));
+        int col = leafCol(fieldIndex);
+        long[] values = col >= 0 ? batch.longs[col] : null;
+        if (values == null || absent(col)) {
+            // a group child, a column of another type or a null value fails as it always has
+            return readLong(primitiveAt(fieldIndex));
+        }
+        return values[position];
     }
 
     @Override
@@ -97,7 +130,13 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public double getDouble(int fieldIndex) {
-        return readDouble(primitiveAt(fieldIndex));
+        int col = leafCol(fieldIndex);
+        double[] values = col >= 0 ? batch.doubles[col] : null;
+        if (values == null || absent(col)) {
+            // a group child, a column of another type or a null value fails as it always has
+            return readDouble(primitiveAt(fieldIndex));
+        }
+        return values[position];
     }
 
     @Override
@@ -107,7 +146,13 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public boolean getBoolean(int fieldIndex) {
-        return readBoolean(primitiveAt(fieldIndex));
+        int col = leafCol(fieldIndex);
+        boolean[] values = col >= 0 ? batch.booleans[col] : null;
+        if (values == null || absent(col)) {
+            // a group child, a column of another type or a null value fails as it always has
+            return readBoolean(primitiveAt(fieldIndex));
+        }
+        return values[position];
     }
 
     // ==================== Object Types ====================
@@ -303,7 +348,8 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public boolean isNull(int fieldIndex) {
-        return isFieldNull(childAt(fieldIndex));
+        int col = leafCol(fieldIndex);
+        return col >= 0 ? absent(col) : isFieldNull(childAt(fieldIndex));
     }
 
     @Override

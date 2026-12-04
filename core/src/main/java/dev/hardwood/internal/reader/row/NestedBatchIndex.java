@@ -35,6 +35,16 @@ import dev.hardwood.schema.SchemaNode;
 final class NestedBatchIndex {
 
     final Object[] valueArrays;    // [projectedCol] -> typed value array (int[], long[], etc.)
+    /// `[projectedCol]`: the column's values where they are of the array's type, `null` otherwise,
+    /// so a flyweight reads a primitive without a cast.
+    final int[][] ints;
+    final long[][] longs;
+    final double[][] doubles;
+    final boolean[][] booleans;
+    /// `[projectedCol]`: the column's leaf validity, all set where every value is present
+    /// ([RowReaderImpl#ALL_PRESENT] where the column's leaves fit it), so a flyweight tests a value
+    /// without a check for a missing bitmap.
+    final long[][] presence;
     final ColumnSchema[] columnSchemas; // [projectedCol] -> column schema
     /// `[projectedCol][layer]`: the sentinel-suffixed offsets of each `REPEATED` layer, `null`
     /// for a `STRUCT` layer; `null` for a column without repetition.
@@ -55,6 +65,23 @@ final class NestedBatchIndex {
                              NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema,
                              String fileName) {
         this.valueArrays = valueArrays;
+        int columnCount = valueArrays.length;
+        this.ints = new int[columnCount][];
+        this.longs = new long[columnCount][];
+        this.doubles = new double[columnCount][];
+        this.booleans = new boolean[columnCount][];
+        this.presence = new long[columnCount][];
+        for (int col = 0; col < columnCount; col++) {
+            switch (valueArrays[col]) {
+                case int[] values -> ints[col] = values;
+                case long[] values -> longs[col] = values;
+                case double[] values -> doubles[col] = values;
+                case boolean[] values -> booleans[col] = values;
+                case null, default -> {
+                }
+            }
+            presence[col] = elementValidity[col] != null ? elementValidity[col] : RowReaderImpl.ALL_PRESENT;
+        }
         this.columnSchemas = columnSchemas;
         this.layerOffsets = layerOffsets;
         this.layerValidity = layerValidity;
@@ -94,6 +121,7 @@ final class NestedBatchIndex {
         int[][][] layerOffsets = new int[colCount][][];
         long[][][] layerValidity = new long[colCount][][];
         long[][] elementValidity = new long[colCount][];
+        int[] leafCounts = new int[colCount];
 
         for (int col = 0; col < colCount; col++) {
             switch (batches[col]) {
@@ -109,6 +137,7 @@ final class NestedBatchIndex {
                         }
                     }
                     valueArrays[col] = values;
+                    leafCounts[col] = view.valueCount();
                     layerOffsets[col] = view.layerOffsets();
                     layerValidity[col] = view.layerValidity();
                     elementValidity[col] = view.leafValidity();
@@ -132,8 +161,17 @@ final class NestedBatchIndex {
                         + check.group() + "'"));
             }
         }
-        return new NestedBatchIndex(valueArrays, columnSchemas, layerOffsets, layerValidity, elementValidity,
-                layers, projectedSchema, fileName);
+        NestedBatchIndex index = new NestedBatchIndex(valueArrays, columnSchemas, layerOffsets, layerValidity,
+                elementValidity, layers, projectedSchema, fileName);
+        for (int col = 0; col < colCount; col++) {
+            // a nested column can hold more leaves than a batch has rows, past the sentinel
+            if (elementValidity[col] == null && leafCounts[col] > RowReaderImpl.ALL_PRESENT.length << 6) {
+                long[] present = new long[(leafCounts[col] + 63) >>> 6];
+                Arrays.fill(present, ~0L);
+                index.presence[col] = present;
+            }
+        }
+        return index;
     }
 
     /// Builds the batch index over row-aligned batches, in which no column repeats: every column

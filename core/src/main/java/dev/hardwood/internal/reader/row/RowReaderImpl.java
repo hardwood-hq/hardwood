@@ -131,6 +131,11 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     /// The struct state, or `null` when no top-level field is a struct whose leaves are all flat.
     private final FlatStructs structs;
+    /// Per field, its descriptor where it is a flat struct, else `null`; with [#structIndex], what
+    /// [#getStruct(int)] reads a flat struct from without going through [#structs].
+    private final TopLevelFieldMap.FieldDesc.Struct[] flatStructs;
+    /// The index over the current batches the flat struct fields read, `null` without any.
+    private NestedBatchIndex structIndex;
     /// Reads the fields that hold a column with repetition, a variant or a file, over the current
     /// batches of every payload column; `null` when the projection holds none.
     private final NestedBatchDataView view;
@@ -172,6 +177,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
                           NestedBatchDataView view, boolean[] heldFlat) {
         this.scan = scan;
         this.structs = structs;
+        this.flatStructs = structs != null ? structs.descriptors()
+                : new TopLevelFieldMap.FieldDesc.Struct[payload.getProjectedFieldIndices().length];
         this.view = view;
         this.heldFlat = heldFlat;
 
@@ -792,9 +799,15 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// established is present: a flat struct's flyweight, or what the view reads, decoded or raw.
     private Object groupAt(int fieldIndex, boolean decode) {
         if (viewFields[fieldIndex] == null) {
-            return structs.at(fieldIndex, rowIndex);
+            return flatStructAt(fieldIndex);
         }
         return decode ? view().getValue(fieldIndex) : view().getRawValue(fieldIndex);
+    }
+
+    /// The flat struct field at `fieldIndex` in the current row, which the caller has established
+    /// is present.
+    private PqStruct flatStructAt(int fieldIndex) {
+        return new PqStructImpl(structIndex, flatStructs[fieldIndex], rowIndex);
     }
 
     /// The view at the current row.
@@ -810,12 +823,13 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     @Override
     public PqStruct getStruct(int fieldIndex) {
-        if (kinds[checkedField(fieldIndex)] != LeafKind.GROUP) {
-            throw notA(fieldIndex, "struct");
+        TopLevelFieldMap.FieldDesc.Struct flat = flatStructs[checkedField(fieldIndex)];
+        if (flat != null) {
+            return isNull(fieldIndex) ? null : flatStructAt(fieldIndex);
         }
         TopLevelFieldMap.FieldDesc desc = viewFields[fieldIndex];
         if (desc == null) {
-            return isNull(fieldIndex) ? null : structs.at(fieldIndex, rowIndex);
+            throw notA(fieldIndex, "struct");
         }
         if (!(desc instanceof TopLevelFieldMap.FieldDesc.Struct)) {
             throw notA(fieldIndex, "struct");
@@ -964,6 +978,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
         }
         if (structs != null) {
             structs.load(scan, currentFileName, flatValidity);
+            structIndex = structs.index();
         }
         if (view != null) {
             for (int i = 0; i < payloadCount; i++) {
