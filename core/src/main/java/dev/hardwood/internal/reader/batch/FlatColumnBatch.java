@@ -31,6 +31,14 @@ public final class FlatColumnBatch extends DecodedColumnBatch {
     /// whose reader took them as it does the [#values], gets new ones from the fill, as it
     /// gets new values.
     public boolean keepsDefinitionLevels;
+    /// The definition level at which a top-level struct above the leaf is present, for the leaf
+    /// a reader tells the struct's nullness from; `0` for any other column. Such a column keeps
+    /// its [#definitionLevels], and the task that completes a batch derives [#presence] from them.
+    public int presenceLevel;
+    /// A set bit for each row whose definition level reaches [#presenceLevel], packed as
+    /// [#validity] is; `null` for a column without a presence level. Its words past the batch's
+    /// rows are unspecified.
+    public long[] presence;
     /// The rows [#values] was allocated for, at least [#recordCount]. A batch ended early,
     /// at a file or by a row cap, can hold far fewer rows than its arrays have room for, and
     /// a detaching exchange limits its ready queue by this so that the limit bounds memory.
@@ -42,6 +50,15 @@ public final class FlatColumnBatch extends DecodedColumnBatch {
     /// since it visits exactly the ones its plan references. When non-null, sized to
     /// `(batchCapacity + 63) >>> 6` and overwritten on every batch-matcher test call.
     public long[] matches;
+
+    /// Derives [#presence] for the batch's `records` rows from its [#definitionLevels].
+    public void markPresence(int records) {
+        int words = (records + 63) >>> 6;
+        if (presence == null || presence.length < words) {
+            presence = new long[words];
+        }
+        NestedLevelComputer.markReaching(definitionLevels, records, presenceLevel, presence);
+    }
 
     /// The bitmaps a compound filter fragment keeps a child's mask in while it combines it with
     /// another's, by slot; see [#matchScratch(int, int)].

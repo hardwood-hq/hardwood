@@ -423,6 +423,9 @@ final class CellWriter {
         batch.validity = validity == null || validity.length == words ? validity : Arrays.copyOf(validity, words);
         batch.fileName = cell.fileName();
         batch.filterAlwaysMatches = cell.alwaysMatches();
+        if (batch.presenceLevel > 0) {
+            batch.markPresence(records);
+        }
         ColumnBatchMatcher filter = filters != null && column < filters.length ? filters[column] : null;
         if (batch.values instanceof BinaryBatchValues values) {
             BinaryFill.finish(cell, values, views[column]);
