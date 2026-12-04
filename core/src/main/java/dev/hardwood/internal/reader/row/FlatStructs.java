@@ -140,9 +140,7 @@ final class FlatStructs {
             FlatColumnBatch columnBatch = scan.cursor(column).flatBatch();
             if (belowStruct[column] && columnBatch != null) {
                 columnBatch.values = null;
-                if (columnBatch.definitionLevels != null) {
-                    columnBatch.definitionLevels = new int[columnBatch.definitionLevels.length];
-                }
+                columnBatch.definitionLevels = null;
             }
         }
     }

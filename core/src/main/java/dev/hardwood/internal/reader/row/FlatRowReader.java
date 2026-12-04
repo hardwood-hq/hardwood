@@ -283,9 +283,7 @@ public final class FlatRowReader implements FileAwareRowReader {
                         if (allocateMatches) {
                             b.matches = new long[wordsLen];
                         }
-                        if (keepsLevels) {
-                            b.definitionLevels = new int[batchSize];
-                        }
+                        b.keepsDefinitionLevels = keepsLevels;
                         return b;
                     });
             columnFilters[i] = allocateMatches ? columnBatchMatchers[i] : null;

@@ -23,10 +23,14 @@ import java.util.Arrays;
 public final class FlatColumnBatch extends DecodedColumnBatch {
     public long[] validity;
     /// The definition level of each row, for a leaf whose levels tell a reader more than
-    /// [#validity] does: whether a struct above it is null. `null` for any other column,
-    /// which the fill then leaves at its validity alone. When non-null, sized to the
-    /// batch capacity and overwritten on every fill.
+    /// [#validity] does: whether a struct above it is null (see [#keepsDefinitionLevels]).
+    /// `null` for any other column, which the fill then leaves at its validity alone. When
+    /// non-null, sized to the batch capacity and overwritten on every fill.
     public int[] definitionLevels;
+    /// Whether the column keeps its [#definitionLevels]. A holder handed back without them,
+    /// whose reader took them as it does the [#values], gets new ones from the fill, as it
+    /// gets new values.
+    public boolean keepsDefinitionLevels;
     /// The rows [#values] was allocated for, at least [#recordCount]. A batch ended early,
     /// at a file or by a row cap, can hold far fewer rows than its arrays have room for, and
     /// a detaching exchange limits its ready queue by this so that the limit bounds memory.
