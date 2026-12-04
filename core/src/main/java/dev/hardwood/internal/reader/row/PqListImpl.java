@@ -38,54 +38,37 @@ import dev.hardwood.row.PqStruct;
 import dev.hardwood.row.PqVariant;
 import dev.hardwood.schema.SchemaNode;
 
-/// Flyweight [PqList] that reads list elements directly from column arrays.
-///
-/// Supports two modes:
-///
-/// - **Leaf mode** (`subLevel == -1`): start/end are value indices.
-///       Elements are primitive values or structs accessed directly from column data.</li>
-/// - **Nested mode** (`subLevel >= 0`): start/end are indices at an
-///       intermediate multi-level offset level. Elements are inner lists or maps,
-///       whose boundaries come from `ml[subLevel]`.</li>
+/// Flyweight [PqList] that reads list elements directly from column arrays: the positions
+/// `[start, end)` among the items of the layer below the list's, which every column of the
+/// element shares. A primitive element is the value at its position; a group element is a
+/// flyweight at it.
 final class PqListImpl implements PqList {
 
     private final NestedBatchIndex batch;
     private final TopLevelFieldMap.FieldDesc.ListOf listDesc;
     private final SchemaNode elementSchema;
-    private final int start;     // inclusive index at this list's level
-    private final int end;       // exclusive index at this list's level
-    private final int subLevel;  // ml level for sub-element navigation, -1 for leaf
+    private final int start;     // the first element's position
+    private final int end;       // the position past the last element
 
-    PqListImpl(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.ListOf listDesc,
-                   SchemaNode elementSchema, int start, int end, int subLevel) {
+    private PqListImpl(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.ListOf listDesc, int start, int end) {
         this.batch = batch;
         this.listDesc = listDesc;
-        this.elementSchema = elementSchema;
+        this.elementSchema = listDesc.elementSchema();
         this.start = start;
         this.end = end;
-        this.subLevel = subLevel;
     }
 
     // ==================== Factory Methods ====================
 
-    static PqList createGenericList(NestedBatchIndex batch,
-                                    TopLevelFieldMap.FieldDesc.ListOf listDesc,
-                                    int rowIndex, int valueIndex) {
-        ListRange range = computeRange(batch, listDesc, rowIndex, valueIndex);
-        if (range == null) {
+    /// The list `listDesc` describes at `position`, or `null` where it is null.
+    static PqList createGenericList(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.ListOf listDesc,
+                                    int position) {
+        int col = listDesc.firstLeafProjCol();
+        int layer = listDesc.layer();
+        if (batch.isLayerNull(col, layer, position)) {
             return null;
         }
-        return new PqListImpl(batch, listDesc, listDesc.elementSchema(),
-                range.start, range.end, range.subLevel);
-    }
-
-    static boolean isListNull(NestedBatchIndex batch,
-                              TopLevelFieldMap.FieldDesc.ListOf listDesc,
-                              int rowIndex, int valueIndex) {
-        int projCol = listDesc.firstLeafProjCol();
-        int valIdx = resolveFirstValueIndex(batch, listDesc, rowIndex, valueIndex);
-        int defLevel = batch.getDefLevel(projCol, valIdx);
-        return defLevel < listDesc.nullDefLevel();
+        return new PqListImpl(batch, listDesc, batch.start(col, layer, position), batch.end(col, layer, position));
     }
 
     // ==================== PqList Interface ====================
@@ -103,10 +86,6 @@ final class PqListImpl implements PqList {
     @Override
     public Object get(int index) {
         checkBounds(index);
-        if (subLevel >= 0) {
-            return getNestedElement(index);
-        }
-        // Leaf level: check if element is a nested type (struct/list/map/variant within a leaf-level list)
         if (elementSchema instanceof SchemaNode.GroupNode group) {
             return createInnerGroup(group, index, true);
         }
@@ -116,18 +95,11 @@ final class PqListImpl implements PqList {
     @Override
     public boolean isNull(int index) {
         checkBounds(index);
-        if (subLevel < 0) {
-            // Leaf-level indexing. If the element is a nested group (struct/list/map),
-            // nullness is governed by the group's own definition level, not the leaf
-            // column's element-null bitmap (which only flags a null primitive value).
-            if (elementSchema instanceof SchemaNode.GroupNode group) {
-                int projCol = listDesc.firstLeafProjCol();
-                int defLevel = batch.getDefLevel(projCol, start + index);
-                return defLevel < group.maxDefinitionLevel();
-            }
-            return batch.isElementNull(listDesc.firstLeafProjCol(), start + index);
-        }
-        return isNestedElementNull(index);
+        // A group element's nullness is its layer's, not its first leaf's
+        TopLevelFieldMap.FieldDesc elementDesc = listDesc.elementDesc();
+        return elementDesc != null
+                ? batch.isNull(elementDesc, start + index)
+                : batch.isElementNull(listDesc.firstLeafProjCol(), start + index);
     }
 
     @Override
@@ -142,10 +114,6 @@ final class PqListImpl implements PqList {
     @Override
     public Object getRaw(int index) {
         checkBounds(index);
-        if (subLevel >= 0) {
-            // Nested-mode elements are always groups — same flyweight as get().
-            return getNestedElement(index);
-        }
         if (elementSchema instanceof SchemaNode.GroupNode group) {
             return createInnerGroup(group, index, false);
         }
@@ -340,60 +308,6 @@ final class PqListImpl implements PqList {
         return new NestedList<>(this::createInnerFile);
     }
 
-    // ==================== Internal: Range Computation ====================
-
-    private record ListRange(int start, int end, int subLevel) {}
-
-    private static ListRange computeRange(NestedBatchIndex batch,
-                                          TopLevelFieldMap.FieldDesc.ListOf listDesc,
-                                          int rowIndex, int valueIndex) {
-        int projCol = listDesc.firstLeafProjCol();
-        int mlLevel = listDesc.schema().maxRepetitionLevel();
-        int leafMaxRep = batch.getMaxRepLevel(projCol);
-
-        int start, end;
-        if (valueIndex >= 0 && mlLevel > 0) {
-            // Position mode: list inside a struct inside an ancestor list
-            start = batch.getLevelStart(projCol, mlLevel, valueIndex);
-            end = batch.getLevelEnd(projCol, mlLevel, valueIndex);
-        } else {
-            // Record mode
-            start = batch.getListStart(projCol, rowIndex);
-            end = batch.getListEnd(projCol, rowIndex);
-        }
-
-        // Check null/empty using defLevel at the first value position
-        int firstValueIdx = batch.firstLeaf(projCol, mlLevel + 1, start);
-        int defLevel = batch.getDefLevel(projCol, firstValueIdx);
-        if (defLevel < listDesc.nullDefLevel()) {
-            return null; // null list
-        }
-
-        int subLevel = (mlLevel < leafMaxRep - 1) ? mlLevel + 1 : -1;
-
-        if (defLevel < listDesc.elementDefLevel()) {
-            // Empty list
-            return new ListRange(start, start, subLevel);
-        }
-
-        return new ListRange(start, end, subLevel);
-    }
-
-    private static int resolveFirstValueIndex(NestedBatchIndex batch,
-                                              TopLevelFieldMap.FieldDesc.ListOf listDesc,
-                                              int rowIndex, int valueIndex) {
-        int projCol = listDesc.firstLeafProjCol();
-        int mlLevel = listDesc.schema().maxRepetitionLevel();
-
-        int start;
-        if (valueIndex >= 0 && mlLevel > 0) {
-            start = batch.getLevelStart(projCol, mlLevel, valueIndex);
-        } else {
-            start = batch.getListStart(projCol, rowIndex);
-        }
-        return batch.firstLeaf(projCol, mlLevel + 1, start);
-    }
-
     // ==================== Internal: Element Access ====================
 
     private Object getLeafValue(int index) {
@@ -421,32 +335,6 @@ final class PqListImpl implements PqList {
         return createInnerStruct(index);
     }
 
-    private Object getNestedElement(int index) {
-        if (elementSchema instanceof SchemaNode.GroupNode group) {
-            if (group.isList()) {
-                return createInnerGenericList(index);
-            } else if (group.isMap()) {
-                return createInnerMap(index);
-            } else {
-                return createInnerStruct(index);
-            }
-        }
-        // Should not happen for nested mode
-        return getLeafValue(index);
-    }
-
-    private boolean isNestedElementNull(int index) {
-        if (!(elementSchema instanceof SchemaNode.GroupNode group)) {
-            return false;
-        }
-        int projCol = listDesc.firstLeafProjCol();
-        int itemIndex = start + index;
-        int firstValue = batch.firstLeaf(projCol, subLevel, itemIndex);
-        int defLevel = batch.getDefLevel(projCol, firstValue);
-
-        return defLevel < group.maxDefinitionLevel();
-    }
-
     // ==================== Internal: Inner List/Struct Creation ====================
 
     private PqStructImpl createInnerStruct(int index) {
@@ -455,10 +343,10 @@ final class PqListImpl implements PqList {
         if (!(elementDesc instanceof TopLevelFieldMap.FieldDesc.Struct structDesc)) {
             throw new IllegalArgumentException("Element is not a struct");
         }
-        if (isStructElementNull(structDesc, valueIdx)) {
+        if (batch.isNull(structDesc, valueIdx)) {
             return null;
         }
-        return PqStructImpl.atPosition(batch, structDesc, valueIdx);
+        return new PqStructImpl(batch, structDesc, valueIdx);
     }
 
     private boolean isFileElement() {
@@ -472,59 +360,17 @@ final class PqListImpl implements PqList {
     }
 
     private PqList createInnerGenericList(int index) {
-        if (!(elementSchema instanceof SchemaNode.GroupNode group) || !group.isList()) {
+        if (!(listDesc.elementDesc() instanceof ListOf innerListDesc)) {
             throw new IllegalArgumentException("Element is not a list");
         }
-        // For nested lists (list<list<...>>), the inner list needs its own descriptor so
-        // that subsequent `.structs()` / `.maps()` calls resolve the correct element
-        // metadata. The outer list's pre-built `elementDesc` is the descriptor for the
-        // inner list; fall back to building one if it was not cached.
-        ListOf innerListDesc;
-        if (listDesc.elementDesc() instanceof ListOf cached) {
-            innerListDesc = cached;
-        } else {
-            innerListDesc = DescriptorBuilder.buildListDesc(group, batch.projectedSchema);
-        }
-
-        int projCol = listDesc.firstLeafProjCol();
-        int itemIndex = start + index;
-        int innerStart = batch.getLevelStart(projCol, subLevel, itemIndex);
-        int innerEnd = batch.getLevelEnd(projCol, subLevel, itemIndex);
-
-        SchemaNode innerElement = group.getListElement();
-        int nullDef = group.maxDefinitionLevel();
-        SchemaNode innerRepeated = group.children().get(0);
-        int elemDef = innerRepeated.maxDefinitionLevel();
-
-        // Check null/empty
-        int leafMaxRep = batch.getMaxRepLevel(projCol);
-        int innerSubLevel = (subLevel < leafMaxRep - 1) ? subLevel + 1 : -1;
-        int firstValue = batch.firstLeaf(projCol, subLevel + 1, innerStart);
-        int defLevel = batch.getDefLevel(projCol, firstValue);
-        if (defLevel < nullDef) {
-            return null;
-        }
-        if (defLevel < elemDef) {
-            return new PqListImpl(batch, innerListDesc, innerElement,
-                    innerStart, innerStart, innerSubLevel);
-        }
-        return new PqListImpl(batch, innerListDesc, innerElement,
-                innerStart, innerEnd, innerSubLevel);
+        return createGenericList(batch, innerListDesc, start + index);
     }
 
     private PqMap createInnerMap(int index) {
-        if (!(elementSchema instanceof SchemaNode.GroupNode group) || !group.isMap()) {
+        if (!(listDesc.elementDesc() instanceof TopLevelFieldMap.FieldDesc.MapOf innerMapDesc)) {
             throw new IllegalArgumentException("Element is not a map");
         }
-        int valueIdx = start + index;
-        TopLevelFieldMap.FieldDesc elementDesc = listDesc.elementDesc();
-        if (!(elementDesc instanceof TopLevelFieldMap.FieldDesc.MapOf innerMapDesc)) {
-            // Fallback: build on the fly (should not happen with properly cached descriptors)
-            TopLevelFieldMap.FieldDesc.MapOf builtDesc =
-                    DescriptorBuilder.buildMapDesc(group, batch.projectedSchema);
-            return PqMapImpl.create(batch, builtDesc, -1, valueIdx);
-        }
-        return PqMapImpl.create(batch, innerMapDesc, -1, valueIdx);
+        return PqMapImpl.create(batch, innerMapDesc, start + index);
     }
 
     private PqVariant createInnerVariant(int index) {
@@ -533,8 +379,8 @@ final class PqListImpl implements PqList {
             throw new IllegalArgumentException("Element is not a variant");
         }
         if (variantDesc.root().typed() != null) {
-            // Shredded variants in repeated contexts need position-aware
-            // reassembly (tracked in hardwood#467).
+            // No fixture exercises a shredded variant in a list yet (hardwood#467), so such a
+            // read is refused rather than returned untested.
             throw new UnsupportedOperationException(
                     "Shredded Variant inside a list element is not yet supported");
         }
@@ -551,17 +397,6 @@ final class PqListImpl implements PqList {
         catch (RuntimeException e) {
             throw variantDesc.decodeFailure(batch.fileName, e);
         }
-    }
-
-    private boolean isStructElementNull(TopLevelFieldMap.FieldDesc.Struct structDesc, int valueIdx) {
-        int col = structDesc.firstLeafProjCol();
-        if (col < 0) {
-            return false;
-        }
-        // In leaf mode (subLevel < 0) `valueIdx` is already a leaf position; in nested mode it
-        // indexes the items at the struct's repetition level.
-        int pos = subLevel >= 0 ? batch.firstLeaf(col, structDesc.schema().maxRepetitionLevel(), valueIdx) : valueIdx;
-        return batch.getDefLevel(col, pos) < structDesc.schema().maxDefinitionLevel();
     }
 
     @Override

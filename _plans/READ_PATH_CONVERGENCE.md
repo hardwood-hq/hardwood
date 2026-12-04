@@ -23,11 +23,11 @@ Since step 4 both APIs decide a column's path by the column alone (`ColumnCursor
 |---|---|---|
 | Setup | `ColumnScan.open` | `RowReaderImpl.create` |
 | Exchange | detaching | recycling: every holder kept for a flat column, at most three for a nested one |
-| Index mode | `REAL_VIEW`, or `REAL_VIEW_KEEP_LEVELS` when filtered | `ALL_ITEMS` |
+| Index mode | `REAL_VIEW`, or `REAL_VIEW_KEEP_LEVELS` when filtered | `REAL_VIEW` (since step 5a) |
 | Batch matchers | compiled for the flat predicate columns, struct leaves included | the same |
-| Navigation | the real view | typed slots for flat columns and flat structs; `NestedBatchDataView` over `NestedBatchIndex` for every other field |
+| Navigation | the real view | typed slots for top-level flat columns; the real view, through `PqStructImpl` for flat structs and `NestedBatchDataView` over `NestedBatchIndex` for every other field |
 
-Both consume through `ColumnScan` over `ColumnCursor`s. The index modes are step 5's to unify; the setup is step 6's. The engine still asks two questions of a column (`ColumnContext.throughLevels` and `repeated`), though no reader now decodes a column without repetition through levels; `ColumnFailureTest` decodes flat columns through levels to cover the nested pipeline's failure paths, and moves to a file with repeated columns when `throughLevels` goes.
+Both consume through `ColumnScan` over `ColumnCursor`s. The setup is step 6's to unify. The engine still asks two questions of a column (`ColumnContext.throughLevels` and `repeated`), though no reader now decodes a column without repetition through levels; `ColumnFailureTest` decodes flat columns through levels to cover the nested pipeline's failure paths, and moves to a file with repeated columns when `throughLevels` goes.
 
 ## Design questions
 
@@ -43,6 +43,36 @@ Both consume through `ColumnScan` over `ColumnCursor`s. The index modes are step
 10. **Row assembly on the real view** (step 5). The Variant shredding reassembler (`VariantShredReassembler`) and map key lookups (`PqMapImpl`) read raw definition levels column by column; whether layer validity answers every question they ask is unverified. #2083's first step, a spike moving `PqListImpl` and `PqStructImpl` onto the real view for one shape, should settle it before the design is fixed.
 11. **Shape validation** (step 5). Each leaf's own real view checks its levels against its schema; a view shared across sibling leaves (#1023) drops that check, so a malformed sibling column must still fail.
 
+## Design of steps 5 and 6
+
+### Step 5: the row reader on the real view
+
+**Batches.** The row reader reads nested columns in `REAL_VIEW` mode, as an unfiltered column read does: the fill writes each leaf's values at its real positions and builds the `RealView` (layer offsets, layer validity, leaf validity) on the task that completes the batch. `ALL_ITEMS`, `multiLevelOffsets`, `elementValidity`, the raw levels the row reader keeps and `NestedIndex`'s all-items branch go. A flat leaf below a nullable struct carries its `STRUCT` layers' validity (`FlatColumnBatch.layerValidity`, from the same function `ColumnReader` uses, `NestedLevelComputer.repetitionFreeView`), derived on the task for the row reader; `presence`, `presenceLevel`, `NestedBatchDataView.presence` and the levels the row reader keeps for them go. `ColumnReader` keeps deriving a flat leaf's layers on the consumer when asked: one function, two triggers.
+
+**Addressing.** An item is addressed by its index among the real items of its layer, which sibling leaves share at every layer they share; record `r` is item `r` of the outermost layer. A descriptor names, in place of a definition-level threshold, the column and layer index it reads: a list's or map's `REPEATED` layer (null: clear validity bit; empty: equal offsets), a struct's or variant's `STRUCT` layer, or the leaf (leaf validity). `TopLevelFieldMap`'s thresholds, `ShredLevel`'s and `NestedBatchIndex.getDefLevel`, `firstLeaf`, `getListStart`/`getListEnd` go; `getLevelStart`/`getLevelEnd` read the layer offsets. A top-level field's null bitmap is its layer-0 validity, held by reference in the reader's validity slot, so `isNull` stays one probe without a per-batch derivation.
+
+**Question 10** (answered in step 5a). Every threshold the flyweights and the Variant reassembler compared against is an optional or repeated node's `maxDefinitionLevel` (a layer's threshold), the inner repeated group's (non-empty: offsets) or a leaf's (leaf validity), so the real view answers each. On the real view a row and an element are both a position among a layer's items, so the reassembler's row and element paths became one.
+
+**Which layers a leaf builds (cost, #1023).**
+
+| Option | What each leaf builds | Cost | Shape check (question 11) |
+|---|---|---|---|
+| A. Every leaf its full view | as a column read does | one view per leaf, on decode tasks | each leaf validates its own levels; siblings checked by count |
+| B. Only the layers a descriptor reads | the witness column of each list, map, struct its layers; every other leaf its leaf validity and real-position values | no work beyond what the flyweights read; no sharing protocol | a sibling's real leaf count must equal its innermost shared layer's item count |
+| C. Shared across siblings (#1023) | one view per repetition domain | least | B's count check, plus a levels scan for anything stronger |
+
+Agreed: A, measured against the gate, B only if A missed it; C stays #1023's. A met the gate (step 5a), so B was not needed. A count check would miss siblings that split the same values into elements differently, so the check compares, for every list and map, each sibling's offsets and validity at the list's layer with the witness's (`TopLevelFieldMap.siblingChecks`), which costs an array compare per sibling and batch; `list_siblings_disagree.parquet` pins it (`MalformedSiblingColumnsTest`).
+
+**Filtered column reads.** A column read that compacts keeps raw levels and raw-position values (`REAL_VIEW_KEEP_LEVELS`); its per-row filter evaluates on those batches before compaction. The predicate view's `NestedBatchIndex` builds the real view of its nested predicate columns on the consumer, with the real-to-raw map, and gathers their values once per batch (`LeafCompaction.compact`), as `ColumnReader` does for a compacted batch. Open: the filter's struct null test (`DefinitionLevels`, shared by both readers' filter backends) still compares a flat witness leaf's definition level; moving it onto the struct's layer validity is the one level probe left.
+
+**Question 7.** `NestedBatchIndex` holds typed per-column arrays (`int[][]`, `long[][]`, …) and each column's leaf validity, set once per batch; `PqStructImpl` reads `ints[col][idx]` and the struct's nullness from its layer validity, and serves flat structs too (`FlatStructs` keeps the per-batch setup). One struct flyweight, one representation. A separate commit, judged on `hardwoodRowIdCity`.
+
+**Commits.** 5a the real view (judged on `NestedScanBenchmark`, `rowListOfStruct`, `rowListOfList`, `hardwoodRowIdTags(Filtered)`), 5b typed slots (`hardwoodRowIdCity`), 6 one setup.
+
+### Step 6: one setup
+
+`ColumnScan.open` takes the reader kind (column or row) and a per-column exchange spec: column reads get detaching exchanges, row reads recycling ones (every holder for a flat column, preallocated); row reads widen `FLOAT16` and serve steps in place. Index mode follows from the scan alone (`REAL_VIEW`, or `REAL_VIEW_KEEP_LEVELS` when a column scan compacts). Both compile the filter in one call (today `SelectionEngine.compile` against `BatchFilterCompiler.tryCompile`). `RowReaderImpl.create` keeps only the row reader's own setup (descriptors, flat structs, held batches). `ColumnContext.throughLevels` goes; `ColumnFailureTest` reads a file with a repeated column for its through-levels cases.
+
 ## Benchmark matrix
 
 Every read the plan changes selects a column that is to be flat together with a second column: one more flat column (a struct's leaf) or a repeated one. `run-mixed.sh` in hardwood-benchmarks covers each such read through both APIs, unfiltered and filtered, on one file of `id: long`, `address: struct<city: int, zip: int>` and `tags: list<int>`, where `address` and `city` are optional (each null in about one row in a hundred) so `address.city` carries definition levels. Its regression preset, part of the nightly run, times the eight two-column reads, `hardwood{Row,Column}Id{City,Tags}{,Filtered}`; `hardwoodRowId` and `hardwoodColumnId`, `id` alone, are the baselines for comparisons within one version and run outside the preset.
@@ -54,7 +84,7 @@ Every read the plan changes selects a column that is to be flat together with a 
 | `id`, `address.city` | row | flat | flat | toward `id`, `code` | 5 | 12.4 (9.1 after #2088 and step 4) | 10.4 (9.1 after #2088, 8.6 after step 4) |
 | `id`, `code` | row | flat | flat | unchanged, the reference for `address.city` | | 4.4 (after #2088) | |
 | `id`, `address.city` | column | flat | nested | both flat | 2 | 3.1 | 10.3 |
-| `id`, `tags` | row | nested, no batch matchers | nested | `id` flat, with batch matchers | 4 | 34.7 (34.1 after step 4) | 34.9 (27.0 after step 4) |
+| `id`, `tags` | row | nested, no batch matchers | nested | `id` flat, with batch matchers | 4 | 34.7 (34.1 after step 4, 32.2 after step 5a) | 34.9 (27.0 after step 4, 24.8 after step 5a) |
 | `id`, `tags` | column | flat | nested | unchanged | | 7.5 | 29.2 |
 
 `id` alone is the baseline for each API. Measured on ryzen-9950x, `main` at `c44bfa9db`: the regression preset (three forks), the `id` reads in one fork; the values after #2088 and after step 4 in one fork.
@@ -76,7 +106,7 @@ No regression: `rowListOfStruct`, `rowListOfList`, `columnListOfStruct` (`MixedS
 | 2 | A column read decodes a struct's leaf flat: `ColumnCursor.isNested` asks repetition; questions 1 and 2, and question 5's null test on a struct from its leaf's levels (`DefinitionLevels`) for both readers; one test for which flat leaves can keep their levels | `hardwoodColumnIdCity(Filtered)` toward `hardwoodColumnId`; `ColumnReaderLayerModelTest`, `ColumnReaderExactFilterTest` | done (#2091) |
 | 3 | A row read decodes each column by its repetition | | folded into step 4 |
 | 4 | One row reader, `RowReaderImpl`, decoding each column by its repetition; `NestedRowReader` and `isFlatProjection` go; questions 3 to 6 | the all-flat reads (`hardwoodRowReaderIndexed` of `run-flat.sh` and `run-narrow.sh`, `hardwoodRowIdCode`) unchanged; `hardwoodRowIdTags(Filtered)` down; the no-regression set | in review (#2092) |
-| 5 | The row reader navigates the real view (#2083): `NestedIndexMode.ALL_ITEMS`, the multi-level offsets, element validity, the flyweights' level probes and `TopLevelFieldMap`'s thresholds go; a struct's nullness is its `STRUCT` layer validity for both readers; questions 7, 8, 10 and 11; #1023 shares the real view across sibling leaves where the row reader would otherwise build it per leaf | `NestedScanBenchmark`, `rowListOfStruct`, `rowListOfList`, `hardwoodRowIdTags(Filtered)` not slower; `hardwoodRowIdCity` toward `hardwoodRowIdCode`; the all-flat reads unchanged | not started |
+| 5 | The row reader navigates the real view (#2083): `NestedIndexMode.ALL_ITEMS`, the multi-level offsets, element validity, the flyweights' level probes and `TopLevelFieldMap`'s thresholds go; a struct's nullness is its `STRUCT` layer validity for both readers; questions 7, 8, 10 and 11; #1023 shares the real view across sibling leaves where the row reader would otherwise build it per leaf | `NestedScanBenchmark`, `rowListOfStruct`, `rowListOfList`, `hardwoodRowIdTags(Filtered)` not slower; `hardwoodRowIdCity` toward `hardwoodRowIdCode`; the all-flat reads unchanged | 5a (the real view) done in #2092: `rowListOfList` 33.0 → 19.2 ms, `rowListOfStruct` 24.7 → 19.7, `hardwoodRowReaderTyped` 31.8 → 28.7, the rest unchanged or faster, #1023 not needed; 5b (typed slots) next |
 | 6 | One setup: the row reader is set up through `ColumnScan.open`, differing in exchange mode; `ColumnContext.throughLevels` goes, and `ColumnFailureTest` moves to a file with repeated columns | the no-regression set | not started |
 
 

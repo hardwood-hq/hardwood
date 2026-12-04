@@ -10,6 +10,7 @@ package dev.hardwood.internal.reader.row;
 import java.util.List;
 
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.row.PqStruct;
 import dev.hardwood.schema.ColumnSchema;
@@ -25,9 +26,9 @@ import dev.hardwood.schema.SchemaNode;
 /// A flat batch reduces each leaf's definition levels to a present bit, which cannot tell a
 /// null leaf from a null struct above it. For every struct that can be null, the leaf the
 /// struct's nullness is read from (its first projected leaf, as [PqStructImpl] reads it) keeps
-/// its definition levels in [FlatColumnBatch#definitionLevels]. From them the task that
-/// completes each batch derives, for a top-level struct, a bitmap of the rows that hold it
-/// ([FlatColumnBatch#presence]), which the reader keeps in the struct field's validity slot.
+/// its definition levels, from which the task that completes each batch derives the validity of
+/// each `STRUCT` layer above the leaf ([FlatColumnBatch#layerValidity]): the struct's nullness,
+/// as a column read has it. The reader keeps a top-level struct's in the field's validity slot.
 ///
 /// A struct the reader returns can be held past `next()`, and reads its batch's arrays on every
 /// call. A flat column refills the arrays of the holders it is handed back, so before the reader
@@ -38,23 +39,22 @@ final class FlatStructs {
 
     /// The descriptor of each field that is a struct, by field position; `null` for a primitive.
     private final TopLevelFieldMap.FieldDesc.Struct[] byField;
-    /// The column whose definition levels say whether each field's struct is present, by field
-    /// position; `-1` for a primitive and for a struct no row can leave null.
-    private final int[] presenceColumn;
-    /// Whether each payload column keeps its definition levels, by decoded index.
-    private final boolean[] keepsLevels;
+    /// Whether each payload column carries its layers' validity, by decoded index.
+    private final boolean[] witnesses;
     /// Whether each payload column is a leaf below a struct, by decoded index.
     private final boolean[] belowStruct;
     private final ColumnSchema[] columnSchemas;
+    /// The layers of each payload column, by decoded index.
+    private final NestedLevelComputer.Layers[] layers;
     private final ProjectedSchema payload;
     private NestedBatchIndex batch;
 
-    private FlatStructs(TopLevelFieldMap.FieldDesc.Struct[] byField, int[] presenceColumn, boolean[] keepsLevels,
-                        ProjectedSchema payload) {
+    private FlatStructs(TopLevelFieldMap.FieldDesc.Struct[] byField, boolean[] witnesses,
+                        NestedLevelComputer.Layers[] layers, ProjectedSchema payload) {
         this.byField = byField;
-        this.presenceColumn = presenceColumn;
-        this.keepsLevels = keepsLevels;
+        this.witnesses = witnesses;
         this.columnSchemas = payload.getProjectedColumns().toArray(new ColumnSchema[0]);
+        this.layers = layers;
         this.belowStruct = new boolean[columnSchemas.length];
         for (int column = 0; column < columnSchemas.length; column++) {
             belowStruct[column] = columnSchemas[column].fieldPath().elements().size() > 1;
@@ -69,10 +69,8 @@ final class FlatStructs {
         List<SchemaNode> rootChildren = schema.getRootNode().children();
         TopLevelFieldMap fieldMap = null;
         TopLevelFieldMap.FieldDesc.Struct[] byField = new TopLevelFieldMap.FieldDesc.Struct[fieldIndices.length];
-        int[] presenceColumn = new int[fieldIndices.length];
-        boolean[] keepsLevels = new boolean[payload.getProjectedColumnCount()];
+        boolean[] witnesses = new boolean[payload.getProjectedColumnCount()];
         for (int field = 0; field < fieldIndices.length; field++) {
-            presenceColumn[field] = -1;
             SchemaNode node = rootChildren.get(fieldIndices[field]);
             if (node instanceof SchemaNode.PrimitiveNode || !RowReaderImpl.isFlatField(node, payload)) {
                 continue;
@@ -83,53 +81,41 @@ final class FlatStructs {
             TopLevelFieldMap.FieldDesc.Struct struct =
                     (TopLevelFieldMap.FieldDesc.Struct) fieldMap.getByOriginalIndex(fieldIndices[field]);
             byField[field] = struct;
-            presenceColumn[field] = nullableWitness(struct);
-            keepLevels(struct, keepsLevels);
+            markWitnesses(struct, witnesses);
         }
-        return fieldMap == null ? null : new FlatStructs(byField, presenceColumn, keepsLevels, payload);
+        return fieldMap == null ? null : new FlatStructs(byField, witnesses, NestedBatchIndex.layersOf(schema, payload), payload);
     }
 
-    /// Whether the payload column at decoded index `column` keeps its definition levels.
-    boolean keepsLevels(int column) {
-        return column < keepsLevels.length && keepsLevels[column];
+    /// Whether the payload column at decoded index `column` carries its layers' validity.
+    boolean carriesLayers(int column) {
+        return column < witnesses.length && witnesses[column];
     }
 
-    /// The definition level at which the top-level struct whose nullness the payload column at
-    /// decoded index `column` tells is present ([FlatColumnBatch#presenceLevel]), or `0` for a
-    /// column that tells no top-level struct's.
-    int presenceLevel(int column) {
-        for (int field = 0; field < byField.length; field++) {
-            if (presenceColumn[field] == column) {
-                return byField[field].schema().maxDefinitionLevel();
-            }
-        }
-        return 0;
-    }
-
-    /// Takes the current batches of the payload columns, and writes the presence bitmap of each
-    /// struct field into `validity` at its position, [RowReaderImpl#ALL_PRESENT] for a struct no
-    /// row leaves null.
+    /// Takes the current batches of the payload columns, and writes the validity of each struct
+    /// field into `validity` at its position, [RowReaderImpl#ALL_PRESENT] for a struct no row
+    /// leaves null.
     ///
     /// @param scan the scan whose current batches these are, the payload's columns first
-    /// @param records the rows of the batches
-    void load(ColumnScan scan, int records, String fileName, long[][] validity) {
+    void load(ColumnScan scan, String fileName, long[][] validity) {
         int columnCount = columnSchemas.length;
         Object[] values = new Object[columnCount];
         long[][] columnValidity = new long[columnCount][];
-        int[][] levels = new int[columnCount][];
+        long[][][] layerValidity = new long[columnCount][][];
         for (int column = 0; column < columnCount; column++) {
             FlatColumnBatch columnBatch = scan.cursor(column).flatBatch();
             if (columnBatch != null) {
                 values[column] = columnBatch.values;
                 columnValidity[column] = columnBatch.validity;
-                levels[column] = keepsLevels[column] ? columnBatch.definitionLevels : null;
+                layerValidity[column] = columnBatch.layerValidity;
             }
         }
-        batch = NestedBatchIndex.rowAligned(values, levels, columnValidity, columnSchemas, payload, fileName, records);
+        batch = NestedBatchIndex.rowAligned(values, layerValidity, columnValidity, columnSchemas, layers, payload,
+                fileName);
         for (int field = 0; field < byField.length; field++) {
-            if (byField[field] != null) {
-                int column = presenceColumn[field];
-                validity[field] = column < 0 ? RowReaderImpl.ALL_PRESENT : scan.cursor(column).flatBatch().presence;
+            TopLevelFieldMap.FieldDesc.Struct struct = byField[field];
+            if (struct != null) {
+                long[] structValidity = batch.layerValidity(struct.firstLeafProjCol(), struct.layer());
+                validity[field] = structValidity != null ? structValidity : RowReaderImpl.ALL_PRESENT;
             }
         }
     }
@@ -145,6 +131,7 @@ final class FlatStructs {
             if (belowStruct[column] && columnBatch != null) {
                 columnBatch.values = null;
                 columnBatch.definitionLevels = null;
+                columnBatch.layerValidity = null;
             }
         }
     }
@@ -152,27 +139,19 @@ final class FlatStructs {
     /// The struct field at `field` in row `rowIndex` of the current batches, which the caller has
     /// established is present.
     PqStruct at(int field, int rowIndex) {
-        return PqStructImpl.rowAligned(batch, byField[field], rowIndex);
+        return new PqStructImpl(batch, byField[field], rowIndex);
     }
 
     /// Marks the leaf each struct at or below `struct` reads its nullness from, for every one of
     /// them that can be null.
-    private static void keepLevels(TopLevelFieldMap.FieldDesc.Struct struct, boolean[] keepsLevels) {
-        int witness = nullableWitness(struct);
-        if (witness >= 0) {
-            keepsLevels[witness] = true;
+    private static void markWitnesses(TopLevelFieldMap.FieldDesc.Struct struct, boolean[] witnesses) {
+        if (struct.layer() >= 0) {
+            witnesses[struct.firstLeafProjCol()] = true;
         }
         for (TopLevelFieldMap.FieldDesc child : struct.children()) {
             if (child instanceof TopLevelFieldMap.FieldDesc.Struct childStruct) {
-                keepLevels(childStruct, keepsLevels);
+                markWitnesses(childStruct, witnesses);
             }
         }
-    }
-
-    /// The column whose definition levels say whether `struct` is present
-    /// ([TopLevelFieldMap.FieldDesc.Struct#firstLeafProjCol()]), or `-1` when the struct and every group
-    /// above it are required.
-    private static int nullableWitness(TopLevelFieldMap.FieldDesc.Struct struct) {
-        return struct.schema().maxDefinitionLevel() == 0 ? -1 : struct.firstLeafProjCol();
     }
 }

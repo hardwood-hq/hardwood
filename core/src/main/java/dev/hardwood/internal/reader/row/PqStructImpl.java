@@ -27,54 +27,19 @@ import dev.hardwood.row.PqStruct;
 import dev.hardwood.row.PqVariant;
 import dev.hardwood.schema.SchemaNode;
 
-/// Flyweight [PqStruct] that navigates directly over column arrays.
-///
-/// Supports two modes:
-///
-/// - **Record mode**: resolves value position via `getValueIndex(projCol, rowIndex)`.
-///       Used for top-level structs.</li>
-/// - **Position mode**: uses a fixed value index directly.
-///       Used for struct elements within lists/maps.</li>
-/// - **Row-aligned**: a top-level struct over batches in which no column repeats
-///       ([NestedBatchIndex#rowAligned]) holds both: every leaf's value index is the row index,
-///       so the struct reads it as a fixed position, and keeps the row for what reads by row.
+/// Flyweight [PqStruct] that navigates directly over column arrays, at one position: the struct's
+/// index among the items of its layer, which every column below it shares. A top-level struct's
+/// position is its row; a struct element of a list or map, its element's position.
 final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchemaAccessor {
 
     private final NestedBatchIndex batch;
     private final TopLevelFieldMap.FieldDesc.Struct desc;
-    private final int rowIndex;     // >= 0 for record mode and row-aligned, -1 for position mode
-    private final int valueIndex;   // >= 0 for position mode and row-aligned, -1 for record mode
+    private final int position;
 
-    /// Record mode: value index resolved from batch offsets.
-    PqStructImpl(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.Struct desc, int rowIndex) {
+    PqStructImpl(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.Struct desc, int position) {
         this.batch = batch;
         this.desc = desc;
-        this.rowIndex = rowIndex;
-        this.valueIndex = -1;
-    }
-
-    /// A top-level struct at row `rowIndex` of row-aligned batches, whose every leaf holds the
-    /// row's value at the row's index.
-    static PqStructImpl rowAligned(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.Struct desc, int rowIndex) {
-        return new PqStructImpl(batch, desc, rowIndex, rowIndex);
-    }
-
-    /// Position mode: fixed value index (for struct elements within lists).
-    static PqStructImpl atPosition(NestedBatchIndex batch,
-                                       TopLevelFieldMap.FieldDesc.Struct desc, int valueIndex) {
-        return new PqStructImpl(batch, desc, -1, valueIndex);
-    }
-
-    private PqStructImpl(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.Struct desc,
-                             int rowIndex, int valueIndex) {
-        this.batch = batch;
-        this.desc = desc;
-        this.rowIndex = rowIndex;
-        this.valueIndex = valueIndex;
-    }
-
-    private int resolveValueIndex(int projCol) {
-        return valueIndex >= 0 ? valueIndex : batch.getValueIndex(projCol, rowIndex);
+        this.position = position;
     }
 
     /// The batch values of the binary field at `fieldIndex`, or `null` for a null value.
@@ -82,7 +47,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     /// when it is asked for, and reads its bytes in place until then.
     BinaryBatchValues binaryValuesAt(int fieldIndex) {
         int projCol = primitiveAt(fieldIndex).projectedCol();
-        if (batch.isElementNull(projCol, resolveValueIndex(projCol))) {
+        if (batch.isElementNull(projCol, position)) {
             return null;
         }
         return (BinaryBatchValues) batch.valueArrays[projCol];
@@ -90,7 +55,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     /// The position of the binary field at `fieldIndex` in [#binaryValuesAt].
     int binaryIndexAt(int fieldIndex) {
-        return resolveValueIndex(primitiveAt(fieldIndex).projectedCol());
+        return position;
     }
 
     // ==================== Primitive Types ====================
@@ -269,22 +234,22 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public PqList getList(String name) {
-        return PqListImpl.createGenericList(batch, listAt(lookupChild(name)), rowIndex, valueIndex);
+        return PqListImpl.createGenericList(batch, listAt(lookupChild(name)), position);
     }
 
     @Override
     public PqList getList(int fieldIndex) {
-        return PqListImpl.createGenericList(batch, listAt(childAt(fieldIndex)), rowIndex, valueIndex);
+        return PqListImpl.createGenericList(batch, listAt(childAt(fieldIndex)), position);
     }
 
     @Override
     public PqMap getMap(String name) {
-        return PqMapImpl.create(batch, mapAt(lookupChild(name)), rowIndex, valueIndex);
+        return PqMapImpl.create(batch, mapAt(lookupChild(name)), position);
     }
 
     @Override
     public PqMap getMap(int fieldIndex) {
-        return PqMapImpl.create(batch, mapAt(childAt(fieldIndex)), rowIndex, valueIndex);
+        return PqMapImpl.create(batch, mapAt(childAt(fieldIndex)), position);
     }
 
     @Override
@@ -370,7 +335,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private int readInt(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
-        int idx = resolveValueIndex(projCol);
+        int idx = position;
         if (batch.isElementNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
@@ -379,7 +344,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private long readLong(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
-        int idx = resolveValueIndex(projCol);
+        int idx = position;
         if (batch.isElementNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
@@ -388,7 +353,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private float readFloat(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
-        int idx = resolveValueIndex(projCol);
+        int idx = position;
         if (batch.isElementNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
@@ -400,7 +365,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private double readDouble(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
-        int idx = resolveValueIndex(projCol);
+        int idx = position;
         if (batch.isElementNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
@@ -409,7 +374,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private boolean readBoolean(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
-        int idx = resolveValueIndex(projCol);
+        int idx = position;
         if (batch.isElementNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
@@ -418,7 +383,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private String readString(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
-        int idx = resolveValueIndex(projCol);
+        int idx = position;
         if (batch.isElementNull(projCol, idx)) {
             return null;
         }
@@ -427,7 +392,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private byte[] readBinary(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
-        int idx = resolveValueIndex(projCol);
+        int idx = position;
         if (batch.isElementNull(projCol, idx)) {
             return null;
         }
@@ -436,7 +401,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private boolean testBinary(TopLevelFieldMap.FieldDesc.Primitive child, BinaryValueTest test) {
         int projCol = child.projectedCol();
-        int idx = resolveValueIndex(projCol);
+        int idx = position;
         if (batch.isElementNull(projCol, idx)) {
             throw new IllegalStateException("Field '" + child.schema().name() + "' is null");
         }
@@ -446,7 +411,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     /// The value index of `child` in the current record, or -1 when the field is null.
     private int valueIndexOrNull(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
-        int idx = resolveValueIndex(projCol);
+        int idx = position;
         return batch.isElementNull(projCol, idx) ? -1 : idx;
     }
 
@@ -495,7 +460,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     }
 
     private PqStructImpl structFlyweight(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        return new PqStructImpl(batch, structDesc, rowIndex, valueIndex);
+        return new PqStructImpl(batch, structDesc, position);
     }
 
     private PqFile readFile(TopLevelFieldMap.FieldDesc.Struct structDesc) {
@@ -506,7 +471,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     }
 
     private PqVariant readVariant(TopLevelFieldMap.FieldDesc.Variant variantDesc) {
-        int metaIdx = resolveValueIndex(variantDesc.metadataCol());
+        int metaIdx = position;
         if (batch.isElementNull(variantDesc.metadataCol(), metaIdx)) {
             return null;
         }
@@ -514,12 +479,10 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
         boolean shredded = variantDesc.root().typed() != null;
         if (shredded) {
-            // Position-mode (struct inside a list/map) would need list-aware
-            // indices inside the reassembler; record-mode uses the row index
-            // directly. No fixture exercises the former today, and silently
-            // returning bytes reassembled against row 0 would corrupt results.
-            // Fail fast until list-aware reassembly is implemented.
-            if (rowIndex < 0) {
+            // The reassembler reads a variant at any position, but no fixture exercises a
+            // shredded variant below a list or map yet (hardwood#467), so such a read is refused
+            // rather than returned untested.
+            if (variantDesc.schema().maxRepetitionLevel() > 0) {
                 throw new UnsupportedOperationException(
                         "Shredded Variant inside a repeated context (list/map element) "
                                 + "is not yet supported; field '" + variantDesc.name() + "'");
@@ -531,10 +494,10 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
                 VariantMetadata meta = new VariantMetadata(metadataBytes);
                 VariantShredReassembler reassembler = new VariantShredReassembler();
                 reassembler.setCurrentMetadata(meta);
-                byte[] value = reassembler.reassemble(variantDesc.root(), batch, rowIndex);
+                byte[] value = reassembler.reassemble(variantDesc.root(), batch, position);
                 return new PqVariantImpl(meta, value, 0);
             }
-            byte[] value = batch.getBinary(valueCol, resolveValueIndex(valueCol));
+            byte[] value = batch.getBinary(valueCol, position);
             return new PqVariantImpl(metadataBytes, value);
         }
         catch (RuntimeException e) {
@@ -603,47 +566,21 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     // ==================== Null Checks ====================
 
     private boolean isFieldNull(TopLevelFieldMap.FieldDesc child) {
-        return switch (child) {
-            case TopLevelFieldMap.FieldDesc.Primitive p -> {
-                int idx = resolveValueIndex(p.projectedCol());
-                yield batch.isElementNull(p.projectedCol(), idx);
-            }
-            case TopLevelFieldMap.FieldDesc.Struct s -> isStructNull(s);
-            case TopLevelFieldMap.FieldDesc.ListOf l ->
-                    PqListImpl.isListNull(batch, l, rowIndex, valueIndex);
-            case TopLevelFieldMap.FieldDesc.MapOf m ->
-                    PqMapImpl.isMapNull(batch, m, rowIndex, valueIndex);
-            case TopLevelFieldMap.FieldDesc.Variant v -> isVariantNull(v);
-        };
+        return batch.isNull(child, position);
     }
 
     private boolean isVariantNull(TopLevelFieldMap.FieldDesc.Variant desc) {
-        int col = desc.metadataCol() >= 0 ? desc.metadataCol() : desc.valueCol();
-        if (col < 0) {
-            return true;
-        }
-        int idx = resolveValueIndex(col);
-        int defLevel = batch.getDefLevel(col, idx);
-        return defLevel < desc.nullDefLevel();
+        return batch.isNull(desc, position);
     }
 
     private boolean isStructNull(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        int col = structDesc.firstLeafProjCol();
-        if (col < 0) {
-            return false;
-        }
-        // In position mode `valueIndex` indexes the items at the struct's repetition level; in
-        // record mode the column's record offsets give the row's first leaf.
-        int pos = valueIndex >= 0
-                ? batch.firstLeaf(col, structDesc.schema().maxRepetitionLevel(), valueIndex)
-                : batch.getValueIndex(col, rowIndex);
-        return batch.getDefLevel(col, pos) < structDesc.schema().maxDefinitionLevel();
+        return batch.isNull(structDesc, position);
     }
 
     private Object readValueImpl(TopLevelFieldMap.FieldDesc child, boolean decode) {
         return switch (child) {
             case TopLevelFieldMap.FieldDesc.Primitive p -> {
-                int idx = resolveValueIndex(p.projectedCol());
+                int idx = position;
                 if (batch.isElementNull(p.projectedCol(), idx)) {
                     yield null;
                 }
@@ -660,9 +597,9 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
                         : structFlyweight(s);
             }
             case TopLevelFieldMap.FieldDesc.ListOf l ->
-                    PqListImpl.createGenericList(batch, l, rowIndex, valueIndex);
+                    PqListImpl.createGenericList(batch, l, position);
             case TopLevelFieldMap.FieldDesc.MapOf m ->
-                    PqMapImpl.create(batch, m, rowIndex, valueIndex);
+                    PqMapImpl.create(batch, m, position);
             // Variants are self-describing; there's no raw-vs-decoded split.
             case TopLevelFieldMap.FieldDesc.Variant v -> readVariant(v);
         };

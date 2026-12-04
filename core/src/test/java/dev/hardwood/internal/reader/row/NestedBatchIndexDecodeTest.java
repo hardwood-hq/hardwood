@@ -10,10 +10,12 @@ package dev.hardwood.internal.reader.row;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.metadata.FieldPath;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.SchemaNode;
@@ -61,6 +63,7 @@ class NestedBatchIndexDecodeTest {
         ColumnSchema schema = new ColumnSchema(FieldPath.of("s", "i8"), PhysicalType.INT32,
                 RepetitionType.REQUIRED, null, 0, 0, 0, INT_8, null);
         return NestedBatchIndex.buildFromBatches(new NestedColumnBatch[] { col }, new ColumnSchema[] { schema },
-                null, null, null);
+                new NestedLevelComputer.Layers[] { NestedLevelComputer.Layers.of(new LayerKind[0], new int[0]) }, null,
+                new TopLevelFieldMap.SiblingCheck[0]);
     }
 }

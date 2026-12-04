@@ -24,6 +24,7 @@ import dev.hardwood.internal.variant.VariantValueDecoder;
 import dev.hardwood.internal.variant.VariantValueDecoder.ObjectLayout;
 import dev.hardwood.internal.variant.VariantValueEncoder;
 import dev.hardwood.metadata.LogicalType;
+import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetReadException;
 
 /// Reassembles the canonical Variant `value` bytes for a row whose Variant
@@ -48,13 +49,16 @@ public final class VariantShredReassembler {
     private int pos;
 
     /// Assemble the `value` bytes for the current row's Variant. The caller
-    /// already established that the variant group itself is non-null (metadata
-    /// def level passes); a null group is SQL NULL and never reaches here. When
+    /// already established that the variant group itself is non-null; a null
+    /// group is SQL NULL and never reaches here. When
     /// both `value` and `typed_value` are absent at the root level, the result
     /// is Variant NULL (the one-byte value `0x00`).
-    public byte[] reassemble(ShredLevel root, NestedBatchIndex batch, int rowIndex) {
+    ///
+    /// @param position the variant's position among the items of its layer: its row, for a
+    ///        top-level variant
+    public byte[] reassemble(ShredLevel root, NestedBatchIndex batch, int position) {
         pos = 0;
-        int produced = writeLevel(root, batch, rowIndex);
+        int produced = writeLevel(root, batch, position);
         if (produced < 0) {
             pos = 0;
             ensureCapacity(1);
@@ -67,47 +71,40 @@ public final class VariantShredReassembler {
 
     // ==================== Level dispatch ====================
 
-    /// Write the variant bytes for one shredded level. Returns the number of
-    /// bytes appended, or `-1` if the level represents a missing variant (both
-    /// `value` and `typed_value` absent).
-    private int writeLevel(ShredLevel level, NestedBatchIndex batch, int rowIndex) {
-        int before = pos;
+    /// Write the variant bytes for one shredded level at `position`: a row, an array element or
+    /// an object field, which every column of the level shares. Returns the number of bytes
+    /// appended, or `-1` if the level represents a missing variant (both `value` and
+    /// `typed_value` absent).
+    private int writeLevel(ShredLevel level, NestedBatchIndex batch, int position) {
         int valueCol = level.valueCol();
-        int valueIdx = valueCol >= 0 ? batch.getValueIndex(valueCol, rowIndex) : -1;
-        boolean valuePresent = valueCol >= 0 && batch.getDefLevel(valueCol, valueIdx) >= level.valueDefLevel();
+        boolean valuePresent = valueCol >= 0 && !batch.isElementNull(valueCol, position);
 
         if (level.typed() == null) {
             // Purely untyped level: only `value` carries data.
             return valuePresent
-                    ? writeRawValue(batch, valueCol, valueIdx)
+                    ? writeRawValue(batch, valueCol, position)
                     : -1;
         }
 
         return switch (level.typed()) {
-            case Typed.Primitive p -> writePrimitiveLevel(level, p, batch, rowIndex, valueCol, valueIdx, valuePresent);
-            case Typed.Array a -> writeArrayLevel(level, a, batch, rowIndex, valueCol, valueIdx, valuePresent);
-            case Typed.Object o -> writeObjectLevel(level, o, batch, rowIndex, valueCol, valueIdx, valuePresent);
+            case Typed.Primitive p -> writePrimitiveLevel(p, batch, position, valueCol, valuePresent);
+            case Typed.Array a -> writeArrayLevel(a, batch, position, valueCol, valuePresent);
+            case Typed.Object o -> writeObjectLevel(o, batch, position, valueCol, valuePresent);
         };
     }
 
     // ==================== Primitive shredding ====================
 
-    private int writePrimitiveLevel(ShredLevel level, Typed.Primitive typed,
-                                    NestedBatchIndex batch, int rowIndex,
-                                    int valueCol, int valueIdx, boolean valuePresent) {
+    private int writePrimitiveLevel(Typed.Primitive typed, NestedBatchIndex batch, int position,
+                                    int valueCol, boolean valuePresent) {
         int before = pos;
-        int typedIdx = typed.col() >= 0 ? batch.getValueIndex(typed.col(), rowIndex) : -1;
-        boolean typedPresent = typed.col() >= 0
-                && batch.getDefLevel(typed.col(), typedIdx) >= typed.defLevel()
-                && !batch.isElementNull(typed.col(), typedIdx);
-
-        if (typedPresent) {
+        if (typed.col() >= 0 && !batch.isElementNull(typed.col(), position)) {
             rejectValueAlongsideTypedValue(valuePresent);
-            encodePrimitive(typed, batch, typedIdx);
+            encodePrimitive(typed, batch, position);
             return pos - before;
         }
         if (valuePresent) {
-            writeRawValue(batch, valueCol, valueIdx);
+            writeRawValue(batch, valueCol, position);
             return pos - before;
         }
         return -1;
@@ -201,16 +198,15 @@ public final class VariantShredReassembler {
 
     // ==================== Object shredding ====================
 
-    private int writeObjectLevel(ShredLevel level, Typed.Object typed,
-                                 NestedBatchIndex batch, int rowIndex,
-                                 int valueCol, int valueIdx, boolean valuePresent) {
+    private int writeObjectLevel(Typed.Object typed, NestedBatchIndex batch, int position,
+                                 int valueCol, boolean valuePresent) {
         int before = pos;
-        boolean structPresent = isTypedValuePresent(typed.fields(), batch, rowIndex, true, typed.structDefLevel());
+        boolean structPresent = isTypedValuePresent(typed.fields(), batch, position, typed.structDefLevel());
 
         if (!structPresent) {
             // Spec: if typed_value is null, fall through to `value` — which may
             // hold a non-object payload (writer chose not to shred this row).
-            return valuePresent ? writeRawValue(batch, valueCol, valueIdx) : -1;
+            return valuePresent ? writeRawValue(batch, valueCol, position) : -1;
         }
 
         // Materialize each shredded field's bytes. Primitive-array-backed work
@@ -218,7 +214,7 @@ public final class VariantShredReassembler {
         // introduce in emitObject; allocation is per-call so recursion into
         // nested objects doesn't clobber our slots.
         int fieldCount = typed.fieldNames().length;
-        byte[] raw = valuePresent ? rawBytes(batch, valueCol, valueIdx) : null;
+        byte[] raw = valuePresent ? rawBytes(batch, valueCol, position) : null;
         ObjectLayout unshredded = valuePresent ? parseUnshreddedObject(raw) : null;
         int extraFromMerge = valuePresent ? unshredded.numElements() : 0;
         String[] names = new String[fieldCount + extraFromMerge];
@@ -226,7 +222,7 @@ public final class VariantShredReassembler {
         int count = 0;
         for (int i = 0; i < fieldCount; i++) {
             int snap = pos;
-            int produced = writeLevel(typed.fields()[i], batch, rowIndex);
+            int produced = writeLevel(typed.fields()[i], batch, position);
             if (produced < 0) {
                 pos = snap;
                 continue;
@@ -367,45 +363,28 @@ public final class VariantShredReassembler {
 
     // ==================== Array shredding ====================
 
-    private int writeArrayLevel(ShredLevel level, Typed.Array typed,
-                                NestedBatchIndex batch, int rowIndex,
-                                int valueCol, int valueIdx, boolean valuePresent) {
+    private int writeArrayLevel(Typed.Array typed, NestedBatchIndex batch, int position,
+                                int valueCol, boolean valuePresent) {
         int before = pos;
         int leafCol = firstLeafCol(typed.element());
         if (leafCol < 0) {
-            return valuePresent ? writeRawValue(batch, valueCol, valueIdx) : -1;
+            return valuePresent ? writeRawValue(batch, valueCol, position) : -1;
         }
 
-        // Distinguish typed_value-null (list group absent) from empty list by
-        // probing the leaf's def level at the record's first-leaf value index:
-        // present-but-empty lists still have a synthetic entry with def level
-        // equal to the list group's max def level; null lists have lower.
-        int probeIdx = batch.getValueIndex(leafCol, rowIndex);
-        boolean listPresent = batch.getDefLevel(leafCol, probeIdx) >= typed.listDefLevel();
-
-        if (!listPresent) {
-            if (valuePresent) {
-                return writeRawValue(batch, valueCol, valueIdx);
-            }
-            return -1;
+        // typed_value null (the list group absent) is a clear bit of the list's layer; an empty
+        // list is present and spans no element
+        int layer = batch.layerOf(leafCol, LayerKind.REPEATED, typed.listDefLevel());
+        if (batch.isLayerNull(leafCol, layer, position)) {
+            return valuePresent ? writeRawValue(batch, valueCol, position) : -1;
         }
         rejectValueAlongsideTypedValue(valuePresent);
 
-        int listStart = batch.getListStart(leafCol, rowIndex);
-        int listEnd = batch.getListEnd(leafCol, rowIndex);
-
-        List<byte[]> elements = new ArrayList<>(listEnd - listStart);
-        for (int i = listStart; i < listEnd; i++) {
-            // Synthetic placeholder rows carry a def level below the element's
-            // max def level — they mark present-but-empty lists rather than a
-            // real element. For a nested list, i addresses an outer item, not
-            // a leaf value; follow the remaining offsets before probing it.
-            int leafIdx = firstLeafIndex(typed.element(), batch, i);
-            if (batch.getDefLevel(leafCol, leafIdx) < typed.elementDefLevel()) {
-                continue;
-            }
+        int start = batch.start(leafCol, layer, position);
+        int end = batch.end(leafCol, layer, position);
+        List<byte[]> elements = new ArrayList<>(end - start);
+        for (int i = start; i < end; i++) {
             int snap = pos;
-            int produced = writeElementAt(typed.element(), batch, i);
+            int produced = writeLevel(typed.element(), batch, i);
             if (produced < 0) {
                 // Missing elements inside an array MUST be encoded as Variant
                 // null (basic type 0, tag 0) per the spec; translate here.
@@ -423,23 +402,17 @@ public final class VariantShredReassembler {
         return pos - before;
     }
 
-    /// Determine whether a typed_value object struct is non-null by probing a
-    /// leaf column inside the subtree and comparing its recorded def level to
-    /// the struct's max def level. Required because the level's `value`
-    /// column's def level reflects `value`'s nullness, not `typed_value`'s.
-    /// `index` is a row index when `rowIndexed`, else an array element's value
-    /// index; descendant arrays resolve that index to their first leaf.
-    private static boolean isTypedValuePresent(ShredLevel[] children,
-                                               NestedBatchIndex batch, int index, boolean rowIndexed,
+    /// Whether a typed_value object struct at `position` is non-null: the validity of its
+    /// `STRUCT` layer, read from a leaf column inside the subtree. Required because the level's
+    /// `value` column reflects `value`'s nullness, not `typed_value`'s. A struct without a layer
+    /// of its own (a required group) is present wherever its parent is.
+    private static boolean isTypedValuePresent(ShredLevel[] children, NestedBatchIndex batch, int position,
                                                int containerDefLevel) {
         for (ShredLevel child : children) {
             int leaf = firstLeafCol(child);
-            if (leaf < 0) {
-                continue;
-            }
-            int idx = rowIndexed ? batch.getValueIndex(leaf, index) : firstLeafIndex(child, batch, index);
-            if (batch.getDefLevel(leaf, idx) >= containerDefLevel) {
-                return true;
+            if (leaf >= 0) {
+                return !batch.isLayerNull(leaf, batch.layerOfOrNone(leaf, LayerKind.STRUCT, containerDefLevel),
+                        position);
             }
         }
         return false;
@@ -464,155 +437,6 @@ public final class VariantShredReassembler {
             }
         }
         return -1;
-    }
-
-    /// Resolve an item's first leaf position without confusing the indexes of
-    /// arrays at different repetition levels. A raw value ends the traversal.
-    private static int firstLeafIndex(ShredLevel level, NestedBatchIndex batch, int index) {
-        if (level.valueCol() >= 0 || level.typed() instanceof Typed.Primitive) {
-            return index;
-        }
-        if (level.typed() instanceof Typed.Array a) {
-            int leaf = firstLeafCol(a.element());
-            int childIndex = batch.getLevelStart(leaf, a.elementRepLevel() - 1, index);
-            return firstLeafIndex(a.element(), batch, childIndex);
-        }
-        if (level.typed() instanceof Typed.Object o) {
-            for (ShredLevel field : o.fields()) {
-                if (firstLeafCol(field) >= 0) {
-                    return firstLeafIndex(field, batch, index);
-                }
-            }
-        }
-        return index;
-    }
-
-    /// Write one array element. Elements inside a shredded list use the
-    /// value-index derived from the list's multi-level offsets — supplied
-    /// directly by the caller as `elementIdx`, not via a row-index lookup.
-    private int writeElementAt(ShredLevel element, NestedBatchIndex batch, int elementIdx) {
-        int before = pos;
-        int valueCol = element.valueCol();
-        boolean valuePresent = valueCol >= 0 && batch.getDefLevel(valueCol, elementIdx) >= element.valueDefLevel();
-
-        if (element.typed() == null) {
-            if (valuePresent) {
-                writeRawValue(batch, valueCol, elementIdx);
-                return pos - before;
-            }
-            return -1;
-        }
-        return switch (element.typed()) {
-            case Typed.Primitive p -> writeElementPrimitive(element, p, batch, elementIdx, valueCol, valuePresent);
-            case Typed.Array a ->
-                // Nested list inside list — resolve inner list boundaries via
-                // the multi-level offsets of a leaf inside the inner element.
-                    writeElementNestedArray(element, a, batch, elementIdx, valueCol, valuePresent);
-            case Typed.Object o -> writeElementObject(element, o, batch, elementIdx, valueCol, valuePresent);
-        };
-    }
-
-    private int writeElementPrimitive(ShredLevel level, Typed.Primitive typed,
-                                      NestedBatchIndex batch, int elementIdx,
-                                      int valueCol, boolean valuePresent) {
-        int before = pos;
-        int typedCol = typed.col();
-        if (typedCol >= 0
-                && batch.getDefLevel(typedCol, elementIdx) >= typed.defLevel()
-                && !batch.isElementNull(typedCol, elementIdx)) {
-            rejectValueAlongsideTypedValue(valuePresent);
-            encodePrimitive(typed, batch, elementIdx);
-            return pos - before;
-        }
-        if (valuePresent) {
-            writeRawValue(batch, valueCol, elementIdx);
-            return pos - before;
-        }
-        return -1;
-    }
-
-    private int writeElementObject(ShredLevel level, Typed.Object typed,
-                                   NestedBatchIndex batch, int elementIdx,
-                                   int valueCol, boolean valuePresent) {
-        // Mirrors writeObjectLevel but with elementIdx instead of rowIndex for
-        // the children's value index.
-        int before = pos;
-        if (!isTypedValuePresent(typed.fields(), batch, elementIdx, false, typed.structDefLevel())) {
-            return valuePresent ? writeRawValue(batch, valueCol, elementIdx) : -1;
-        }
-        int fieldCount = typed.fieldNames().length;
-        byte[] raw = valuePresent ? rawBytes(batch, valueCol, elementIdx) : null;
-        ObjectLayout unshredded = valuePresent ? parseUnshreddedObject(raw) : null;
-        int extraFromMerge = valuePresent ? unshredded.numElements() : 0;
-        String[] names = new String[fieldCount + extraFromMerge];
-        byte[][] values = new byte[fieldCount + extraFromMerge][];
-        int count = 0;
-        for (int i = 0; i < fieldCount; i++) {
-            int snap = pos;
-            int produced = writeElementAt(typed.fields()[i], batch, elementIdx);
-            if (produced < 0) {
-                pos = snap;
-                continue;
-            }
-            byte[] fieldBytes = new byte[produced];
-            System.arraycopy(scratch, snap, fieldBytes, 0, produced);
-            pos = snap;
-            names[count] = typed.fieldNames()[i];
-            values[count] = fieldBytes;
-            count++;
-        }
-        if (valuePresent) {
-            count = mergeUnshreddedObject(raw, unshredded, names, values, count);
-        }
-        emitObject(names, values, count);
-        return pos - before;
-    }
-
-    private int writeElementNestedArray(ShredLevel level, Typed.Array typed,
-                                        NestedBatchIndex batch, int elementIdx,
-                                        int valueCol, boolean valuePresent) {
-        // elementIdx addresses the parent array's items; the schema's absolute
-        // repetition level selects this array's own offset table.
-        int before = pos;
-        int innerLeaf = firstLeafCol(typed.element());
-        if (innerLeaf < 0) {
-            return valuePresent ? writeRawValue(batch, valueCol, elementIdx) : -1;
-        }
-        int innerStart = batch.getLevelStart(innerLeaf, typed.elementRepLevel() - 1, elementIdx);
-        int innerEnd = batch.getLevelEnd(innerLeaf, typed.elementRepLevel() - 1, elementIdx);
-        // Present-but-empty lists still carry a synthetic entry at `innerStart`
-        // whose def level reports the list's max def level; truly-null lists
-        // carry a lower def level at that position. `innerStart == innerEnd`
-        // just means there are no real elements — the synthetic entry (if any)
-        // sits at `innerStart`, which is the valid probe position either way.
-        int probeIdx = firstLeafIndex(typed.element(), batch, innerStart);
-        boolean listPresent = probeIdx < batch.valueCounts[innerLeaf]
-                && batch.getDefLevel(innerLeaf, probeIdx) >= typed.listDefLevel();
-        if (!listPresent) {
-            return valuePresent ? writeRawValue(batch, valueCol, elementIdx) : -1;
-        }
-        rejectValueAlongsideTypedValue(valuePresent);
-        List<byte[]> inner = new ArrayList<>(innerEnd - innerStart);
-        for (int i = innerStart; i < innerEnd; i++) {
-            int leafIdx = firstLeafIndex(typed.element(), batch, i);
-            if (batch.getDefLevel(innerLeaf, leafIdx) < typed.elementDefLevel()) {
-                continue;
-            }
-            int snap = pos;
-            int produced = writeElementAt(typed.element(), batch, i);
-            if (produced < 0) {
-                pos = snap;
-                ensureCapacity(1);
-                pos = VariantValueEncoder.writeNull(scratch, pos);
-                produced = pos - snap;
-            }
-            byte[] bytes = new byte[produced];
-            System.arraycopy(scratch, snap, bytes, 0, produced);
-            pos = snap;
-            inner.add(bytes);
-        }
-        emitArray(inner);
-        return pos - before;
     }
 
     private void emitArray(List<byte[]> elements) {

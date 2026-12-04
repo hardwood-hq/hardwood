@@ -58,58 +58,16 @@ final class PqMapImpl implements PqMap {
 
     // ==================== Factory Methods ====================
 
-    static PqMap create(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.MapOf mapDesc,
-                        int rowIndex, int valueIndex) {
+    /// The map `mapDesc` describes at `position`, or `null` where it is null. Its entries are the
+    /// positions its layer's offsets give, which the key's and the value's columns share.
+    static PqMap create(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.MapOf mapDesc, int position) {
         int keyProjCol = mapDesc.keyProjCol();
-        int mlLevel = mapDesc.schema().maxRepetitionLevel();
-
-        int start, end;
-        if (valueIndex >= 0 && mlLevel > 0) {
-            start = batch.getLevelStart(keyProjCol, mlLevel, valueIndex);
-            end = batch.getLevelEnd(keyProjCol, mlLevel, valueIndex);
-        } else {
-            start = batch.getListStart(keyProjCol, rowIndex);
-            end = batch.getListEnd(keyProjCol, rowIndex);
+        int layer = mapDesc.layer();
+        if (batch.isLayerNull(keyProjCol, layer, position)) {
+            return null;
         }
-
-        int defLevel = batch.getDefLevel(keyProjCol, leafIndex(batch, mapDesc, keyProjCol, start));
-        if (defLevel < mapDesc.nullDefLevel()) {
-            return null; // null map
-        }
-        if (defLevel < mapDesc.entryDefLevel()) {
-            // Empty map
-            return new PqMapImpl(batch, mapDesc, start, start);
-        }
-        return new PqMapImpl(batch, mapDesc, start, end);
-    }
-
-    static boolean isMapNull(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.MapOf mapDesc,
-                             int rowIndex, int valueIndex) {
-        int keyProjCol = mapDesc.keyProjCol();
-        int mlLevel = mapDesc.schema().maxRepetitionLevel();
-
-        int start;
-        if (valueIndex >= 0 && mlLevel > 0) {
-            start = batch.getLevelStart(keyProjCol, mlLevel, valueIndex);
-        } else {
-            start = batch.getListStart(keyProjCol, rowIndex);
-        }
-
-        int defLevel = batch.getDefLevel(keyProjCol, leafIndex(batch, mapDesc, keyProjCol, start));
-        return defLevel < mapDesc.nullDefLevel();
-    }
-
-    /// The position in the values of column `projCol`, a leaf under the key or the value of
-    /// `mapDesc`, of the first leaf of entry `entryIdx`.
-    ///
-    /// Entries are counted by the map's own repetition level: `entryIdx` indexes the items one
-    /// level below the map's. A leaf with no repetition of its own inside the entry (a primitive
-    /// key or value, or a field of a struct of them) holds one value per entry, at the entry's
-    /// index. A leaf under a list or map inside the entry holds any number of them, and the
-    /// entry's first is found by following the column's offsets down from the entry level.
-    private static int leafIndex(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.MapOf mapDesc,
-                                 int projCol, int entryIdx) {
-        return batch.firstLeaf(projCol, mapDesc.schema().maxRepetitionLevel() + 1, entryIdx);
+        return new PqMapImpl(batch, mapDesc, batch.start(keyProjCol, layer, position),
+                batch.end(keyProjCol, layer, position));
     }
 
     // ==================== PqMap Interface ====================
@@ -321,26 +279,24 @@ final class PqMapImpl implements PqMap {
     /// The value of a group-valued map at `valueIdx`, `null` for a primitive value. A `FILE`
     /// value is read as a [PqFile] when `decode`, and as the struct of its children otherwise.
     private Object groupValueAt(int valueIdx, boolean decode) {
-        return groupAt(mapDesc.valueDesc(), mapDesc.valueProjCol(), valueIdx, decode);
+        return groupAt(mapDesc.valueDesc(), valueIdx, decode);
     }
 
     /// The key of a group-keyed map at `keyIdx`, `null` for a primitive key, on the terms of
     /// [#groupValueAt].
     private Object groupKeyAt(int keyIdx, boolean decode) {
-        return groupAt(mapDesc.keyDesc(), mapDesc.keyProjCol(), keyIdx, decode);
+        return groupAt(mapDesc.keyDesc(), keyIdx, decode);
     }
 
     /// The group `desc` describes, the key or the value of entry `entryIdx`, `null` when `desc`
     /// is `null` for a primitive.
-    ///
-    /// @param projCol the projected column of the group's first leaf
-    private Object groupAt(TopLevelFieldMap.FieldDesc desc, int projCol, int entryIdx, boolean decode) {
+    private Object groupAt(TopLevelFieldMap.FieldDesc desc, int entryIdx, boolean decode) {
         return switch (desc) {
             case TopLevelFieldMap.FieldDesc.Struct structDesc -> decode && structDesc.schema().isFile()
-                    ? fileAt(structDesc, projCol, entryIdx)
-                    : structAt(structDesc, projCol, entryIdx);
-            case TopLevelFieldMap.FieldDesc.ListOf listDesc -> PqListImpl.createGenericList(batch, listDesc, -1, entryIdx);
-            case TopLevelFieldMap.FieldDesc.MapOf innerMapDesc -> PqMapImpl.create(batch, innerMapDesc, -1, entryIdx);
+                    ? fileAt(structDesc, entryIdx)
+                    : structAt(structDesc, entryIdx);
+            case TopLevelFieldMap.FieldDesc.ListOf listDesc -> PqListImpl.createGenericList(batch, listDesc, entryIdx);
+            case TopLevelFieldMap.FieldDesc.MapOf innerMapDesc -> PqMapImpl.create(batch, innerMapDesc, entryIdx);
             case TopLevelFieldMap.FieldDesc.Variant variantDesc -> variantAt(variantDesc, entryIdx);
             case TopLevelFieldMap.FieldDesc.Primitive primitive -> null;
             case null -> null;
@@ -351,22 +307,12 @@ final class PqMapImpl implements PqMap {
         if (!(mapDesc.valueDesc() instanceof TopLevelFieldMap.FieldDesc.Struct structDesc)) {
             throw new IllegalArgumentException("Value is not a struct");
         }
-        return structAt(structDesc, mapDesc.valueProjCol(), valueIdx);
+        return structAt(structDesc, valueIdx);
     }
 
     /// The struct `structDesc` describes at entry `entryIdx`, or `null` when it is null.
-    ///
-    /// @param projCol the projected column of the struct's first leaf, which may lie deeper than
-    ///        the struct's own primitives (a leaf inside a list inside the struct); its def level
-    ///        is read at the entry's first leaf in it
-    private PqStructImpl structAt(TopLevelFieldMap.FieldDesc.Struct structDesc, int projCol, int entryIdx) {
-        if (projCol >= 0) {
-            int defLevel = batch.getDefLevel(projCol, leafIndex(batch, mapDesc, projCol, entryIdx));
-            if (defLevel < structDesc.schema().maxDefinitionLevel()) {
-                return null;
-            }
-        }
-        return PqStructImpl.atPosition(batch, structDesc, entryIdx);
+    private PqStructImpl structAt(TopLevelFieldMap.FieldDesc.Struct structDesc, int entryIdx) {
+        return batch.isNull(structDesc, entryIdx) ? null : new PqStructImpl(batch, structDesc, entryIdx);
     }
 
     private boolean isFileValued() {
@@ -376,11 +322,11 @@ final class PqMapImpl implements PqMap {
     private PqFile fileValueAt(int valueIdx) {
         TopLevelFieldMap.FieldDesc.Struct desc =
                 FileValues.fileDesc(mapDesc.valueDesc(), "The value of map '" + mapDesc.schema().name() + "'");
-        return fileAt(desc, mapDesc.valueProjCol(), valueIdx);
+        return fileAt(desc, valueIdx);
     }
 
-    private PqFile fileAt(TopLevelFieldMap.FieldDesc.Struct desc, int projCol, int entryIdx) {
-        PqStructImpl group = structAt(desc, projCol, entryIdx);
+    private PqFile fileAt(TopLevelFieldMap.FieldDesc.Struct desc, int entryIdx) {
+        PqStructImpl group = structAt(desc, entryIdx);
         return group == null ? null : FileValues.read(group, desc, batch);
     }
 
@@ -389,7 +335,7 @@ final class PqMapImpl implements PqMap {
         if (!(vDesc instanceof TopLevelFieldMap.FieldDesc.ListOf listDesc)) {
             throw new IllegalArgumentException("Value is not a list");
         }
-        return PqListImpl.createGenericList(batch, listDesc, -1, valueIdx);
+        return PqListImpl.createGenericList(batch, listDesc, valueIdx);
     }
 
     private PqMap mapValueAt(int valueIdx) {
@@ -397,7 +343,7 @@ final class PqMapImpl implements PqMap {
         if (!(vDesc instanceof TopLevelFieldMap.FieldDesc.MapOf innerMapDesc)) {
             throw new IllegalArgumentException("Value is not a map");
         }
-        return PqMapImpl.create(batch, innerMapDesc, -1, valueIdx);
+        return PqMapImpl.create(batch, innerMapDesc, valueIdx);
     }
 
     private PqVariant variantValueAt(int valueIdx) {
@@ -410,9 +356,8 @@ final class PqMapImpl implements PqMap {
 
     private PqVariant variantAt(TopLevelFieldMap.FieldDesc.Variant variantDesc, int valueIdx) {
         if (variantDesc.root().typed() != null) {
-            // Shredded variants in repeated contexts need position-aware
-            // reassembly (tracked in hardwood#467); the unshredded path
-            // below works today.
+            // No fixture exercises a shredded variant in a map yet (hardwood#467), so such a
+            // read is refused rather than returned untested; the unshredded path below is read.
             throw new UnsupportedOperationException(
                     "Shredded Variant inside a map value is not yet supported");
         }
@@ -435,11 +380,9 @@ final class PqMapImpl implements PqMap {
         if (valueProjCol < 0) {
             return true;
         }
-        // Compare against the value node's own max def level (not the leaf
-        // primitive's), so a non-null complex value with null primitive
-        // descendants is not misreported as null.
-        int defLevel = batch.getDefLevel(valueProjCol, leafIndex(batch, mapDesc, valueProjCol, valueIdx));
-        return valueSchema != null && defLevel < valueSchema.maxDefinitionLevel();
+        // A group value's nullness is its layer's, not its first leaf's
+        TopLevelFieldMap.FieldDesc valueDesc = mapDesc.valueDesc();
+        return valueDesc != null ? batch.isNull(valueDesc, valueIdx) : batch.isElementNull(valueProjCol, valueIdx);
     }
 
     private Object readValueAt(int valueIdx) {

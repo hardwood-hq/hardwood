@@ -27,7 +27,6 @@ import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ColumnRequests;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.SchemaPathResolver;
@@ -81,9 +80,6 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
     private final int[] nestedProjected;
     private final ColumnSchema[] nestedSchemas;
     private final NestedColumnBatch[] nestedBatches;
-    /// Whether the nested batches arrive without element validity, so that [#refresh] derives it
-    /// from the definition levels.
-    private final boolean deriveElementValidity;
 
     /// View index by file leaf-column index, `-1` for a column indexed access does not reach.
     private final int[] indexByColumn;
@@ -97,7 +93,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
 
     private PredicateView(int[] flatProjected, ColumnSchema[] flatSchemas, StringToIntMap flatSlotByName,
                           NestedBatchDataView nestedView, int[] nestedProjected, ColumnSchema[] nestedSchemas,
-                          boolean deriveElementValidity, int[] indexByColumn,
+                          int[] indexByColumn,
                           int variantLeafBase, int[] variantLeafCols) {
         this.flatProjected = flatProjected;
         this.flatSchemas = flatSchemas;
@@ -109,7 +105,6 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
         this.nestedProjected = nestedProjected;
         this.nestedSchemas = nestedSchemas;
         this.nestedBatches = new NestedColumnBatch[nestedProjected.length];
-        this.deriveElementValidity = deriveElementValidity;
         this.indexByColumn = indexByColumn;
         this.variantLeafBase = variantLeafBase;
         this.variantLeafCols = variantLeafCols;
@@ -122,11 +117,8 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
     /// @param resolved the predicate
     /// @param nestedAt whether the column at an decoded column index arrives as a
     ///        [NestedColumnBatch] rather than a flat [FlatColumnBatch]
-    /// @param deriveElementValidity whether the nested batches arrive without
-    ///        [NestedColumnBatch#elementValidity], for [#refresh] to derive it
     public static PredicateView create(FileSchema schema, ProjectedSchema decoded,
-                                       ResolvedPredicate resolved, IntPredicate nestedAt,
-                                       boolean deriveElementValidity) {
+                                       ResolvedPredicate resolved, IntPredicate nestedAt) {
         int[] columns = predicateColumns(resolved);
 
         List<Integer> flatColumns = new ArrayList<>();
@@ -161,7 +153,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
 
         if (nestedColumns.isEmpty()) {
             return new PredicateView(flatProjected, flatSchemas, flatSlotByName,
-                    null, new int[0], new ColumnSchema[0], deriveElementValidity, indexByColumn,
+                    null, new int[0], new ColumnSchema[0], indexByColumn,
                     flatCount, new int[0]);
         }
         ProjectedSchema nestedProjection = ProjectedSchema.create(schema,
@@ -189,7 +181,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
         }
         return new PredicateView(flatProjected, flatSchemas, flatSlotByName,
                 new NestedBatchDataView(schema, nestedProjection), nestedProjected, nestedSchemas,
-                deriveElementValidity, indexByColumn,
+                indexByColumn,
                 variantLeafBase, Arrays.copyOf(variantLeafCols, variantLeafCount));
     }
 
@@ -329,12 +321,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
         }
         if (nestedView != null) {
             for (int j = 0; j < nestedProjected.length; j++) {
-                NestedColumnBatch batch = nestedBatches[nestedProjected[j]];
-                if (deriveElementValidity) {
-                    batch.elementValidity = NestedLevelComputer.computeElementValidity(
-                            batch.definitionLevels, batch.valueCount, nestedSchemas[j].maxDefinitionLevel());
-                }
-                this.nestedBatches[j] = batch;
+                this.nestedBatches[j] = nestedBatches[nestedProjected[j]];
             }
             nestedView.setBatchData(this.nestedBatches, nestedSchemas, fileName);
         }

@@ -31,14 +31,14 @@ public final class FlatColumnBatch extends DecodedColumnBatch {
     /// whose reader took them as it does the [#values], gets new ones from the fill, as it
     /// gets new values.
     public boolean keepsDefinitionLevels;
-    /// The definition level at which a top-level struct above the leaf is present, for the leaf
-    /// a reader tells the struct's nullness from; `0` for any other column. Such a column keeps
-    /// its [#definitionLevels], and the task that completes a batch derives [#presence] from them.
-    public int presenceLevel;
-    /// A set bit for each row whose definition level reaches [#presenceLevel], packed as
-    /// [#validity] is; `null` for a column without a presence level. Its words past the batch's
-    /// rows are unspecified.
-    public long[] presence;
+    /// The thresholds of the `STRUCT` layers above the leaf whose validity a reader reads from this
+    /// column, outermost first; `null` for any other column. Such a column keeps its
+    /// [#definitionLevels], and the task that completes a batch derives [#layerValidity] from them.
+    public int[] layerThresholds;
+    /// The validity of each of the [#layerThresholds]' layers over the batch's rows (set bit =
+    /// present), packed as [#validity] is, in the order of the thresholds; `null` for a column
+    /// without layer thresholds. Words past the batch's rows are unspecified.
+    public long[][] layerValidity;
     /// The rows [#values] was allocated for, at least [#recordCount]. A batch ended early,
     /// at a file or by a row cap, can hold far fewer rows than its arrays have room for, and
     /// a detaching exchange limits its ready queue by this so that the limit bounds memory.
@@ -51,13 +51,20 @@ public final class FlatColumnBatch extends DecodedColumnBatch {
     /// `(batchCapacity + 63) >>> 6` and overwritten on every batch-matcher test call.
     public long[] matches;
 
-    /// Derives [#presence] for the batch's `records` rows from its [#definitionLevels].
-    public void markPresence(int records) {
+    /// Derives [#layerValidity] for the batch's `records` rows from its [#definitionLevels].
+    public void markLayers(int records) {
         int words = (records + 63) >>> 6;
-        if (presence == null || presence.length < words) {
-            presence = new long[words];
+        if (layerValidity == null) {
+            layerValidity = new long[layerThresholds.length][];
         }
-        NestedLevelComputer.markReaching(definitionLevels, records, presenceLevel, presence);
+        for (int k = 0; k < layerThresholds.length; k++) {
+            long[] validity = layerValidity[k];
+            if (validity == null || validity.length < words) {
+                validity = new long[words];
+                layerValidity[k] = validity;
+            }
+            NestedLevelComputer.markReaching(definitionLevels, records, layerThresholds[k], validity);
+        }
     }
 
     /// The bitmaps a compound filter fragment keeps a child's mask in while it combines it with

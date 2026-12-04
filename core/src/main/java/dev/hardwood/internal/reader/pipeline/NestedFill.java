@@ -26,8 +26,8 @@ import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.schema.ColumnSchema;
 
 /// Fills a sealed [NestedCell]: allocates its batch's arrays at their final size from its
-/// segments' decoded pages, writes each segment from its page, and computes the batch's index
-/// ([NestedIndex]).
+/// segments' decoded pages, writes each segment from its page, and, on the `REAL_VIEW` path,
+/// builds the batch's real view.
 ///
 /// Each segment's values are one contiguous run of its page's kept values, read in place from the
 /// page's bytes through a cursor of its own, and through its kept runs for a masked page. A segment
@@ -145,7 +145,6 @@ final class NestedFill {
         batch.filterAlwaysMatches = cell.alwaysMatches;
         batch.realView = realView;
         batch.realValues = realView != null ? out : null;
-        NestedIndex.compute(batch, definitionLevels, repetitionLevels, maxDefinitionLevel, layers, mode);
         if (viewLevels != null) {
             // A cell of very long lists holds more values than a batch has rows
             viewLevels.trim();
