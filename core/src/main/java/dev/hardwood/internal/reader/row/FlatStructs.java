@@ -150,7 +150,7 @@ final class FlatStructs {
     /// The struct field at `field` in row `rowIndex` of the current batches, which the caller has
     /// established is present.
     PqStruct at(int field, int rowIndex) {
-        return new PqStructImpl(batch, byField[field], rowIndex);
+        return PqStructImpl.rowAligned(batch, byField[field], rowIndex);
     }
 
     /// Sets a bit for every row whose definition level reaches the struct's own, in the field's
