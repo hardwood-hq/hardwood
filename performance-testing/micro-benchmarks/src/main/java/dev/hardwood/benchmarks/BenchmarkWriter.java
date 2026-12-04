@@ -27,7 +27,10 @@ import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 /// Shared parquet-java writer plumbing for the benchmark corpus generators. Every
 /// fixture is written the same way — DataPageV2 (or V1 via `-Dperf.pageVersion=v1`),
 /// uncompressed, dictionary-free, 3-level compliant lists — so a scan measures level
-/// handling and value copy rather than codec or dictionary cost.
+/// handling and value decode rather than codec or dictionary cost. Without a dictionary,
+/// parquet-java writes `INT32` and `INT64` columns `DELTA_BINARY_PACKED` and
+/// `FIXED_LEN_BYTE_ARRAY` columns `DELTA_BYTE_ARRAY` on v2 pages, all three `PLAIN` on v1
+/// pages, and `FLOAT` and `DOUBLE` columns `PLAIN` on both.
 public final class BenchmarkWriter {
 
     /// Mean list length for the variable-length fixtures.
