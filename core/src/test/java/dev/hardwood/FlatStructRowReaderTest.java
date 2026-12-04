@@ -17,12 +17,15 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.IntPredicate;
+import java.util.function.LongPredicate;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.internal.predicate.BatchFilterCompiler;
@@ -31,6 +34,7 @@ import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
@@ -56,8 +60,9 @@ class FlatStructRowReaderTest {
     static Path dir;
 
     /// `id`, an optional struct `s` holding an optional struct `inner`, a required struct `r` of
-    /// the remaining physical types, a required struct `q` of one optional leaf, and a `tags`
-    /// list, which a projection may hold beside the structs.
+    /// the remaining physical types, a required struct `q` of one optional leaf, an optional
+    /// struct `t` holding a required struct `g` of one optional leaf, and a `tags` list, which a
+    /// projection may hold beside the structs.
     private static Path structs;
 
     @BeforeAll
@@ -82,6 +87,9 @@ class FlatStructRowReaderTest {
                         .primitive("blob", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL))
                 .struct("q", RepetitionType.REQUIRED, q -> q
                         .primitive("o", PhysicalType.INT32, RepetitionType.OPTIONAL))
+                .struct("t", RepetitionType.OPTIONAL, t -> t
+                        .struct("g", RepetitionType.REQUIRED, g -> g
+                                .primitive("x", PhysicalType.INT32, RepetitionType.OPTIONAL)))
                 .list("tags", RepetitionType.OPTIONAL,
                         element -> element.primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
                 .build();
@@ -106,6 +114,19 @@ class FlatStructRowReaderTest {
                             q.setInt("o", id);
                         }
                     });
+                    if (id % 4 == 0) {
+                        row.setNull("t");
+                    }
+                    else {
+                        row.setStruct("t", t -> t.setStruct("g", g -> {
+                            if (id % 3 == 0) {
+                                g.setNull("x");
+                            }
+                            else {
+                                g.setInt("x", id);
+                            }
+                        }));
+                    }
                     row.setList("tags", tags -> tags.addLong(id));
                 });
             }
@@ -188,22 +209,104 @@ class FlatStructRowReaderTest {
         assertThat(readFlatAndNested(FilterPredicate.isNotNull("q"))).hasSize(ROWS);
     }
 
-    /// Null tests on an optional struct, which the row reader answers from the definition levels
-    /// its leaves keep: `s` is null on every sixth row, and `inner` on some rows where `s` is
-    /// present.
-    static Stream<FilterPredicate> structNullFilters() {
+    /// Null tests on an optional struct, which both readers answer from the validity of its layer:
+    /// `s` is null on every sixth row and `inner` on two more of each six, where its leaves are
+    /// all null. `g`, a required struct in the optional `t`, is null exactly where `t` is, every
+    /// fourth row, though its leaf is null on every third: a required group reads the layer of
+    /// the optional group above it.
+    static Stream<Arguments> structNullFilters() {
         return Stream.of(
-                FilterPredicate.isNull("s"),
-                FilterPredicate.isNotNull("s"),
-                FilterPredicate.isNull("s.inner"),
-                FilterPredicate.and(FilterPredicate.isNotNull("s"), FilterPredicate.isNull("s.inner")),
-                FilterPredicate.or(FilterPredicate.isNull("s.inner"), FilterPredicate.gt("id", 4_900L)));
+                Arguments.of(FilterPredicate.isNull("s"), (LongPredicate) id -> id % 6 == 0),
+                Arguments.of(FilterPredicate.isNotNull("s"), (LongPredicate) id -> id % 6 != 0),
+                Arguments.of(FilterPredicate.isNull("s.inner"), innerNull()),
+                Arguments.of(FilterPredicate.and(FilterPredicate.isNotNull("s"), FilterPredicate.isNull("s.inner")),
+                        (LongPredicate) id -> id % 6 == 1 || id % 6 == 5),
+                Arguments.of(FilterPredicate.or(FilterPredicate.isNull("s.inner"), FilterPredicate.gt("id", 4_900L)),
+                        innerNull().or(id -> id > 4_900)),
+                Arguments.of(FilterPredicate.isNull("t.g"), (LongPredicate) id -> id % 4 == 0),
+                Arguments.of(FilterPredicate.isNotNull("t.g"), (LongPredicate) id -> id % 4 != 0));
+    }
+
+    private static LongPredicate innerNull() {
+        return id -> id % 6 == 0 || id % 6 == 1 || id % 6 == 5;
     }
 
     @ParameterizedTest
     @MethodSource("structNullFilters")
-    void nullTestsOnAStructAsTheNestedReaderDoes(FilterPredicate filter) throws Exception {
-        assertThat(readFlatAndNested(filter)).isNotEmpty();
+    void nullTestsOnAStructSelectTheRowsTheStructIsAbsentFrom(FilterPredicate filter, LongPredicate expected)
+            throws Exception {
+        List<Long> expectedIds = LongStream.range(0, ROWS).filter(expected).boxed().toList();
+        readFlatAndNested(filter);
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs))) {
+            assertThat(rowIds(reader, filter, "id", "s", "r")).isEqualTo(expectedIds);
+            assertThat(rowIds(reader, filter, "id", "t", "tags")).isEqualTo(expectedIds);
+            // the leaf the test reads as a filter-only column, and as a payload column the read
+            // compacts to the selection after evaluating it
+            assertThat(columnIds(reader, filter, "id")).isEqualTo(expectedIds);
+            assertThat(columnIds(reader, filter, "id", "s.a", "t.g.x")).isEqualTo(expectedIds);
+        }
+    }
+
+    private static List<Long> rowIds(ParquetFileReader reader, FilterPredicate filter, String... columns)
+            throws IOException {
+        List<Long> ids = new ArrayList<>();
+        try (RowReader rows = filtered(reader, filter, columns)) {
+            while (rows.hasNext()) {
+                rows.next();
+                ids.add(rows.getLong("id"));
+            }
+        }
+        return ids;
+    }
+
+    private static List<Long> columnIds(ParquetFileReader reader, FilterPredicate filter, String... columns)
+            throws IOException {
+        List<Long> ids = new ArrayList<>();
+        try (ColumnReaders readers = reader.buildColumnReaders(ColumnProjection.columns(columns)).filter(filter)
+                .build()) {
+            while (readers.nextBatch()) {
+                long[] values = readers.getColumnReader("id").getLongs();
+                for (int i = 0; i < readers.getRecordCount(); i++) {
+                    ids.add(values[i]);
+                }
+            }
+        }
+        return ids;
+    }
+
+    /// A struct's typed accessors by index read a primitive child straight from its column; a
+    /// null value, a group child and a child of another physical type fail as the descriptor path
+    /// always made them.
+    @Test
+    void typedAccessorsByIndexFailOnANullAGroupAndAnotherType() throws Exception {
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs));
+             RowReader rows = filtered(reader, FilterPredicate.eq("id", 2L), "id", "s", "r")) {
+            assertThat(rows.hasNext()).isTrue();
+            rows.next();
+            PqStruct s = rows.getStruct("s");
+            PqStruct inner = s.getStruct("inner");
+            PqStruct r = rows.getStruct("r");
+            assertThat(s.getInt(0)).isEqualTo(2);
+            assertThat(r.getLong(0)).isEqualTo(-2L);
+            assertThat(r.getBoolean(1)).isTrue();
+            assertThatThrownBy(() -> inner.getDouble(0))
+                    .isExactlyInstanceOf(NullPointerException.class)
+                    .hasMessage("Field 'x' is null");
+            assertThatThrownBy(() -> s.getLong(2))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Field 'inner' is not a primitive type");
+            assertThatThrownBy(() -> r.getInt(0))
+                    .isExactlyInstanceOf(ClassCastException.class)
+                    .hasMessage("class [J cannot be cast to class [I ([J and [I are in module java.base of loader "
+                            + "'bootstrap')");
+            assertThatThrownBy(() -> r.getBoolean(0))
+                    .isExactlyInstanceOf(ClassCastException.class)
+                    .hasMessage("class [J cannot be cast to class [Z ([J and [Z are in module java.base of loader "
+                            + "'bootstrap')");
+            assertThatThrownBy(() -> r.getDouble(7))
+                    .isExactlyInstanceOf(IndexOutOfBoundsException.class)
+                    .hasMessage("Field index 7 is out of bounds for a struct of 6 fields");
+        }
     }
 
     /// `s.a` and `id` each appear in both arms of the `OR`, which no batch matcher can hold, so

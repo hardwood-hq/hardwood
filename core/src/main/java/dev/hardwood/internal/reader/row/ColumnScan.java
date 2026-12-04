@@ -10,6 +10,7 @@ package dev.hardwood.internal.reader.row;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 
 import dev.hardwood.internal.ExceptionContext;
@@ -123,9 +124,10 @@ public final class ColumnScan implements Closeable {
     }
 
     /// What the flat batches of each decoded column carry beside their values and validity, by
-    /// decoded index: whether they keep the column's definition levels, and, for a row read,
-    /// whether they carry the validity of the column's `STRUCT` layers, which the task completing a
-    /// batch derives from the levels.
+    /// decoded index: whether they keep the column's definition levels, and whether they carry the
+    /// validity of the column's `STRUCT` layers, which the task completing a batch derives from the
+    /// levels. A flat column a filter's null test on a group names carries its layers' validity in
+    /// any read, whatever these say.
     public record FlatLevels(boolean[] keepsLevels, boolean[] carriesLayers) {
 
         /// The levels a column read keeps: those of every leaf whose levels tell more than its
@@ -188,10 +190,13 @@ public final class ColumnScan implements Closeable {
             }
         }
         ColumnBatchMatcher[] matchers = compiled == null ? null : compiled.columnMatchers();
+        // the per-record matcher tests a group for null from its layer's validity
+        BitSet groupNullTests = filter == null ? new BitSet() : ResolvedPredicate.groupNullTestColumns(filter);
         List<BatchExchange> exchanges = new ArrayList<>(columnCount);
         for (int c = 0; c < columnCount; c++) {
             boolean matched = matchers != null && c < matchers.length && matchers[c] != null;
-            int[] layerThresholds = flatLevels.carriesLayers()[c] ? columnLayers[c].defThresholds() : null;
+            boolean carriesLayers = flatLevels.carriesLayers()[c] || groupNullTests.get(decoded.toOriginalIndex(c));
+            int[] layerThresholds = carriesLayers ? columnLayers[c].defThresholds() : null;
             exchanges.add(exchange(reader, columns[c], nestedLayers.get(c) != null, matched,
                     flatLevels.keepsLevels()[c] || layerThresholds != null, layerThresholds, batchSize));
         }
@@ -210,12 +215,10 @@ public final class ColumnScan implements Closeable {
     /// A flat batch carries a `matches` array where `matched`, and the column's definition levels
     /// where `keepsLevels`.
     ///
-    /// @param layerThresholds the thresholds of every `STRUCT` layer of the column, whose validity a
-    ///        row read's batches carry in the layers' order, `null` for none
+    /// @param layerThresholds the thresholds of every `STRUCT` layer of the column, whose validity
+    ///        the batches carry in the layers' order, `null` for none
     /// @throws IllegalStateException if a matcher is compiled for a column decoded through levels,
     ///         whose batches carry no `matches` array
-    /// @throws IllegalArgumentException if a column read is asked for layers' validity, which it
-    ///         derives itself where its caller asks for a layer
     private static BatchExchange exchange(Reader reader, ColumnSchema column, boolean nested, boolean matched,
                                           boolean keepsLevels, int[] layerThresholds, int batchSize) {
         String name = column.name();
@@ -229,11 +232,7 @@ public final class ColumnScan implements Closeable {
                     : BatchExchange.detachingNested(name, batchSize);
         }
         if (reader == Reader.COLUMNS) {
-            if (layerThresholds != null) {
-                throw new IllegalArgumentException("A column read derives the layers of column '" + name
-                        + "' where its caller asks for them");
-            }
-            return BatchExchange.detachingFlat(name, batchSize, matched, keepsLevels);
+            return BatchExchange.detachingFlat(name, batchSize, matched, keepsLevels, layerThresholds);
         }
         int matchWords = (batchSize + 63) >>> 6;
         BatchValueForm form = BatchValueForm.of(column, true);
@@ -447,6 +446,8 @@ public final class ColumnScan implements Closeable {
             compactPrimitiveInPlace(batch.definitionLevels, kept, count);
         }
         batch.validity = compactValidity(batch.validity, kept, count);
+        // read by the selection alone, before the batch is compacted
+        batch.layerValidity = null;
         batch.recordCount = count;
     }
 

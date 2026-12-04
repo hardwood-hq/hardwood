@@ -14,7 +14,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Arrays;
-import java.util.BitSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.NoSuchElementException;
@@ -280,14 +279,11 @@ public final class RowReaderImpl implements FileAwareRowReader {
         catch (RuntimeException e) {
             throw ExceptionContext.addFileContext(read.referenceFileName(), e);
         }
-        BitSet groupNullTests = filter == null ? new BitSet() : ResolvedPredicate.groupNullTestColumns(filter);
         int columnCount = decoded.getProjectedColumnCount();
-        boolean[] keepsLevels = new boolean[columnCount];
         boolean[] carriesLayers = new boolean[columnCount];
         boolean[] heldFlat = new boolean[payload.getProjectedColumnCount()];
         for (int i = 0; i < columnCount; i++) {
-            int originalIndex = decoded.toOriginalIndex(i);
-            ColumnSchema column = schema.getColumn(originalIndex);
+            ColumnSchema column = schema.getColumn(decoded.toOriginalIndex(i));
             if (ColumnCursor.isNested(column)) {
                 continue;
             }
@@ -298,14 +294,12 @@ public final class RowReaderImpl implements FileAwareRowReader {
             }
             // The leaves this read reads a group's nullness from carry their layers' validity,
             // which the task completing a batch derives from their definition levels: each flat
-            // struct's witness, and each leaf the view's flyweights read a layer from. The leaf a
-            // filter's null test on a struct names keeps its levels for the filter.
+            // struct's witness, and each leaf the view's flyweights read a layer from.
             carriesLayers[i] = ColumnCursor.keepsDefinitionLevels(column)
                     && ((structs != null && structs.carriesLayers(i)) || (viewLeaf && view.carriesLayers(i)));
-            keepsLevels[i] = groupNullTests.get(originalIndex);
         }
         ColumnScan scan = ColumnScan.open(read, ColumnScan.Reader.ROWS, fixedListFastPathEnabled, schema, layers,
-                projection, new ColumnScan.FlatLevels(keepsLevels, carriesLayers), filter, batchSize, budgetRows,
+                projection, new ColumnScan.FlatLevels(new boolean[columnCount], carriesLayers), filter, batchSize, budgetRows,
                 drop, limit);
         // a build that fails once the read has started, its first batch's included, closes the read
         try {
