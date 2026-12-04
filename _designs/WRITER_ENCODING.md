@@ -165,7 +165,7 @@ Tests: `WriterDictionaryProbeTest`, `FlatAppendTest`, `ChunkValuesReinternTest`,
 
 A value is interned by a primitive key wherever its type allows: `INT32` and `FLOAT` (its raw bits) through `DictionaryEncoder`, `INT64` and `DOUBLE` through `LongDictionaryEncoder`, a `FIXED_LEN_BYTE_ARRAY` of at most eight bytes, such as a `FLOAT16` or a small decimal, through `FixedWidthDictionaryEncoder`, keyed by its bytes read as a `long`, and any other binary value by content through `BinaryDictionaryEncoder`. The two binary dictionaries (`BinaryDictionary`) assign every value the same index and retain the same bytes for the same values, so which of them a column uses changes neither the file nor where its row groups are cut. A key of at most two bytes indexes a table of one entry per possible key, which a lookup reads without hashing or probing, once the hash table would grow to half the key space: a column of few distinct values keeps the hash table rather than holding an entry for every key, and from that point on the direct table is no larger than `BinaryDictionaryEncoder`'s would be.
 
-Tests: `FixedWidthDictionaryEncoderTest`, `ChunkValuesReinternTest`.
+Tests: `DictionaryEncoderTest`, `LongDictionaryEncoderTest`, `FixedWidthDictionaryEncoderTest`, `ChunkValuesReinternTest`.
 
 ### Dictionary size
 

@@ -151,12 +151,22 @@ abstract class ChunkValues {
         return capacity;
     }
 
+    /// Rejects a run `[from, from + count)` that passes the `size` values of the bound source, which
+    /// a subclass taking the run a window at a time would otherwise never finish.
+    static void checkRun(int from, int count, int size) {
+        if (from + count > size) {
+            throw new IllegalStateException(
+                    "Run [" + from + ", " + (from + count) + ") passes the " + size + " values of its source");
+        }
+    }
+
     /// The capacity of the fixed window a column reads its source through.
     ///
     /// The window is scratch, not storage: it is filled from the batch in bulk and read value by
-    /// value, so it needs to be long enough that a fill is a bulk copy and no longer. It spans
-    /// the smallest slice ([RowGroupBuffer#recordsPerSlice(int)]), so a wide schema's column fills
-    /// it once per slice and a narrow schema's, whose slices are longer, a few times.
+    /// value, or a segment at a time where a run is interned, so it needs to be long enough that a
+    /// fill is a bulk copy and no longer. It spans the smallest slice
+    /// ([RowGroupBuffer#recordsPerSlice(int)]), so a wide schema's column fills it once per slice
+    /// and a narrow schema's, whose slices are longer, a few times.
     ///
     /// It is held to the column's starting capacity as well, so that a schema wide enough for the
     /// per-column buffers to dominate does not pay a slice-sized window on every column. A window

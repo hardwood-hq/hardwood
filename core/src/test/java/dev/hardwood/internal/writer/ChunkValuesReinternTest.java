@@ -24,6 +24,7 @@ import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ColumnEncoding;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// A chunk recovered at flush interns its stored values again ([ChunkValues#reinternStored]),
 /// and one the exact comparison then rejects resolves them back out
@@ -91,6 +92,22 @@ class ChunkValuesReinternTest {
         }
         values.dropDictionary();
         assertThat(plain(values)).isEqualTo(plain);
+    }
+
+    /// The numeric sources, which lead [#sources]: the types that intern a run a window at a time.
+    static Stream<Arguments> numericSources() {
+        return sources().limit(4);
+    }
+
+    @ParameterizedTest
+    @MethodSource("numericSources")
+    void rejectsARunPastTheEndOfItsSource(PhysicalType type, ColumnSource source) {
+        ChunkValues values = encoder(type);
+        values.reset(source);
+
+        assertThatThrownBy(() -> values.internRun(COUNT - 10, 11, new int[11], 0))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Run [4990, 5001) passes the 5000 values of its source");
     }
 
     private static byte[] plain(ChunkValues values) {

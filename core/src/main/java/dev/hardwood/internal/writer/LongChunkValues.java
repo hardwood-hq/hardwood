@@ -49,12 +49,18 @@ final class LongChunkValues extends ChunkValues {
     }
 
     private long valueAt(int index) {
+        return window[windowOffset(index)];
+    }
+
+    /// The offset in the window of the value at `index`, refilling the window from `index` when it
+    /// lies past what the window holds. Indices only move forward between two calls of [#reset].
+    private int windowOffset(int index) {
         if (index >= windowBase + windowLength) {
             windowBase = index;
             windowLength = Math.min(window.length, size - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
-        return window[index - windowBase];
+        return index - windowBase;
     }
 
     @Override
@@ -71,10 +77,13 @@ final class LongChunkValues extends ChunkValues {
 
     @Override
     void internRun(int from, int count, int[] indices, int at) {
-        for (int i = 0; i < count; i++) {
-            long value = valueAt(from + i);
-            int index = dictionary.indexOf(value);
-            indices[at + i] = index >= 0 ? index : dictionary.add(value);
+        checkRun(from, count, size);
+        int done = 0;
+        while (done < count) {
+            int offset = windowOffset(from + done);
+            int taken = Math.min(count - done, windowLength - offset);
+            dictionary.internRun(window, offset, taken, indices, at + done);
+            done += taken;
         }
     }
 
@@ -140,11 +149,7 @@ final class LongChunkValues extends ChunkValues {
 
     @Override
     void reinternStored(int[] indices) {
-        for (int i = 0; i < plainCount; i++) {
-            long value = plain[i];
-            int index = dictionary.indexOf(value);
-            indices[i] = index >= 0 ? index : dictionary.add(value);
-        }
+        dictionary.internRun(plain, 0, plainCount, indices, 0);
         plainCount = 0;
     }
 
