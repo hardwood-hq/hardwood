@@ -8336,3 +8336,92 @@ with open('core/src/test/resources/map_siblings_disagree.parquet', 'wb') as f:
     f.write(map_sibling_pre_footer + map_sibling_footer + struct.pack('<I', len(map_sibling_footer)) + b'PAR1')
 print("\nGenerated map_siblings_disagree.parquet:")
 print("  - map<string, int> whose key and value split the same entries into rows differently")
+# hardwood-hq/hardwood#2087: nested columns of every layer shape beside a flat `id`, which a
+# filter selects scattered records by, for comparing a filtered column read of each nested column
+# with its unfiltered read. Lists hold null and empty lists and null elements, structs sit above
+# and below lists, and a list is nested in a list; a null test on a list or a map is answered from
+# its repeated leaf. Small pages and two row groups give every column many pages, at boundaries the
+# columns do not share.
+COMPACTION_SHAPES_ROWS = 1000
+
+
+def _compaction_shape(i, period):
+    # null on every `period`th row, empty on the next
+    return None if i % period == 0 else [] if i % period == 1 else 'value'
+
+
+compaction_shapes_schema = pa.schema([
+    ('id', pa.int32(), False),
+    ('ints', pa.list_(pa.int32())),
+    ('flags', pa.list_(pa.bool_())),
+    ('strings', pa.list_(pa.string())),
+    ('matrix', pa.list_(pa.list_(pa.int64()))),
+    ('points', pa.list_(pa.struct([('x', pa.int32()), ('label', pa.string())]))),
+    ('attributes', pa.map_(pa.string(), pa.float64())),
+    ('outer', pa.struct([('inner', pa.struct([('values', pa.list_(pa.int32()))]))])),
+    ('meta', pa.struct([('score', pa.int32())])),
+])
+
+
+def _compaction_ints(i):
+    shape = _compaction_shape(i, 7)
+    return shape if shape != 'value' else [None if (i + j) % 5 == 0 else i * 10 + j for j in range(i % 4 + 1)]
+
+
+def _compaction_flags(i):
+    shape = _compaction_shape(i, 6)
+    return shape if shape != 'value' else [None if (i + j) % 7 == 0 else (i + j) % 3 == 0 for j in range(i % 5 + 1)]
+
+
+def _compaction_strings(i):
+    shape = _compaction_shape(i, 9)
+    return shape if shape != 'value' else [None if (i + j) % 4 == 0 else f"s{i}-{j}" for j in range(i % 3 + 1)]
+
+
+def _compaction_matrix(i):
+    shape = _compaction_shape(i, 6)
+    if shape != 'value':
+        return shape
+    return [None if j == 2 and i % 2 == 0 else [i * 100 + j * 10 + k for k in range((i + j) % 3)]
+            for j in range(i % 4 + 1)]
+
+
+def _compaction_points(i):
+    shape = _compaction_shape(i, 8)
+    if shape != 'value':
+        return shape
+    return [None if (i + j) % 6 == 0 else {'x': None if j == 1 else i + j, 'label': f"p{i}-{j}"}
+            for j in range(i % 3 + 1)]
+
+
+def _compaction_attributes(i):
+    shape = _compaction_shape(i, 5)
+    return shape if shape != 'value' else [(f"k{j}", None if (i + j) % 3 == 0 else i + j / 4) for j in range(i % 3 + 1)]
+
+
+def _compaction_outer(i):
+    if i % 11 == 0:
+        return None
+    if i % 11 == 1:
+        return {'inner': None}
+    return {'inner': {'values': _compaction_shape(i, 4) if i % 4 < 2 else list(range(i % 5))}}
+
+
+compaction_shapes_table = pa.table({
+    'id': list(range(COMPACTION_SHAPES_ROWS)),
+    'ints': [_compaction_ints(i) for i in range(COMPACTION_SHAPES_ROWS)],
+    'flags': [_compaction_flags(i) for i in range(COMPACTION_SHAPES_ROWS)],
+    'strings': [_compaction_strings(i) for i in range(COMPACTION_SHAPES_ROWS)],
+    'matrix': [_compaction_matrix(i) for i in range(COMPACTION_SHAPES_ROWS)],
+    'points': [_compaction_points(i) for i in range(COMPACTION_SHAPES_ROWS)],
+    'attributes': [_compaction_attributes(i) for i in range(COMPACTION_SHAPES_ROWS)],
+    'outer': [_compaction_outer(i) for i in range(COMPACTION_SHAPES_ROWS)],
+    'meta': [None if i % 10 == 0 else {'score': (i * 37) % 100} for i in range(COMPACTION_SHAPES_ROWS)],
+}, schema=compaction_shapes_schema)
+pq.write_table(compaction_shapes_table, 'core/src/test/resources/nested_compaction_shapes.parquet',
+               row_group_size=600, data_page_size=256, write_batch_size=16, use_dictionary=['strings'],
+               compression=None, data_page_version='2.0')
+print("\nGenerated nested_compaction_shapes.parquet:")
+print(f"  - {COMPACTION_SHAPES_ROWS} rows in two row groups: id, and lists, a list of lists, a list of structs,")
+print("    a map, a list below two structs and a struct leaf, with null and empty lists and null elements,")
+print("    in small pages")

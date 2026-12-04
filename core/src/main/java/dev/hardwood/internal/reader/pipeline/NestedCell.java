@@ -16,7 +16,6 @@ import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.reader.ParquetReadException;
@@ -127,9 +126,9 @@ public final class NestedCell implements BatchCell<NestedColumnBatch> {
     /// page whose cells are then all filled to `pool`.
     public void fill(BatchExchange exchange, ColumnSchema column, BatchValueForm form,
                      NestedLevelComputer.Layers layers,
-                     NestedIndexMode indexMode, BinaryBatchValues.ViewDemand viewDemand, DecodeBuffers buffers,
+                     BinaryBatchValues.ViewDemand viewDemand, DecodeBuffers buffers,
                      ArrayBlockingQueue<PageDecoder.LevelScratch> pool) {
-        filled(NestedFill.fill(this, exchange, column, form, layers, indexMode, viewDemand, buffers));
+        filled(NestedFill.fill(this, exchange, column, form, layers, viewDemand, buffers));
         for (NestedSegment segment : segments()) {
             if (segment.page.unfilledSegments.decrementAndGet() == 0) {
                 segment.page.releaseScratch(pool);

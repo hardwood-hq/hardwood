@@ -21,7 +21,6 @@ import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.batch.BatchExchange;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.plan.ReadEngines;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -63,7 +62,7 @@ class LookAheadAcrossRowGroupsTest {
                 FilterPredicate.lt("t", 25_010L));
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2);
              ReadEngine engine = ReadEngines.prepared(List.of(file), context, ColumnProjection.all(), filter, 0)
-                     .start(ProjectedSchema.create(SCHEMA, ColumnProjection.all()), layers, NestedIndexMode.REAL_VIEW,
+                     .start(ProjectedSchema.create(SCHEMA, ColumnProjection.all()), layers,
                              false, false, BATCH_SIZE, BATCH_SIZE, List.of(exchange), null)) {
             engine.awaitQuiescent();
 

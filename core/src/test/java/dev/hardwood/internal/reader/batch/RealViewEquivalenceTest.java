@@ -18,9 +18,9 @@ import dev.hardwood.reader.LayerKind;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// [NestedLevelComputer#computeRealView] against [ReferenceRealView], on random levels over random
-/// layer chains of up to six layers, including the `null` level arrays of a column without
-/// repetition or definition levels, level arrays longer than the batch, and the all-zero
-/// repetition levels a filtered read carries for a chain without a `REPEATED` layer.
+/// layer chains of one to six layers with at least one `REPEATED` layer, as a column decoded
+/// through levels has, including `null` definition levels and level arrays longer than the
+/// batch.
 ///
 /// Both are functions of the levels and the layer descriptor alone, so the levels need not
 /// describe a well-formed record: any `def` in `[0, maxDef]` and `rep` in `[0, maxRep]` has to
@@ -38,13 +38,14 @@ class RealViewEquivalenceTest {
     void matchesReference(long seed) {
         Random random = new Random(seed);
         for (int chain = 0; chain < CHAINS; chain++) {
-            int layerCount = random.nextInt(7);
+            int layerCount = 1 + random.nextInt(6);
+            int repeated = random.nextInt(layerCount);
             LayerKind[] kinds = new LayerKind[layerCount];
             int[] defThresholds = new int[layerCount];
             int def = 0;
             int maxRep = 0;
             for (int k = 0; k < layerCount; k++) {
-                kinds[k] = random.nextBoolean() ? LayerKind.REPEATED : LayerKind.STRUCT;
+                kinds[k] = k == repeated || random.nextBoolean() ? LayerKind.REPEATED : LayerKind.STRUCT;
                 def++;
                 defThresholds[k] = def;
                 if (kinds[k] == LayerKind.REPEATED) {
@@ -58,8 +59,8 @@ class RealViewEquivalenceTest {
             for (int n : SIZES) {
                 for (boolean skewed : new boolean[]{ false, true }) {
                     int[] defs = levels(random, n, maxDef, skewed);
-                    int[] reps = maxRep > 0 ? levels(random, n, maxRep, false) : null;
-                    if (reps != null && n > 0) {
+                    int[] reps = levels(random, n, maxRep, false);
+                    if (n > 0) {
                         reps[0] = 0;
                     }
                     String shape = "layers %s, thresholds %s, maxDef %d, n %d, skewed %b".formatted(
@@ -70,12 +71,7 @@ class RealViewEquivalenceTest {
                     // stale
                     assertSameView(shape + ", stale levels past n", withStaleTail(random, defs),
                             withStaleTail(random, reps), n, maxDef, layers);
-                    if (reps == null) {
-                        // A filtered read carries repetition levels for every nested column, all
-                        // zero where the chain has no REPEATED layer
-                        assertSameView(shape + ", zero repetition levels", defs, new int[n], n, maxDef, layers);
-                    }
-                    else if (n > 0) {
+                    if (n > 0) {
                         int[] anyFirst = reps.clone();
                         anyFirst[0] = random.nextInt(maxRep + 1);
                         assertSameView(shape + ", first repetition level " + anyFirst[0], defs, anyFirst, n,
@@ -96,12 +92,11 @@ class RealViewEquivalenceTest {
     private static void assertSameView(String shape, int[] defs, int[] reps, int n, int maxDef,
                                        NestedLevelComputer.Layers layers) {
         NestedLevelComputer.RealView expected = ReferenceRealView.computeRealView(defs, reps, n, n, maxDef, layers);
-        NestedLevelComputer.RealView actual = NestedLevelComputer.computeRealView(defs, reps, n, n, maxDef, layers, true);
+        NestedLevelComputer.RealView actual = NestedLevelComputer.computeRealView(defs, reps, n, n, maxDef, layers);
         assertThat(actual.valueCount()).as("value count, %s", shape).isEqualTo(expected.valueCount());
         assertThat(actual.layerOffsets()).as("layer offsets, %s", shape).isEqualTo(expected.layerOffsets());
         assertThat(actual.layerValidity()).as("layer validity, %s", shape).isEqualTo(expected.layerValidity());
         assertThat(actual.leafValidity()).as("leaf validity, %s", shape).isEqualTo(expected.leafValidity());
-        assertThat(actual.realToRawLeaf()).as("real-to-raw map, %s", shape).isEqualTo(expected.realToRawLeaf());
     }
 
     /// `levels` followed by up to 70 entries out of any level's range, `null` for `null`.

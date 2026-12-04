@@ -30,7 +30,6 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.plan.ReadEngines;
@@ -282,7 +281,7 @@ class ColumnFailureTest {
                         : BatchExchange.detachingFlat(name, BATCH_SIZE));
                 layers.add(repeated ? allLayers[column] : null);
             }
-            ReadEngine engine = prepared.start(decoded, layers, NestedIndexMode.REAL_VIEW, false, false, BATCH_SIZE,
+            ReadEngine engine = prepared.start(decoded, layers, false, false, BATCH_SIZE,
                     BATCH_SIZE, exchanges, null);
             return new Read(context, engine, exchanges);
         }

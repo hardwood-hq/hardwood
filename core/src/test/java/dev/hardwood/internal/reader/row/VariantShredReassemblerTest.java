@@ -383,8 +383,9 @@ class VariantShredReassemblerTest {
         return NestedLevelComputer.Layers.of(kinds, thresholds);
     }
 
-    /// The batch index over `columns`, whose real views it builds from their levels, each at
-    /// repetition level 0.
+    /// The batch index over `columns`, each a batch of one record whose real view is that of its
+    /// definition level, at repetition level 0. A value below its leaf's item threshold is past the view's
+    /// leaves, where nothing reads it.
     private static NestedBatchIndex index(Column... columns) {
         NestedColumnBatch[] batches = new NestedColumnBatch[columns.length];
         ColumnSchema[] schemas = new ColumnSchema[columns.length];
@@ -394,16 +395,29 @@ class VariantShredReassemblerTest {
             int maxRep = column.layers().itemRepThresholds()[column.layers().count()];
             NestedColumnBatch batch = new NestedColumnBatch();
             batch.values = column.values();
-            batch.valueCount = 1;
             batch.recordCount = 1;
-            batch.definitionLevels = new int[] { column.defLevel() };
-            batch.repetitionLevels = maxRep > 0 ? new int[] { 0 } : null;
+            batch.realView = maxRep > 0
+                    ? NestedLevelComputer.realView(new int[] { column.defLevel() }, new int[] { 0 }, 1, 1, 0, false,
+                            column.maxDefLevel(), column.layers())
+                    : structView(column);
             batches[c] = batch;
             schemas[c] = new ColumnSchema(FieldPath.of("c" + c), column.type(), RepetitionType.OPTIONAL, null, c,
                     column.maxDefLevel(), maxRep, null, null);
             layers[c] = column.layers();
         }
         return NestedBatchIndex.buildFromBatches(batches, schemas, layers, null, new TopLevelFieldMap.SiblingCheck[0]);
+    }
+
+    /// The view of a record of `column`, whose layers are all `STRUCT` layers: an item of each
+    /// layer, present where the record's definition level reaches the layer's threshold.
+    private static NestedLevelComputer.RealView structView(Column column) {
+        NestedLevelComputer.Layers layers = column.layers();
+        long[][] validity = new long[layers.count()][];
+        for (int k = 0; k < validity.length; k++) {
+            validity[k] = new long[] { column.defLevel() >= layers.defThresholds()[k] ? 1L : 0L };
+        }
+        long[] leaf = new long[] { column.defLevel() >= column.maxDefLevel() ? 1L : 0L };
+        return new NestedLevelComputer.RealView(new int[layers.count()][], validity, leaf, 1);
     }
 
     /// A column of `values` at its maximum definition level, 1, without layers.

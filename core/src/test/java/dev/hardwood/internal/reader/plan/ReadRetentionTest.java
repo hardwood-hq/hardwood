@@ -19,7 +19,6 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
@@ -61,7 +60,7 @@ class ReadRetentionTest {
                 exchanges.add(BatchExchange.detachingFlat(first.schema().getColumn(column).name(), BATCH_SIZE));
                 flat.add(null);
             }
-            try (ReadEngine engine = prepared.start(decoded, flat, NestedIndexMode.REAL_VIEW, false, false, BATCH_SIZE,
+            try (ReadEngine engine = prepared.start(decoded, flat, false, false, BATCH_SIZE,
                     BATCH_SIZE, exchanges, null)) {
                 int read = 0;
                 while (takeBatch(exchanges)) {

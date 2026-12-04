@@ -25,7 +25,6 @@ import dev.hardwood.internal.predicate.matcher.binaries.BinaryEqBatchMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
@@ -113,7 +112,7 @@ class FlatBinaryViewsTest {
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             flat.add(null);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context, ColumnProjection.all(), null, 0);
-            try (ReadEngine engine = prepared.start(decoded, flat, NestedIndexMode.REAL_VIEW, false, false, 10, 10,
+            try (ReadEngine engine = prepared.start(decoded, flat, false, false, 10, 10,
                     List.of(exchange), new ColumnBatchMatcher[]{ filter })) {
                 List<BinaryBatchValues> batches = new ArrayList<>();
                 FlatColumnBatch batch;

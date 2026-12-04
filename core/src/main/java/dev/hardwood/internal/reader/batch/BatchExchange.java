@@ -197,33 +197,31 @@ public class BatchExchange {
     /// @param batchCapacity the most rows a batch holds
     /// @return a detaching [BatchExchange] of [FlatColumnBatch]es
     public static BatchExchange detachingFlat(String columnName, int batchCapacity) {
-        return detachingFlat(columnName, batchCapacity, false, false, null);
+        return detachingFlat(columnName, batchCapacity, false, null);
     }
 
     /// Creates a detaching exchange for flat batches, as [#detachingFlat(String, int)] does,
     /// whose batches carry a [FlatColumnBatch#matches] array for the column's filter fragment when
-    /// `matches` is set, and the column's definition levels when `definitionLevels` is set.
+    /// `matches` is set, and the column's definition levels and its layers' validity derived from
+    /// them where `layerThresholds` are given.
     ///
     /// @param columnName column name for error messages
     /// @param batchCapacity the most rows a batch holds
     /// @param matches whether each batch carries a [FlatColumnBatch#matches] array of `batchCapacity` bits
-    /// @param definitionLevels whether each batch keeps the column's
-    ///        [FlatColumnBatch#definitionLevels]
     /// @param layerThresholds the [FlatColumnBatch#layerThresholds] each batch derives its layers'
     ///        validity at, `null` for none
     /// @return a detaching [BatchExchange] of [FlatColumnBatch]es
     public static BatchExchange detachingFlat(String columnName, int batchCapacity, boolean matches,
-                                              boolean definitionLevels, int[] layerThresholds) {
+                                              int[] layerThresholds) {
         int matchWords = (batchCapacity + 63) >>> 6;
-        // the layers' validity is derived from the levels, which the batch then keeps
-        boolean keepsLevels = definitionLevels || layerThresholds != null;
-        Supplier<FlatColumnBatch> factory = matches || keepsLevels ? () -> {
+        boolean definitionLevels = layerThresholds != null;
+        Supplier<FlatColumnBatch> factory = matches || definitionLevels ? () -> {
             FlatColumnBatch batch = new FlatColumnBatch();
             if (matches) {
                 batch.matches = new long[matchWords];
             }
             // the fill allocates the levels, as it does the values
-            batch.keepsDefinitionLevels = keepsLevels;
+            batch.keepsDefinitionLevels = definitionLevels;
             batch.layerThresholds = layerThresholds;
             return batch;
         } : FlatColumnBatch::new;

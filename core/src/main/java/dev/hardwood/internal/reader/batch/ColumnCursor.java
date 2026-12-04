@@ -211,11 +211,6 @@ public final class ColumnCursor {
         return nested ? (NestedColumnBatch) batch : null;
     }
 
-    /// Replaces the current nested batch with a compacted copy of it.
-    public void replaceNestedBatch(NestedColumnBatch batch) {
-        this.batch = batch;
-    }
-
     /// Hands the current batch back to a recycling exchange, for a later cell to reuse; a
     /// detaching exchange's consumer keeps its batches and does not call this.
     public void recycle() {

@@ -875,7 +875,7 @@ public class ParquetFileReader implements Closeable {
         ProjectedSchema decoded = projection.decoded();
         NestedLevelComputer.Layers[] layers = this.layers.get();
         ColumnScan scan = trackedChild(read, ColumnScan.open(read, ColumnScan.Reader.COLUMNS,
-                fixedListFastPathEnabled, schema, layers, projection, ColumnScan.FlatLevels.ofColumnRead(schema, decoded),
+                fixedListFastPathEnabled, schema, layers, projection, ColumnScan.layersOfColumnRead(schema, decoded),
                 resolved, resolveBatchSize(batchSize, decoded, rowGroups), readAheadBudgetRows(decoded, rowGroups),
                 read.leadingRows() + bounds.offset(), bounds.consumerLimit()));
         return new ColumnRead(scan, projection.payload(), layers);

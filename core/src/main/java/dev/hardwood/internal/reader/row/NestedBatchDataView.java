@@ -92,10 +92,9 @@ public final class NestedBatchDataView {
         }
     }
 
-    /// Install batch data from the columns' batches: [NestedColumnBatch] objects with their real
-    /// view (built by the cell's fill before publish, or, for the predicate columns of a
-    /// `ColumnReader` whose batches keep their raw levels, by the batch index), and flat batches of
-    /// columns without repetition, read at the row.
+    /// Install batch data from the columns' batches: [NestedColumnBatch] objects with the real view
+    /// the cell's fill built before publish, and flat batches of columns without repetition, read
+    /// at the row.
     public void setBatchData(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas, String fileName) {
         this.batchIndex = NestedBatchIndex.buildFromBatches(batches, columnSchemas, columnLayers, projectedSchema,
                 fieldMap.siblingChecks());

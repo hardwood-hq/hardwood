@@ -35,9 +35,6 @@ final class ReferenceRealView {
         boolean[] layerHasAbsent = new boolean[layerCount];
         int[] realCount = new int[layerCount + 1];
 
-        boolean leafCompacts = layerCount > 0 && itemDef[layerCount] > 0;
-        int[] realToRaw = leafCompacts ? new int[rawValueCount] : null;
-
         long[] leafValidity = null;
         boolean leafAnyAbsent = false;
 
@@ -73,9 +70,6 @@ final class ReferenceRealView {
             // positions — leaf is compacted).
             if (rep <= itemRep[layerCount] && def >= itemDef[layerCount]) {
                 int slot = realCount[layerCount];
-                if (realToRaw != null) {
-                    realToRaw[slot] = i;
-                }
                 boolean leafPresent = def >= maxDefLevel;
                 if (!leafPresent) {
                     if (leafValidity == null) {
@@ -119,18 +113,6 @@ final class ReferenceRealView {
                 leafValidity = Arrays.copyOf(leafValidity, wordsNeeded);
             }
         }
-        int realLeafCount = realCount[layerCount];
-        int[] trimmedRealToRaw = null;
-        // `realToRaw` is sized to `rawValueCount`, so `realLeafCount == rawValueCount`
-        // means every raw position is a real leaf: no phantom (null/empty parent)
-        // positions, and the map is the identity `realToRaw[i] == i`. Leave it null —
-        // the identical pass-through signal a REPEATED-free chain uses — so the
-        // consumer reads the batch's (already per-batch fresh) value array directly
-        // instead of allocating and gathering a compacted copy.
-        if (realToRaw != null && realLeafCount != realToRaw.length) {
-            trimmedRealToRaw = Arrays.copyOf(realToRaw, realLeafCount);
-        }
-        return new NestedLevelComputer.RealView(offsets, layerValidity, leafValidity, realLeafCount,
-                trimmedRealToRaw);
+        return new NestedLevelComputer.RealView(offsets, layerValidity, leafValidity, realCount[layerCount]);
     }
 }

@@ -23,7 +23,6 @@ import dev.hardwood.internal.predicate.PageDropPredicates;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.memory.InternalProperty;
@@ -87,7 +86,7 @@ public final class ReadEngine implements Closeable {
     /// Starts `read`'s decoded columns; see [PreparedRead#start]. Closes what it started where its
     /// first file's listing fails, before the failure propagates.
     ReadEngine(PreparedRead read, ProjectedSchema decoded, List<NestedLevelComputer.Layers> layers,
-               NestedIndexMode indexMode, boolean fixedListFastPathEnabled, boolean widensFloat16, int batchSize,
+               boolean fixedListFastPathEnabled, boolean widensFloat16, int batchSize,
                long budgetRows,
                List<BatchExchange> exchanges, ColumnBatchMatcher[] filters, Runnable closeListener)
             throws IOException {
@@ -119,7 +118,7 @@ public final class ReadEngine implements Closeable {
         publisher = new BatchPublisher(fetcher, readFailure, started, batchSize, CAP_BUDGETS * budgetRows);
         ColumnContext columns = new ColumnContext(schemas, forms, layers, new WorkingSet(outcomeTables(filters, n)),
                 read.files().footersSupplied());
-        cells = new CellWriter(scheduler, publisher, readFailure, columns, started, indexMode, fixedListFastPathEnabled,
+        cells = new CellWriter(scheduler, publisher, readFailure, columns, started, fixedListFastPathEnabled,
                 batchSize, context.decompressorFactory(), filters);
         PageTracker tracker = new PageTracker(scheduler, fetcher, publisher, readFailure, cells, columns, context,
                 budgetRows);

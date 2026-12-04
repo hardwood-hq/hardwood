@@ -24,7 +24,6 @@ import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.plan.ReadEngines;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -89,7 +88,7 @@ class SpeculativeErrorTest {
         }
         List<NestedLevelComputer.Layers> flat = new ArrayList<>();
         flat.add(null);
-        return read.start(ProjectedSchema.create(schema, ROW), flat, NestedIndexMode.REAL_VIEW, false, false, 10, 1,
+        return read.start(ProjectedSchema.create(schema, ROW), flat, false, false, 10, 1,
                 List.of(exchange), null);
     }
 

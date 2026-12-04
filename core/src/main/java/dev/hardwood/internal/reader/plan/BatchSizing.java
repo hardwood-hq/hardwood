@@ -102,8 +102,9 @@ public final class BatchSizing {
     }
 
     /// The rows whose values fill one batch byte budget, each column costing its value width
-    /// times its fan-out plus its levels; a column's width is `measuredWidths[i]` where that is
-    /// present and not negative, and [#columnByteWidth] otherwise.
+    /// times its fan-out plus its structure ([#structureBytesPerValue]); a column's width is
+    /// `measuredWidths[i]` where that is present and not negative, and [#columnByteWidth]
+    /// otherwise.
     private static long rowsWithinBudget(ProjectedSchema projectedSchema, double[] valuesPerRow,
                                          double[] measuredWidths) {
         // Target 6 MB of value memory per batch, enough rows to amortise the per-batch overhead.
@@ -115,7 +116,7 @@ public final class BatchSizing {
             double width = measuredWidths != null && measuredWidths[i] >= 0
                     ? measuredWidths[i]
                     : columnByteWidth(column);
-            bytesPerRow += fanout(valuesPerRow, i) * (width + levelBytesPerValue(column));
+            bytesPerRow += fanout(valuesPerRow, i) * (width + structureBytesPerValue(column));
         }
 
         if (bytesPerRow <= 0) {
@@ -263,13 +264,13 @@ public final class BatchSizing {
         return null;
     }
 
-    /// Bytes of repetition/definition level storage a repeated column's nested batch holds per leaf
-    /// value — one `int` definition level plus one `int` repetition level. A repeated column's
-    /// batch ([dev.hardwood.internal.reader.batch.NestedColumnBatch]) holds both `int[]` level arrays
-    /// alongside the value array, so they count toward the batch's byte budget. Non-repeated
-    /// columns carry no per-value level arrays (nullability rides a packed validity bitmap), so
-    /// they contribute `0`.
-    private static int levelBytesPerValue(ColumnSchema column) {
+    /// Bytes a repeated column costs per leaf value beside the value: two `int`s, for the levels
+    /// its fill decodes and the layer offsets of the real-items view built from them
+    /// ([dev.hardwood.internal.reader.batch.NestedColumnBatch#realView]). The charge is tuned as
+    /// much as measured: the layer offsets alone, an `int` for a single-level list, make a wide
+    /// list's batches and look-ahead half as large again and read it about 5 % slower
+    /// (`FixedSizeListScanBenchmark`). A column without repetition contributes `0`.
+    private static int structureBytesPerValue(ColumnSchema column) {
         return column.maxRepetitionLevel() > 0 ? 2 * Integer.BYTES : 0;
     }
 
