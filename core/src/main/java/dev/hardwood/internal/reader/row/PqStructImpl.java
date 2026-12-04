@@ -250,35 +250,32 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public PqStruct getStruct(String name) {
-        return readStruct(structAt(lookupChild(name), name));
+        return readStruct(structAt(lookupChild(name)));
     }
 
     @Override
     public PqStruct getStruct(int fieldIndex) {
-        TopLevelFieldMap.FieldDesc child = childAt(fieldIndex);
-        return readStruct(structAt(child, child.name()));
+        return readStruct(structAt(childAt(fieldIndex)));
     }
 
     @Override
     public PqList getList(String name) {
-        return PqListImpl.createGenericList(batch, listAt(lookupChild(name), name), rowIndex, valueIndex);
+        return PqListImpl.createGenericList(batch, listAt(lookupChild(name)), rowIndex, valueIndex);
     }
 
     @Override
     public PqList getList(int fieldIndex) {
-        TopLevelFieldMap.FieldDesc child = childAt(fieldIndex);
-        return PqListImpl.createGenericList(batch, listAt(child, child.name()), rowIndex, valueIndex);
+        return PqListImpl.createGenericList(batch, listAt(childAt(fieldIndex)), rowIndex, valueIndex);
     }
 
     @Override
     public PqMap getMap(String name) {
-        return PqMapImpl.create(batch, mapAt(lookupChild(name), name), rowIndex, valueIndex);
+        return PqMapImpl.create(batch, mapAt(lookupChild(name)), rowIndex, valueIndex);
     }
 
     @Override
     public PqMap getMap(int fieldIndex) {
-        TopLevelFieldMap.FieldDesc child = childAt(fieldIndex);
-        return PqMapImpl.create(batch, mapAt(child, child.name()), rowIndex, valueIndex);
+        return PqMapImpl.create(batch, mapAt(childAt(fieldIndex)), rowIndex, valueIndex);
     }
 
     @Override
@@ -293,13 +290,12 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public PqVariant getVariant(String name) {
-        return readVariant(variantAt(lookupChild(name), name), name);
+        return readVariant(variantAt(lookupChild(name)));
     }
 
     @Override
     public PqVariant getVariant(int fieldIndex) {
-        TopLevelFieldMap.FieldDesc child = childAt(fieldIndex);
-        return readVariant(variantAt(child, child.name()), child.name());
+        return readVariant(variantAt(childAt(fieldIndex)));
     }
 
     // ==================== Generic Fallback ====================
@@ -503,7 +499,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         return FileValues.read(structFlyweight(structDesc), structDesc, batch);
     }
 
-    private PqVariant readVariant(TopLevelFieldMap.FieldDesc.Variant variantDesc, String fieldName) {
+    private PqVariant readVariant(TopLevelFieldMap.FieldDesc.Variant variantDesc) {
         int metaIdx = resolveValueIndex(variantDesc.metadataCol());
         if (batch.isElementNull(variantDesc.metadataCol(), metaIdx)) {
             return null;
@@ -520,7 +516,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
             if (rowIndex < 0) {
                 throw new UnsupportedOperationException(
                         "Shredded Variant inside a repeated context (list/map element) "
-                                + "is not yet supported; field '" + fieldName + "'");
+                                + "is not yet supported; field '" + variantDesc.name() + "'");
             }
         }
         int valueCol = variantDesc.valueCol();
@@ -551,50 +547,49 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     }
 
     private TopLevelFieldMap.FieldDesc.Primitive lookupPrimitive(String name) {
-        return primitiveOf(lookupChild(name), name);
+        return primitiveOf(lookupChild(name));
     }
 
     private TopLevelFieldMap.FieldDesc.Primitive primitiveAt(int fieldIndex) {
-        TopLevelFieldMap.FieldDesc child = childAt(fieldIndex);
-        return primitiveOf(child, child.name());
+        return primitiveOf(childAt(fieldIndex));
     }
 
     private static TopLevelFieldMap.FieldDesc.Primitive primitiveOf(
-            TopLevelFieldMap.FieldDesc child, String fieldName) {
+            TopLevelFieldMap.FieldDesc child) {
         if (!(child instanceof TopLevelFieldMap.FieldDesc.Primitive prim)) {
-            throw new IllegalArgumentException("Field '" + fieldName + "' is not a primitive type");
+            throw new IllegalArgumentException("Field '" + child.name() + "' is not a primitive type");
         }
         return prim;
     }
 
     private static TopLevelFieldMap.FieldDesc.Struct structAt(
-            TopLevelFieldMap.FieldDesc child, String fieldName) {
+            TopLevelFieldMap.FieldDesc child) {
         if (!(child instanceof TopLevelFieldMap.FieldDesc.Struct structDesc)) {
-            throw new IllegalArgumentException("Field '" + fieldName + "' is not a struct");
+            throw new IllegalArgumentException("Field '" + child.name() + "' is not a struct");
         }
         return structDesc;
     }
 
     private static TopLevelFieldMap.FieldDesc.ListOf listAt(
-            TopLevelFieldMap.FieldDesc child, String fieldName) {
+            TopLevelFieldMap.FieldDesc child) {
         if (!(child instanceof TopLevelFieldMap.FieldDesc.ListOf listDesc)) {
-            throw new IllegalArgumentException("Field '" + fieldName + "' is not a list");
+            throw new IllegalArgumentException("Field '" + child.name() + "' is not a list");
         }
         return listDesc;
     }
 
     private static TopLevelFieldMap.FieldDesc.MapOf mapAt(
-            TopLevelFieldMap.FieldDesc child, String fieldName) {
+            TopLevelFieldMap.FieldDesc child) {
         if (!(child instanceof TopLevelFieldMap.FieldDesc.MapOf mapDesc)) {
-            throw new IllegalArgumentException("Field '" + fieldName + "' is not a map");
+            throw new IllegalArgumentException("Field '" + child.name() + "' is not a map");
         }
         return mapDesc;
     }
 
     private static TopLevelFieldMap.FieldDesc.Variant variantAt(
-            TopLevelFieldMap.FieldDesc child, String fieldName) {
+            TopLevelFieldMap.FieldDesc child) {
         if (!(child instanceof TopLevelFieldMap.FieldDesc.Variant variantDesc)) {
-            throw new IllegalArgumentException("Field '" + fieldName + "' is not annotated as VARIANT");
+            throw new IllegalArgumentException("Field '" + child.name() + "' is not annotated as VARIANT");
         }
         return variantDesc;
     }
@@ -663,7 +658,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
             case TopLevelFieldMap.FieldDesc.MapOf m ->
                     PqMapImpl.create(batch, m, rowIndex, valueIndex);
             // Variants are self-describing; there's no raw-vs-decoded split.
-            case TopLevelFieldMap.FieldDesc.Variant v -> readVariant(v, v.schema().name());
+            case TopLevelFieldMap.FieldDesc.Variant v -> readVariant(v);
         };
     }
 
