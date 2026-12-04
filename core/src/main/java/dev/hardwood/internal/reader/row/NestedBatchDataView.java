@@ -66,11 +66,13 @@ public final class NestedBatchDataView {
     /// The layers of each projected column.
     private final NestedLevelComputer.Layers[] columnLayers;
 
-    public NestedBatchDataView(FileSchema schema, ProjectedSchema projectedSchema) {
+    /// @param layers the layers of every column of `schema`, by column index
+    public NestedBatchDataView(FileSchema schema, NestedLevelComputer.Layers[] layers,
+                               ProjectedSchema projectedSchema) {
         this.schema = schema;
         this.projectedSchema = projectedSchema;
-        this.fieldMap = TopLevelFieldMap.build(schema, projectedSchema);
-        this.columnLayers = NestedBatchIndex.layersOf(schema, projectedSchema);
+        this.fieldMap = TopLevelFieldMap.build(schema, layers, projectedSchema);
+        this.columnLayers = NestedBatchIndex.layersOf(layers, projectedSchema);
         this.projectedFieldToOriginal = projectedSchema.getProjectedFieldIndices().clone();
 
         // Build direct-access mappings from projected field index
@@ -103,6 +105,12 @@ public final class NestedBatchDataView {
 
     private String prefix() {
         return ExceptionContext.filePrefix(currentFileName);
+    }
+
+    /// Whether a flyweight reads a layer's validity from projected column `column`, which a flat
+    /// column's batches must then carry.
+    boolean carriesLayers(int column) {
+        return fieldMap.carriesLayers(column);
     }
 
     /// The descriptor of the top-level field at `projectedIndex`.

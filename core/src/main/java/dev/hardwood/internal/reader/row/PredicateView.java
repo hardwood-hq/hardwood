@@ -27,6 +27,7 @@ import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ColumnRequests;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.SchemaPathResolver;
@@ -114,11 +115,12 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
     ///
     /// @param schema the file schema
     /// @param decoded the columns the reader decodes, predicate columns included ([dev.hardwood.internal.schema.ReadProjection#decoded()])
+    /// @param layers the layers of every column of `schema`, by column index
     /// @param resolved the predicate
     /// @param nestedAt whether the column at an decoded column index arrives as a
     ///        [NestedColumnBatch] rather than a flat [FlatColumnBatch]
-    public static PredicateView create(FileSchema schema, ProjectedSchema decoded,
-                                       ResolvedPredicate resolved, IntPredicate nestedAt) {
+    public static PredicateView create(FileSchema schema, NestedLevelComputer.Layers[] layers,
+                                       ProjectedSchema decoded, ResolvedPredicate resolved, IntPredicate nestedAt) {
         int[] columns = predicateColumns(resolved);
 
         List<Integer> flatColumns = new ArrayList<>();
@@ -180,7 +182,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
             }
         }
         return new PredicateView(flatProjected, flatSchemas, flatSlotByName,
-                new NestedBatchDataView(schema, nestedProjection), nestedProjected, nestedSchemas,
+                new NestedBatchDataView(schema, layers, nestedProjection), nestedProjected, nestedSchemas,
                 indexByColumn,
                 variantLeafBase, Arrays.copyOf(variantLeafCols, variantLeafCount));
     }

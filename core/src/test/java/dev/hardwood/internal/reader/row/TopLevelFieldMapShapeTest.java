@@ -12,6 +12,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.metadata.SchemaElements;
+import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
@@ -80,6 +81,7 @@ class TopLevelFieldMapShapeTest {
     }
 
     private static TopLevelFieldMap build(FileSchema schema) {
-        return TopLevelFieldMap.build(schema, ProjectedSchema.create(schema, ColumnProjection.all()));
+        return TopLevelFieldMap.build(schema, NestedLevelComputer.computeLayers(schema),
+                ProjectedSchema.create(schema, ColumnProjection.all()));
     }
 }

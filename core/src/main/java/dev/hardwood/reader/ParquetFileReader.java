@@ -762,8 +762,8 @@ public class ParquetFileReader implements Closeable {
         // projection sizes the same whichever API reads it.
         int batchSize = resolveBatchSize(AUTO_BATCH_SIZE, projection.decoded(), rowGroups);
         long budgetRows = readAheadBudgetRows(projection.decoded(), rowGroups);
-        RowReader reader = RowReaderImpl.create(read, schema, layers::get, projection, context,
-                fixedListFastPathEnabled, filter, drop, limit, batchSize, budgetRows);
+        RowReader reader = RowReaderImpl.create(read, schema, layers.get(), projection, fixedListFastPathEnabled,
+                filter, drop, limit, batchSize, budgetRows);
         return trackedChild(read, reader);
     }
 
@@ -874,10 +874,10 @@ public class ParquetFileReader implements Closeable {
                 bounds.limit(), bounds.skip());
         ProjectedSchema decoded = projection.decoded();
         NestedLevelComputer.Layers[] layers = this.layers.get();
-        ColumnScan scan = trackedChild(read, ColumnScan.open(read, fixedListFastPathEnabled, schema, layers,
-                projection, resolved, resolveBatchSize(batchSize, decoded, rowGroups),
-                readAheadBudgetRows(decoded, rowGroups), read.leadingRows() + bounds.offset(),
-                bounds.consumerLimit()));
+        ColumnScan scan = trackedChild(read, ColumnScan.open(read, ColumnScan.Reader.COLUMNS,
+                fixedListFastPathEnabled, schema, layers, projection, ColumnScan.FlatLevels.ofColumnRead(schema, decoded),
+                resolved, resolveBatchSize(batchSize, decoded, rowGroups), readAheadBudgetRows(decoded, rowGroups),
+                read.leadingRows() + bounds.offset(), bounds.consumerLimit()));
         return new ColumnRead(scan, projection.payload(), layers);
     }
 

@@ -64,7 +64,9 @@ final class FlatStructs {
 
     /// The struct fields of `payload` whose every leaf is flat ([RowReaderImpl#isFlatField]), or
     /// `null` when it projects none.
-    static FlatStructs create(FileSchema schema, ProjectedSchema payload) {
+    ///
+    /// @param layers the layers of every column of `schema`, by column index
+    static FlatStructs create(FileSchema schema, NestedLevelComputer.Layers[] layers, ProjectedSchema payload) {
         int[] fieldIndices = payload.getProjectedFieldIndices();
         List<SchemaNode> rootChildren = schema.getRootNode().children();
         TopLevelFieldMap fieldMap = null;
@@ -76,14 +78,14 @@ final class FlatStructs {
                 continue;
             }
             if (fieldMap == null) {
-                fieldMap = TopLevelFieldMap.build(schema, payload);
+                fieldMap = TopLevelFieldMap.build(schema, layers, payload);
             }
             TopLevelFieldMap.FieldDesc.Struct struct =
                     (TopLevelFieldMap.FieldDesc.Struct) fieldMap.getByOriginalIndex(fieldIndices[field]);
             byField[field] = struct;
             markWitnesses(struct, witnesses);
         }
-        return fieldMap == null ? null : new FlatStructs(byField, witnesses, NestedBatchIndex.layersOf(schema, payload), payload);
+        return fieldMap == null ? null : new FlatStructs(byField, witnesses, NestedBatchIndex.layersOf(layers, payload), payload);
     }
 
     /// Whether the payload column at decoded index `column` carries its layers' validity.

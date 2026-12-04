@@ -13,14 +13,9 @@ Related documents:
 
 ## Which columns are nested
 
-A column is decoded through its levels into `NestedColumnBatch`es when it has `maxRepetitionLevel > 0` (`ColumnCursor.isNested`), on the column readers and the row reader alike, whatever else the read projects or filters. All other columns are flat columns (see [READ_PIPELINE.md](READ_PIPELINE.md#decoded-columns)). A leaf of non-repeated structs is flat; where a reader reads the nullness of a struct above it from it, it keeps its definition levels: the column readers build the struct layers from them ([COLUMN_READER.md](COLUMN_READER.md#real-view)), the row reader a struct's presence and its view's null tests ([ROW_READER.md](ROW_READER.md#one-reader)).
+A column is decoded through its levels into `NestedColumnBatch`es when it has `maxRepetitionLevel > 0` (`ColumnCursor.isNested`), on the column readers and the row reader alike, whatever else the read projects or filters. All other columns are flat columns (see [READ_PIPELINE.md](READ_PIPELINE.md#decoded-columns)). A leaf of non-repeated structs is flat; where a reader reads the nullness of a struct above it from it, it keeps its definition levels: the column readers build the struct layers from them ([COLUMN_READER.md](COLUMN_READER.md#real-view)), the row reader's batches carry those layers' validity ([ROW_READER.md](ROW_READER.md#one-reader)).
 
-Being decoded through levels and having repetition are two questions, and the engine asks each under its own name (`ColumnContext`):
-
-- **`throughLevels`**: whether the column is decoded through levels, by the table above. It decides when a page is placed: after its decode, rather than from its metadata before it.
-- **`repeated`**: whether `maxRepetitionLevel > 0`, so that a record can hold several values and a page's values are not its rows. It decides every rule that counts a page's rows: whether a page's metadata gives its records before decode, whether placement counts one record per value, whether a unit can take a page mask ([FETCH_PLANNING.md](FETCH_PLANNING.md#the-mask-capability-gate)), and how the scan of a chunk without an OffsetIndex counts its rows, masks its pages, checks the chunk's values against its row group and stops.
-
-No reader decodes a column without repetition through levels; the engine keeps the two questions apart, and a column so decoded keeps one record per value.
+The engine asks one question of a column (`ColumnContext.repeated`): whether `maxRepetitionLevel > 0`, so that a record can hold several values and a page's values are not its rows. It decides that the column is decoded through levels, so that a page is placed after its decode rather than from its metadata before it, and every rule that counts a page's rows: whether a page's metadata gives its records before decode, whether placement counts one record per value, whether a unit can take a page mask ([FETCH_PLANNING.md](FETCH_PLANNING.md#the-mask-capability-gate)), and how the scan of a chunk without an OffsetIndex counts its rows, masks its pages, checks the chunk's values against its row group and stops. A read is started with a column's layers exactly where the column repeats, and refused otherwise.
 
 ## Schema to layers
 

@@ -14,6 +14,7 @@ import dev.hardwood.internal.predicate.CompiledBatchFilter;
 import dev.hardwood.internal.predicate.RecordFilterCompiler;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.RowMatcher;
+import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
@@ -80,12 +81,16 @@ final class SelectionEngine {
         this.batchSize = batchSize;
     }
 
-    /// Compiles `resolved` to batch matchers for a column read over `decoded`, or returns `null`
-    /// where the compiler does not accept it and the record matcher evaluates it instead. A leaf
-    /// below non-repeated structs is accepted as a top-level one is: a column read decodes it
-    /// flat, with its validity clear wherever it or a struct above it is absent.
-    static CompiledBatchFilter compile(FileSchema schema, ProjectedSchema decoded, ResolvedPredicate resolved) {
-        return BatchFilterCompiler.tryCompile(resolved, schema, decoded::toProjectedIndex, true, false);
+    /// Compiles `resolved` to batch matchers for a read over `decoded`, or returns `null` where the
+    /// compiler does not accept it and the record matcher evaluates it instead. A leaf below
+    /// non-repeated structs is accepted as a top-level one is: every read decodes it flat, with its
+    /// validity clear wherever it or a struct above it is absent.
+    ///
+    /// @param widensFloat16 whether the read holds a `FLOAT16` column's values as floats, as a row
+    ///        read does
+    static CompiledBatchFilter compile(FileSchema schema, ProjectedSchema decoded, ResolvedPredicate resolved,
+                                       boolean widensFloat16) {
+        return BatchFilterCompiler.tryCompile(resolved, schema, decoded::toProjectedIndex, true, widensFloat16);
     }
 
     /// Builds an engine for `resolved` over the decoded projection, whose
@@ -95,9 +100,10 @@ final class SelectionEngine {
     /// @param compiled the batch matchers compiled for `resolved`, or `null` where they
     ///        could not be; when non-null, every column it holds a matcher for ran that
     ///        matcher into its batches' `matches` arrays
+    /// @param layers the layers of every column of `schema`, by column index
     /// @param nestedAt whether the column at a decoded column index arrives as a
     ///        [NestedColumnBatch] rather than a [FlatColumnBatch]
-    static SelectionEngine create(FileSchema schema, ProjectedSchema decoded,
+    static SelectionEngine create(FileSchema schema, NestedLevelComputer.Layers[] layers, ProjectedSchema decoded,
                                   ResolvedPredicate resolved, CompiledBatchFilter compiled,
                                   IntPredicate nestedAt, int batchSize) {
         int columnCount = decoded.getProjectedColumnCount();
@@ -106,7 +112,7 @@ final class SelectionEngine {
             BatchMatchMerger merger = new BatchMatchMerger(compiled.mergePlan(), columnCount, (batchSize + 63) >>> 6);
             return new SelectionEngine(merger, columnCount, null, null, batchSize);
         }
-        PredicateView view = PredicateView.create(schema, decoded, resolved, nestedAt);
+        PredicateView view = PredicateView.create(schema, layers, decoded, resolved, nestedAt);
         RowMatcher matcher = RecordFilterCompiler.compile(resolved, schema, view::indexOf, view);
         return new SelectionEngine(null, columnCount, matcher, view, batchSize);
     }

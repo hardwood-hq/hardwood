@@ -145,13 +145,16 @@ final class TopLevelFieldMap {
     private final FieldDesc[] byIndex;
     private final FieldDesc[] byOriginalIndex;
     private final SiblingCheck[] siblingChecks;
+    /// Per projected column, whether a flyweight reads a layer's validity from it.
+    private final boolean[] witnesses;
 
     private TopLevelFieldMap(InternedNameMap nameToIndex, FieldDesc[] byIndex, FieldDesc[] byOriginalIndex,
-                             SiblingCheck[] siblingChecks) {
+                             SiblingCheck[] siblingChecks, boolean[] witnesses) {
         this.nameToIndex = nameToIndex;
         this.byIndex = byIndex;
         this.byOriginalIndex = byOriginalIndex;
         this.siblingChecks = siblingChecks;
+        this.witnesses = witnesses;
     }
 
     /// For every list and map, each projected column below it other than the one its descriptor
@@ -178,9 +181,11 @@ final class TopLevelFieldMap {
         return byOriginalIndex[originalFieldIndex];
     }
 
-    static TopLevelFieldMap build(FileSchema schema, ProjectedSchema projectedSchema) {
+    /// @param layers the layers of every column of `schema`, by column index
+    ///        ([NestedLevelComputer#computeLayers])
+    static TopLevelFieldMap build(FileSchema schema, NestedLevelComputer.Layers[] layers,
+                                  ProjectedSchema projectedSchema) {
         List<SchemaNode> rootChildren = schema.getRootNode().children();
-        NestedLevelComputer.Layers[] layers = NestedLevelComputer.computeLayers(schema);
         int[] projectedFieldIndices = projectedSchema.getProjectedFieldIndices();
 
         int fieldCount = projectedFieldIndices.length;
@@ -202,11 +207,62 @@ final class TopLevelFieldMap {
         }
 
         List<SiblingCheck> checks = new ArrayList<>();
+        boolean[] witnesses = new boolean[projectedSchema.getProjectedColumnCount()];
         for (FieldDesc desc : byIndex) {
             collectSiblingChecks(desc, projectedSchema, checks);
+            markWitnesses(desc, projectedSchema, witnesses);
         }
         return new TopLevelFieldMap(new InternedNameMap(names), byIndex, byOriginalIndex,
-                checks.toArray(new SiblingCheck[0]));
+                checks.toArray(new SiblingCheck[0]), witnesses);
+    }
+
+    /// Marks each column a flyweight reads a layer's validity from: the witness of every struct,
+    /// list, map and variant with a layer, and every column of a variant, whose reassembler reads
+    /// the layers of a shredded object's or array's first leaf.
+    private static void markWitnesses(FieldDesc desc, ProjectedSchema projectedSchema, boolean[] witnesses) {
+        switch (desc) {
+            case FieldDesc.Primitive primitive -> {
+            }
+            case FieldDesc.Struct struct -> {
+                if (struct.layer() >= 0) {
+                    witnesses[struct.firstLeafProjCol()] = true;
+                }
+                for (FieldDesc child : struct.children()) {
+                    if (child != null) {
+                        markWitnesses(child, projectedSchema, witnesses);
+                    }
+                }
+            }
+            case FieldDesc.ListOf list -> {
+                witnesses[list.firstLeafProjCol()] = true;
+                if (list.elementDesc() != null) {
+                    markWitnesses(list.elementDesc(), projectedSchema, witnesses);
+                }
+            }
+            case FieldDesc.MapOf map -> {
+                if (map.keyProjCol() >= 0) {
+                    witnesses[map.keyProjCol()] = true;
+                }
+                if (map.keyDesc() != null) {
+                    markWitnesses(map.keyDesc(), projectedSchema, witnesses);
+                }
+                if (map.valueDesc() != null) {
+                    markWitnesses(map.valueDesc(), projectedSchema, witnesses);
+                }
+            }
+            case FieldDesc.Variant variant -> {
+                int[] range = new int[] { Integer.MAX_VALUE, -1 };
+                collectLeafRange(variant.schema(), projectedSchema, range);
+                for (int c = range[0]; c <= range[1]; c++) {
+                    witnesses[c] = true;
+                }
+            }
+        }
+    }
+
+    /// Whether a flyweight reads a layer's validity from projected column `column`.
+    boolean carriesLayers(int column) {
+        return witnesses[column];
     }
 
     private static void collectSiblingChecks(FieldDesc desc, ProjectedSchema projectedSchema,

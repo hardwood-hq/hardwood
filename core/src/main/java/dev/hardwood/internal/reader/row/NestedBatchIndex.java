@@ -21,7 +21,6 @@ import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
-import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
 
 /// The batches of one step of a row read, as the flyweights navigate them: each column's values
@@ -65,9 +64,10 @@ final class NestedBatchIndex {
         this.fileName = fileName;
     }
 
-    /// The layers of each column of `projection`, by projected index.
-    static NestedLevelComputer.Layers[] layersOf(FileSchema schema, ProjectedSchema projection) {
-        NestedLevelComputer.Layers[] schemaLayers = NestedLevelComputer.computeLayers(schema);
+    /// The layers of each column of `projection`, by projected index, from `schemaLayers`, those
+    /// of every column of the schema by column index.
+    static NestedLevelComputer.Layers[] layersOf(NestedLevelComputer.Layers[] schemaLayers,
+                                                 ProjectedSchema projection) {
         NestedLevelComputer.Layers[] result = new NestedLevelComputer.Layers[projection.getProjectedColumnCount()];
         for (int c = 0; c < result.length; c++) {
             result[c] = schemaLayers[projection.toOriginalIndex(c)];

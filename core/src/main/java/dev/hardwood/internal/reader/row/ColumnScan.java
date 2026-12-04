@@ -19,6 +19,7 @@ import dev.hardwood.internal.predicate.ColumnBatchMatcher;
 import dev.hardwood.internal.predicate.CompiledBatchFilter;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
@@ -111,10 +112,39 @@ public final class ColumnScan implements Closeable {
         this.limitLeft = limit;
     }
 
-    /// A column-reader scan over every decoded column of `projection`, driven by the engine `read`
-    /// starts. With a `filter`, the filter-only columns past the payload carry the predicate and
-    /// are decoded to evaluate it; the payload columns are compacted to the matching records.
-    /// `layers` holds the layers of every column of `schema`, indexed by column index.
+    /// The reader a scan is opened for, which decides how it takes the scan's batches. A column
+    /// read hands its caller batches it keeps, so it takes them through detaching exchanges and
+    /// compacts a step's batches to its selection. A row read reads each step in place and hands
+    /// its batches back, through recycling exchanges, and holds a `FLOAT16` column's values widened
+    /// to floats ([dev.hardwood.internal.reader.batch.BatchValueForm]).
+    public enum Reader {
+        COLUMNS,
+        ROWS
+    }
+
+    /// What the flat batches of each decoded column carry beside their values and validity, by
+    /// decoded index: whether they keep the column's definition levels, and, for a row read,
+    /// whether they carry the validity of the column's `STRUCT` layers, which the task completing a
+    /// batch derives from the levels.
+    public record FlatLevels(boolean[] keepsLevels, boolean[] carriesLayers) {
+
+        /// The levels a column read keeps: those of every leaf whose levels tell more than its
+        /// validity ([ColumnCursor#keepsDefinitionLevels]), whose layers the reader exposes.
+        public static FlatLevels ofColumnRead(FileSchema schema, ProjectedSchema decoded) {
+            boolean[] keepsLevels = new boolean[decoded.getProjectedColumnCount()];
+            for (int c = 0; c < keepsLevels.length; c++) {
+                keepsLevels[c] = ColumnCursor.keepsDefinitionLevels(schema.getColumn(decoded.toOriginalIndex(c)));
+            }
+            return new FlatLevels(keepsLevels, new boolean[keepsLevels.length]);
+        }
+    }
+
+    /// A scan over every decoded column of `projection` for `reader`, driven by the engine `read`
+    /// starts. Each column is decoded as its own repetition asks ([ColumnCursor#isNested]). With
+    /// a `filter`, the filter-only columns past the payload carry the predicate and are decoded to
+    /// evaluate it; a column read compacts its payload columns to the matching records, a row read
+    /// serves them in place. `layers` holds the layers of every column of `schema`, indexed by
+    /// column index.
     ///
     /// The selection engine's predicate view rejects what the reader cannot assemble (a shredded
     /// Variant `typed_value` of a type the shredding spec does not allow), before the read starts,
@@ -124,30 +154,33 @@ public final class ColumnScan implements Closeable {
     /// @param limit the records after the filter the scan returns at most, `Long.MAX_VALUE` for no
     ///        limit
     /// @throws IOException if the first file cannot be read as its row groups are listed
-    public static ColumnScan open(PreparedRead read, boolean fixedListFastPathEnabled, FileSchema schema,
-                                  NestedLevelComputer.Layers[] layers, ReadProjection projection,
-                                  ResolvedPredicate filter, int batchSize, long budgetRows, long drop, long limit)
+    public static ColumnScan open(PreparedRead read, Reader reader, boolean fixedListFastPathEnabled,
+                                  FileSchema schema, NestedLevelComputer.Layers[] layers, ReadProjection projection,
+                                  FlatLevels flatLevels, ResolvedPredicate filter, int batchSize, long budgetRows,
+                                  long drop, long limit)
             throws IOException {
-        // a scan that compacts its batches keeps the raw levels a nested batch is compacted on
-        boolean compacts = filter != null || drop > 0 || limit != Long.MAX_VALUE;
+        boolean rows = reader == Reader.ROWS;
+        // a column scan that compacts its batches keeps the raw levels a nested batch is compacted on
+        boolean compacts = !rows && (filter != null || drop > 0 || limit != Long.MAX_VALUE);
         NestedIndexMode indexMode = compacts
                 ? NestedIndexMode.REAL_VIEW_KEEP_LEVELS
                 : NestedIndexMode.REAL_VIEW;
         ProjectedSchema decoded = projection.decoded();
-        List<NestedLevelComputer.Layers> nestedLayers = new ArrayList<>();
-        boolean[] keepsLevels = new boolean[decoded.getProjectedColumnCount()];
-        for (int i = 0; i < decoded.getProjectedColumnCount(); i++) {
-            ColumnSchema column = schema.getColumn(decoded.toOriginalIndex(i));
-            NestedLevelComputer.Layers columnLayers = NestedLevelComputer.layersOf(layers, column, read.referenceFileName());
-            boolean nested = ColumnCursor.isNested(column);
-            nestedLayers.add(nested ? columnLayers : null);
-            keepsLevels[i] = ColumnCursor.keepsDefinitionLevels(column);
+        int columnCount = decoded.getProjectedColumnCount();
+        ColumnSchema[] columns = new ColumnSchema[columnCount];
+        NestedLevelComputer.Layers[] columnLayers = new NestedLevelComputer.Layers[columnCount];
+        List<NestedLevelComputer.Layers> nestedLayers = new ArrayList<>(columnCount);
+        for (int i = 0; i < columnCount; i++) {
+            columns[i] = schema.getColumn(decoded.toOriginalIndex(i));
+            columnLayers[i] = NestedLevelComputer.layersOf(layers, columns[i], read.referenceFileName());
+            nestedLayers.add(ColumnCursor.isNested(columns[i]) ? columnLayers[i] : null);
         }
-        CompiledBatchFilter compiled = filter == null ? null : SelectionEngine.compile(schema, decoded, filter);
+        CompiledBatchFilter compiled = null;
         SelectionEngine selection = null;
         if (filter != null) {
             try {
-                selection = SelectionEngine.create(schema, decoded, filter, compiled,
+                compiled = SelectionEngine.compile(schema, decoded, filter, rows);
+                selection = SelectionEngine.create(schema, layers, decoded, filter, compiled,
                         p -> nestedLayers.get(p) != null, batchSize);
             }
             catch (RuntimeException e) {
@@ -155,44 +188,80 @@ public final class ColumnScan implements Closeable {
             }
         }
         ColumnBatchMatcher[] matchers = compiled == null ? null : compiled.columnMatchers();
-        ReadEngine engine = read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, false, batchSize,
-                budgetRows, exchanges(schema, decoded, nestedLayers, keepsLevels, matchers, batchSize), matchers);
-        List<BatchExchange> exchanges = engine.exchanges();
-        ColumnCursor[] cursors = new ColumnCursor[exchanges.size()];
-        for (int i = 0; i < cursors.length; i++) {
-            cursors[i] = ColumnCursor.of(exchanges.get(i), nestedLayers.get(i) != null);
+        List<BatchExchange> exchanges = new ArrayList<>(columnCount);
+        for (int c = 0; c < columnCount; c++) {
+            boolean matched = matchers != null && c < matchers.length && matchers[c] != null;
+            int[] layerThresholds = flatLevels.carriesLayers()[c] ? columnLayers[c].defThresholds() : null;
+            exchanges.add(exchange(reader, columns[c], nestedLayers.get(c) != null, matched,
+                    flatLevels.keepsLevels()[c] || layerThresholds != null, layerThresholds, batchSize));
         }
-        return new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, false, drop, limit);
+        ReadEngine engine = read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, rows, batchSize,
+                budgetRows, exchanges, matchers);
+        ColumnCursor[] cursors = new ColumnCursor[columnCount];
+        for (int i = 0; i < cursors.length; i++) {
+            cursors[i] = ColumnCursor.of(engine.exchanges().get(i), nestedLayers.get(i) != null);
+        }
+        return new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, rows, drop, limit);
     }
 
-    /// The detaching exchange of each decoded column, in decoded order. A flat column whose
-    /// `keepsLevels` entry is set gets batches carrying its definition levels; one with a batch
-    /// matcher, batches carrying a `matches` array, which its matcher fills as each batch's cell
-    /// completes.
+    /// The exchange `reader` takes the batches of `column` through: a detaching one for a column
+    /// read, a recycling one for a row read, which keeps every holder of a flat column, its value
+    /// arrays allocated once, and at most three of a nested one, whose arrays each fill allocates.
+    /// A flat batch carries a `matches` array where `matched`, and the column's definition levels
+    /// where `keepsLevels`.
     ///
-    /// @param matchers the batch matchers by decoded column index, `null` for a read without
-    /// @throws IllegalStateException if a matcher is compiled for a column decoded through
-    ///         levels, whose batches carry no `matches` array
-    private static List<BatchExchange> exchanges(FileSchema schema, ProjectedSchema decoded,
-                                                    List<NestedLevelComputer.Layers> nestedLayers,
-                                                    boolean[] keepsLevels, ColumnBatchMatcher[] matchers,
-                                                    int batchSize) {
-        List<BatchExchange> exchanges = new ArrayList<>(nestedLayers.size());
-        for (int c = 0; c < nestedLayers.size(); c++) {
-            String name = schema.getColumn(decoded.toOriginalIndex(c)).name();
-            boolean matched = matchers != null && c < matchers.length && matchers[c] != null;
-            if (nestedLayers.get(c) != null) {
-                if (matched) {
-                    throw new IllegalStateException("Column '" + name
-                            + "' is decoded through levels and cannot carry a batch matcher");
-                }
-                exchanges.add(BatchExchange.detachingNested(name, batchSize));
+    /// @param layerThresholds the thresholds of every `STRUCT` layer of the column, whose validity a
+    ///        row read's batches carry in the layers' order, `null` for none
+    /// @throws IllegalStateException if a matcher is compiled for a column decoded through levels,
+    ///         whose batches carry no `matches` array
+    /// @throws IllegalArgumentException if a column read is asked for layers' validity, which it
+    ///         derives itself where its caller asks for a layer
+    private static BatchExchange exchange(Reader reader, ColumnSchema column, boolean nested, boolean matched,
+                                          boolean keepsLevels, int[] layerThresholds, int batchSize) {
+        String name = column.name();
+        if (nested) {
+            if (matched) {
+                throw new IllegalStateException("Column '" + name
+                        + "' is decoded through levels and cannot carry a batch matcher");
             }
-            else {
-                exchanges.add(BatchExchange.detachingFlat(name, batchSize, matched, keepsLevels[c]));
-            }
+            return reader == Reader.ROWS
+                    ? BatchExchange.recycling(name, NestedColumnBatch::new)
+                    : BatchExchange.detachingNested(name, batchSize);
         }
-        return exchanges;
+        if (reader == Reader.COLUMNS) {
+            if (layerThresholds != null) {
+                throw new IllegalArgumentException("A column read derives the layers of column '" + name
+                        + "' where its caller asks for them");
+            }
+            return BatchExchange.detachingFlat(name, batchSize, matched, keepsLevels);
+        }
+        int matchWords = (batchSize + 63) >>> 6;
+        BatchValueForm form = BatchValueForm.of(column, true);
+        return BatchExchange.recyclingEveryHolder(name, () -> {
+            FlatColumnBatch batch = new FlatColumnBatch();
+            batch.values = form.allocate(batchSize);
+            if (batch.values instanceof BinaryBatchValues binary) {
+                binary.keepChunks();
+            }
+            batch.capacity = batchSize;
+            if (matched) {
+                batch.matches = new long[matchWords];
+            }
+            batch.keepsDefinitionLevels = keepsLevels;
+            batch.layerThresholds = layerThresholds;
+            return batch;
+        });
+    }
+
+    /// Closes the scan after `failure` ended the build of its reader, adding a failure of the close
+    /// to it as suppressed.
+    public void closeAfter(Throwable failure) {
+        try {
+            close();
+        }
+        catch (IOException | RuntimeException | Error closeFailure) {
+            Failures.addSuppressed(failure, closeFailure);
+        }
     }
 
     /// The cursor of decoded column `index`.
