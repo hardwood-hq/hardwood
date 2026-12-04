@@ -54,25 +54,41 @@ All three consume through `ColumnScan` over `ColumnCursor`s. The index modes are
 5. **Filters.** The predicate view takes which columns arrive nested (`nestedAt`) by repetition; batch matchers compile for the flat predicate columns, struct leaves included; a filter testing a struct for null reads the struct's witness leaf's definition levels, which the flat path keeps.
 6. **One reader's dispatch.** `FlatRowReader` keeps its hot methods in one class so the JIT inlines `hasNext`, `next` and the primitive accessors. The merged reader addresses per column (`offsets == null ? row : offsets[row]`, or a per-column descriptor), and must keep an all-flat loop to a counter, a compare and an array load.
 
-## Measure first
+## Benchmark matrix
 
-On ryzen-9950x, against `main`, with `MixedSchemaReadBenchmark` (`performance-testing/micro-benchmarks`):
+Every read the plan changes selects a column that is to be flat together with a second column: one more flat column (a struct's leaf) or a repeated one. `run-mixed.sh` in hardwood-benchmarks covers each such read through both APIs, unfiltered and filtered, on one file of `id: long`, `address: struct<city: int, zip: int>` and `tags: list<int>`, where `address` and `city` are optional (each null in about one row in a hundred) so `address.city` carries definition levels. Its regression preset, part of the nightly run, times the eight two-column reads, `hardwood{Row,Column}Id{City,Tags}{,Filtered}`; `hardwoodRowId` and `hardwoodColumnId`, `id` alone, are the baselines for comparisons within one version and run outside the preset.
 
-- **New: `rowScalarsAndList` and `rowScalarsAndListFiltered`** (filtered on a scalar, `i0 > 0`): the mixed file's scalars and one list, by row. Today `NestedRowReader` reads them; `rowScalarsMixed`, the same scalars without the list on `FlatRowReader`, bounds what decoding the scalars flat can recover. The filtered pair shows what the missing batch matchers cost.
-- **`columnStruct` against `columnStructFlat`:** a struct's leaf by column, nested today, against the same leaves top-level.
-- **No regression:** `rowListOfStruct`, `rowListOfList`, `columnListOfStruct`, and `NestedScanBenchmark` (hardwood-benchmarks).
+| Read | API | `id` today | Second column today | Target | Step | ms | ms, filtered on `id > 0` |
+|---|---|---|---|---|---|---|---|
+| `id` | row | flat | | unchanged | | 2.7 | |
+| `id` | column | flat | | unchanged | | 1.2 | |
+| `id`, `address.city` | row | flat | flat | unchanged | 4 | 12.4 | 10.4 |
+| `id`, `address.city` | column | flat | nested | both flat | 2 | 3.1 | 10.3 |
+| `id`, `tags` | row | nested, no batch matchers | nested | `id` flat, with batch matchers | 3 | 34.7 | 34.9 |
+| `id`, `tags` | column | flat | nested | unchanged | | 7.5 | 29.2 |
+
+`id` alone is the baseline for each API. Measured on ryzen-9950x, `main` at `c44bfa9db`: the regression preset (three forks), the `id` reads in one fork.
+
+Open from these numbers:
+
+- A filtered column read costs three to four times the unfiltered one when its second column is nested: `id`, `address.city` 3.3 times, `id`, `tags` 3.9 times. Compacting a nested batch allocates and copies it (#2087).
+- By row, `address.city` costs four and a half times `id`, though both are flat: the cost is the struct's access per row, not its decode (#2088).
+
+No regression: `rowListOfStruct`, `rowListOfList`, `columnListOfStruct` (`MixedSchemaReadBenchmark`), and `NestedScanBenchmark` (hardwood-benchmarks).
 
 ## Steps
 
 | # | Step | Gate |
 |---|---|---|
-| 1 | Benchmarks above | none |
-| 2 | A column read decodes a struct's leaf flat: `ColumnCursor.isNested` asks repetition; questions 1 and 2 | `columnStruct` toward `columnStructFlat`; `ColumnReaderLayerModelTest`, `ColumnReaderExactFilterTest` |
-| 3 | A row read decodes each column by its repetition: `NestedRowReader` reads columns without repetition flat and addresses them by row; questions 3 to 5. `throughLevels` goes | `rowScalarsAndList(Filtered)` toward `rowScalarsMixed`; the no-regression set |
-| 4 | One row reader: `FlatRowReader`'s reads become the all-flat case of the merged reader, `isFlatProjection` goes; question 6 | the all-flat reads (`FlatPerformanceTest`, `rowScalarsFlat`, `FlatStructPerformanceTest`) unchanged; the no-regression set |
+| 1 | The benchmark matrix, `run-mixed.sh` (done) | none |
+| 2 | A column read decodes a struct's leaf flat: `ColumnCursor.isNested` asks repetition; questions 1 and 2 | `hardwoodColumnIdCity(Filtered)` toward `hardwoodColumnId`; `ColumnReaderLayerModelTest`, `ColumnReaderExactFilterTest` |
+| 3 | A row read decodes each column by its repetition: `NestedRowReader` reads columns without repetition flat and addresses them by row; questions 3 to 5. `throughLevels` goes | `hardwoodRowIdTags(Filtered)` down; the no-regression set |
+| 4 | One row reader: `FlatRowReader`'s reads become the all-flat case of the merged reader, `isFlatProjection` goes; question 6 | the all-flat reads (`hardwoodRowReaderIndexed` of `run-flat.sh` and `run-narrow.sh`, `hardwoodRowIdCity`, `FlatStructPerformanceTest`) unchanged; the no-regression set |
 | 5 | One setup: the row reader is set up through `ColumnScan.open`, differing in exchange mode | with #2083, one index mode |
 
 Step 2 is independent of steps 3 to 5. Step 3 can come after step 4 instead, if one reader is simpler to give mixed columns than `NestedRowReader` is.
+
+Steps 3 and 4 come after #2088, which makes a struct's access in the flat row reader cheaper; step 4's gate then holds `hardwoodRowIdCity` to its value after #2088. Step 2 also removes the struct-leaf half of #2087 (a filtered column read compacts a nested batch by copying it); the repeated-column half is #2087's own.
 
 ## Completion
 

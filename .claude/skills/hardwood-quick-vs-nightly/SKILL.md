@@ -21,6 +21,7 @@ each contender as its nightly preset does but in one fork and without gates:
   | Area of the change | Script |
   |---|---|
   | nested columns, nested levels, dictionary-backed binary values | `nested-columns` |
+  | which path, flat or nested, each column of a read takes; struct leaves; filtered nested columns | `mixed` |
   | nested records through the row reader | `nested` |
   | flat full scans, column and row readers | `flat`, `narrow` |
   | plain byte arrays | `binary` |

@@ -135,7 +135,7 @@ A fixture's file name encodes every setting that shapes its content: `<stem>_<pa
 
 ### Nested Read Benchmarks
 
-The nested read benchmarks isolate the cost of reconstructing nested values from repetition and definition levels. Every leaf is numeric and every fixture is uncompressed and dictionary-free, so the time is level handling plus value copy, without string decoding, codec or dictionary cost. Every list, repeated-heavy and multi-layer fixture holds the same total leaf-value count, so ms/op compares directly across shapes.
+The nested read benchmarks isolate the cost of reconstructing nested values from repetition and definition levels. Every leaf is numeric and every fixture is uncompressed and dictionary-free, so the time is level handling plus value decode, without string decoding, codec or dictionary cost. On the default v2 data pages, integer leaves are `DELTA_BINARY_PACKED`, `FIXED_LEN_BYTE_ARRAY` leaves (the decimals of `NestedLogicalTypeReadBenchmark`) `DELTA_BYTE_ARRAY` and floating-point leaves `PLAIN`; on v1 pages all are `PLAIN`. Every list, repeated-heavy and multi-layer fixture holds the same total leaf-value count, so ms/op compares directly across shapes.
 
 Each nested fixture has a **flat twin**: a file holding the identical leaf stream (same values, same null positions) as a plain primitive column. Reading the twin through `ColumnReader` is the decode floor. The gap between a nested contender and the floor is the reconstruction cost; a change to the nested path should move the nested numbers toward the floor while the floor stays put.
 

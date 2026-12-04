@@ -210,7 +210,17 @@ public class MixedSchemaReadBenchmark {
     /// to exactly those columns and read by index. With a `filter`, only the rows it keeps
     /// are folded; `null` reads every row.
     static double sumScalarRows(Path path, FilterPredicate filter, HardwoodContext context) throws IOException {
-        double sum = 0;
+        // One accumulator per floating-point column, so no addition waits on the previous
+        // column's: a single chain of additions bounds a row read whose accessors are slow.
+        long ints = 0;
+        double l0 = 0;
+        double l1 = 0;
+        double l2 = 0;
+        double l3 = 0;
+        double d0 = 0;
+        double d1 = 0;
+        double d2 = 0;
+        double d3 = 0;
         try (ParquetFileReader reader = NestedReads.open(path, context)) {
             ParquetFileReader.RowReaderBuilder builder = reader.buildRowReader().projection(SCALARS);
             if (filter != null) {
@@ -219,19 +229,22 @@ public class MixedSchemaReadBenchmark {
             try (RowReader rows = builder.build()) {
                 while (rows.hasNext()) {
                     rows.next();
-                    for (int c = 0; c < SCALAR_GROUP; c++) {
-                        sum += rows.getInt(c);
-                    }
-                    for (int c = 0; c < SCALAR_GROUP; c++) {
-                        sum += rows.getLong(SCALAR_GROUP + c);
-                    }
-                    for (int c = 0; c < SCALAR_GROUP; c++) {
-                        sum += rows.getDouble(2 * SCALAR_GROUP + c);
-                    }
+                    ints += rows.getInt(0);
+                    ints += rows.getInt(1);
+                    ints += rows.getInt(2);
+                    ints += rows.getInt(3);
+                    l0 += rows.getLong(4);
+                    l1 += rows.getLong(5);
+                    l2 += rows.getLong(6);
+                    l3 += rows.getLong(7);
+                    d0 += rows.getDouble(8);
+                    d1 += rows.getDouble(9);
+                    d2 += rows.getDouble(10);
+                    d3 += rows.getDouble(11);
                 }
             }
         }
-        return sum;
+        return ints + (l0 + l1 + l2 + l3) + (d0 + d1 + d2 + d3);
     }
 
     private double sumStruct(Path path, String a, String b, String c) throws IOException {
