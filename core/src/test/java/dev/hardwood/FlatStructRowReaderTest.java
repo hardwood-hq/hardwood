@@ -190,6 +190,24 @@ class FlatStructRowReaderTest {
         assertThat(readFlatAndNested(FilterPredicate.isNotNull("q"))).hasSize(ROWS);
     }
 
+    /// Null tests on an optional struct, which the flat reader answers from the definition levels
+    /// its leaves keep: `s` is null on every sixth row, and `inner` on some rows where `s` is
+    /// present.
+    static Stream<FilterPredicate> structNullFilters() {
+        return Stream.of(
+                FilterPredicate.isNull("s"),
+                FilterPredicate.isNotNull("s"),
+                FilterPredicate.isNull("s.inner"),
+                FilterPredicate.and(FilterPredicate.isNotNull("s"), FilterPredicate.isNull("s.inner")),
+                FilterPredicate.or(FilterPredicate.isNull("s.inner"), FilterPredicate.gt("id", 4_900L)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("structNullFilters")
+    void nullTestsOnAStructAsTheNestedReaderDoes(FilterPredicate filter) throws Exception {
+        assertThat(readFlatAndNested(filter)).isNotEmpty();
+    }
+
     /// `s.a` and `id` each appear in both arms of the `OR`, which no batch matcher can hold, so
     /// the flat reader evaluates the leaf below `s` through its per-row matcher.
     @Test
@@ -466,16 +484,17 @@ class FlatStructRowReaderTest {
                 || (id % 6 == 4 && id * 0.25 > 2_000.0)));
     }
 
+    /// A null test on a struct reads the definition levels its leaf keeps, so the flat reader
+    /// serves it.
     @Test
-    void filterTestingAStructForNullIsReadByTheNestedReader() throws Exception {
+    void filterTestingAStructForNullIsReadByTheFlatReader() throws Exception {
         List<Long> ids = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs));
              RowReader rows = reader.buildRowReader()
                      .projection(ColumnProjection.columns("id", "s"))
                      .filter(FilterPredicate.isNull("s.inner"))
                      .build()) {
-            // The predicate view serves the leaves below a struct, but not the struct.
-            assertThat(rows).isInstanceOf(NestedRowReader.class);
+            assertThat(rows).isInstanceOf(FlatRowReader.class);
             while (rows.hasNext()) {
                 rows.next();
                 ids.add(rows.getLong("id"));

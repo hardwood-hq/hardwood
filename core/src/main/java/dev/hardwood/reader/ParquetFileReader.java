@@ -765,14 +765,14 @@ public class ParquetFileReader implements Closeable {
         // projection sizes the same whichever reader reads it.
         int batchSize = resolveBatchSize(AUTO_BATCH_SIZE, projection.decoded(), rowGroups);
         long budgetRows = readAheadBudgetRows(projection.decoded(), rowGroups);
-        RowReader reader = isFlatProjection(schema, projection.decoded(), filter)
+        RowReader reader = isFlatProjection(schema, projection.decoded())
                 ? FlatRowReader.create(read, schema, projection, context, filter, drop, limit, batchSize, budgetRows)
                 : NestedRowReader.create(read, schema, layers.get(), projection, context, fixedListFastPathEnabled,
                         filter, drop, limit, batchSize, budgetRows);
         return trackedChild(read, reader);
     }
 
-    /// Whether [FlatRowReader] can read `decoded` under `filter`.
+    /// Whether [FlatRowReader] can read `decoded`, under any filter.
     ///
     /// No decoded column repeats, and every decoded top-level field is a
     /// [SchemaNode.PrimitiveNode] or a plain struct whose projected fields are primitives and
@@ -783,11 +783,11 @@ public class ParquetFileReader implements Closeable {
     ///
     /// The test covers filter-only columns. [FlatRowReader] builds a flat column pipeline for
     /// every decoded column, and its predicate view reads flat batches, so a payload filtered
-    /// on a list stays on [NestedRowReader]. So does a read whose filter tests a group for null:
-    /// the predicate view serves the leaves below a struct, but not the struct.
+    /// on a list stays on [NestedRowReader]. A filter's null test on a struct reads the
+    /// definition levels the struct's leaf keeps, which a flat batch carries.
     ///
     /// [FileSchema#isFlatSchema] remains the test of the whole file.
-    private static boolean isFlatProjection(FileSchema schema, ProjectedSchema decoded, ResolvedPredicate filter) {
+    private static boolean isFlatProjection(FileSchema schema, ProjectedSchema decoded) {
         for (ColumnSchema column : decoded.getProjectedColumns()) {
             if (column.maxRepetitionLevel() != 0) {
                 return false;
@@ -799,7 +799,7 @@ public class ParquetFileReader implements Closeable {
                 return false;
             }
         }
-        return filter == null || !ResolvedPredicate.testsGroupForNull(filter);
+        return true;
     }
 
     /// Whether `node` is a primitive, or a plain struct whose projected fields are each a
