@@ -477,7 +477,8 @@ public sealed interface ResolvedPredicate {
         };
     }
 
-    /// The columns whose definition level a null test on a group above them reads: those of every
+    /// The columns a null test on a group above them reads the group's nullness from, as the
+    /// validity of its `STRUCT` layer the column's batches carry: those of every
     /// [IsNullPredicate] or [IsNotNullPredicate] in the tree on a group a row can leave absent
     /// ([IsNullPredicate#group()] with a definition level above zero). A group required from the
     /// root is present on every row, and its null tests are constants.

@@ -338,8 +338,8 @@ public final class BatchFilterCompiler {
             case ResolvedPredicate.UnsignedLongInPredicate ignored -> true;
             case ResolvedPredicate.FloatInPredicate ignored -> true;
             case ResolvedPredicate.DoubleInPredicate ignored -> true;
-            // A null test on a group reads the leaf it is answered from at the group's definition
-            // level, which a leaf's validity bitmap does not hold.
+            // A null test on a group reads the validity of the group's layer, which a leaf's
+            // validity bitmap does not hold; the record matcher answers it.
             case ResolvedPredicate.IsNullPredicate p -> !p.group();
             case ResolvedPredicate.IsNotNullPredicate p -> !p.group();
             case ResolvedPredicate.EveryNonNullRowPredicate ignored -> true;

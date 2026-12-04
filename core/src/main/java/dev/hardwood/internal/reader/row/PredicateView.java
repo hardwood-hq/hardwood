@@ -22,7 +22,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntPredicate;
 
-import dev.hardwood.internal.predicate.DefinitionLevels;
+import dev.hardwood.internal.predicate.GroupNullness;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
@@ -33,6 +33,7 @@ import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.internal.util.StringToIntMap;
 import dev.hardwood.internal.variant.ShredLevel;
+import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
@@ -62,7 +63,7 @@ import dev.hardwood.schema.SchemaNode;
 /// into: the flat predicate columns occupy `[0, flatCount)`, the top-level fields of the
 /// nested projection follow, and the nested leaves below a `VARIANT` group come last. No name
 /// walk reaches into a variant, so those leaves answer [#isNull(int)] from their own column.
-public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLevels {
+public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness {
 
     /// Decoded column index of each flat predicate column, by slot.
     private final int[] flatProjected;
@@ -72,8 +73,13 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
     private final Object[] flatValues;
     /// Per-slot validity (set bit = present), or `null` when every value of the batch is present.
     private final long[][] flatValidity;
-    /// Per-slot definition levels, for a column whose batches keep them, `null` otherwise.
-    private final int[][] flatLevels;
+    /// Per slot, the validity of its column's `STRUCT` layers, for a column whose batches carry
+    /// them, `null` otherwise.
+    private final long[][][] flatLayers;
+    /// Per slot, its column's layers.
+    private final NestedLevelComputer.Layers[] flatColumnLayers;
+    /// Per group [#groupIndexOf] handed out, the slot of the column it is read from and its layer.
+    private final List<int[]> groups = new ArrayList<>();
 
     /// `null` when every predicate column is flat.
     private final NestedBatchDataView nestedView;
@@ -92,16 +98,18 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
 
     private int record;
 
-    private PredicateView(int[] flatProjected, ColumnSchema[] flatSchemas, StringToIntMap flatSlotByName,
+    private PredicateView(int[] flatProjected, ColumnSchema[] flatSchemas,
+                          NestedLevelComputer.Layers[] flatColumnLayers, StringToIntMap flatSlotByName,
                           NestedBatchDataView nestedView, int[] nestedProjected, ColumnSchema[] nestedSchemas,
                           int[] indexByColumn,
                           int variantLeafBase, int[] variantLeafCols) {
         this.flatProjected = flatProjected;
         this.flatSchemas = flatSchemas;
+        this.flatColumnLayers = flatColumnLayers;
         this.flatSlotByName = flatSlotByName;
         this.flatValues = new Object[flatProjected.length];
         this.flatValidity = new long[flatProjected.length][];
-        this.flatLevels = new int[flatProjected.length][];
+        this.flatLayers = new long[flatProjected.length][][];
         this.nestedView = nestedView;
         this.nestedProjected = nestedProjected;
         this.nestedSchemas = nestedSchemas;
@@ -140,11 +148,13 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
         int flatCount = flatColumns.size();
         int[] flatProjected = new int[flatCount];
         ColumnSchema[] flatSchemas = new ColumnSchema[flatCount];
+        NestedLevelComputer.Layers[] flatColumnLayers = new NestedLevelComputer.Layers[flatCount];
         StringToIntMap flatSlotByName = new StringToIntMap(Math.max(flatCount, 1));
         for (int slot = 0; slot < flatCount; slot++) {
             int columnIndex = flatColumns.get(slot);
             flatProjected[slot] = decoded.toProjectedIndex(columnIndex);
             flatSchemas[slot] = schema.getColumn(columnIndex);
+            flatColumnLayers[slot] = layers[columnIndex];
             // A flat column below a struct is reached by index only; under its leaf name it would
             // shadow a top-level column of the same name.
             if (schema.getColumn(columnIndex).fieldPath().elements().size() == 1) {
@@ -154,7 +164,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
         }
 
         if (nestedColumns.isEmpty()) {
-            return new PredicateView(flatProjected, flatSchemas, flatSlotByName,
+            return new PredicateView(flatProjected, flatSchemas, flatColumnLayers, flatSlotByName,
                     null, new int[0], new ColumnSchema[0], indexByColumn,
                     flatCount, new int[0]);
         }
@@ -181,7 +191,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
                 variantLeafCols[variantLeafCount++] = nestedProjection.toProjectedIndex(columnIndex);
             }
         }
-        return new PredicateView(flatProjected, flatSchemas, flatSlotByName,
+        return new PredicateView(flatProjected, flatSchemas, flatColumnLayers, flatSlotByName,
                 new NestedBatchDataView(schema, layers, nestedProjection), nestedProjected, nestedSchemas,
                 indexByColumn,
                 variantLeafBase, Arrays.copyOf(variantLeafCols, variantLeafCount));
@@ -319,7 +329,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
             FlatColumnBatch batch = flatBatches[flatProjected[slot]];
             flatValues[slot] = batch.values;
             flatValidity[slot] = batch.validity;
-            flatLevels[slot] = batch.definitionLevels;
+            flatLayers[slot] = batch.layerValidity;
         }
         if (nestedView != null) {
             for (int j = 0; j < nestedProjected.length; j++) {
@@ -355,23 +365,34 @@ public final class PredicateView implements InPlaceBinaryAccessor, DefinitionLev
         return -1;
     }
 
-    /// The slot of a flat predicate column, whose batches keep their definition levels wherever a
-    /// group above the leaf can be absent; `-1` for a nested one, whose groups the matcher walks to.
+    /// The group at definition level `definitionLevel` above a flat predicate column, whose
+    /// batches carry the validity of its `STRUCT` layers; `-1` for a nested one, whose groups the
+    /// matcher walks to. A required group has no layer of its own and is null where the nearest
+    /// optional group above it is, whose layer sits at the same definition level.
+    ///
+    /// @throws IllegalStateException if the column has no `STRUCT` layer at that level
     @Override
-    public int levelIndexOf(int columnIndex) {
-        int index = indexByColumn[columnIndex];
-        return index >= 0 && index < flatProjected.length ? index : -1;
+    public int groupIndexOf(int columnIndex, int definitionLevel) {
+        int slot = indexByColumn[columnIndex];
+        if (slot < 0 || slot >= flatProjected.length) {
+            return -1;
+        }
+        int layer = flatColumnLayers[slot].indexOf(LayerKind.STRUCT, definitionLevel);
+        groups.add(new int[]{ slot, layer });
+        return groups.size() - 1;
     }
 
-    /// @throws IllegalStateException if the column's batch keeps no definition levels
+    /// @throws IllegalStateException if the column's batch carries no validity of its layers
     @Override
-    public int definitionLevel(int index) {
-        int[] levels = flatLevels[index];
-        if (levels == null) {
-            throw new IllegalStateException("Column '" + flatSchemas[index].name()
-                    + "' is held without the definition levels a null test on a group above it reads");
+    public boolean isGroupNull(int index) {
+        int[] group = groups.get(index);
+        long[][] layers = flatLayers[group[0]];
+        if (layers == null) {
+            throw new IllegalStateException("Column '" + flatSchemas[group[0]].name()
+                    + "' is held without the validity of the groups a null test above it reads");
         }
-        return levels[record];
+        long[] validity = layers[group[1]];
+        return (validity[record >>> 6] & (1L << record)) == 0L;
     }
 
     private boolean flatNull(int slot) {

@@ -197,7 +197,7 @@ public class BatchExchange {
     /// @param batchCapacity the most rows a batch holds
     /// @return a detaching [BatchExchange] of [FlatColumnBatch]es
     public static BatchExchange detachingFlat(String columnName, int batchCapacity) {
-        return detachingFlat(columnName, batchCapacity, false, false);
+        return detachingFlat(columnName, batchCapacity, false, false, null);
     }
 
     /// Creates a detaching exchange for flat batches, as [#detachingFlat(String, int)] does,
@@ -209,17 +209,22 @@ public class BatchExchange {
     /// @param matches whether each batch carries a [FlatColumnBatch#matches] array of `batchCapacity` bits
     /// @param definitionLevels whether each batch keeps the column's
     ///        [FlatColumnBatch#definitionLevels]
+    /// @param layerThresholds the [FlatColumnBatch#layerThresholds] each batch derives its layers'
+    ///        validity at, `null` for none
     /// @return a detaching [BatchExchange] of [FlatColumnBatch]es
     public static BatchExchange detachingFlat(String columnName, int batchCapacity, boolean matches,
-                                              boolean definitionLevels) {
+                                              boolean definitionLevels, int[] layerThresholds) {
         int matchWords = (batchCapacity + 63) >>> 6;
-        Supplier<FlatColumnBatch> factory = matches || definitionLevels ? () -> {
+        // the layers' validity is derived from the levels, which the batch then keeps
+        boolean keepsLevels = definitionLevels || layerThresholds != null;
+        Supplier<FlatColumnBatch> factory = matches || keepsLevels ? () -> {
             FlatColumnBatch batch = new FlatColumnBatch();
             if (matches) {
                 batch.matches = new long[matchWords];
             }
             // the fill allocates the levels, as it does the values
-            batch.keepsDefinitionLevels = definitionLevels;
+            batch.keepsDefinitionLevels = keepsLevels;
+            batch.layerThresholds = layerThresholds;
             return batch;
         } : FlatColumnBatch::new;
         return detaching(columnName, factory, batch -> ((FlatColumnBatch) batch).capacity, batchCapacity);
