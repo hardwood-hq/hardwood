@@ -48,6 +48,30 @@ class NestedBatchIndexDecodeTest {
                         + "which holds -128 to 127");
     }
 
+    /// A nested column can hold more leaves than a batch has rows, past the all-present sentinel
+    /// the flyweights test a value against; a column without nulls then gets an all-set validity
+    /// of its own size.
+    @Test
+    void aColumnOfMoreLeavesThanTheSentinelHoldsIsAllPresentToItsLastLeaf() {
+        int leaves = RowReaderImpl.ALL_PRESENT.length * 64 + 1_000;
+        NestedColumnBatch col = new NestedColumnBatch();
+        col.values = new int[leaves];
+        col.recordCount = 1;
+        col.realView = new NestedLevelComputer.RealView(new int[][]{ { 0, leaves } }, new long[1][], null, leaves,
+                null);
+        col.fileName = "nested.parquet";
+        ColumnSchema schema = new ColumnSchema(FieldPath.of("l", "list", "element"), PhysicalType.INT32,
+                RepetitionType.REQUIRED, null, 0, 1, 1, null, null);
+        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedColumnBatch[]{ col },
+                new ColumnSchema[]{ schema }, new NestedLevelComputer.Layers[]{
+                        NestedLevelComputer.Layers.of(new LayerKind[]{ LayerKind.REPEATED }, new int[]{ 0 }) },
+                null, new TopLevelFieldMap.SiblingCheck[0]);
+
+        int last = leaves - 1;
+        assertThat(batch.presence[0][last >>> 6] & (1L << last)).isNotZero();
+        assertThat(batch.isElementNull(0, last)).isFalse();
+    }
+
     private static SchemaNode.PrimitiveNode leaf() {
         return new SchemaNode.PrimitiveNode(new ColumnSchema(FieldPath.of("i8"), PhysicalType.INT32,
                 RepetitionType.REQUIRED, null, 0, 0, 0, INT_8, null));

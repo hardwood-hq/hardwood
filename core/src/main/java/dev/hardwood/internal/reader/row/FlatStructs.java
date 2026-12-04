@@ -138,10 +138,14 @@ final class FlatStructs {
         }
     }
 
-    /// The struct field at `field` in row `rowIndex` of the current batches, which the caller has
-    /// established is present.
-    PqStruct at(int field, int rowIndex) {
-        return new PqStructImpl(batch, byField[field], rowIndex);
+    /// The descriptor of each field that is a flat struct, by field position; `null` for any other.
+    TopLevelFieldMap.FieldDesc.Struct[] descriptors() {
+        return byField.clone();
+    }
+
+    /// The index over the current batches the struct fields read.
+    NestedBatchIndex index() {
+        return batch;
     }
 
     /// Marks the leaf each struct at or below `struct` reads its nullness from, for every one of

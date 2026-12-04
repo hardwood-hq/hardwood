@@ -85,10 +85,12 @@ final class TopLevelFieldMap {
         ///                          column whose layers say whether the struct is null
         /// @param layer             the struct's `STRUCT` layer among the layers of
         ///                          `firstLeafProjCol`, `-1` for a required group
+        /// @param leafCols          ordinal → projected column of a primitive child, `-1` for a
+        ///                          group child
         record Struct(SchemaNode.GroupNode schema,
                       InternedNameMap nameToIndex,
                       FieldDesc[] children,
-                      int firstLeafProjCol, int layer) implements FieldDesc {
+                      int firstLeafProjCol, int layer, int[] leafCols) implements FieldDesc {
 
             @Override
             public SchemaNode field() {
@@ -371,8 +373,12 @@ final class TopLevelFieldMap {
         int firstLeafProjCol = firstPrimitiveCol >= 0
                 ? firstPrimitiveCol
                 : findFirstLeafProjCol(group, projectedSchema);
+        int[] leafCols = new int[children.length];
+        for (int idx = 0; idx < children.length; idx++) {
+            leafCols[idx] = children[idx] instanceof FieldDesc.Primitive primitive ? primitive.projectedCol() : -1;
+        }
         return new FieldDesc.Struct(group, new InternedNameMap(names), children, firstLeafProjCol,
-                structLayer(group, firstLeafProjCol, layers, projectedSchema));
+                structLayer(group, firstLeafProjCol, layers, projectedSchema), leafCols);
     }
 
     static FieldDesc.ListOf buildListDesc(SchemaNode.GroupNode listGroup,
