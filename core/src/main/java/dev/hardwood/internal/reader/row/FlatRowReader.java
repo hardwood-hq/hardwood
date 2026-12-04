@@ -272,6 +272,7 @@ public final class FlatRowReader implements FileAwareRowReader {
                     batchMatchers && i < columnBatchMatchers.length && columnBatchMatchers[i] != null;
             // A leaf whose definition levels tell whether a struct above it is null keeps them.
             final boolean keepsLevels = structs != null && structs.keepsLevels(i);
+            final int presenceLevel = structs != null ? structs.presenceLevel(i) : 0;
             BatchExchange buffer = BatchExchange.recyclingEveryHolder(
                     columnSchema.name(), () -> {
                         FlatColumnBatch b = new FlatColumnBatch();
@@ -284,6 +285,7 @@ public final class FlatRowReader implements FileAwareRowReader {
                             b.matches = new long[wordsLen];
                         }
                         b.keepsDefinitionLevels = keepsLevels;
+                        b.presenceLevel = presenceLevel;
                         return b;
                     });
             columnFilters[i] = allocateMatches ? columnBatchMatchers[i] : null;

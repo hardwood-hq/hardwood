@@ -10,7 +10,6 @@ package dev.hardwood.internal.reader.row;
 import java.util.List;
 
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.row.PqStruct;
 import dev.hardwood.schema.ColumnSchema;
@@ -26,9 +25,9 @@ import dev.hardwood.schema.SchemaNode;
 /// A flat batch reduces each leaf's definition levels to a present bit, which cannot tell a
 /// null leaf from a null struct above it. For every struct that can be null, the leaf the
 /// struct's nullness is read from (its first projected leaf, as [PqStructImpl] reads it) keeps
-/// its definition levels in [FlatColumnBatch#definitionLevels]. From them each batch
-/// derives, for a top-level struct, a bitmap of the rows that hold it, which the reader keeps in
-/// the struct field's validity slot.
+/// its definition levels in [FlatColumnBatch#definitionLevels]. From them the task that
+/// completes each batch derives, for a top-level struct, a bitmap of the rows that hold it
+/// ([FlatColumnBatch#presence]), which the reader keeps in the struct field's validity slot.
 ///
 /// A struct the reader returns can be held past `next()`, and reads its batch's arrays on every
 /// call. A flat column refills the arrays of the holders it is handed back, so before the reader
@@ -42,8 +41,6 @@ final class FlatStructs {
     /// The column whose definition levels say whether each field's struct is present, by field
     /// position; `-1` for a primitive and for a struct no row can leave null.
     private final int[] presenceColumn;
-    /// The scratch bitmap of each field's struct presence, by field position, reused per batch.
-    private final long[][] presenceWords;
     /// Whether each payload column keeps its definition levels, by decoded index.
     private final boolean[] keepsLevels;
     /// Whether each payload column is a leaf below a struct, by decoded index.
@@ -56,7 +53,6 @@ final class FlatStructs {
                         ProjectedSchema payload) {
         this.byField = byField;
         this.presenceColumn = presenceColumn;
-        this.presenceWords = new long[byField.length][];
         this.keepsLevels = keepsLevels;
         this.columnSchemas = payload.getProjectedColumns().toArray(new ColumnSchema[0]);
         this.belowStruct = new boolean[columnSchemas.length];
@@ -102,6 +98,18 @@ final class FlatStructs {
         return column < keepsLevels.length && keepsLevels[column];
     }
 
+    /// The definition level at which the top-level struct whose nullness the payload column at
+    /// decoded index `column` tells is present ([FlatColumnBatch#presenceLevel]), or `0` for a
+    /// column that tells no top-level struct's.
+    int presenceLevel(int column) {
+        for (int field = 0; field < byField.length; field++) {
+            if (presenceColumn[field] == column) {
+                return byField[field].schema().maxDefinitionLevel();
+            }
+        }
+        return 0;
+    }
+
     /// Takes the current batches of the payload columns, and writes the presence bitmap of each
     /// struct field into `validity` at its position, [FlatRowReader#ALL_PRESENT] for a struct no
     /// row leaves null.
@@ -123,9 +131,7 @@ final class FlatStructs {
         for (int field = 0; field < byField.length; field++) {
             if (byField[field] != null) {
                 int column = presenceColumn[field];
-                validity[field] = column < 0
-                        ? FlatRowReader.ALL_PRESENT
-                        : presence(field, levels[column], byField[field].schema().maxDefinitionLevel(), records);
+                validity[field] = column < 0 ? FlatRowReader.ALL_PRESENT : scan.cursor(column).flatBatch().presence;
             }
         }
     }
@@ -149,19 +155,6 @@ final class FlatStructs {
     /// established is present.
     PqStruct at(int field, int rowIndex) {
         return PqStructImpl.rowAligned(batch, byField[field], rowIndex);
-    }
-
-    /// Sets a bit for every row whose definition level reaches the struct's own, in the field's
-    /// scratch bitmap.
-    private long[] presence(int field, int[] levels, int structLevel, int records) {
-        int words = (records + 63) >>> 6;
-        long[] bits = presenceWords[field];
-        if (bits == null || bits.length < words) {
-            bits = new long[words];
-            presenceWords[field] = bits;
-        }
-        NestedLevelComputer.markReaching(levels, records, structLevel, bits);
-        return bits;
     }
 
     /// Marks the leaf each struct at or below `struct` reads its nullness from, for every one of
