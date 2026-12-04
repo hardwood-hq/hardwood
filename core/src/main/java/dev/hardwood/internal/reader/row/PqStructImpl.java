@@ -35,12 +35,15 @@ import dev.hardwood.schema.SchemaNode;
 ///       Used for top-level structs.</li>
 /// - **Position mode**: uses a fixed value index directly.
 ///       Used for struct elements within lists/maps.</li>
+/// - **Row-aligned**: a top-level struct over batches in which no column repeats
+///       ([NestedBatchIndex#rowAligned]) holds both: every leaf's value index is the row index,
+///       so the struct reads it as a fixed position, and keeps the row for what reads by row.
 final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchemaAccessor {
 
     private final NestedBatchIndex batch;
     private final TopLevelFieldMap.FieldDesc.Struct desc;
-    private final int rowIndex;     // >= 0 for record mode
-    private final int valueIndex;   // >= 0 for position mode, -1 for record mode
+    private final int rowIndex;     // >= 0 for record mode and row-aligned, -1 for position mode
+    private final int valueIndex;   // >= 0 for position mode and row-aligned, -1 for record mode
 
     /// Record mode: value index resolved from batch offsets.
     PqStructImpl(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.Struct desc, int rowIndex) {
@@ -48,6 +51,12 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         this.desc = desc;
         this.rowIndex = rowIndex;
         this.valueIndex = -1;
+    }
+
+    /// A top-level struct at row `rowIndex` of row-aligned batches, whose every leaf holds the
+    /// row's value at the row's index.
+    static PqStructImpl rowAligned(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.Struct desc, int rowIndex) {
+        return new PqStructImpl(batch, desc, rowIndex, rowIndex);
     }
 
     /// Position mode: fixed value index (for struct elements within lists).
@@ -486,10 +495,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     }
 
     private PqStructImpl structFlyweight(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        if (valueIndex >= 0) {
-            return PqStructImpl.atPosition(batch, structDesc, valueIndex);
-        }
-        return new PqStructImpl(batch, structDesc, rowIndex);
+        return new PqStructImpl(batch, structDesc, rowIndex, valueIndex);
     }
 
     private PqFile readFile(TopLevelFieldMap.FieldDesc.Struct structDesc) {
