@@ -22,6 +22,13 @@ A column is decoded through its levels into `NestedColumnBatch`es when:
 
 All other columns are flat columns (see [READ_PIPELINE.md](READ_PIPELINE.md#decoded-columns)).
 
+Being decoded through levels and having repetition are two questions, and the engine asks each under its own name (`ColumnContext`):
+
+- **`throughLevels`**: whether the column is decoded through levels, by the table above. It decides when a page is placed: after its decode, rather than from its metadata before it.
+- **`repeated`**: whether `maxRepetitionLevel > 0`, so that a record can hold several values and a page's values are not its rows. It decides every rule that counts a page's rows: whether a page's metadata gives its records before decode, whether placement counts one record per value, whether a unit can take a page mask ([FETCH_PLANNING.md](FETCH_PLANNING.md#the-mask-capability-gate)), and how the scan of a chunk without an OffsetIndex counts its rows, masks its pages, checks the chunk's values against its row group and stops.
+
+A column decoded through levels without repetition, such as a struct's leaf in a column read, keeps one record per value.
+
 ## Schema to layers
 
 `NestedLevelComputer.computeLayers(schema)` walks the schema once per `ParquetFileReader` and emits a `Layers` descriptor for every leaf, which the read's cursors and readers share: one entry per layer, outermost first, each a `LayerKind` and a definition-level **threshold** at or above which the node of that layer is present.
@@ -119,7 +126,7 @@ Before a cell's batch is published, the fill derives per-batch structures on the
 | `REAL_VIEW` | unfiltered `ColumnReader` (`ColumnScan.open` without a filter) | no levels, no record offsets; `realView`, and the real leaf values as both `values` and `realValues` | the real-items view ([Real view](#real-view)); the all-items index is skipped |
 | `REAL_VIEW_KEEP_LEVELS` | filtered `ColumnReader` | raw levels | nothing: the batch is compacted by record selection before any view is built |
 
-The two reader families read disjoint batch state: the all-items path reads raw levels through `NestedBatchIndex` and the row views (`PqListImpl`, `PqStructImpl`, `PqMapImpl`, `NestedBatchDataView`, `VariantShredReassembler`); the column path reads only the real-items view and values. `REAL_VIEW` drops the levels and the record offsets because no `ColumnReader` accessor reads them; adding one would require keeping them, or rebuilding them, on that mode.
+The two reader families read disjoint batch state: the all-items path reads raw levels through `NestedBatchIndex` and the row views (`PqListImpl`, `PqStructImpl`, `PqMapImpl`, `NestedBatchDataView`, `VariantShredReassembler`); the column path reads only the real-items view and values. `REAL_VIEW` drops the levels and the record offsets because no `ColumnReader` accessor reads them; adding one would require keeping them, or rebuilding them, on that mode. Cost keeps the row readers on the all-items index: every leaf builds its real view for itself, and moving them onto it pays only once sibling leaves share it ([Boundaries](#boundaries)).
 
 On a fixed-width batch every mode skips the level scans: `ALL_ITEMS` gets `multiLevelOffsets` from `fixedListRepeatedOffsets` and `null` validity.
 
@@ -175,7 +182,8 @@ Tests: `FixedSizeListDetectorTest`, `FixedSizeListEngagementTest`, `FixedSizeLis
 
 ## Boundaries
 
-- **Non-repeated columns** in a nested row read are decoded through levels and pay the levels machinery; direct addressing for them is #732.
+- **Columns without repetition decoded through levels (#1169).** Every column of a nested row read, and a struct's leaf in a column read, is decoded through levels and pays the levels machinery, although its records are known before decode. Decoding exactly the columns with repetition through levels, with readers building struct layers from a flat column's definition levels, is #1169.
+- **Two representations of nested structure (#2083).** The row readers navigate the all-items index and the column readers the real view, so nested structure is derived and navigated twice.
 - **Fixed-size list, 2-level required lists and bare repeated primitives** (`maxDefinitionLevel == 1` with a `REPEATED` leaf) take the regular path; #808.
 - **Fixed-size list with null rows** takes the regular path: the definition gate accepts a single max-value run only; #809.
 - **Fixed-size list element types** are limited to fixed-width primitives; byte-array-backed leaves (`BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY`, `INT96`) and nullable elements take the regular path.

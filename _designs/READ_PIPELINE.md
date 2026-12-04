@@ -1,6 +1,6 @@
 # Read pipeline
 
-Describes how a read turns the row groups of its files into published batches: the parts of a read's `ReadEngine`, the jobs they run and the one rule that orders them, the bounds on how far a read runs ahead, the lifetimes of what it holds, how pages are placed, decoded and published, batch sizing and the batch plan, multi-file reads, row limits, the failure model, close and `ReaderConfig`.
+Describes how a read turns the row groups of its files into published batches: the parts of a read's `ReadEngine`, the numberings a read gives its rows, the jobs the parts run and the one rule that orders them, the bounds on how far a read runs ahead, the lifetimes of what it holds, how pages are placed, decoded and published, batch sizing and the batch plan, multi-file reads, row limits, the failure model, close and `ReaderConfig`.
 
 Related documents:
 
@@ -55,6 +55,37 @@ The decoded columns are the projection plus any filter-only predicate columns (`
 **Ownership.** `ParquetFileReader` reads the first file's footer at `open`/`openAll` and owns the input files and a `FileMetadataCache` of parsed footers. When that fails, it closes every input file, and the context when the call created it, before the exception propagates, attaching close failures as suppressed. Each data reader it builds starts from a `PreparedRead`, which checks the first file against the read's schema, prunes its row groups and finds where a skip lands, and holds nothing to close; once the reader has built its columns, the prepared read starts the reader's own `ReadEngine`, sharing that cache; a second start fails. The parent tracks a read from the start of its engine until the engine closes, so a build that fails before its read starts leaves nothing tracked, and a build that fails after it, its first batch included, closes the engine before the failure propagates (`ReadEngine.closeAfter`); so does an engine whose first footer listing throws while it starts (untested); closing a child releases the engine's state and its tracking entry but leaves the files to the parent. Closing the parent closes every child still open, then the metadata cache, an owned context and the files, so no job of a child's read reads a file after it is closed; it attempts every input file, throws the first close failure and suppresses the later ones under it. The parent's close runs once: a later or concurrent close waits for the exclusive side of the lifecycle lock and returns without closing anything again or rethrowing the first close's failure. A child build holds the shared side of the parent's lifecycle lock and the parent's close the exclusive side: the close waits for the builds under way, each of which, finding the parent closed, closes the child it made and fails, and a build started after the close fails at once.
 
 Tests: `MultiFileRowReaderTest`, `EngineTrackingTest`, `ParentCloseTest`, `ParquetFileReaderCloseTest`.
+
+## Numberings
+
+A read gives each row several numbers, one per numbering. A numbering counts rows, or values, from a start of its own, and can skip rows another numbering counts. Most of what a read does between its plan and its rows converts a number from one numbering to the next, and each conversion has one owner.
+
+Two cuts divide the read's rows, and their boundaries do not line up. The file cuts the rows into row groups (units), and each row group, per column, into pages: planning, fetching and decoding work in these. The batch plan cuts the rows the read keeps into batches ([When a batch closes](#when-a-batch-closes)): filling and consuming work in those. A page's records can fall into two batches, as two segments, and a batch can hold rows of two row groups, as two parts.
+
+| Piece | Numbering | Which of its rows the read keeps | Conversion to the next piece | Owner |
+|---|---|---|---|---|
+| input | input rows: the rows of the row groups a `RowGroupPredicate` keeps, over the files in order | from the skip on | input row → unit and unit row: the skip lands past the row groups it covers whole | `PreparedRead.SkipLanding` |
+| unit | unit rows, from the row group's first row | its rows (`UnitPlan.rows`): from the residue a skip masks to the row limit's cut, intersected with the rows its filter keeps | unit row → page record: one walk of the pages and the unit's intervals, for a chunk with an OffsetIndex and a scanned one alike | `UnitPlan`, `RowRanges.Walk` |
+| page | page records; page positions, one per level entry, null and empty parents included | the page's mask over its records (`PageRowMask`), trimmed to runs of kept positions (`KeptRuns`) | record → its first position | `DecodedPage` ([NESTED_DECODE.md](NESTED_DECODE.md#masked-pages)) |
+| read | read rows: the rows the batch plan takes, dense from `0`; matched rows and returned rows filter them | the row cap; the drop and limit that a filtered `skip` and `head` set | read row → batch and batch record | `BatchPlan`, each unit's `RowGroupParts`; `ColumnScan` for matched and returned rows |
+| batch | batch records; batch positions; real items, a layer's present items | the `matches` bitmap, and the selection a filter makes of it, which `BitmapWords` walks for every reader | record → first position (`recordOffsets`); position → real item | `FlatColumnBatch` / `NestedColumnBatch`, `NestedLevelComputer.RealView` |
+
+The two cuts meet in two places, each converted in one place:
+
+- **Per unit: unit row → sequence number → read row.** A row's sequence number is its unit's base, the rows of every row group listed before it, plus the rows its unit keeps before it. It is monotone, has gaps where a filter drops rows, and is known from the unit's listing on, while a read row exists only once the unit's parts are planned. The scheduler, the fetches and `ReadFailure` order work by sequence number alone. `Unit.Batched.sequence` converts a unit row, and `RowGroupParts.sequence` and `readRow` convert a kept row; nothing else converts one numbering into the other.
+- **Per column: kept page records → batch records**, as segments: `ColumnPlacer`, which also gives a column's progress as a sequence number (`nextSequence`).
+
+For example, a read over two row groups of 100 rows each, with a page filter keeping rows 0–49 of the first and every row of the second, pages of 25 rows and batches of 32. The 11th row of the second row group has these numbers:
+
+| Numbering | Number | Counted as |
+|---|---|---|
+| unit row | 10 | from its row group's first row |
+| page record | 10 | from its page's first row, page 0 of the row group |
+| sequence number | 110 | its row group's base, 100, plus the 10 rows its row group keeps before it |
+| read row | 60 | the 50 rows the read takes from the first row group, plus 10 |
+| batch record | 28 | read row 60 lies in batch 1, read rows 32–63 |
+
+The sequence number and the read row number the same row, and diverge as soon as a filter drops one. A column without repetition holds one value per row, so its page records, page positions and batch records are its values, and a mask over it indexes its values.
 
 ## Scheduling
 
@@ -124,6 +155,16 @@ fetch jobs ─→ ranges arrive ─→ decode job: decode into cells (flat) / de
 ```
 
 A column builds a new `PageDecoder` for each column chunk its pages come from, since a decoder checks a page against its own chunk's metadata ([VALUE_DECODE.md](VALUE_DECODE.md#page-decode)). A page reaches its column from the unit's plan, listed from its OffsetIndex, or from a scan of its chunk ([FETCH_PLANNING.md](FETCH_PLANNING.md#pages)). A scan emits a null placeholder for a page inline statistics prove holds no matching row, read by a decode job as a page of all-zero definition levels and no value bytes, without decompression (`PageDecoder.nulls`), which keeps the column row-aligned ([STATISTICS_PRUNING.md](STATISTICS_PRUNING.md)).
+
+**A page's objects.** A page is one object per package of the read path, each made from the one before it, and each rule about a page sits with the object that first knows its inputs. A package refers to no package above it ([ARCHITECTURE.md](../ARCHITECTURE.md#read-path-packages)):
+
+| Package | Object | Holds | Lives |
+|---|---|---|---|
+| `plan` | `NeededPage` | what to read: its location, its row span and its mask; or a dictionary page, which holds no row | its unit's plan |
+| `engine` | `TrackedPage` | its sequence number, its bytes and the ranges holding them, its chunk's dictionary, whether it stands for nulls, and its task once placed | until it is decoded and done with its ranges |
+| `pipeline` | `PageTask`, `NestedPageTask` for a page decoded through levels | the mask in force and the records known before decode, made from the planned page | until its segments are filled |
+| `decode` | `PageDecoder.DecodedPage` | the page's levels and values, its records and where each starts, the kept runs of a masked page; and the one check that it holds what its metadata gives | its decode job; for a page decoded through levels, its task |
+| `pipeline` | `FlatSegment`, `NestedSegment` | the page's records in one batch, as `ColumnPlacer` places them | until its cell is filled |
 
 **Placement.** A column's pages are placed in page order, a column's chunks unit after unit, through the column's `ColumnPlacer`: following the unit's parts from the batch plan, it splits the page's kept records into one `FlatSegment` per batch they fall into, opens a `FlatCell` at a batch's first record and seals it when the batch holds every record the plan puts in it. A flat page's kept records are known from its metadata (`PageTask.records()`), so a flat page is placed as soon as its predecessors are, and its decode waits for its placement as for its bytes. A filter-only column a unit does not read ([RECORD_FILTERING.md](RECORD_FILTERING.md#filter-only-column-skip)) places nothing and closes the batch where the plan closes it. A placement lets go of each page as it places it, so a page's state lives from its tracking until its decode.
 
