@@ -44,8 +44,7 @@ import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.plan.BatchSizing;
 import dev.hardwood.internal.reader.plan.FileMetadataCache;
 import dev.hardwood.internal.reader.row.ColumnScan;
-import dev.hardwood.internal.reader.row.FlatRowReader;
-import dev.hardwood.internal.reader.row.NestedRowReader;
+import dev.hardwood.internal.reader.row.RowReaderImpl;
 import dev.hardwood.internal.reader.row.PredicateView;
 import dev.hardwood.internal.schema.ColumnRequests;
 import dev.hardwood.internal.schema.ContainerGroups;
@@ -744,10 +743,8 @@ public class ParquetFileReader implements Closeable {
 
     /// Creates a [RowReader] over `read`.
     ///
-    /// Selects [FlatRowReader] when [#isFlatProjection] holds for the decoded columns and the filter,
-    /// and [NestedRowReader] otherwise. Columns the predicate adds and the caller did
-    /// not project count toward that choice. Either reader evaluates a filter per batch
-    /// by the batch matchers or per record in the reader, by the predicate's shape.
+    /// The reader decodes each column as its own repetition asks, and evaluates a filter per batch
+    /// by the batch matchers or per record, by the predicate's shape.
     ///
     /// @param read the prepared read
     /// @param schema file schema
@@ -761,64 +758,13 @@ public class ParquetFileReader implements Closeable {
     private RowReader createRowReader(PreparedRead read, FileSchema schema, ReadProjection projection,
                                       ResolvedPredicate filter, long drop, long limit, List<RowGroup> rowGroups)
             throws IOException {
-        // Both readers size their batches through the one funnel the column readers use, so a
-        // projection sizes the same whichever reader reads it.
+        // The row reader sizes its batches through the one funnel the column readers use, so a
+        // projection sizes the same whichever API reads it.
         int batchSize = resolveBatchSize(AUTO_BATCH_SIZE, projection.decoded(), rowGroups);
         long budgetRows = readAheadBudgetRows(projection.decoded(), rowGroups);
-        RowReader reader = isFlatProjection(schema, projection.decoded())
-                ? FlatRowReader.create(read, schema, projection, context, filter, drop, limit, batchSize, budgetRows)
-                : NestedRowReader.create(read, schema, layers.get(), projection, context, fixedListFastPathEnabled,
-                        filter, drop, limit, batchSize, budgetRows);
+        RowReader reader = RowReaderImpl.create(read, schema, layers::get, projection, context,
+                fixedListFastPathEnabled, filter, drop, limit, batchSize, budgetRows);
         return trackedChild(read, reader);
-    }
-
-    /// Whether [FlatRowReader] can read `decoded`, under any filter.
-    ///
-    /// No decoded column repeats, and every decoded top-level field is a
-    /// [SchemaNode.PrimitiveNode] or a plain struct whose projected fields are primitives and
-    /// plain structs in turn. Every leaf then holds one value per row, which is what the flat
-    /// reader addresses. An unannotated repeated primitive is a top-level primitive that still
-    /// repeats, so the first clause is needed beside the second. A variant or a `FILE` group
-    /// repeats nothing either, and stays on [NestedRowReader], which assembles their values.
-    ///
-    /// The test covers filter-only columns. [FlatRowReader] builds a flat column pipeline for
-    /// every decoded column, and its predicate view reads flat batches, so a payload filtered
-    /// on a list stays on [NestedRowReader]. A filter's null test on a struct reads the
-    /// definition levels the struct's leaf keeps, which a flat batch carries.
-    ///
-    /// [FileSchema#isFlatSchema] remains the test of the whole file.
-    private static boolean isFlatProjection(FileSchema schema, ProjectedSchema decoded) {
-        for (ColumnSchema column : decoded.getProjectedColumns()) {
-            if (column.maxRepetitionLevel() != 0) {
-                return false;
-            }
-        }
-        List<SchemaNode> rootChildren = schema.getRootNode().children();
-        for (int fieldIndex : decoded.getProjectedFieldIndices()) {
-            if (!isRowAligned(rootChildren.get(fieldIndex), decoded)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /// Whether `node` is a primitive, or a plain struct whose projected fields are each a
-    /// primitive or such a struct.
-    private static boolean isRowAligned(SchemaNode node, ProjectedSchema decoded) {
-        return switch (node) {
-            case SchemaNode.PrimitiveNode ignored -> true;
-            case SchemaNode.GroupNode group -> {
-                if (!group.isStruct() || group.isFile()) {
-                    yield false;
-                }
-                for (SchemaNode child : decoded.projectedChildren(group)) {
-                    if (!isRowAligned(child, decoded)) {
-                        yield false;
-                    }
-                }
-                yield true;
-            }
-        };
     }
 
     ColumnReader buildColumnReader(String columnName, FilterPredicate filter) throws IOException {

@@ -131,7 +131,7 @@ class ProjectionOrderTest {
     }
 
     @Test
-    void filteredFlatRowReaderFollowsRequestOrder() throws Exception {
+    void filteredRowReaderFollowsRequestOrder() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(FLAT));
              RowReader rows = reader.buildRowReader()
                      .projection(ColumnProjection.columns("value", "id"))

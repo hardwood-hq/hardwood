@@ -38,12 +38,12 @@ import dev.hardwood.schema.ColumnProjection;
 ///
 /// - `columnScalarsMixed` vs `columnScalarsFlat` — scan the same 12 non-repeated
 ///   scalar columns out of a file that also holds two `LIST` columns
-///   (`mixed_*.parquet`, routed onto the nested reader today) versus a file with only
-///   the scalars (`flat_scalars_*.parquet`, routed onto the flat reader). The delta is
-///   the per-scalar-column tax #732 removes.
+///   (`mixed_*.parquet`) versus a file with only the scalars (`flat_scalars_*.parquet`).
+///   Each scalar decodes flat by its own repetition in either file, so a delta is a tax
+///   the lists put on the scalars.
 /// - `rowScalarsMixed` vs `rowScalarsFlat` — the same 12 scalars of the same two files,
 ///   through a row reader projected to exactly those columns. The projection leaves the
-///   lists out, so both files read through the flat row reader (#1335).
+///   lists out, so both files read the same columns (#1335).
 /// - `rowScalarsMixedFiltered` vs `rowScalarsFlatFiltered` — the same row reads, filtered
 ///   on `i0 > 0`, which keeps about half the rows and is evaluated by the batch matchers.
 /// - `columnStruct` vs `columnStructFlat` — a non-repeated `STRUCT` of primitives

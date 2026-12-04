@@ -38,8 +38,7 @@ class NestedInt96TimestampTest {
     private static final Instant FIRST = Instant.parse("2026-03-05T09:30:00.123456Z");
     private static final Instant SECOND = Instant.parse("2026-03-05T17:45:30Z");
 
-    /// A top-level leaf in a file whose schema is nested is read by
-    /// `NestedBatchDataView`, not by the flat reader and not by a flyweight.
+    /// A top-level leaf in a file whose schema is nested, read at the row as in a flat file.
     @Test
     void topLevelLeafDecodesToInstant() throws IOException {
         withFirstRow(rows -> assertThat(rows.getTimestamp("at")).isEqualTo(FIRST));

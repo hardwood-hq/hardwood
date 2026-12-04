@@ -44,7 +44,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Values the row reader returns, held after it has moved on. A flyweight refers to the batch it
 /// was read from, whose arrays no later batch refills, so each one held across many batches and row
 /// groups keeps reading its own row: on every kind of flyweight, over plain and dictionary-encoded
-/// pages, binary and fixed-width leaves, nulls at each level, and fixed-size lists.
+/// pages, binary and fixed-width leaves, nulls at each level, fixed-size lists, and a struct holding
+/// both leaves read at the row and a list.
 class HeldRowValuesTest {
 
     private static final int ROWS = 12_000;
@@ -85,6 +86,11 @@ class HeldRowValuesTest {
             .map("counts", RepetitionType.OPTIONAL,
                     k -> k.primitive(LogicalType.string()),
                     value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
+            .struct("profile", RepetitionType.OPTIONAL, profile -> profile
+                    .primitive("score", PhysicalType.INT64, RepetitionType.OPTIONAL)
+                    .primitive("label", LogicalType.string(), RepetitionType.OPTIONAL)
+                    .list("tags", RepetitionType.OPTIONAL,
+                            element -> element.primitive(PhysicalType.INT32, RepetitionType.REQUIRED)))
             .build();
 
     /// With the fixed-size-list fast path on, `vector`, a list of three required doubles in every
@@ -124,15 +130,29 @@ class HeldRowValuesTest {
             }
             while (rows.hasNext()) {
                 rows.next();
+                assertViewFieldNulls(rows, held.size());
                 PqList ints = rows.getList("ints");
                 PqList longs = rows.getList("longs");
                 PqList vector = rows.getList("vector");
                 held.add(new Held(rows.getStruct("person"), ints, ints == null ? null : ints.ints(),
                         longs.longs(), vector, vector.doubles(), rows.getList("names"),
-                        rows.getList("items").structs(), rows.getMap("counts")));
+                        rows.getList("items").structs(), rows.getMap("counts"), rows.getStruct("profile")));
             }
         }
         return held;
+    }
+
+    /// The null answers for the fields the reader's view reads, in row `row`, which come from the
+    /// bitmap the view derives per batch: `profile` is null on its own rows only, also where its
+    /// first leaf `score` is null, and a list and a map are null on theirs.
+    private static void assertViewFieldNulls(RowReader rows, int row) {
+        boolean profileNull = row % 9 == 2;
+        assertThat(rows.isNull("profile")).as("row %d", row).isEqualTo(profileNull);
+        assertThat(rows.getValue("profile") == null).as("row %d", row).isEqualTo(profileNull);
+        assertThat(rows.getRawValue("profile") == null).as("row %d", row).isEqualTo(profileNull);
+        assertThat(rows.isNull("ints")).as("row %d", row).isEqualTo(row % 11 == 4);
+        assertThat(rows.isNull("counts")).as("row %d", row).isEqualTo(row % 13 == 6);
+        assertThat(rows.isNull("longs")).as("row %d", row).isFalse();
     }
 
     /// The values of row `row`, so that a value read from another row differs: distinct per row on a
@@ -193,6 +213,30 @@ class HeldRowValuesTest {
                     .addStringKey("k-" + value(row, 14, dictionary)).setLongValue(value(row, 15, dictionary))
                     .addStringKey("absent").setNullValue());
         }
+        if (row % 9 == 2) {
+            r.setNull("profile");
+        }
+        else {
+            r.setStruct("profile", p -> {
+                if (row % 4 == 0) {
+                    p.setNull("score");
+                }
+                else {
+                    p.setLong("score", value(row, 16, dictionary));
+                }
+                p.setString("label", "label-" + value(row, 17, dictionary));
+                if (row % 6 == 5) {
+                    p.setNull("tags");
+                }
+                else {
+                    p.setList("tags", l -> {
+                        for (int i = 0; i < row % 3; i++) {
+                            l.addInt((int) value(row, 18 + i, dictionary));
+                        }
+                    });
+                }
+            });
+        }
     }
 
     private static void assertRow(Held held, int row, boolean dictionary) {
@@ -249,11 +293,34 @@ class HeldRowValuesTest {
             assertThat(held.counts().containsKey("absent")).as("row %d", row).isTrue();
             assertThat(held.counts().getValue("absent")).as("row %d", row).isNull();
         }
+
+        if (row % 9 == 2) {
+            assertThat(held.profile()).as("row %d", row).isNull();
+        }
+        else {
+            PqStruct profile = held.profile();
+            assertThat(profile.isNull("score")).as("row %d", row).isEqualTo(row % 4 == 0);
+            if (row % 4 != 0) {
+                assertThat(profile.getLong("score")).as("row %d", row).isEqualTo(value(row, 16, dictionary));
+            }
+            assertThat(profile.getString("label")).as("row %d", row).isEqualTo("label-" + value(row, 17, dictionary));
+            if (row % 6 == 5) {
+                assertThat(profile.getList("tags")).as("row %d", row).isNull();
+            }
+            else {
+                List<Integer> tags = new ArrayList<>();
+                for (int i = 0; i < row % 3; i++) {
+                    tags.add((int) value(row, 18 + i, dictionary));
+                }
+                assertThat(profile.getList("tags").values()).as("row %d", row).isEqualTo(tags);
+            }
+        }
     }
 
     /// The flyweights of one row, kept until the whole file has been read.
     private record Held(PqStruct person, PqList ints, PqIntList intView, PqLongList longs, PqList vector,
-                        PqDoubleList vectorView, PqList names, List<PqStruct> items, PqMap counts) {
+                        PqDoubleList vectorView, PqList names, List<PqStruct> items, PqMap counts,
+                        PqStruct profile) {
     }
 
     /// A Variant built over bytes copied out of the batch: held after the reader has moved on, on the

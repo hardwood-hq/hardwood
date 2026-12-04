@@ -37,7 +37,7 @@ import dev.hardwood.writer.WriterConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// End-to-end coverage for the batch-matcher path in `FlatRowReader`: reads a real
+/// End-to-end coverage for the batch-matcher path in `RowReaderImpl`: reads a real
 /// Parquet file via the public API with a batch-eligible predicate and asserts
 /// the surviving rows match what the predicate semantically demands. Exercises
 /// `BatchMatchMerger` (compound merge and single-column
@@ -364,7 +364,7 @@ class BatchMatcherRowReaderTest {
         return out;
     }
 
-    /// Fails unless `filter` takes the batch-matcher path, applying the same gate `FlatRowReader`
+    /// Fails unless `filter` takes the batch-matcher path, applying the same gate `RowReaderImpl`
     /// does: a non-null [BatchFilterCompiler#tryCompile] result. Without it, a filter that falls
     /// back to consumer-side filtering would still return the right rows and pass silently.
     private static void assertBatchMatchers(FilterPredicate filter, FileSchema schema) {

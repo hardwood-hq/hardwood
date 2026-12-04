@@ -165,11 +165,11 @@ class Flba12TimestampReadTest {
             rows.next();
             assertThatThrownBy(() -> rows.getLocalTimestamp("utc_ns"))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Column 'utc_ns' is a UTC-adjusted TIMESTAMP "
+                    .hasMessage("[flba12_timestamp_test.parquet] Column 'utc_ns' is a UTC-adjusted TIMESTAMP "
                             + "(isAdjustedToUTC=true)");
             assertThatThrownBy(() -> rows.getTimestamp("local_us"))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Column 'local_us' is a local-wall-clock TIMESTAMP "
+                    .hasMessage("[flba12_timestamp_test.parquet] Column 'local_us' is a local-wall-clock TIMESTAMP "
                             + "(isAdjustedToUTC=false)");
         }
     }

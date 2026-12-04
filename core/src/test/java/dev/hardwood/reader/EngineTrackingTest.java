@@ -35,8 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class EngineTrackingTest {
 
     private static final String FILE = "src/test/resources/page_index_test.parquet";
-    /// A nested schema, so the row path routes through `NestedRowReader` rather
-    /// than the `FlatRowReader` every other test here exercises.
+    /// A nested schema, beside the flat one every other test here reads.
     private static final String NESTED_FILE = "src/test/resources/deep_nested_struct_test.parquet";
     /// Higher than any `id` in [#FILE], so statistics pruning drops every row
     /// group and the read is served by an all-exhausted group.
@@ -199,10 +198,10 @@ class EngineTrackingTest {
         }
     }
 
-    /// The nested row path is a separate reader class with its own `close()`, so
-    /// the flat fixture every other test uses would not catch a regression there.
+    /// A nested read holds nested batches and a view over them, which the flat fixture every
+    /// other test uses does not reach.
     @Test
-    void closingANestedRowReaderStopsTrackingItsEngine() throws Exception {
+    void closingANestedRowReadStopsTrackingItsEngine() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(Paths.get(NESTED_FILE)))) {
             for (int i = 0; i < 4; i++) {
                 try (RowReader rows = reader.rowReader()) {

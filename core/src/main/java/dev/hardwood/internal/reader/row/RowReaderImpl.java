@@ -16,10 +16,11 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
-import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.NoSuchElementException;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.HardwoodContextImpl;
@@ -32,7 +33,9 @@ import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
+import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
@@ -46,6 +49,7 @@ import dev.hardwood.internal.util.InternedNameMap;
 import dev.hardwood.internal.util.StringToIntMap;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
@@ -57,20 +61,23 @@ import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
 
-/// High-performance row reader for projections in which no column repeats.
+/// The row reader, for every projection.
 ///
 /// This is a `final` class with all hot-path methods defined directly (not inherited),
 /// giving the JIT a single concrete class with monomorphic call sites. Supports all
 /// primitive types, logical type conversions (date, time, timestamp, decimal, UUID,
 /// string), and both name-based and index-based access.
 ///
-/// Accessors address the projection's top-level fields. A top-level primitive is read from
-/// its column's batch arrays at the row index. A top-level struct is read through a
-/// [PqStructImpl] over the batches of the leaves below it: every one of them holds one value
-/// per row, so the row index addresses each leaf as well. A struct's own nullness is a bitmap
-/// of its own in the same slot a primitive's validity takes, so [#isNull(int)] reads both the
-/// same way.
-public final class FlatRowReader implements FileAwareRowReader {
+/// Each column is decoded as its own repetition asks: a column without repetition flat, one value
+/// per row, and one with repetition through levels. Accessors address the projection's top-level
+/// fields. A top-level primitive repeats nothing, so it is read from its column's batch arrays at
+/// the row index. A struct whose every leaf is flat is read through a row-aligned [PqStructImpl]
+/// over the batches of those leaves, which the row index addresses as well; its own nullness
+/// is a bitmap in the same slot a primitive's validity takes, so [#isNull(int)] reads both the
+/// same way. Any other field (a list, a map, a variant, a file, or a struct holding one of them) is
+/// read through a [NestedBatchDataView] over the batches of every payload column, which reads a
+/// flat column at the row and a nested one through its offsets.
+public final class RowReaderImpl implements FileAwareRowReader {
 
     /// Sentinel for "every leaf in the batch is present" — replaces the
     /// nullable validity reference on the hot path so the per-row check
@@ -131,8 +138,20 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// struct field: what the generic and raw reads start from.
     private final Object[] heldValues;
 
-    /// The struct state, or `null` when every top-level field is a primitive.
+    /// The struct state, or `null` when no top-level field is a struct whose leaves are all flat.
     private final FlatStructs structs;
+    /// Reads the fields that hold a column with repetition, a variant or a file, over the current
+    /// batches of every payload column; `null` when the projection holds none.
+    private final NestedBatchDataView view;
+    /// Per field, its descriptor where [#view] reads it, else `null`. Such a field's validity slot
+    /// holds a bitmap of the rows that hold it, which [#view] derives as each batch is installed.
+    private final TopLevelFieldMap.FieldDesc[] viewFields;
+    /// Per payload column, whether its batch is flat and a field [#view] reads reaches it, so a
+    /// value held past `next()` reads its arrays: they are taken off the holder before it is
+    /// handed back.
+    private final boolean[] heldFlat;
+    private final ColumnSchema[] payloadSchemas;
+    private final DecodedColumnBatch[] payloadBatches;
     private int rowIndex = -1;
     /// The exclusive end of the rows the plain cursor serves: the end of the current step's
     /// selection while every record of it is selected, the end of the current run of selected
@@ -158,9 +177,12 @@ public final class FlatRowReader implements FileAwareRowReader {
     // File name from the current batch — used for exception enrichment
     private String currentFileName;
 
-    private FlatRowReader(ColumnScan scan, FileSchema fileSchema, ProjectedSchema payload, FlatStructs structs) {
+    private RowReaderImpl(ColumnScan scan, FileSchema fileSchema, ProjectedSchema payload, FlatStructs structs,
+                          NestedBatchDataView view, boolean[] heldFlat) {
         this.scan = scan;
         this.structs = structs;
+        this.view = view;
+        this.heldFlat = heldFlat;
 
         // Cache each field's name and metadata, for the exposed fields only
         int[] fieldIndices = payload.getProjectedFieldIndices();
@@ -182,10 +204,20 @@ public final class FlatRowReader implements FileAwareRowReader {
         this.forms = new BatchValueForm[fieldCount];
         this.kinds = new LeafKind[fieldCount];
         this.textColumns = new boolean[fieldCount];
+        this.viewFields = new TopLevelFieldMap.FieldDesc[fieldCount];
+        this.payloadSchemas = new ColumnSchema[payloadCount];
+        this.payloadBatches = new DecodedColumnBatch[payloadCount];
+        for (int i = 0; i < payloadCount; i++) {
+            payloadSchemas[i] = fileSchema.getColumn(payload.toOriginalIndex(i));
+        }
         for (int field = 0; field < fieldCount; field++) {
             SchemaNode node = rootChildren.get(fieldIndices[field]);
             fieldNames[field] = node.name();
-            if (node instanceof SchemaNode.PrimitiveNode primitive) {
+            if (!isFlatField(node, payload)) {
+                kinds[field] = LeafKind.GROUP;
+                viewFields[field] = view.fieldDesc(field);
+            }
+            else if (node instanceof SchemaNode.PrimitiveNode primitive) {
                 ColumnSchema col = fileSchema.getColumn(primitive.columnIndex());
                 fieldOfColumn[payload.toProjectedIndex(primitive.columnIndex())] = field;
                 columnSchemas[field] = col;
@@ -208,16 +240,20 @@ public final class FlatRowReader implements FileAwareRowReader {
 
     // ==================== Factory ====================
 
-    /// Creates a [RowReader] over a read the [ReadEngine] drives: the read's flat columns publish
-    /// into the reader's recycling exchanges and run its filter fragments, and the reader is
-    /// initialized. A filter is installed on whichever path can carry it — per batch by the batch
-    /// matchers, per record otherwise — which is decided by the predicate's shape alone, never by
-    /// what a file holds.
+    /// Creates a [RowReader] over a read the [ReadEngine] drives: the read's columns publish
+    /// into the reader's recycling exchanges, each decoded as its own repetition asks (a column
+    /// without repetition flat, one with it through levels), and run their filter fragments, and
+    /// the reader is initialized. A filter is installed on whichever path can carry it — per batch
+    /// by the batch matchers, per record otherwise — which is decided by the predicate's shape
+    /// alone, never by what a file holds.
     ///
     /// @param read the prepared read, which this starts
     /// @param schema the file schema
+    /// @param layers the layers of each of `schema`'s columns ([NestedLevelComputer#computeLayers]),
+    ///        asked for only when a decoded column repeats
     /// @param projection the exposed and decoded columns
     /// @param context the hardwood context
+    /// @param fixedListFastPathEnabled whether the fixed-size-list read fast path may engage
     /// @param filter resolved predicate, or `null` for no filtering
     /// @param drop the rows after the filter the reader drops before the first it returns
     /// @param limit the rows after the drop the reader returns at most, `Long.MAX_VALUE` for no
@@ -226,57 +262,98 @@ public final class FlatRowReader implements FileAwareRowReader {
     /// @param batchSize the read's batch capacity
     /// @param budgetRows the rows of the read's batch byte budget, which bound its read-ahead
     ///                   ([BatchSizing#readAheadBudgetRows])
-    /// @return a [FlatRowReader]
+    /// @return a [RowReaderImpl]
     public static RowReader create(PreparedRead read,
                                    FileSchema schema,
+                                   Supplier<NestedLevelComputer.Layers[]> layers,
                                    ReadProjection projection,
                                    HardwoodContextImpl context,
+                                   boolean fixedListFastPathEnabled,
                                    ResolvedPredicate filter,
                                    long drop,
                                    long limit,
                                    int batchSize,
                                    long budgetRows) throws IOException {
         ProjectedSchema decoded = projection.decoded();
+        ProjectedSchema payload = projection.payload();
         int projectedColumnCount = decoded.getProjectedColumnCount();
-        FlatStructs structs = FlatStructs.create(schema, projection.payload());
+        boolean[] nested = new boolean[projectedColumnCount];
+        boolean anyNested = false;
+        for (int i = 0; i < projectedColumnCount; i++) {
+            nested[i] = ColumnCursor.isNested(schema.getColumn(decoded.toOriginalIndex(i)));
+            anyNested |= nested[i];
+        }
+        // Each payload column a field the view reads reaches, by decoded index
+        boolean[] belowView = viewColumns(schema, payload);
 
-        // A leaf below a struct reaches this reader as a flat batch whose validity is clear
-        // wherever the leaf or a group above it is absent, and the read holds FLOAT16 values as
-        // floats. tryCompile returns null for any predicate the batch matchers cannot carry, which
-        // the selection then evaluates a record at a time, against a view of the predicate
-        // columns rather than the reader itself, whose accessors reach the projected columns
-        // alone. Which path a filter takes is decided by its shape alone, never by what a file
-        // holds; statistics reach both per row group, on FlatColumnBatch.filterAlwaysMatches.
-        CompiledBatchFilter compiledFilter = filter == null
-                ? null
-                : BatchFilterCompiler.tryCompile(filter, schema, decoded::toProjectedIndex, true, true);
-        SelectionEngine selection = filter == null
-                ? null
-                : SelectionEngine.create(schema, decoded, filter, compiledFilter, p -> false, false, batchSize);
+        FlatStructs structs;
+        NestedBatchDataView view;
+        SelectionEngine selection;
+        CompiledBatchFilter compiledFilter;
+        // The views and the matcher are built from the schema alone, and the views reject what the
+        // reader cannot assemble (a shredded Variant `typed_value` of a type the shredding spec
+        // does not allow), so they are built before any column starts: a failure here leaves no
+        // column running.
+        try {
+            structs = FlatStructs.create(schema, payload);
+            view = hasViewField(schema, payload) ? new NestedBatchDataView(schema, payload) : null;
+            // A leaf without repetition reaches this reader as a flat batch whose validity is clear
+            // wherever the leaf or a group above it is absent, and the read holds FLOAT16 values as
+            // floats. tryCompile returns null for any predicate the batch matchers cannot carry,
+            // which the selection then evaluates a record at a time, against a view of the
+            // predicate columns rather than the reader itself, whose accessors reach the projected
+            // columns alone. Which path a filter takes is decided by its shape alone, never by what
+            // a file holds; statistics reach both per row group, on filterAlwaysMatches.
+            compiledFilter = filter == null
+                    ? null
+                    : BatchFilterCompiler.tryCompile(filter, schema, decoded::toProjectedIndex, true, true);
+            selection = filter == null
+                    ? null
+                    : SelectionEngine.create(schema, decoded, filter, compiledFilter, p -> nested[p], false, batchSize);
+        }
+        catch (RuntimeException e) {
+            throw ExceptionContext.addFileContext(read.referenceFileName(), e);
+        }
         ColumnBatchMatcher[] columnBatchMatchers = compiledFilter != null ? compiledFilter.columnMatchers() : null;
         BitSet groupNullTests = filter == null ? new BitSet() : ResolvedPredicate.groupNullTestColumns(filter);
         final boolean batchMatchers = compiledFilter != null;
         final int wordsLen = (batchSize + 63) >>> 6;
+        NestedLevelComputer.Layers[] schemaLayers = anyNested ? layers.get() : null;
 
         // Every column closes its batches where the read's batch plan does, so the columns
         // stay row-aligned. Under a filter the plan holds the cap only while statistics prove
         // every row of the row groups it reaches matches.
         BatchExchange[] buffers = new BatchExchange[projectedColumnCount];
         ColumnBatchMatcher[] columnFilters = new ColumnBatchMatcher[projectedColumnCount];
+        List<NestedLevelComputer.Layers> columnLayers = new ArrayList<>(projectedColumnCount);
+        boolean[] heldFlat = new boolean[payload.getProjectedColumnCount()];
 
         for (int i = 0; i < projectedColumnCount; i++) {
             int originalIndex = decoded.toOriginalIndex(i);
             ColumnSchema columnSchema = schema.getColumn(originalIndex);
-
+            if (nested[i]) {
+                // A batch's arrays are allocated for it when it is filled, so a holder comes without any.
+                buffers[i] = BatchExchange.recycling(columnSchema.name(), NestedColumnBatch::new);
+                columnLayers.add(NestedLevelComputer.layersOf(schemaLayers, columnSchema, read.referenceFileName()));
+                continue;
+            }
+            columnLayers.add(null);
+            boolean viewLeaf = i < belowView.length && belowView[i];
+            if (viewLeaf) {
+                heldFlat[i] = true;
+            }
             // Allocate matches[] only when this column actually has a filter installed.
             // Other columns leave FlatColumnBatch.matches null; the merger reads only the columns its plan references.
             final boolean allocateMatches =
                     batchMatchers && i < columnBatchMatchers.length && columnBatchMatchers[i] != null;
-            // The leaves this read reads a struct's nullness from keep their definition levels:
-            // each struct's witness, and the leaf a filter's null test on a struct names
-            final boolean keepsLevels = (structs != null && structs.keepsLevels(i)) || groupNullTests.get(originalIndex);
+            // The leaves this read reads a group's nullness from keep their definition levels:
+            // each flat struct's witness, the leaf a filter's null test on a struct names, and any
+            // leaf the view reads whose levels tell more than its validity
+            final boolean keepsLevels = (structs != null && structs.keepsLevels(i))
+                    || groupNullTests.get(originalIndex)
+                    || (viewLeaf && ColumnCursor.keepsDefinitionLevels(columnSchema));
             final int presenceLevel = structs != null ? structs.presenceLevel(i) : 0;
-            BatchExchange buffer = BatchExchange.recyclingEveryHolder(
+            buffers[i] = BatchExchange.recyclingEveryHolder(
                     columnSchema.name(), () -> {
                         FlatColumnBatch b = new FlatColumnBatch();
                         b.values = BatchValueForm.of(columnSchema, true).allocate(batchSize);
@@ -292,26 +369,85 @@ public final class FlatRowReader implements FileAwareRowReader {
                         return b;
                     });
             columnFilters[i] = allocateMatches ? columnBatchMatchers[i] : null;
-            buffers[i] = buffer;
         }
-        List<NestedLevelComputer.Layers> flat = Collections.nCopies(buffers.length, null);
-        ReadEngine engine = read.start(decoded, flat, NestedIndexMode.ALL_ITEMS, false, true, batchSize, budgetRows,
-                new ArrayList<>(Arrays.asList(buffers)), columnFilters);
+        ReadEngine engine = read.start(decoded, columnLayers, NestedIndexMode.ALL_ITEMS, fixedListFastPathEnabled,
+                true, batchSize, budgetRows, new ArrayList<>(Arrays.asList(buffers)), columnFilters);
         // a build that fails once the read has started, its first batch's included, closes the read
         try {
             ColumnCursor[] cursors = new ColumnCursor[buffers.length];
             for (int i = 0; i < buffers.length; i++) {
-                cursors[i] = ColumnCursor.of(buffers[i], false);
+                cursors[i] = ColumnCursor.of(buffers[i], nested[i]);
             }
             ColumnScan scan = new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, true, drop,
                     limit);
-            FlatRowReader reader = new FlatRowReader(scan, schema, projection.payload(), structs);
+            RowReaderImpl reader = new RowReaderImpl(scan, schema, payload, structs, view, heldFlat);
             reader.initialize();
             return reader;
         }
         catch (IOException | RuntimeException | Error e) {
             engine.closeAfter(e);
             throw e;
+        }
+    }
+
+    /// Whether the top-level field `node` is read by the row index alone: a primitive that does not
+    /// repeat, or a plain struct whose projected fields are such fields in turn. Any other field
+    /// (one holding a column with repetition, a variant or a file) is read through the view.
+    static boolean isFlatField(SchemaNode node, ProjectedSchema payload) {
+        return switch (node) {
+            case SchemaNode.PrimitiveNode primitive -> primitive.repetitionType() != RepetitionType.REPEATED;
+            case SchemaNode.GroupNode group -> {
+                if (!group.isStruct() || group.isFile() || group.repetitionType() == RepetitionType.REPEATED) {
+                    yield false;
+                }
+                for (SchemaNode child : payload.projectedChildren(group)) {
+                    if (!isFlatField(child, payload)) {
+                        yield false;
+                    }
+                }
+                yield true;
+            }
+        };
+    }
+
+    /// Whether some top-level field of `payload` is read through the view.
+    private static boolean hasViewField(FileSchema schema, ProjectedSchema payload) {
+        List<SchemaNode> rootChildren = schema.getRootNode().children();
+        for (int fieldIndex : payload.getProjectedFieldIndices()) {
+            if (!isFlatField(rootChildren.get(fieldIndex), payload)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Per payload column, by decoded index, whether a top-level field read through the view
+    /// reaches it.
+    private static boolean[] viewColumns(FileSchema schema, ProjectedSchema payload) {
+        boolean[] below = new boolean[payload.getProjectedColumnCount()];
+        List<SchemaNode> rootChildren = schema.getRootNode().children();
+        for (int fieldIndex : payload.getProjectedFieldIndices()) {
+            SchemaNode node = rootChildren.get(fieldIndex);
+            if (!isFlatField(node, payload)) {
+                markLeaves(node, payload, below);
+            }
+        }
+        return below;
+    }
+
+    private static void markLeaves(SchemaNode node, ProjectedSchema payload, boolean[] below) {
+        switch (node) {
+            case SchemaNode.PrimitiveNode primitive -> {
+                int column = payload.toProjectedIndex(primitive.columnIndex());
+                if (column >= 0) {
+                    below[column] = true;
+                }
+            }
+            case SchemaNode.GroupNode group -> {
+                for (SchemaNode child : group.children()) {
+                    markLeaves(child, payload, below);
+                }
+            }
         }
     }
 
@@ -679,7 +815,7 @@ public final class FlatRowReader implements FileAwareRowReader {
             case INT96_TIMESTAMP -> binaryValues[fieldIndex].int96InstantAt(rowIndex);
             case RAW -> rawValueUnchecked(fieldIndex);
             case CONVERT -> convertedValue(fieldIndex);
-            case GROUP -> structAt(fieldIndex);
+            case GROUP -> groupAt(fieldIndex, true);
         };
     }
 
@@ -705,7 +841,7 @@ public final class FlatRowReader implements FileAwareRowReader {
         if (isNull(fieldIndex)) {
             return null;
         }
-        return kinds[fieldIndex] == LeafKind.GROUP ? structAt(fieldIndex) : rawValueUnchecked(fieldIndex);
+        return kinds[fieldIndex] == LeafKind.GROUP ? groupAt(fieldIndex, false) : rawValueUnchecked(fieldIndex);
     }
 
     /// Reads the raw column value at the current row, assuming the caller has
@@ -729,6 +865,21 @@ public final class FlatRowReader implements FileAwareRowReader {
 
     // ==================== Nested ====================
 
+    /// The value of the group field at `fieldIndex` in the current row, which the caller has
+    /// established is present: a flat struct's flyweight, or what the view reads, decoded or raw.
+    private Object groupAt(int fieldIndex, boolean decode) {
+        if (viewFields[fieldIndex] == null) {
+            return structs.at(fieldIndex, rowIndex);
+        }
+        return decode ? view().getValue(fieldIndex) : view().getRawValue(fieldIndex);
+    }
+
+    /// The view at the current row.
+    private NestedBatchDataView view() {
+        view.setRowIndex(rowIndex);
+        return view;
+    }
+
     @Override
     public PqStruct getStruct(String name) {
         return getStruct(resolveIndex(name));
@@ -739,26 +890,53 @@ public final class FlatRowReader implements FileAwareRowReader {
         if (kinds[checkedField(fieldIndex)] != LeafKind.GROUP) {
             throw notA(fieldIndex, "struct");
         }
-        return isNull(fieldIndex) ? null : structAt(fieldIndex);
+        TopLevelFieldMap.FieldDesc desc = viewFields[fieldIndex];
+        if (desc == null) {
+            return isNull(fieldIndex) ? null : structs.at(fieldIndex, rowIndex);
+        }
+        if (!(desc instanceof TopLevelFieldMap.FieldDesc.Struct)) {
+            throw notA(fieldIndex, "struct");
+        }
+        return view().getStruct(fieldIndex);
     }
 
-    /// The flyweight over the struct field at `fieldIndex` in the current row, which the
-    /// caller has established is present.
-    private PqStruct structAt(int fieldIndex) {
-        return structs.at(fieldIndex, rowIndex);
+    @Override public PqList getList(String name) { return getList(resolveIndex(name)); }
+    @Override public PqMap getMap(String name) { return getMap(resolveIndex(name)); }
+    @Override public PqVariant getVariant(String name) { return getVariant(resolveIndex(name)); }
+    @Override public PqFile getFile(String name) { return getFile(resolveIndex(name)); }
+
+    @Override
+    public PqList getList(int fieldIndex) {
+        if (!(viewFields[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.ListOf)) {
+            throw notA(fieldIndex, "list");
+        }
+        return view().getList(fieldIndex);
     }
 
-    // No column of a flat read repeats, and a variant or a file is read on the nested path,
-    // so every field is a primitive or a struct and none of these accessors applies.
+    @Override
+    public PqMap getMap(int fieldIndex) {
+        if (!(viewFields[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.MapOf)) {
+            throw notA(fieldIndex, "map");
+        }
+        return view().getMap(fieldIndex);
+    }
 
-    @Override public PqList getList(String name) { throw notA(resolveIndex(name), "list"); }
-    @Override public PqList getList(int i) { throw notA(checkedField(i), "list"); }
-    @Override public PqMap getMap(String name) { throw notA(resolveIndex(name), "map"); }
-    @Override public PqMap getMap(int i) { throw notA(checkedField(i), "map"); }
-    @Override public PqVariant getVariant(String name) { throw notA(resolveIndex(name), "variant"); }
-    @Override public PqVariant getVariant(int i) { throw notA(checkedField(i), "variant"); }
-    @Override public PqFile getFile(String name) { throw notFile(resolveIndex(name)); }
-    @Override public PqFile getFile(int i) { throw notFile(checkedField(i)); }
+    @Override
+    public PqVariant getVariant(int fieldIndex) {
+        if (!(viewFields[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.Variant)) {
+            throw notA(fieldIndex, "variant");
+        }
+        return view().getVariant(fieldIndex);
+    }
+
+    @Override
+    public PqFile getFile(int fieldIndex) {
+        if (!(viewFields[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.Struct struct)
+                || !struct.schema().isFile()) {
+            throw notFile(fieldIndex);
+        }
+        return view().getFile(fieldIndex);
+    }
 
     /// The failure of an accessor for a kind of field that `fieldIndex` is not, which fails as
     /// the accessor of another primitive type does.
@@ -783,11 +961,18 @@ public final class FlatRowReader implements FileAwareRowReader {
         return col;
     }
 
-    /// The failure of an accessor that reads a primitive, called on the struct field at
+    /// The failure of an accessor that reads a primitive, called on the group field at
     /// `fieldIndex`.
     private IllegalArgumentException structMismatch(int fieldIndex, String wanted) {
-        return new IllegalArgumentException(prefix() + "Field '" + fieldNames[fieldIndex]
-                + "' is a struct, which cannot be read as " + wanted + "; read it with getStruct");
+        String kind = switch (viewFields[fieldIndex]) {
+            case TopLevelFieldMap.FieldDesc.ListOf ignored -> "List";
+            case TopLevelFieldMap.FieldDesc.MapOf ignored -> "Map";
+            case TopLevelFieldMap.FieldDesc.Variant ignored -> "Variant";
+            case null, default -> "Struct";
+        };
+        return new IllegalArgumentException(prefix() + "Field '" + fieldNames[fieldIndex] + "' is a "
+                + kind.toLowerCase(Locale.ROOT) + ", which cannot be read as "
+                + wanted + "; read it with get" + kind);
     }
 
     // ==================== Metadata ====================
@@ -834,14 +1019,15 @@ public final class FlatRowReader implements FileAwareRowReader {
         if (exhausted) {
             return false;
         }
-        if (structs != null && scan.hasBatch()) {
-            structs.detach(scan);
+        if (scan.hasBatch()) {
+            detachHeld();
         }
-        if (!scan.advance()) {
+        if (payloadCount == 0 || !scan.advance()) {
+            // A projection of groups without a column reads as no rows, as one without a field does
             exhausted = true;
             return false;
         }
-        FlatColumnBatch lead = scan.cursor(0).flatBatch();
+        DecodedColumnBatch lead = scan.cursor(0).batch();
         currentFileName = lead.fileName;
         for (int i = 0; i < payloadCount; i++) {
             int field = fieldOfColumn[i];
@@ -856,11 +1042,41 @@ public final class FlatRowReader implements FileAwareRowReader {
         if (structs != null) {
             structs.load(scan, lead.recordCount, currentFileName, flatValidity);
         }
+        if (view != null) {
+            for (int i = 0; i < payloadCount; i++) {
+                payloadBatches[i] = scan.cursor(i).batch();
+            }
+            view.setBatchData(payloadBatches, payloadSchemas, currentFileName);
+            for (int field = 0; field < viewFields.length; field++) {
+                if (viewFields[field] != null) {
+                    flatValidity[field] = view.presence(field, lead.recordCount, flatValidity[field]);
+                }
+            }
+        }
         selectionWords = scan.selectionWords();
         selectionTo = scan.selectionTo();
         rowIndex = scan.selectionFrom() - 1;
         plainLimit = selectionWords == null ? selectionTo : 0;
         return true;
+    }
+
+    /// Takes the arrays a held value reads off the current batches, ahead of their holders going
+    /// back to their exchanges: the leaves below a flat struct's ([FlatStructs#detach]), and the
+    /// values and kept levels of the flat leaves a field read through the view reaches. A nested
+    /// batch's arrays are its own already.
+    private void detachHeld() {
+        if (structs != null) {
+            structs.detach(scan);
+        }
+        for (int i = 0; i < heldFlat.length; i++) {
+            if (heldFlat[i]) {
+                FlatColumnBatch batch = scan.cursor(i).flatBatch();
+                if (batch != null) {
+                    batch.values = null;
+                    batch.definitionLevels = null;
+                }
+            }
+        }
     }
 
     // ==================== Close ====================

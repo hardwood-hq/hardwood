@@ -70,7 +70,7 @@ import dev.hardwood.schema.FileSchema;
 
 /// Compiles an eligible [ResolvedPredicate] into a [CompiledBatchFilter]:
 /// per-column [ColumnBatchMatcher] fragments plus a [MergePlan] describing
-/// how the consumer ([dev.hardwood.internal.reader.row.FlatRowReader] or a filtered
+/// how the consumer ([dev.hardwood.internal.reader.row.RowReaderImpl] or a filtered
 /// column read) combines the per-column bitmaps into one per-batch survivor mask.
 ///
 /// Eligibility:
@@ -102,7 +102,7 @@ public final class BatchFilterCompiler {
     ///
     /// @param structLeaves whether a leaf below a non-repeated struct reaches the reader as a flat
     ///        batch whose validity is clear wherever the leaf or a group above it is absent, as on
-    ///        [dev.hardwood.internal.reader.row.FlatRowReader]. Without it only top-level leaves
+    ///        [dev.hardwood.internal.reader.row.RowReaderImpl]. Without it only top-level leaves
     ///        are eligible.
     /// @param widensFloat16 whether the read holds a `FLOAT16` column's values as floats
     ///        ([dev.hardwood.internal.reader.batch.BatchValueForm]). A byte literal on such a column

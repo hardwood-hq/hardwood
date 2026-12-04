@@ -20,7 +20,7 @@ import dev.hardwood.schema.SchemaNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// The classification both read paths share. `FlatRowReader` asks it once per column
+/// The classification both read paths share. `RowReaderImpl` asks it once per column
 /// and the nested flyweights per leaf, so a rule that moves here has to move for both.
 class LeafKindTest {
 

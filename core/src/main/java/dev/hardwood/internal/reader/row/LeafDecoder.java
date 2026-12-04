@@ -24,7 +24,7 @@ import dev.hardwood.row.PqInterval;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.SchemaNode;
 
-/// The leaf decode every row-reader accessor shares: `FlatRowReader`, `NestedBatchDataView`
+/// The leaf decode every row-reader accessor shares: `RowReaderImpl`, `NestedBatchDataView`
 /// and the `PqStruct`, `PqList` and `PqMap` flyweights, in both the generic and the typed
 /// shape.
 ///

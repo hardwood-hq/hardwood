@@ -137,7 +137,7 @@ public final class MixedSchemaFileGenerator {
     // ==================== Mixed / flat-scalar fixtures ====================
 
     /// 12 non-repeated scalar columns; when `withLists` is set, two `LIST<double>`
-    /// columns are added, which is what routes the file onto the nested reader. The
+    /// columns are added beside them. The
     /// scalar stream is drawn from a fixed seed in a fixed order, so `mixed` and
     /// `flat_scalars` hold byte-identical scalar values regardless of the lists.
     private static void writeMixed(Path path, int rows, boolean withLists) throws IOException {

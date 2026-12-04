@@ -11,7 +11,7 @@ Related documents:
 
 ## Scope
 
-Every binary predicate that `BatchFilterCompiler` compiles to a batch matcher is evaluated in dictionary space: equality, inequality, the four orderings and membership. Negated membership resolves to a conjunction of inequality leaves and is evaluated in dictionary space through them. The batch-filter eligibility rules in [RECORD_FILTERING.md](RECORD_FILTERING.md) stay authoritative, and dictionary encoding adds no rule of its own: a leaf on the batch path is evaluated in dictionary space whatever its `Comparison`, and a leaf off it (a nested leaf, a predicate on `NestedRowReader`) is evaluated per row.
+Every binary predicate that `BatchFilterCompiler` compiles to a batch matcher is evaluated in dictionary space: equality, inequality, the four orderings and membership. Negated membership resolves to a conjunction of inequality leaves and is evaluated in dictionary space through them. The batch-filter eligibility rules in [RECORD_FILTERING.md](RECORD_FILTERING.md) stay authoritative, and dictionary encoding adds no rule of its own: a leaf on the batch path is evaluated in dictionary space whatever its `Comparison`, and a leaf off it (a null test on a group, among others) is evaluated per row.
 
 Fixed-width physical types (`INT32`, `INT64`, `FLOAT`, `DOUBLE`) are evaluated per row even when dictionary encoded.
 

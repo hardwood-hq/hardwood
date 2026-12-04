@@ -73,7 +73,7 @@ class LocalTimestampTest {
             rows.next();
             assertThatThrownBy(() -> rows.getTimestamp("local_micros"))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Column 'local_micros' is a local-wall-clock TIMESTAMP "
+                    .hasMessage("[local_timestamp_test.parquet] Column 'local_micros' is a local-wall-clock TIMESTAMP "
                              + "(isAdjustedToUTC=false)")
                     ;
         }
@@ -86,7 +86,7 @@ class LocalTimestampTest {
             rows.next();
             assertThatThrownBy(() -> rows.getLocalTimestamp("utc_micros"))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Column 'utc_micros' is a UTC-adjusted TIMESTAMP (isAdjustedToUTC=true)")
+                    .hasMessage("[local_timestamp_test.parquet] Column 'utc_micros' is a UTC-adjusted TIMESTAMP (isAdjustedToUTC=true)")
                     ;
         }
     }

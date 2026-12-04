@@ -252,7 +252,7 @@ class TypedAccessorsIssue445Test {
 
             // FLOAT16 stored as FLBA(2); getFloatValue must widen to a
             // single-precision float, matching the behaviour PqStruct.getFloat
-            // and FlatRowReader.getFloat already provide.
+            // and RowReaderImpl.getFloat already provide.
             PqMap.Entry e = entries.get(0);
             assertThat(e.getStringKey()).isEqualTo("a");
             assertThat(e.getFloatValue()).isEqualTo(1.5f);

@@ -244,7 +244,7 @@ class PredicatePushDownTest {
     }
 
     @Test
-    void testNestedRowReaderFiltersOnAColumnOutsideTheProjection() throws Exception {
+    void testNestedSchemaFiltersOnAColumnOutsideTheProjection() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(NESTED_FILE))) {
             FilterPredicate filter = FilterPredicate.gt("id", 4);
             ColumnProjection projection = ColumnProjection.columns("address");
@@ -354,7 +354,7 @@ class PredicatePushDownTest {
 
     @Test
     void testHeadWithFilterOnNestedSchemaLimitsMatchingRows() throws Exception {
-        // Record-level filtering on a nested schema runs in NestedRowReader.
+        // `id` is a top-level column of a nested schema.
         // RG2 holds id 4-6; gt(id, 4) skips id 4 and matches 5, 6. head(2) must yield
         // the first two matches (id 5, 6), not scan two rows and return only id 5.
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(NESTED_FILE))) {
@@ -374,9 +374,8 @@ class PredicatePushDownTest {
     @Test
     void testNestedSchemaProvenRowGroupSkipsEvaluationAndHandsBackTheCap() throws Exception {
         // lt(id, 5) fully matches RG1 (id 1-3), splits RG2 (id 4-6) and drops RG3 (id 7-9).
-        // The nested reader has no batch-matcher path, so this is the record matcher reading
-        // NestedColumnBatch.filterAlwaysMatches: RG1's batch is proven and served without the
-        // predicate being evaluated on any of its rows, RG2's is evaluated a row at a time.
+        // RG1's batch is proven (filterAlwaysMatches) and served without the predicate being
+        // evaluated on any of its rows, RG2's is evaluated.
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(NESTED_FILE))) {
             FilterPredicate filter = FilterPredicate.lt("id", 5);
 
@@ -524,7 +523,7 @@ class PredicatePushDownTest {
 
     @Test
     void testSkipWithFilterOnNestedSchemaIsLogicalOffset() throws Exception {
-        // Record-level filtering on a nested schema runs in NestedRowReader.
+        // `id` is a top-level column of a nested schema.
         // RG2 holds id 4-6, RG3 id 7-9. gt(id, 4) matches 5,6,7,8,9; skip(2) discards
         // the first two matches (5, 6) and yields 7, 8, 9, crossing the RG2/RG3 boundary.
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(NESTED_FILE))) {

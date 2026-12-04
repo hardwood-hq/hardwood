@@ -4111,7 +4111,7 @@ issue_445_schema = pa.schema([
     ('json_map', pa.map_(pa.string(), pa.binary())),
     # Map<String, FLOAT16> — exercises PqMap.Entry.getFloatValue() on a
     # FLBA(2) value column annotated as FLOAT16 (parity with PqStruct /
-    # PqList / FlatRowReader, all of which already handle this).
+    # PqList / the row reader, all of which already handle this).
     ('f16_map', pa.map_(pa.string(), pa.binary(2))),
     # Struct{ts: TIMESTAMP(MICROS), payload: JSON, i8: INT_8} — exercises
     # decoded vs raw on PqStruct.getValue() for INT64-backed, BYTE_ARRAY-backed,
@@ -5676,11 +5676,9 @@ print("  - 1 row, single INT96 TIMESTAMP column")
 
 # Nested INT96: the same legacy timestamp inside a struct, a list and a map
 # (#1151). The flyweights reach the value through the SchemaNode-aware shim
-# rather than the flat reader's per-column dispatch, so a nested INT96 leaf
+# rather than the row reader's per-column dispatch, so a nested INT96 leaf
 # exercises a decode path the flat fixture above never reaches.
-# `at` is a top-level leaf in a file whose schema is nested, which is the one
-# combination that reaches NestedBatchDataView rather than the flat reader or a
-# flyweight.
+# `at` is a top-level leaf in a file whose schema is nested.
 nested_int96_schema = pa.schema([
     ('at', pa.timestamp('us', tz='UTC'), True),
     ('event', pa.struct([('at', pa.timestamp('us', tz='UTC'))]), True),
@@ -5836,7 +5834,7 @@ print("  - Wide metric_* tail columns for horizontal scrolling in data preview")
 # column is not batch-matcher eligible, so AND-ing it with an int predicate on
 # `score` forces the whole query onto the record-side (FilteredRowReader)
 # filter path — the path that must keep field-index and leaf-column-index
-# distinct when struct-of-primitives files move to the flat reader.
+# distinct for a struct of primitives.
 struct_then_primitive_schema = pa.schema([
     ('id', pa.int32(), False),
     ('point', pa.struct([

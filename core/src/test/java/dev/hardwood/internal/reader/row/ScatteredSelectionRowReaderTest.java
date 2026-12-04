@@ -86,11 +86,11 @@ class ScatteredSelectionRowReaderTest {
     }
 
     enum ReadPath {
-        /// `FlatRowReader`, the filter compiled to batch matchers.
+        /// `RowReaderImpl`, the filter compiled to batch matchers.
         FLAT_BATCH_MATCHERS,
-        /// `FlatRowReader`, the filter left to the record matcher: `m` in two independent subtrees.
+        /// `RowReaderImpl`, the filter left to the record matcher: `m` in two independent subtrees.
         FLAT_RECORD_MATCHER,
-        /// `NestedRowReader`, whose projection holds a list.
+        /// `RowReaderImpl` over a projection that holds a list.
         NESTED
     }
 
@@ -136,7 +136,6 @@ class ScatteredSelectionRowReaderTest {
                 builder.head(head);
             }
             try (RowReader rows = builder.build()) {
-                assertThat(rows).isInstanceOf(path == ReadPath.NESTED ? NestedRowReader.class : FlatRowReader.class);
                 while (rows.hasNext()) {
                     rows.next();
                     out.add(rows.getInt("id"));
