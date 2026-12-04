@@ -8,8 +8,6 @@
 package dev.hardwood.internal.reader.row;
 
 import dev.hardwood.internal.ExceptionContext;
-import dev.hardwood.internal.reader.batch.BinaryBatchValues;
-import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
@@ -17,7 +15,6 @@ import dev.hardwood.internal.reader.plan.BatchSizing;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.variant.PqVariantImpl;
 import dev.hardwood.internal.variant.VariantMetadata;
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqList;
 import dev.hardwood.row.PqMap;
@@ -41,12 +38,12 @@ final class NestedBatchDataView {
     // File name from the current batch — used to enrich exception messages
     private String currentFileName;
 
-    // Direct-access cache for by-index accessors (built once in constructor, arrays refreshed per batch)
+    // Per projected field, built once in the constructor; the validity is refreshed per batch
     private final TopLevelFieldMap.FieldDesc[] fieldDescs;     // projFieldIdx → FieldDesc
     private final int[] fieldToProjCol;                        // projFieldIdx → projectedColumnIdx (-1 for non-primitives)
-    private Object[] fieldValueArrays;                         // projFieldIdx → raw value array (int[], long[], etc.)
-    /// Per projected field index → leaf validity bitmap (set bit = present).
-    /// `null` means every leaf for that field in the current batch is present.
+    /// Per projected field index → leaf validity bitmap (set bit = present), for [#isNull(int)]
+    /// on a primitive field. `null` means every leaf for that field in the current batch is
+    /// present.
     private long[][] fieldElementValidity;
 
     /// The layers of each projected column.
@@ -64,7 +61,6 @@ final class NestedBatchDataView {
         int fieldCount = projectedFieldToOriginal.length;
         this.fieldDescs = new TopLevelFieldMap.FieldDesc[fieldCount];
         this.fieldToProjCol = new int[fieldCount];
-        this.fieldValueArrays = new Object[fieldCount];
         this.fieldElementValidity = new long[fieldCount][];
         for (int f = 0; f < fieldCount; f++) {
             TopLevelFieldMap.FieldDesc desc = fieldMap.getByOriginalIndex(projectedFieldToOriginal[f]);
@@ -85,10 +81,6 @@ final class NestedBatchDataView {
                 fieldMap.siblingChecks());
         this.currentFileName = fileName;
         cacheFieldArrays();
-    }
-
-    private String prefix() {
-        return ExceptionContext.filePrefix(currentFileName);
     }
 
     /// Whether a flyweight reads a layer's validity from projected column `column`, which a flat
@@ -129,10 +121,6 @@ final class NestedBatchDataView {
 
     // ==================== Index Lookup ====================
 
-    private TopLevelFieldMap.FieldDesc.Primitive lookupPrimitiveByIndex(int projectedIndex) {
-        return (TopLevelFieldMap.FieldDesc.Primitive) fieldDescs[projectedIndex];
-    }
-
     boolean isNull(int projectedIndex) {
         int projCol = fieldToProjCol[projectedIndex];
         if (projCol >= 0) {
@@ -159,95 +147,6 @@ final class NestedBatchDataView {
 
     private boolean isStructNull(TopLevelFieldMap.FieldDesc.Struct structDesc) {
         return batchIndex.isNull(structDesc, rowIndex);
-    }
-
-    // ==================== Primitive Type Accessors (by index) ====================
-
-    int getInt(int projectedIndex) {
-        int valueIdx = rowIndex;
-        long[] validity = fieldElementValidity[projectedIndex];
-        if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
-            throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
-        }
-        return ((int[]) fieldValueArrays[projectedIndex])[valueIdx];
-    }
-
-    long getLong(int projectedIndex) {
-        int valueIdx = rowIndex;
-        long[] validity = fieldElementValidity[projectedIndex];
-        if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
-            throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
-        }
-        return ((long[]) fieldValueArrays[projectedIndex])[valueIdx];
-    }
-
-    float getFloat(int projectedIndex) {
-        int valueIdx = rowIndex;
-        long[] validity = fieldElementValidity[projectedIndex];
-        if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
-            throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
-        }
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitiveByIndex(projectedIndex);
-        if (p.schema().type() != PhysicalType.FLOAT) {
-            LogicalAccessorKind.requireFloat16(batchIndex.fileName, p.schema());
-        }
-        try {
-            return LeafDecoder.floatAt(fieldValueArrays[projectedIndex], valueIdx);
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
-    }
-
-    double getDouble(int projectedIndex) {
-        int valueIdx = rowIndex;
-        long[] validity = fieldElementValidity[projectedIndex];
-        if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
-            throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
-        }
-        return ((double[]) fieldValueArrays[projectedIndex])[valueIdx];
-    }
-
-    boolean getBoolean(int projectedIndex) {
-        int valueIdx = rowIndex;
-        long[] validity = fieldElementValidity[projectedIndex];
-        if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
-            throw new NullPointerException(prefix() + "Column " + projectedIndex + " is null");
-        }
-        return ((boolean[]) fieldValueArrays[projectedIndex])[valueIdx];
-    }
-
-    // ==================== Object Type Accessors (by index) ====================
-
-    byte[] getBinary(int projectedIndex) {
-        int valueIdx = rowIndex;
-        long[] validity = fieldElementValidity[projectedIndex];
-        if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
-            return null;
-        }
-        Object values = fieldValueArrays[projectedIndex];
-        if (values instanceof BinaryBatchValues binary) {
-            return binary.byteArrayAt(valueIdx);
-        }
-        // a FLOAT16 held as floats, or a column that holds no bytes
-        return LeafDecoder.bytesAt(values, valueIdx, lookupPrimitiveByIndex(projectedIndex).schema().column());
-    }
-
-    /// Tests the value of the binary field at `projectedIndex`; see
-    /// [InPlaceBinaryAccessor#testBinary(int, BinaryValueTest)].
-    boolean testBinary(int projectedIndex, BinaryValueTest test) {
-        int valueIdx = rowIndex;
-        long[] validity = fieldElementValidity[projectedIndex];
-        if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
-            throw new IllegalStateException("Field '" + lookupPrimitiveByIndex(projectedIndex).schema().name() + "' is null");
-        }
-        Object values = fieldValueArrays[projectedIndex];
-        if (values instanceof BinaryBatchValues binary) {
-            return binary.testAt(valueIdx, test);
-        }
-        // a FLOAT16 held as floats, or a column that holds no bytes
-        return LeafDecoder.testBytesAt(values, valueIdx, lookupPrimitiveByIndex(projectedIndex).schema().column(),
-                test);
     }
 
     // ==================== Nested Type Accessors (by index) ====================
@@ -278,78 +177,11 @@ final class NestedBatchDataView {
         return readValueImpl(fieldDescs[projectedIndex], false);
     }
 
-    // ==================== By name, for the per-record filter (PredicateView) ====================
+    // ==================== By name, for the per-record filter's struct walk (PredicateView) ====================
 
     boolean isNull(String name) {
         TopLevelFieldMap.FieldDesc desc = lookupField(name);
         return isFieldNull(desc);
-    }
-
-    int getInt(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
-        }
-        return ((int[]) batchIndex.valueArrays[projCol])[valueIdx];
-    }
-
-    long getLong(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
-        }
-        return ((long[]) batchIndex.valueArrays[projCol])[valueIdx];
-    }
-
-    float getFloat(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
-        }
-        if (p.schema().type() != PhysicalType.FLOAT) {
-            LogicalAccessorKind.requireFloat16(batchIndex.fileName, p.schema());
-        }
-        try {
-            return LeafDecoder.floatAt(batchIndex.valueArrays[projCol], valueIdx);
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
-    }
-
-    double getDouble(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
-        }
-        return ((double[]) batchIndex.valueArrays[projCol])[valueIdx];
-    }
-
-    boolean getBoolean(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
-        }
-        return ((boolean[]) batchIndex.valueArrays[projCol])[valueIdx];
-    }
-
-    byte[] getBinary(String name) {
-        return getBinary(lookupPrimitive(name));
-    }
-
-    /// Tests the value of the binary field `name`; see [InPlaceBinaryAccessor#testBinary(String, BinaryValueTest)].
-    boolean testBinary(String name, BinaryValueTest test) {
-        return testBinary(lookupPrimitive(name), test);
     }
 
     PqStruct getStruct(String name) {
@@ -364,37 +196,14 @@ final class NestedBatchDataView {
         return fieldMap.getByName(name);
     }
 
-    private TopLevelFieldMap.FieldDesc.Primitive lookupPrimitive(String name) {
-        return (TopLevelFieldMap.FieldDesc.Primitive) lookupField(name);
-    }
-
-    private byte[] getBinary(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            return null;
-        }
-        return batchIndex.getBinary(projCol, valueIdx);
-    }
-
-    private boolean testBinary(TopLevelFieldMap.FieldDesc.Primitive p, BinaryValueTest test) {
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new IllegalStateException("Field '" + p.schema().name() + "' is null");
-        }
-        return batchIndex.testBinary(projCol, valueIdx, test);
-    }
-
     // ==================== Internal Helpers ====================
 
-    /// Populate per-field cached value arrays and null bitmaps from the current batch.
-    /// Called once per setBatchData() to enable direct-access by-index primitive accessors.
+    /// Takes each primitive field's leaf validity from the current batch, for [#isNull(int)].
+    /// Called once per [#setBatchData].
     private void cacheFieldArrays() {
         for (int f = 0; f < fieldToProjCol.length; f++) {
             int projCol = fieldToProjCol[f];
             if (projCol >= 0) {
-                fieldValueArrays[f] = batchIndex.valueArrays[projCol];
                 fieldElementValidity[f] = batchIndex.elementValidity[projCol];
             }
         }
