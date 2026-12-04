@@ -48,12 +48,18 @@ final class FloatChunkValues extends ChunkValues {
     }
 
     private float valueAt(int index) {
+        return window[windowOffset(index)];
+    }
+
+    /// The offset in the window of the value at `index`, refilling the window from `index` when it
+    /// lies past what the window holds. Indices only move forward between two calls of [#reset].
+    private int windowOffset(int index) {
         if (index >= windowBase + windowLength) {
             windowBase = index;
             windowLength = Math.min(window.length, size - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
-        return window[index - windowBase];
+        return index - windowBase;
     }
 
     @Override
@@ -70,10 +76,13 @@ final class FloatChunkValues extends ChunkValues {
 
     @Override
     void internRun(int from, int count, int[] indices, int at) {
-        for (int i = 0; i < count; i++) {
-            int bits = Float.floatToRawIntBits(valueAt(from + i));
-            int index = dictionary.indexOf(bits);
-            indices[at + i] = index >= 0 ? index : dictionary.add(bits);
+        checkRun(from, count, size);
+        int done = 0;
+        while (done < count) {
+            int offset = windowOffset(from + done);
+            int taken = Math.min(count - done, windowLength - offset);
+            dictionary.internRun(window, offset, taken, indices, at + done);
+            done += taken;
         }
     }
 
@@ -146,11 +155,7 @@ final class FloatChunkValues extends ChunkValues {
 
     @Override
     void reinternStored(int[] indices) {
-        for (int i = 0; i < plainCount; i++) {
-            int value = Float.floatToRawIntBits(plain[i]);
-            int index = dictionary.indexOf(value);
-            indices[i] = index >= 0 ? index : dictionary.add(value);
-        }
+        dictionary.internRun(plain, 0, plainCount, indices, 0);
         plainCount = 0;
     }
 
