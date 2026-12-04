@@ -767,6 +767,56 @@ class PredicatePushDownTest {
         }
     }
 
+    /// A null test on a list below two structs walks the structs by name: a record matches where
+    /// `outer`, `outer.inner` or the list is null, in a row read and a column read alike.
+    @Test
+    void testListBelowStructsIsNullWalksTheStructs() throws Exception {
+        Path file = Paths.get("src/test/resources/nested_compaction_shapes.parquet");
+        List<Integer> expected = new ArrayList<>();
+        List<Integer> present = new ArrayList<>();
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+                RowReader rows = reader.rowReader()) {
+            while (rows.hasNext()) {
+                rows.next();
+                PqStruct outer = rows.getStruct("outer");
+                PqStruct inner = outer == null ? null : outer.getStruct("inner");
+                boolean absent = inner == null || inner.getList("values") == null;
+                (absent ? expected : present).add(rows.getInt("id"));
+            }
+        }
+        assertThat(expected).hasSize(386);
+
+        assertThat(rowIds(file, FilterPredicate.isNull("outer.inner.values"))).isEqualTo(expected);
+        assertThat(rowIds(file, FilterPredicate.isNotNull("outer.inner.values"))).isEqualTo(present);
+        assertThat(columnIds(file, FilterPredicate.isNull("outer.inner.values"))).isEqualTo(expected);
+        assertThat(columnIds(file, FilterPredicate.isNotNull("outer.inner.values"))).isEqualTo(present);
+    }
+
+    private static List<Integer> rowIds(Path file, FilterPredicate filter) throws IOException {
+        List<Integer> ids = new ArrayList<>();
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+                RowReader rows = reader.buildRowReader().filter(filter).build()) {
+            while (rows.hasNext()) {
+                rows.next();
+                ids.add(rows.getInt("id"));
+            }
+        }
+        return ids;
+    }
+
+    private static List<Integer> columnIds(Path file, FilterPredicate filter) throws IOException {
+        List<Integer> ids = new ArrayList<>();
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+                ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns("id")).filter(filter).build()) {
+            while (columns.nextBatch()) {
+                for (int id : columns.getColumnReader("id").getInts()) {
+                    ids.add(id);
+                }
+            }
+        }
+        return ids;
+    }
+
     @Test
     void testListIsNotNullKeepsTheEmptyList() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(NULLABLE_LIST_FILE))) {

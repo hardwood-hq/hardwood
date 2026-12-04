@@ -31,7 +31,6 @@ import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ColumnRequests;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.SchemaPathResolver;
-import dev.hardwood.internal.util.StringToIntMap;
 import dev.hardwood.internal.variant.ShredLevel;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetReadException;
@@ -55,9 +54,11 @@ import dev.hardwood.schema.SchemaNode;
 /// this view instead, so the one accessor surface a caller sees is bounded by the projection.
 /// See `_designs/RECORD_FILTERING.md`.
 ///
-/// Flat predicate columns are served from their typed arrays, nested ones through a
-/// [NestedBatchDataView] over a projection of the predicate paths. Only the accessors the
-/// compiled matcher calls are implemented; the rest throw.
+/// Flat predicate columns are served from their typed arrays. A nested predicate column repeats,
+/// so no value predicate reads it; the null tests on the lists and maps it lies below, and the
+/// walk through the structs above them, go through a [NestedBatchDataView] over a projection of
+/// the predicate paths. Only the accessors the compiled matcher calls are implemented; the rest
+/// throw.
 ///
 /// Indexed access uses the view's own index space, which [#indexOf] maps a file leaf column
 /// into: the flat predicate columns occupy `[0, flatCount)`, the top-level fields of the
@@ -69,7 +70,6 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
     private final int[] flatProjected;
     /// per flat slot, its column's schema
     private final ColumnSchema[] flatSchemas;
-    private final StringToIntMap flatSlotByName;
     private final Object[] flatValues;
     /// Per-slot validity (set bit = present), or `null` when every value of the batch is present.
     private final long[][] flatValidity;
@@ -99,14 +99,13 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
     private int record;
 
     private PredicateView(int[] flatProjected, ColumnSchema[] flatSchemas,
-                          NestedLevelComputer.Layers[] flatColumnLayers, StringToIntMap flatSlotByName,
+                          NestedLevelComputer.Layers[] flatColumnLayers,
                           NestedBatchDataView nestedView, int[] nestedProjected, ColumnSchema[] nestedSchemas,
                           int[] indexByColumn,
                           int variantLeafBase, int[] variantLeafCols) {
         this.flatProjected = flatProjected;
         this.flatSchemas = flatSchemas;
         this.flatColumnLayers = flatColumnLayers;
-        this.flatSlotByName = flatSlotByName;
         this.flatValues = new Object[flatProjected.length];
         this.flatValidity = new long[flatProjected.length][];
         this.flatLayers = new long[flatProjected.length][][];
@@ -149,22 +148,16 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
         int[] flatProjected = new int[flatCount];
         ColumnSchema[] flatSchemas = new ColumnSchema[flatCount];
         NestedLevelComputer.Layers[] flatColumnLayers = new NestedLevelComputer.Layers[flatCount];
-        StringToIntMap flatSlotByName = new StringToIntMap(Math.max(flatCount, 1));
         for (int slot = 0; slot < flatCount; slot++) {
             int columnIndex = flatColumns.get(slot);
             flatProjected[slot] = decoded.toProjectedIndex(columnIndex);
             flatSchemas[slot] = schema.getColumn(columnIndex);
             flatColumnLayers[slot] = layers[columnIndex];
-            // A flat column below a struct is reached by index only; under its leaf name it would
-            // shadow a top-level column of the same name.
-            if (schema.getColumn(columnIndex).fieldPath().elements().size() == 1) {
-                flatSlotByName.putOrMarkAmbiguous(schema.getColumn(columnIndex).name(), slot);
-            }
             indexByColumn[columnIndex] = slot;
         }
 
         if (nestedColumns.isEmpty()) {
-            return new PredicateView(flatProjected, flatSchemas, flatColumnLayers, flatSlotByName,
+            return new PredicateView(flatProjected, flatSchemas, flatColumnLayers,
                     null, new int[0], new ColumnSchema[0], indexByColumn,
                     flatCount, new int[0]);
         }
@@ -191,7 +184,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
                 variantLeafCols[variantLeafCount++] = nestedProjection.toProjectedIndex(columnIndex);
             }
         }
-        return new PredicateView(flatProjected, flatSchemas, flatColumnLayers, flatSlotByName,
+        return new PredicateView(flatProjected, flatSchemas, flatColumnLayers,
                 new NestedBatchDataView(schema, layers, nestedProjection), nestedProjected, nestedSchemas,
                 indexByColumn,
                 variantLeafBase, Arrays.copyOf(variantLeafCols, variantLeafCount));
@@ -347,24 +340,6 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
         }
     }
 
-    /// The flat slot `name` is held in, or `-1`. A view whose predicate columns are all nested,
-    /// which is every view the nested row reader builds, answers without a lookup.
-    ///
-    /// @throws IllegalArgumentException if more than one flat column has the name
-    private int flatSlot(String name) {
-        if (flatProjected.length == 0) {
-            return -1;
-        }
-        int slot = flatSlotByName.get(name);
-        if (slot >= 0) {
-            return slot;
-        }
-        if (slot == StringToIntMap.AMBIGUOUS) {
-            throw new IllegalArgumentException(StringToIntMap.ambiguousFieldMessage(name));
-        }
-        return -1;
-    }
-
     /// The group at definition level `definitionLevel` above a flat predicate column, whose
     /// batches carry the validity of its `STRUCT` layers; `-1` for a nested one, whose groups the
     /// matcher walks to. A required group has no layer of its own and is null where the nearest
@@ -419,54 +394,22 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
 
     // ==================== Name-keyed ====================
 
+    /// The null test on a group the matcher reaches by name: a list or map, or a struct its walk
+    /// passes. A flat predicate column, top-level or below a struct, is tested by index
+    /// ([#indexOf]), so every name the matcher passes is one the nested view holds.
     @Override public boolean isNull(String name) {
-        int slot = flatSlot(name);
-        return slot >= 0 ? flatNull(slot) : nested(name).isNull(name);
-    }
-
-    @Override public int getInt(String name) {
-        int slot = flatSlot(name);
-        return slot >= 0 ? ((int[]) flatValues[slot])[record] : nested(name).getInt(name);
-    }
-
-    @Override public long getLong(String name) {
-        int slot = flatSlot(name);
-        return slot >= 0 ? ((long[]) flatValues[slot])[record] : nested(name).getLong(name);
-    }
-
-    @Override public float getFloat(String name) {
-        int slot = flatSlot(name);
-        return slot >= 0 ? flatFloat(slot) : nested(name).getFloat(name);
-    }
-
-    @Override public double getDouble(String name) {
-        int slot = flatSlot(name);
-        return slot >= 0 ? ((double[]) flatValues[slot])[record] : nested(name).getDouble(name);
-    }
-
-    @Override public boolean getBoolean(String name) {
-        int slot = flatSlot(name);
-        return slot >= 0 ? ((boolean[]) flatValues[slot])[record] : nested(name).getBoolean(name);
-    }
-
-    @Override public byte[] getBinary(String name) {
-        int slot = flatSlot(name);
-        return slot >= 0 ? LeafDecoder.bytesAt(flatValues[slot], record, flatSchemas[slot]) : nested(name).getBinary(name);
-    }
-
-    @Override public boolean testBinary(String name, BinaryValueTest test) {
-        int slot = flatSlot(name);
-        return slot >= 0 ? flatTestBinary(slot, test) : nested(name).testBinary(name, test);
+        return nested(name).isNull(name);
     }
 
     @Override public PqStruct getStruct(String name) {
         return nested(name).getStruct(name);
     }
 
-    /// The nested view, which serves every name the flat slots do not. A leaf below a
-    /// struct that decodes as a flat column (every level of its path required) is not
-    /// navigated by name: [#indexOf] maps it to its flat slot, and every leaf the matcher
-    /// compiles for it reads by index.
+    /// The nested view, which answers the null tests and the struct walk by name; it serves no
+    /// value ([#requireValueSlot]). A leaf below a struct that
+    /// decodes as a flat column (every level of its path required) is not navigated by name:
+    /// [#indexOf] maps it to its flat slot, and every leaf the matcher compiles for it reads by
+    /// index.
     private NestedBatchDataView nested(String name) {
         if (nestedView == null) {
             throw new IllegalStateException("Predicate view has no nested column to serve field '"
@@ -487,51 +430,68 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
     }
 
     @Override public int getInt(int index) {
-        return index < flatProjected.length
-                ? ((int[]) flatValues[index])[record]
-                : nestedView.getInt(nestedIndex(index));
+        requireValueSlot(index);
+        return ((int[]) flatValues[index])[record];
     }
 
     @Override public long getLong(int index) {
-        return index < flatProjected.length
-                ? ((long[]) flatValues[index])[record]
-                : nestedView.getLong(nestedIndex(index));
+        requireValueSlot(index);
+        return ((long[]) flatValues[index])[record];
     }
 
     @Override public float getFloat(int index) {
-        return index < flatProjected.length ? flatFloat(index) : nestedView.getFloat(nestedIndex(index));
+        requireValueSlot(index);
+        return flatFloat(index);
     }
 
     @Override public double getDouble(int index) {
-        return index < flatProjected.length
-                ? ((double[]) flatValues[index])[record]
-                : nestedView.getDouble(nestedIndex(index));
+        requireValueSlot(index);
+        return ((double[]) flatValues[index])[record];
     }
 
     @Override public boolean getBoolean(int index) {
-        return index < flatProjected.length
-                ? ((boolean[]) flatValues[index])[record]
-                : nestedView.getBoolean(nestedIndex(index));
+        requireValueSlot(index);
+        return ((boolean[]) flatValues[index])[record];
     }
 
     @Override public byte[] getBinary(int index) {
-        return index < flatProjected.length
-                ? LeafDecoder.bytesAt(flatValues[index], record, flatSchemas[index])
-                : nestedView.getBinary(nestedIndex(index));
+        requireValueSlot(index);
+        return LeafDecoder.bytesAt(flatValues[index], record, flatSchemas[index]);
     }
 
     @Override public boolean testBinary(int index, BinaryValueTest test) {
-        return index < flatProjected.length
-                ? flatTestBinary(index, test)
-                : nestedView.testBinary(nestedIndex(index), test);
+        requireValueSlot(index);
+        return flatTestBinary(index, test);
+    }
+
+    /// Checks that `index` is a flat predicate column, the only kind a value is read from: a column
+    /// the nested view holds repeats, and the filter resolver refuses a value predicate on a
+    /// repeated column ([dev.hardwood.internal.predicate.FilterPredicateResolver]), so the nested
+    /// view serves null tests and the struct walk to them alone.
+    ///
+    /// @throws IllegalStateException if it is not
+    private void requireValueSlot(int index) {
+        if (index >= flatProjected.length) {
+            throw new IllegalStateException("Predicate view holds no value of predicate column " + index
+                    + ": a value predicate reads flat columns only");
+        }
     }
 
     // ---- Never invoked by a compiled RowMatcher ----
+    // A value predicate on a flat column compiles to the indexed accessors, and a walk by name
+    // ends on a struct flyweight, so no value is read from this view by name.
 
     private static UnsupportedOperationException unsupported() {
         return new UnsupportedOperationException("Accessor not supported during predicate evaluation");
     }
 
+    @Override public int getInt(String name) { throw unsupported(); }
+    @Override public long getLong(String name) { throw unsupported(); }
+    @Override public float getFloat(String name) { throw unsupported(); }
+    @Override public double getDouble(String name) { throw unsupported(); }
+    @Override public boolean getBoolean(String name) { throw unsupported(); }
+    @Override public byte[] getBinary(String name) { throw unsupported(); }
+    @Override public boolean testBinary(String name, BinaryValueTest test) { throw unsupported(); }
     @Override public String getString(String name) { throw unsupported(); }
     @Override public LocalDate getDate(String name) { throw unsupported(); }
     @Override public LocalTime getTime(String name) { throw unsupported(); }
