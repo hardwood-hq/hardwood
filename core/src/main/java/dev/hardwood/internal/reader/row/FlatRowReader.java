@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -253,6 +254,7 @@ public final class FlatRowReader implements FileAwareRowReader {
                 ? null
                 : SelectionEngine.create(schema, decoded, filter, compiledFilter, p -> false, false, batchSize);
         ColumnBatchMatcher[] columnBatchMatchers = compiledFilter != null ? compiledFilter.columnMatchers() : null;
+        BitSet groupNullTests = filter == null ? new BitSet() : ResolvedPredicate.groupNullTestColumns(filter);
         final boolean batchMatchers = compiledFilter != null;
         final int wordsLen = (batchSize + 63) >>> 6;
 
@@ -270,8 +272,9 @@ public final class FlatRowReader implements FileAwareRowReader {
             // Other columns leave FlatColumnBatch.matches null; the merger reads only the columns its plan references.
             final boolean allocateMatches =
                     batchMatchers && i < columnBatchMatchers.length && columnBatchMatchers[i] != null;
-            // A leaf whose definition levels tell whether a struct above it is null keeps them.
-            final boolean keepsLevels = structs != null && structs.keepsLevels(i);
+            // The leaves this read reads a struct's nullness from keep their definition levels:
+            // each struct's witness, and the leaf a filter's null test on a struct names
+            final boolean keepsLevels = (structs != null && structs.keepsLevels(i)) || groupNullTests.get(originalIndex);
             final int presenceLevel = structs != null ? structs.presenceLevel(i) : 0;
             BatchExchange buffer = BatchExchange.recyclingEveryHolder(
                     columnSchema.name(), () -> {

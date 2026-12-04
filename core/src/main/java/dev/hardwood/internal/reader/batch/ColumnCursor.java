@@ -10,6 +10,7 @@ package dev.hardwood.internal.reader.batch;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 
+import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.schema.ColumnSchema;
 
 /// One decoded column of a read, as its consumer takes it: the [BatchExchange] the column
@@ -46,16 +47,12 @@ public final class ColumnCursor {
         return column.maxRepetitionLevel() > 0;
     }
 
-    /// Whether a flat column with `layers` keeps its definition levels
-    /// ([FlatColumnBatch#definitionLevels]): a leaf below a struct that a record can leave
-    /// absent, whose levels alone tell that struct's absence from the leaf's.
-    public static boolean keepsDefinitionLevels(NestedLevelComputer.Layers layers) {
-        for (int threshold : layers.defThresholds()) {
-            if (threshold > 0) {
-                return true;
-            }
-        }
-        return false;
+    /// Whether a flat column's definition levels tell more than its validity
+    /// ([FlatColumnBatch#definitionLevels]): a leaf below a struct a record can leave absent, whose
+    /// maximum definition level counts a group above it beyond its own optionality.
+    public static boolean keepsDefinitionLevels(ColumnSchema column) {
+        int own = column.repetitionType() == RepetitionType.OPTIONAL ? 1 : 0;
+        return column.maxRepetitionLevel() == 0 && column.maxDefinitionLevel() > own;
     }
 
     /// The cursor over `exchange`, which publishes [NestedColumnBatch]es where `nested` is set and

@@ -141,7 +141,7 @@ public final class ColumnScan implements Closeable {
             NestedLevelComputer.Layers columnLayers = NestedLevelComputer.layersOf(layers, column, read.referenceFileName());
             boolean nested = ColumnCursor.isNested(column);
             nestedLayers.add(nested ? columnLayers : null);
-            keepsLevels[i] = !nested && ColumnCursor.keepsDefinitionLevels(columnLayers);
+            keepsLevels[i] = ColumnCursor.keepsDefinitionLevels(column);
         }
         CompiledBatchFilter compiled = filter == null ? null : SelectionEngine.compile(schema, decoded, filter);
         SelectionEngine selection = null;

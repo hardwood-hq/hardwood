@@ -18,7 +18,7 @@ A column is decoded through its levels into `NestedColumnBatch`es when:
 | Reader | Condition |
 |---|---|
 | `ColumnReader` / `ColumnReaders` | the column has `maxRepetitionLevel > 0` (`ColumnCursor.isNested`). A leaf of non-repeated structs is flat; below an optional struct it keeps its definition levels, from which the reader builds the struct layers ([COLUMN_READER.md](COLUMN_READER.md#real-view)). |
-| `NestedRowReader` | every decoded column, flat or not, when some decoded column has `maxRepetitionLevel > 0` or some decoded top-level field is a group. A column only the predicate references counts. See [ROW_READER.md](ROW_READER.md#flat-and-nested-readers). |
+| `NestedRowReader` | every decoded column, flat or not, when some decoded column has `maxRepetitionLevel > 0` or some decoded top-level field is a variant or `FILE` group. A column only the predicate references counts. See [ROW_READER.md](ROW_READER.md#flat-and-nested-readers). |
 
 All other columns are flat columns (see [READ_PIPELINE.md](READ_PIPELINE.md#decoded-columns)).
 
