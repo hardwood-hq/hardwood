@@ -166,6 +166,10 @@ class NestedColumnTest {
         }
         for (int c = 0; c < schema.getColumnCount(); c++) {
             ColumnSchema column = schema.getColumn(c);
+            if (column.maxRepetitionLevel() == 0) {
+                // a column without repetition is decoded flat, never through levels
+                continue;
+            }
             NestedLevelComputer.Layers layers = NestedLevelComputer.computeLayers(schema)[c];
             List<String> expected = reference(file, c, mode, layers);
             if (maxRows > 0 && expected.size() > maxRows) {

@@ -303,7 +303,7 @@ final class PageTracker {
     /// on; a page that fills no cell is done and never decodes.
     void place(int column) {
         for (TrackedPage tracked : cells.place(column)) {
-            if (columns.throughLevels(column)) {
+            if (columns.repeated(column)) {
                 continue;
             }
             if (tracked.task().segments().isEmpty()) {
@@ -344,7 +344,7 @@ final class PageTracker {
         else if (!dictionaryThere(tracked)) {
             awaitOrFail(tracked, tracked.dictionary().output());
         }
-        else if (tracked.data() && !columns.throughLevels(tracked.column()) && !tracked.placement().ended()) {
+        else if (tracked.data() && !columns.repeated(tracked.column()) && !tracked.placement().ended()) {
             awaitOrFail(tracked, tracked.placement());
         }
         else {
@@ -373,7 +373,7 @@ final class PageTracker {
             addDictionaryDecode(tracked);
             return;
         }
-        if (columns.throughLevels(tracked.column())) {
+        if (columns.repeated(tracked.column())) {
             addNestedDecode(tracked);
             return;
         }

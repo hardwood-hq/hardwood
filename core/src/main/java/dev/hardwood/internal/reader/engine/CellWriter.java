@@ -169,7 +169,7 @@ final class CellWriter {
         this.last = new PageTask[n];
         for (int c = 0; c < n; c++) {
             String path = columns.schema(c).fieldPath().toString();
-            placers.add(columns.throughLevels(c) ? new ColumnPlacer<>(new NestedSink(c), batchCapacity, path)
+            placers.add(columns.repeated(c) ? new ColumnPlacer<>(new NestedSink(c), batchCapacity, path)
                     : new ColumnPlacer<>(new Sink(c), batchCapacity, path));
             placements.add(new ArrayDeque<>());
             scratch.add(new ArrayBlockingQueue<>(SCRATCH_POOL));
@@ -195,7 +195,7 @@ final class CellWriter {
                     fixedListFastPathEnabled, columns.workingSet(column)));
         }
         tracked.decoder(placement.decoder());
-        if (!columns.throughLevels(column)) {
+        if (!columns.repeated(column)) {
             Unit.Batched u = placement.unit();
             tracked.ready(new PageTask(tracked.page(), tracked.placeholder(),
                     columns.repeated(column), u.listing().rowGroup(), u.parts(),

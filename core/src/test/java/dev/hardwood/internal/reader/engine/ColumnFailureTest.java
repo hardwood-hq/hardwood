@@ -113,7 +113,7 @@ class ColumnFailureTest {
     @MethodSource("cases")
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void aCorruptPageEndsTheReadAtItsRow(Corruption corruption, int threads) throws Exception {
-        assertReadEndsAt(corrupted(corruption), threads, false, null, ROWS_CORRUPT, corruption.message);
+        assertReadEndsAt(corrupted(corruption), threads, null, ROWS_CORRUPT, corruption.message);
     }
 
     static Stream<Arguments> cases() {
@@ -129,21 +129,21 @@ class ColumnFailureTest {
     @CsvSource({ "0", "4" })
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void aPlacementFailureEndsTheReadAtItsRow(int threads) throws Exception {
-        assertReadEndsAt(withOverlongChunk(repeatedFile(250, false), false), threads, true, null, ROWS_OVERLONG,
+        assertReadEndsAt(withOverlongChunk(repeatedFile(250, false), false), threads, null, ROWS_OVERLONG,
                 "[<memory>: row group 2, column 'a.list.element', page 0] Invalid column chunk: the column holds more "
                         + "than the 50 rows the read takes from its row group");
     }
 
     /// The last row group declares 60 rows and its chunks hold 50: the columns are short of the
     /// plan at the read's end, and the read ends with the shortfall placed at the last page of the
-    /// first column.
-    @ParameterizedTest(name = "decoded through levels: {0}, threads: {1}")
+    /// first column, flat or, where it is a list, decoded through levels.
+    @ParameterizedTest(name = "repeated: {0}, threads: {1}")
     @CsvSource({ "false, 0", "false, 4", "true, 0", "true, 4" })
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
-    void aShortfallAtTheReadsEndEndsTheReadAtItsLastPage(boolean throughLevels, int threads) throws Exception {
-        assertReadEndsAt(withShortLastRowGroup(file(250), false), threads, throughLevels, null, ROWS_SHORT,
-                "[<memory>: row group 2, column 'a', page 0] Invalid column chunk: the column holds 50 of the 60 "
-                        + "rows the read takes from its row group");
+    void aShortfallAtTheReadsEndEndsTheReadAtItsLastPage(boolean repeated, int threads) throws Exception {
+        assertReadEndsAt(withShortLastRowGroup(repeated ? repeatedFile(250, false) : file(250), false), threads, null,
+                ROWS_SHORT, "[<memory>: row group 2, column '" + columnA(repeated) + "', page 0] Invalid column "
+                        + "chunk: the column holds 50 of the 60 rows the read takes from its row group");
     }
 
     /// As [#aPlacementFailureEndsTheReadAtItsRow], with a filter that keeps the last 50 rows of
@@ -153,67 +153,65 @@ class ColumnFailureTest {
     @CsvSource({ "0", "4" })
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void aPlacementFailureAfterAPageFilteredRowGroupEndsTheReadAtItsRow(int threads) throws Exception {
-        assertReadEndsAt(withOverlongChunk(repeatedFile(250, true), true), threads, true,
+        assertReadEndsAt(withOverlongChunk(repeatedFile(250, true), true), threads,
                 B_KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP, ROWS_FILTERED,
                 "[<memory>: row group 2, column 'a.list.element', page 5] Invalid column chunk: the column holds more "
                         + "than the 50 rows the read takes from its row group");
     }
 
     /// Row groups of 100, 100 and 50 rows, in one page per chunk or in pages of 10, the last one's
-    /// chunk of column `a` replaced by row group 1's, read flat or through levels: the chunk of a
-    /// column without repetition declares 100 values for its row group's 50 rows, and its scan
-    /// fails as it starts, unfiltered, filtered to `a >= 50`, or capped inside the row group, where
-    /// its walk would pass the pages past the last row the read needs unchecked.
-    @ParameterizedTest(name = "paged: {0}, filtered: {1}, row cap: {2}, decoded through levels: {3}, threads: {4}")
-    @CsvSource({ "false, false, 0, false, 0, 192", "false, false, 0, false, 4, 192",
-            "true, false, 0, false, 0, 192", "true, false, 0, false, 4, 192",
-            "true, true, 0, false, 0, 146", "true, true, 0, false, 4, 146",
-            "true, false, 220, false, 0, 192", "true, false, 220, false, 4, 192",
-            "false, false, 0, true, 0, 192", "false, false, 0, true, 4, 192",
-            "true, true, 0, true, 0, 146", "true, true, 0, true, 4, 146" })
+    /// chunk of column `a` replaced by row group 1's: the chunk of a column without repetition
+    /// declares 100 values for its row group's 50 rows, and its scan fails as it starts,
+    /// unfiltered, filtered to `a >= 50`, or capped inside the row group, where its walk would pass
+    /// the pages past the last row the read needs unchecked.
+    @ParameterizedTest(name = "paged: {0}, filtered: {1}, row cap: {2}, threads: {3}")
+    @CsvSource({ "false, false, 0, 0, 192", "false, false, 0, 4, 192",
+            "true, false, 0, 0, 192", "true, false, 0, 4, 192",
+            "true, true, 0, 0, 146", "true, true, 0, 4, 146",
+            "true, false, 220, 0, 192", "true, false, 220, 4, 192" })
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void aChunkDeclaringValuesPastItsRowGroupEndsTheReadAtItsRowGroup(boolean paged, boolean filtered, long maxRows,
-                                                                       boolean throughLevels, int threads, long rows)
+                                                                       int threads, long rows)
             throws Exception {
         assertReadEndsAt(InputFile.of(withOverlongChunk(paged ? pagedFile(250) : file(250), filtered)), threads,
-                throughLevels, filtered ? KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP : null, maxRows, rows,
+                filtered ? KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP : null, maxRows, rows,
                 "[<memory>: row group 2, column 'a', page 0] Invalid column chunk: the column declares 100 values "
                         + "for its row group's 50 rows");
     }
 
     /// As [#aShortfallAtTheReadsEndEndsTheReadAtItsLastPage], with a filter that keeps the last 50
     /// rows of row group 0 by its page index.
-    @ParameterizedTest(name = "decoded through levels: {0}, threads: {1}")
+    @ParameterizedTest(name = "repeated: {0}, threads: {1}")
     @CsvSource({ "false, 0", "false, 4", "true, 0", "true, 4" })
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
-    void aShortfallAfterAPageFilteredRowGroupEndsTheReadAtItsLastPage(boolean throughLevels, int threads)
+    void aShortfallAfterAPageFilteredRowGroupEndsTheReadAtItsLastPage(boolean repeated, int threads)
             throws Exception {
-        assertReadEndsAt(withShortLastRowGroup(pagedFile(250), true), threads, throughLevels,
-                KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP, ROWS_FILTERED,
-                "[<memory>: row group 2, column 'a', page 4] Invalid column chunk: the column holds 50 of the 60 "
-                        + "rows the read takes from its row group");
+        assertReadEndsAt(withShortLastRowGroup(repeated ? repeatedFile(250, true) : pagedFile(250), true), threads,
+                keepsLastHalfOfFirstRowGroup(repeated), ROWS_FILTERED, "[<memory>: row group 2, column '"
+                        + columnA(repeated) + "', page 4] Invalid column chunk: the column holds 50 of the 60 rows the "
+                        + "read takes from its row group");
     }
 
     /// Row groups of 100 rows in pages of 50, of a valid file whose reads of column `a`'s chunk in
     /// row group `rowGroup` fail: the read ends at the batch holding that row group's first row,
-    /// unfiltered or filtered to `a >= 50`, which keeps the last 50 rows of row group 0 by its
-    /// page index. Failing in row group 1, every column has placed the filtered row group 0 and
-    /// stops below the failure; in row group 2, column `b` reads on to it. No column is short of
-    /// the plan.
-    @ParameterizedTest(name = "row group: {0}, filtered: {1}, decoded through levels: {2}, threads: {3}")
+    /// unfiltered or filtered to `a >= 50` (`b >= 50` where `a` is a list), which keeps the last 50
+    /// rows of row group 0 by its page index. Failing in row group 1, every column has placed the
+    /// filtered row group 0 and stops below the failure; in row group 2, column `b` reads on to it.
+    /// No column is short of the plan.
+    @ParameterizedTest(name = "row group: {0}, filtered: {1}, repeated: {2}, threads: {3}")
     @CsvSource({ "1, false, false, 0, 96", "1, false, true, 4, 96",
             "1, true, false, 0, 50", "1, true, false, 4, 50", "1, true, true, 0, 50", "1, true, true, 4, 50",
             "2, false, false, 0, 192", "2, false, false, 4, 192", "2, false, true, 0, 192", "2, false, true, 4, 192",
             "2, true, false, 0, 146", "2, true, false, 4, 146", "2, true, true, 0, 146", "2, true, true, 4, 146" })
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
-    void aTransportFailureEndsTheReadAtItsRow(int rowGroup, boolean filtered, boolean throughLevels, int threads,
+    void aTransportFailureEndsTheReadAtItsRow(int rowGroup, boolean filtered, boolean repeated, int threads,
                                               long rows) throws Exception {
-        FailingRange file = failingChunk(rowGroups(100, 100, 100, 100), rowGroup, 0);
+        FailingRange file = failingChunk(rowGroups(repeated, 100, 100, 100, 100), rowGroup, 0);
         // a request per chunk, so that column `b` reads on past the failure
         System.setProperty(CoalescingPolicy.MAX_SPAN_BYTES_PROPERTY, Long.toString(file.end() - file.start()));
         try {
-            Throwable failure = assertReadEndsAt(file, threads, throughLevels,
-                    filtered ? KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP : null, 0, rows,
+            Throwable failure = assertReadEndsAt(file, threads,
+                    filtered ? keepsLastHalfOfFirstRowGroup(repeated) : null, 0, rows,
                     "[<memory>] Failed to fetch data at offset " + file.start() + " (length "
                             + (file.end() - file.start()) + ")");
             assertThat(failure.getSuppressed()).isEmpty();
@@ -225,18 +223,29 @@ class ColumnFailureTest {
 
     /// Reads `file` in lockstep, filtered by `filter` where it is not `null`: `rows` rows, then the
     /// failure, `message`.
-    private static void assertReadEndsAt(ByteBuffer file, int threads, boolean throughLevels, FilterPredicate filter,
-                                         long rows, String message) throws Exception {
-        assertReadEndsAt(InputFile.of(file), threads, throughLevels, filter, 0, rows, message);
+    private static void assertReadEndsAt(ByteBuffer file, int threads, FilterPredicate filter, long rows,
+                                         String message) throws Exception {
+        assertReadEndsAt(InputFile.of(file), threads, filter, 0, rows, message);
+    }
+
+    /// The path of column `a`, a list's element where `repeated`.
+    private static String columnA(boolean repeated) {
+        return repeated ? "a.list.element" : "a";
+    }
+
+    /// The filter that keeps the last 50 rows of row group 0 by its page index: on `a`, or on `b`
+    /// where `a` is a list.
+    private static FilterPredicate keepsLastHalfOfFirstRowGroup(boolean repeated) {
+        return repeated ? B_KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP : KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP;
     }
 
     /// Reads `file` in lockstep, filtered by `filter` where it is not `null` and capped at
     /// `maxRows` rows where that is positive: `rows` rows, then the failure, `message`, which it
     /// returns.
-    private static Throwable assertReadEndsAt(InputFile file, int threads, boolean throughLevels,
-                                              FilterPredicate filter, long maxRows, long rows, String message)
+    private static Throwable assertReadEndsAt(InputFile file, int threads, FilterPredicate filter, long maxRows,
+                                              long rows, String message)
             throws Exception {
-        try (Read read = Read.start(file, threads, throughLevels, filter, maxRows)) {
+        try (Read read = Read.start(file, threads, filter, maxRows)) {
             AtomicLong taken = new AtomicLong();
             Throwable failure = catchThrowable(() -> drainInLockstep(read.exchanges(), taken));
             assertThat(failure).hasMessage(message);
@@ -249,9 +258,10 @@ class ColumnFailureTest {
     private record Read(HardwoodContextImpl context, ReadEngine engine, List<BatchExchange> exchanges)
             implements AutoCloseable {
 
-        /// Starts a read of every column of `file`, flat or decoded through levels, filtered by
-        /// `filter` where it is not `null`, and capped at `maxRows` rows where that is positive.
-        static Read start(InputFile file, int threads, boolean throughLevels, FilterPredicate filter, long maxRows)
+        /// Starts a read of every column of `file`, a column that repeats decoded through levels,
+        /// filtered by `filter` where it is not `null`, and capped at `maxRows` rows where that is
+        /// positive.
+        static Read start(InputFile file, int threads, FilterPredicate filter, long maxRows)
                 throws Exception {
             HardwoodContextImpl context = HardwoodContextImpl.create(threads);
             AtomicReference<FileSchema> fileSchema = new AtomicReference<>();
@@ -266,10 +276,11 @@ class ColumnFailureTest {
             List<NestedLevelComputer.Layers> layers = new ArrayList<>();
             for (int column = 0; column < schema.getColumnCount(); column++) {
                 String name = schema.getColumn(column).name();
-                exchanges.add(throughLevels
+                boolean repeated = schema.getColumn(column).maxRepetitionLevel() > 0;
+                exchanges.add(repeated
                         ? BatchExchange.detachingNested(name, BATCH_SIZE)
                         : BatchExchange.detachingFlat(name, BATCH_SIZE));
-                layers.add(throughLevels ? allLayers[column] : null);
+                layers.add(repeated ? allLayers[column] : null);
             }
             ReadEngine engine = prepared.start(decoded, layers, NestedIndexMode.REAL_VIEW, false, false, BATCH_SIZE,
                     BATCH_SIZE, exchanges, null);
@@ -409,19 +420,23 @@ class ColumnFailureTest {
         return write(rows, WriterConfig.builder().rowGroupTargetRows(ROWS_PER_ROW_GROUP).pageTargetRows(10));
     }
 
-    /// Row groups of `rows` rows each of two required `INT64` columns, numbered from 0 across
-    /// them, in pages of 50 rows.
-    private static byte[] rowGroups(int... rows) throws Exception {
+    /// Row groups of `rows` rows each of two required `INT64` columns, or of [#REPEATED_SCHEMA]
+    /// where `repeated`, numbered from 0 across them, in pages of 50 rows.
+    private static byte[] rowGroups(boolean repeated, int... rows) throws Exception {
         InMemoryOutputFile out = OutputFile.inMemory();
-        try (ParquetFileWriter writer = ParquetFileWriter.create(out, SCHEMA,
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, repeated ? REPEATED_SCHEMA : SCHEMA,
                 WriterConfig.builder().pageTargetRows(50).build())) {
             long first = 0;
             for (int count : rows) {
                 long[] values = new long[count];
+                int[] offsets = new int[count + 1];
                 for (int i = 0; i < count; i++) {
                     values[i] = first + i;
+                    offsets[i + 1] = i + 1;
                 }
-                writer.columnWriter().writeBatch(batch -> batch.longs("a", values).longs("b", values));
+                writer.columnWriter().writeBatch(batch -> (repeated
+                        ? batch.list("a", offsets).longs("a.list.element", values)
+                        : batch.longs("a", values)).longs("b", values));
                 writer.endRowGroup();
                 first += count;
             }

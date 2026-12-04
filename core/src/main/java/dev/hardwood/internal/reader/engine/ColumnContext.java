@@ -29,7 +29,7 @@ final class ColumnContext {
     private final ColumnSchema[] schemas;
     /// per column, the form its values take in the read's batches
     private final BatchValueForm[] forms;
-    /// per column, its layers where it is decoded through levels, `null` for a flat one
+    /// per column, its layers where it repeats and is decoded through levels, `null` for a flat one
     private final List<NestedLevelComputer.Layers> layers;
     /// the read's working set, which every decode and dictionary charges before it allocates
     private final WorkingSet workingSet;
@@ -37,8 +37,18 @@ final class ColumnContext {
     /// per column, what its dictionaries' charges are made under, one at a time
     private final Object[] dictionaryCharges;
 
+    /// @param layers per column, its layers where it repeats, `null` where it does not
+    /// @throws IllegalArgumentException if a column that repeats has no layers or one that does not
+    ///         has them: a column is decoded through levels exactly when it repeats
     ColumnContext(ColumnSchema[] schemas, BatchValueForm[] forms, List<NestedLevelComputer.Layers> layers,
                   WorkingSet workingSet, boolean footersSupplied) {
+        for (int c = 0; c < schemas.length; c++) {
+            if ((layers.get(c) != null) != (schemas[c].maxRepetitionLevel() > 0)) {
+                throw new IllegalArgumentException("Column '" + schemas[c].fieldPath() + "' is "
+                        + (layers.get(c) != null ? "" : "not ") + "decoded through levels, but has a maximum "
+                        + "repetition level of " + schemas[c].maxRepetitionLevel());
+            }
+        }
         this.schemas = schemas;
         this.forms = forms;
         this.layers = layers;
@@ -69,15 +79,9 @@ final class ColumnContext {
         return forms[column];
     }
 
-    /// Whether `column` is decoded through levels, into batches of its levels placed after its
-    /// pages decode. A column without repetition can be, such as a struct's leaf in a column read;
-    /// whether its values are its rows is [#repeated]'s to say.
-    boolean throughLevels(int column) {
-        return layers.get(column) != null;
-    }
-
     /// Whether `column` has repetition: a record of it can hold several values, so that its values
-    /// are not its rows.
+    /// are not its rows, and it is decoded through levels, into batches of its levels placed after
+    /// its pages decode.
     boolean repeated(int column) {
         return schemas[column].maxRepetitionLevel() > 0;
     }

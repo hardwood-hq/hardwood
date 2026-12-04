@@ -13,30 +13,21 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.NoSuchElementException;
 import java.util.UUID;
-import java.util.function.Supplier;
 
 import dev.hardwood.internal.ExceptionContext;
-import dev.hardwood.internal.HardwoodContextImpl;
-import dev.hardwood.internal.predicate.BatchFilterCompiler;
-import dev.hardwood.internal.predicate.ColumnBatchMatcher;
-import dev.hardwood.internal.predicate.CompiledBatchFilter;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
-import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedIndexMode;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
@@ -241,19 +232,17 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     // ==================== Factory ====================
 
-    /// Creates a [RowReader] over a read the [ReadEngine] drives: the read's columns publish
-    /// into the reader's recycling exchanges, each decoded as its own repetition asks (a column
-    /// without repetition flat, one with it through levels), and run their filter fragments, and
-    /// the reader is initialized. A filter is installed on whichever path can carry it — per batch
-    /// by the batch matchers, per record otherwise — which is decided by the predicate's shape
-    /// alone, never by what a file holds.
+    /// Creates a [RowReader] over a read the [ReadEngine] drives, set up as a column read is
+    /// ([ColumnScan#open]) but for the reader it serves: the read's columns publish into recycling
+    /// exchanges, each decoded as its own repetition asks, and run their filter fragments, and the
+    /// reader is initialized. A filter is installed on whichever path can carry it — per batch by
+    /// the batch matchers, per record otherwise — which is decided by the predicate's shape alone,
+    /// never by what a file holds.
     ///
     /// @param read the prepared read, which this starts
     /// @param schema the file schema
-    /// @param layers the layers of each of `schema`'s columns ([NestedLevelComputer#computeLayers]),
-    ///        asked for only when a decoded column repeats
+    /// @param layers the layers of each of `schema`'s columns ([NestedLevelComputer#computeLayers])
     /// @param projection the exposed and decoded columns
-    /// @param context the hardwood context
     /// @param fixedListFastPathEnabled whether the fixed-size-list read fast path may engage
     /// @param filter resolved predicate, or `null` for no filtering
     /// @param drop the rows after the filter the reader drops before the first it returns
@@ -266,9 +255,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// @return a [RowReaderImpl]
     public static RowReader create(PreparedRead read,
                                    FileSchema schema,
-                                   Supplier<NestedLevelComputer.Layers[]> layers,
+                                   NestedLevelComputer.Layers[] layers,
                                    ReadProjection projection,
-                                   HardwoodContextImpl context,
                                    boolean fixedListFastPathEnabled,
                                    ResolvedPredicate filter,
                                    long drop,
@@ -277,119 +265,56 @@ public final class RowReaderImpl implements FileAwareRowReader {
                                    long budgetRows) throws IOException {
         ProjectedSchema decoded = projection.decoded();
         ProjectedSchema payload = projection.payload();
-        int projectedColumnCount = decoded.getProjectedColumnCount();
-        boolean[] nested = new boolean[projectedColumnCount];
-        boolean anyNested = false;
-        for (int i = 0; i < projectedColumnCount; i++) {
-            nested[i] = ColumnCursor.isNested(schema.getColumn(decoded.toOriginalIndex(i)));
-            anyNested |= nested[i];
-        }
         // Each payload column a field the view reads reaches, by decoded index
         boolean[] belowView = viewColumns(schema, payload);
 
         FlatStructs structs;
         NestedBatchDataView view;
-        SelectionEngine selection;
-        CompiledBatchFilter compiledFilter;
-        // The views and the matcher are built from the schema alone, and the views reject what the
-        // reader cannot assemble (a shredded Variant `typed_value` of a type the shredding spec
-        // does not allow), so they are built before any column starts: a failure here leaves no
-        // column running.
+        // The views are built from the schema alone, and they reject what the reader cannot
+        // assemble (a shredded Variant `typed_value` of a type the shredding spec does not allow),
+        // so they are built before any column starts: a failure here leaves no column running.
         try {
-            structs = FlatStructs.create(schema, payload);
-            view = hasViewField(schema, payload) ? new NestedBatchDataView(schema, payload) : null;
-            // A leaf without repetition reaches this reader as a flat batch whose validity is clear
-            // wherever the leaf or a group above it is absent, and the read holds FLOAT16 values as
-            // floats. tryCompile returns null for any predicate the batch matchers cannot carry,
-            // which the selection then evaluates a record at a time, against a view of the
-            // predicate columns rather than the reader itself, whose accessors reach the projected
-            // columns alone. Which path a filter takes is decided by its shape alone, never by what
-            // a file holds; statistics reach both per row group, on filterAlwaysMatches.
-            compiledFilter = filter == null
-                    ? null
-                    : BatchFilterCompiler.tryCompile(filter, schema, decoded::toProjectedIndex, true, true);
-            selection = filter == null
-                    ? null
-                    : SelectionEngine.create(schema, decoded, filter, compiledFilter, p -> nested[p], batchSize);
+            structs = FlatStructs.create(schema, layers, payload);
+            view = hasViewField(schema, payload) ? new NestedBatchDataView(schema, layers, payload) : null;
         }
         catch (RuntimeException e) {
             throw ExceptionContext.addFileContext(read.referenceFileName(), e);
         }
-        ColumnBatchMatcher[] columnBatchMatchers = compiledFilter != null ? compiledFilter.columnMatchers() : null;
         BitSet groupNullTests = filter == null ? new BitSet() : ResolvedPredicate.groupNullTestColumns(filter);
-        final boolean batchMatchers = compiledFilter != null;
-        final int wordsLen = (batchSize + 63) >>> 6;
-        NestedLevelComputer.Layers[] schemaLayers = anyNested ? layers.get() : null;
-
-        // Every column closes its batches where the read's batch plan does, so the columns
-        // stay row-aligned. Under a filter the plan holds the cap only while statistics prove
-        // every row of the row groups it reaches matches.
-        BatchExchange[] buffers = new BatchExchange[projectedColumnCount];
-        ColumnBatchMatcher[] columnFilters = new ColumnBatchMatcher[projectedColumnCount];
-        List<NestedLevelComputer.Layers> columnLayers = new ArrayList<>(projectedColumnCount);
+        int columnCount = decoded.getProjectedColumnCount();
+        boolean[] keepsLevels = new boolean[columnCount];
+        boolean[] carriesLayers = new boolean[columnCount];
         boolean[] heldFlat = new boolean[payload.getProjectedColumnCount()];
-
-        for (int i = 0; i < projectedColumnCount; i++) {
+        for (int i = 0; i < columnCount; i++) {
             int originalIndex = decoded.toOriginalIndex(i);
-            ColumnSchema columnSchema = schema.getColumn(originalIndex);
-            if (nested[i]) {
-                // A batch's arrays are allocated for it when it is filled, so a holder comes without any.
-                buffers[i] = BatchExchange.recycling(columnSchema.name(), NestedColumnBatch::new);
-                columnLayers.add(NestedLevelComputer.layersOf(schemaLayers, columnSchema, read.referenceFileName()));
+            ColumnSchema column = schema.getColumn(originalIndex);
+            if (ColumnCursor.isNested(column)) {
                 continue;
             }
-            columnLayers.add(null);
+            // a filter-only column lies past the payload, and no field reaches it
             boolean viewLeaf = i < belowView.length && belowView[i];
             if (viewLeaf) {
                 heldFlat[i] = true;
             }
-            // Allocate matches[] only when this column actually has a filter installed.
-            // Other columns leave FlatColumnBatch.matches null; the merger reads only the columns its plan references.
-            final boolean allocateMatches =
-                    batchMatchers && i < columnBatchMatchers.length && columnBatchMatchers[i] != null;
-            // The leaves this read reads a group's nullness from carry their layers' validity, which
-            // the task completing a batch derives from their definition levels: each flat struct's
-            // witness, and any leaf the view reads whose levels tell more than its validity. The
-            // leaf a filter's null test on a struct names keeps its levels for the filter.
-            final boolean carriesLayers = (structs != null && structs.carriesLayers(i))
-                    || (viewLeaf && ColumnCursor.keepsDefinitionLevels(columnSchema));
-            final boolean keepsLevels = carriesLayers || groupNullTests.get(originalIndex);
-            final int[] layerThresholds = carriesLayers
-                    ? NestedLevelComputer.layersOf(layers.get(), columnSchema, read.referenceFileName()).defThresholds()
-                    : null;
-            buffers[i] = BatchExchange.recyclingEveryHolder(
-                    columnSchema.name(), () -> {
-                        FlatColumnBatch b = new FlatColumnBatch();
-                        b.values = BatchValueForm.of(columnSchema, true).allocate(batchSize);
-                        if (b.values instanceof BinaryBatchValues binary) {
-                            binary.keepChunks();
-                        }
-                        b.capacity = batchSize;
-                        if (allocateMatches) {
-                            b.matches = new long[wordsLen];
-                        }
-                        b.keepsDefinitionLevels = keepsLevels;
-                        b.layerThresholds = layerThresholds;
-                        return b;
-                    });
-            columnFilters[i] = allocateMatches ? columnBatchMatchers[i] : null;
+            // The leaves this read reads a group's nullness from carry their layers' validity,
+            // which the task completing a batch derives from their definition levels: each flat
+            // struct's witness, and each leaf the view's flyweights read a layer from. The leaf a
+            // filter's null test on a struct names keeps its levels for the filter.
+            carriesLayers[i] = ColumnCursor.keepsDefinitionLevels(column)
+                    && ((structs != null && structs.carriesLayers(i)) || (viewLeaf && view.carriesLayers(i)));
+            keepsLevels[i] = groupNullTests.get(originalIndex);
         }
-        ReadEngine engine = read.start(decoded, columnLayers, NestedIndexMode.REAL_VIEW, fixedListFastPathEnabled,
-                true, batchSize, budgetRows, new ArrayList<>(Arrays.asList(buffers)), columnFilters);
+        ColumnScan scan = ColumnScan.open(read, ColumnScan.Reader.ROWS, fixedListFastPathEnabled, schema, layers,
+                projection, new ColumnScan.FlatLevels(keepsLevels, carriesLayers), filter, batchSize, budgetRows,
+                drop, limit);
         // a build that fails once the read has started, its first batch's included, closes the read
         try {
-            ColumnCursor[] cursors = new ColumnCursor[buffers.length];
-            for (int i = 0; i < buffers.length; i++) {
-                cursors[i] = ColumnCursor.of(buffers[i], nested[i]);
-            }
-            ColumnScan scan = new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, true, drop,
-                    limit);
             RowReaderImpl reader = new RowReaderImpl(scan, schema, payload, structs, view, heldFlat);
             reader.initialize();
             return reader;
         }
         catch (IOException | RuntimeException | Error e) {
-            engine.closeAfter(e);
+            scan.closeAfter(e);
             throw e;
         }
     }
