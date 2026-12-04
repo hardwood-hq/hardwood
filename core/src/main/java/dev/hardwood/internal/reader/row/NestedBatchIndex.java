@@ -22,7 +22,7 @@ import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.SchemaNode;
 
-/// The batches of one step of a row read, as the flyweights navigate them: each column's values
+/// The column batches of a row read's batch, as the flyweights navigate them: each column's values
 /// at its real leaf positions and its real view ([NestedLevelComputer.RealView]).
 ///
 /// A position is an item's index among the real items of its layer. Sibling columns share it at

@@ -83,10 +83,10 @@ public final class RowReaderImpl implements FileAwareRowReader {
         return words;
     }
 
-    /// The read this reader consumes, whose steps' selections it serves. No column reader owns
+    /// The read this reader consumes, whose batches' selections it serves. No column reader owns
     /// the read, so this reader closes it, which is also what stops the owning
     /// [dev.hardwood.reader.ParquetFileReader] tracking it.
-    private final ColumnScan scan;
+    private final BatchCursor cursor;
     private final int payloadCount;
 
     /// The field position of each column of the caller's projection (see
@@ -149,7 +149,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     private final ColumnSchema[] payloadSchemas;
     private final DecodedColumnBatch[] payloadBatches;
     private int rowIndex = -1;
-    /// The exclusive end of the rows the plain cursor serves: the end of the current step's
+    /// The exclusive end of the rows the plain loop serves: the end of the current batch's
     /// selection while every record of it is selected, the end of the current run of selected
     /// rows while a filter's bitmap selects them (between runs, the end of the last one, which
     /// the row index has reached), and `0` once the read is exhausted. [#hasNext] and [#next]
@@ -159,23 +159,23 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// once per run rather than once per row.
     private int plainLimit;
     private boolean exhausted;
-    /// The bitmap of the current step's selection ([ColumnScan#selectionWords()]), `null`
-    /// where it selects every row of its range, which the plain cursor then serves whole.
+    /// The bitmap of the current batch's selection ([ColumnBatches#selectionWords()]), `null`
+    /// where it selects every row of its range, which the plain loop then serves whole.
     private long[] selectionWords;
-    /// The exclusive end of the current step's selection.
+    /// The exclusive end of the current batch's selection.
     private int selectionTo;
     /// The next selected row, which [#hasNextSlow] found and [#nextSlow] moves to; `-1` for none.
     private int pendingRowIndex = -1;
     /// The exclusive end of the run of selected rows in [#selectionWords] that starts at
-    /// [#pendingRowIndex]; [#nextSlow] hands the run to the plain cursor.
+    /// [#pendingRowIndex]; [#nextSlow] hands the run to the plain loop.
     private int pendingRunEnd;
 
     // File name from the current batch — used for exception enrichment
     private String currentFileName;
 
-    private RowReaderImpl(ColumnScan scan, FileSchema fileSchema, ProjectedSchema payload, FlatStructs structs,
+    private RowReaderImpl(BatchCursor cursor, FileSchema fileSchema, ProjectedSchema payload, FlatStructs structs,
                           NestedBatchDataView view, boolean[] heldFlat) {
-        this.scan = scan;
+        this.cursor = cursor;
         this.structs = structs;
         this.flatStructs = structs != null ? structs.descriptors()
                 : new TopLevelFieldMap.FieldDesc.Struct[payload.getProjectedFieldIndices().length];
@@ -239,7 +239,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     // ==================== Factory ====================
 
     /// Creates a [RowReader] over a read the [ReadEngine] drives, set up as a column read is
-    /// ([ColumnScan#open]) but for the reader it serves: the read's columns publish into recycling
+    /// ([BatchCursor#open]) but for the reader it serves: the read's columns publish into recycling
     /// exchanges, each decoded as its own repetition asks, and run their filter fragments, and the
     /// reader is initialized. A filter is installed on whichever path can carry it — per batch by
     /// the batch matchers, per record otherwise — which is decided by the predicate's shape alone,
@@ -305,17 +305,17 @@ public final class RowReaderImpl implements FileAwareRowReader {
             carriesLayers[i] = ColumnCursor.keepsDefinitionLevels(column)
                     && ((structs != null && structs.carriesLayers(i)) || (viewLeaf && view.carriesLayers(i)));
         }
-        ColumnScan scan = ColumnScan.open(read, ColumnScan.Reader.ROWS, fixedListFastPathEnabled, schema, layers,
+        BatchCursor cursor = BatchCursor.open(read, BatchCursor.Reader.ROWS, fixedListFastPathEnabled, schema, layers,
                 projection, carriesLayers, filter, batchSize, budgetRows,
                 drop, limit);
         // a build that fails once the read has started, its first batch's included, closes the read
         try {
-            RowReaderImpl reader = new RowReaderImpl(scan, schema, payload, structs, view, heldFlat);
+            RowReaderImpl reader = new RowReaderImpl(cursor, schema, payload, structs, view, heldFlat);
             reader.initialize();
             return reader;
         }
         catch (IOException | RuntimeException | Error e) {
-            scan.closeAfter(e);
+            cursor.closeAfter(e);
             throw e;
         }
     }
@@ -391,8 +391,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
         return hasNextSlow();
     }
 
-    /// Everything [#hasNext] does past the plain cursor: the next run of a filter's selection,
-    /// and the next step once the current one is served.
+    /// Everything [#hasNext] does past the plain loop: the next run of a filter's selection,
+    /// and the next batch once the current one is served.
     private boolean hasNextSlow() throws IOException {
         if (exhausted) {
             return false;
@@ -413,7 +413,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
                 return false;
             }
             if (selectionWords == null) {
-                // every step the scan holds returns a record
+                // every batch the cursor holds returns a record
                 return true;
             }
         }
@@ -429,7 +429,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
         nextSlow();
     }
 
-    /// Moves to the row [#hasNextSlow] found, and hands the rest of its run to the plain cursor.
+    /// Moves to the row [#hasNextSlow] found, and hands the rest of its run to the plain loop.
     /// Fails early on an unguarded `next()` past the rows served: without this bound `rowIndex`
     /// would walk into rows the selection left out, or into the capacity tail, where an
     /// all-present column's [#ALL_PRESENT] sentinel lets the accessor return phantom or stale
@@ -937,18 +937,18 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     // ==================== Batch Loading ====================
 
-    /// Advances the scan to its next step and points the accessors at its batches: the payload
-    /// columns' arrays, and the struct state over them. The scan hands the previous step's
-    /// batches back to their exchanges first, so a held struct's leaves are taken off them
-    /// before.
+    /// Advances the cursor to its next batch and points the accessors at its column batches: the
+    /// payload columns' arrays, and the struct state over them. The cursor hands the previous
+    /// batch's column batches back to their exchanges first, so a held struct's leaves are taken
+    /// off them before.
     ///
     /// @return `false` at the end of the read
     /// @throws java.io.InterruptedIOException if the thread is interrupted while it waits for a batch
     /// @throws IllegalStateException if the read is closed, or the columns' batches do not follow
     ///         one batch plan
     private boolean loadNextBatch() throws IOException {
-        // A failed advance leaves no selection to walk, so a retried hasNext() reaches the scan,
-        // which raises the failure again, rather than walk a bitmap the scan has recycled.
+        // A failed advance leaves no selection to walk, so a retried hasNext() reaches the cursor,
+        // which raises the failure again, rather than walk a bitmap the cursor has recycled.
         plainLimit = 0;
         pendingRowIndex = -1;
         selectionWords = null;
@@ -956,33 +956,34 @@ public final class RowReaderImpl implements FileAwareRowReader {
         if (exhausted) {
             return false;
         }
-        if (scan.hasBatch()) {
-            detachHeld();
+        ColumnBatches previous = cursor.batch();
+        if (previous != null) {
+            detachHeld(previous);
         }
-        if (payloadCount == 0 || !scan.advance()) {
+        if (payloadCount == 0 || !cursor.advance()) {
             // A projection of groups without a column reads as no rows, as one without a field does
             exhausted = true;
             return false;
         }
-        DecodedColumnBatch lead = scan.cursor(0).batch();
-        currentFileName = lead.fileName;
+        ColumnBatches batch = cursor.batch();
+        currentFileName = batch.fileName();
         for (int i = 0; i < payloadCount; i++) {
             int field = fieldOfColumn[i];
             if (field >= 0) {
                 // a top-level primitive at the position the projection requested it in; a leaf
                 // below a struct is reached through the struct's flyweight
-                FlatColumnBatch batch = scan.cursor(i).flatBatch();
-                installValues(field, batch.values);
-                flatValidity[field] = batch.validity != null ? batch.validity : ALL_PRESENT;
+                FlatColumnBatch columnBatch = batch.flatBatch(i);
+                installValues(field, columnBatch.values);
+                flatValidity[field] = columnBatch.validity != null ? columnBatch.validity : ALL_PRESENT;
             }
         }
         if (structs != null) {
-            structs.load(scan, currentFileName, flatValidity);
+            structs.load(batch, flatValidity);
             structIndex = structs.index();
         }
         if (view != null) {
             for (int i = 0; i < payloadCount; i++) {
-                payloadBatches[i] = scan.cursor(i).batch();
+                payloadBatches[i] = batch.columnBatch(i);
             }
             view.setBatchData(payloadBatches, payloadSchemas, currentFileName);
             for (int field = 0; field < viewFields.length; field++) {
@@ -992,28 +993,28 @@ public final class RowReaderImpl implements FileAwareRowReader {
                 }
             }
         }
-        selectionWords = scan.selectionWords();
-        selectionTo = scan.selectionTo();
-        rowIndex = scan.selectionFrom() - 1;
+        selectionWords = batch.selectionWords();
+        selectionTo = batch.selectionTo();
+        rowIndex = batch.selectionFrom() - 1;
         plainLimit = selectionWords == null ? selectionTo : 0;
         return true;
     }
 
-    /// Takes the arrays a held value reads off the current batches, ahead of their holders going
-    /// back to their exchanges: the leaves below a flat struct's ([FlatStructs#detach]), and the
-    /// values and kept levels of the flat leaves a field read through the view reaches. A nested
-    /// batch's arrays are its own already.
-    private void detachHeld() {
+    /// Takes the arrays a held value reads off `batch`'s column batches, ahead of their holders
+    /// going back to their exchanges: the leaves below a flat struct's ([FlatStructs#detach]), and
+    /// the values and kept levels of the flat leaves a field read through the view reaches. A
+    /// nested column batch's arrays are its own already.
+    private void detachHeld(ColumnBatches batch) {
         if (structs != null) {
-            structs.detach(scan);
+            structs.detach(batch);
         }
         for (int i = 0; i < heldFlat.length; i++) {
             if (heldFlat[i]) {
-                FlatColumnBatch batch = scan.cursor(i).flatBatch();
-                if (batch != null) {
-                    batch.values = null;
-                    batch.definitionLevels = null;
-                    batch.layerValidity = null;
+                FlatColumnBatch columnBatch = batch.flatBatch(i);
+                if (columnBatch != null) {
+                    columnBatch.values = null;
+                    columnBatch.definitionLevels = null;
+                    columnBatch.layerValidity = null;
                 }
             }
         }
@@ -1021,10 +1022,10 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     // ==================== Close ====================
 
-    /// Closes the scan, which closes the read. Idempotent.
+    /// Closes the cursor, which closes the read. Idempotent.
     @Override
     public void close() throws IOException {
-        scan.close();
+        cursor.close();
     }
 
     // ==================== Internal ====================

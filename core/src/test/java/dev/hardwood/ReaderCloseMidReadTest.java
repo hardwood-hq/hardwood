@@ -79,7 +79,7 @@ class ReaderCloseMidReadTest {
         }
     }
 
-    /// Both paths close through the same `ColumnScan`, which on the filtered path closes the
+    /// Both paths close through the same `BatchCursor`, which on the filtered path closes the
     /// *augmented* set of columns: the payload columns plus the predicate columns that never
     /// surface to the caller. This covers that wider set.
     @Test

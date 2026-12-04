@@ -37,7 +37,7 @@ import dev.hardwood.writer.WriterConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// A filtered `skip` and `head` over matches scattered across a batch: runs of three matching
-/// rows four rows apart, with single matches between them, in three row groups. The scan drops
+/// rows four rows apart, with single matches between them, in three row groups. The cursor drops
 /// the first `skip` matches and stops after `head` more, so the rows a reader serves start and
 /// end inside the batch's selection, next to rows it does not select. Each reader path serves
 /// them: the flat row reader with batch matchers and with the record matcher, and the nested

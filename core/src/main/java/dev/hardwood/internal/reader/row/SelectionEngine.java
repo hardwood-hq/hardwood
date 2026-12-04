@@ -16,16 +16,15 @@ import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.RowMatcher;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.batch.BitmapWords;
-import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.schema.FileSchema;
 
 /// Computes the per-batch **record selection** that makes a filter exact (#624).
-/// Given the already-decoded batches of the decoded projection (payload columns
-/// plus the predicate columns), it produces a bitmap whose set bits are the
-/// records that satisfy the predicate, which the [ColumnScan] then trims.
+/// Given the already-decoded column batches of the decoded projection (payload
+/// columns plus the predicate columns), it produces a bitmap whose set bits are the
+/// records that satisfy the predicate, which the [BatchCursor] then trims.
 ///
 /// Two backends, chosen before the read starts:
 ///
@@ -40,10 +39,10 @@ final class SelectionEngine {
 
     // Batch-matcher backend (null when the record-matcher backend is used).
     private final BatchMatchMerger merger;
-    /// The batches [#merger] reads, indexed by projected column index. Staged
-    /// here rather than passed straight through because the merger takes the
-    /// batches, and this engine is handed cursors. `null` on the record-matcher
-    /// backend.
+    /// The column batches [#merger] reads, indexed by projected column index.
+    /// Staged here because the merger takes an array of flat column batches, and
+    /// this engine is handed the batch's [ColumnBatches]. `null` on the
+    /// record-matcher backend.
     private final FlatColumnBatch[] stagedBatches;
     /// The projected indices [#merger] reads — its own set, read once at
     /// construction, so nothing here re-derives which columns the plan touches.
@@ -59,7 +58,7 @@ final class SelectionEngine {
     private final NestedColumnBatch[] nestedBatches;
 
     /// The record matcher's bitmap of the current batch, overwritten every batch, so the
-    /// scan must consume it before the next [#computeSelection]. Sized to the batch
+    /// cursor must consume it before the next [#computeSelection]. Sized to the batch
     /// capacity, and allocated by the first batch the record matcher evaluates: a read whose
     /// row groups are all dropped produces no batch, and its batch capacity is sized for the
     /// rows it would have read. `null` on the batch-matcher backend, whose merger owns the
@@ -94,8 +93,8 @@ final class SelectionEngine {
     }
 
     /// Builds an engine for `resolved` over the decoded projection, whose
-    /// [#computeSelection] reads the predicate values from the current batches of
-    /// the cursors it is handed, indexed by the decoded column index.
+    /// [#computeSelection] reads the predicate values from the column batches of the
+    /// batch it is handed, indexed by the decoded column index.
     ///
     /// @param compiled the batch matchers compiled for `resolved`, or `null` where they
     ///        could not be; when non-null, every column it holds a matcher for ran that
@@ -123,19 +122,19 @@ final class SelectionEngine {
     ///
     /// A batch whose row group statistics proved to match in full is answered
     /// `-1` without evaluating anything: a predicate column outside the
-    /// projection is not read for such a batch, and its cursor holds an earlier
-    /// step's batch or none. The first cursor is a payload column's, which every step
-    /// advances, and every column closes a batch where the flag changes, so its batch
-    /// speaks for the step.
+    /// projection is not read for such a batch, and holds an earlier batch's column
+    /// batch or none. The first column is a payload column, which every batch
+    /// advances, and every column closes a batch where the flag changes, so its column
+    /// batch speaks for the batch.
     ///
-    /// @param cursors the cursors of the decoded columns, in decoded order
-    int computeSelection(ColumnCursor[] cursors, int recordCount) {
-        if (cursors[0].batch().filterAlwaysMatches) {
+    /// @param batch the batch's column batches, in decoded order; it has no selection yet
+    int computeSelection(ColumnBatches batch, int recordCount) {
+        if (batch.columnBatch(0).filterAlwaysMatches) {
             return -1;
         }
         int count = merger != null
-                ? computeBatchMatchers(cursors, recordCount)
-                : computeRecordMatcher(cursors, recordCount);
+                ? computeBatchMatchers(batch, recordCount)
+                : computeRecordMatcher(batch, recordCount);
         return count == recordCount ? -1 : count;
     }
 
@@ -145,26 +144,26 @@ final class SelectionEngine {
         return words;
     }
 
-    private int computeBatchMatchers(ColumnCursor[] cursors, int recordCount) {
+    private int computeBatchMatchers(ColumnBatches batch, int recordCount) {
         for (int i = 0; i < stagedColumns.length; i++) {
             int p = stagedColumns[i];
-            stagedBatches[p] = cursors[p].flatBatch();
+            stagedBatches[p] = batch.flatBatch(p);
         }
         words = merger.merge(stagedBatches, recordCount);
         return BitmapWords.countSetBits(words, recordCount);
     }
 
-    private int computeRecordMatcher(ColumnCursor[] cursors, int recordCount) {
-        for (int p = 0; p < cursors.length; p++) {
-            ColumnCursor cursor = cursors[p];
-            if (cursor.isNested()) {
-                nestedBatches[p] = cursor.nestedBatch();
+    private int computeRecordMatcher(ColumnBatches batch, int recordCount) {
+        for (int p = 0; p < batch.columnCount(); p++) {
+            NestedColumnBatch nested = batch.nestedBatch(p);
+            if (nested != null) {
+                nestedBatches[p] = nested;
             }
             else {
-                flatBatches[p] = cursor.flatBatch();
+                flatBatches[p] = batch.flatBatch(p);
             }
         }
-        predicateView.refresh(flatBatches, nestedBatches, cursors[0].batch().fileName);
+        predicateView.refresh(flatBatches, nestedBatches, batch.fileName());
         if (matchWords == null) {
             matchWords = new long[(batchSize + 63) >>> 6];
         }
