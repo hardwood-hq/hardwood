@@ -330,6 +330,21 @@ public class PageDecoder {
             return fixedListK > 0 ? i * fixedListK : i;
         }
 
+        /// Writes where the page's records `[from, to)` start, each plus `shift`, into `dest` from
+        /// `destPos`, as [#recordStart] answers for each; `to` is at most [#records()].
+        public void recordStarts(int from, int to, int[] dest, int destPos, int shift) {
+            if (recordStarts != null) {
+                for (int i = from; i < to; i++) {
+                    dest[destPos + i - from] = recordStarts[i] + shift;
+                }
+                return;
+            }
+            int step = fixedListK > 0 ? fixedListK : 1;
+            for (int i = from; i < to; i++) {
+                dest[destPos + i - from] = i * step + shift;
+            }
+        }
+
         /// Whether the page keeps its last record: it is not trimmed, or its mask keeps that record.
         /// Values continuing a record the mask drops belong to no record the column holds.
         public boolean keepsLastRecord() {

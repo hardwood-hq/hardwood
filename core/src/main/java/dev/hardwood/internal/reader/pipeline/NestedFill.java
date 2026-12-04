@@ -43,11 +43,13 @@ import dev.hardwood.schema.ColumnSchema;
 /// other `k - 1` elements.
 ///
 /// The batch keeps no levels: the real-items view is built from levels written to the filling
-/// task's scratch, and only the levels the view reads: the repetition levels of a column with repetition, and the definition
-/// levels of a batch that is not all present. Every segment writes its levels before any writes
-/// its values, so the view is built first; where the batch has phantom positions (null or empty
-/// parents), its values are allocated at the real leaf count and each segment writes only its
-/// real leaves, each straight to its real position.
+/// task's scratch, and only the levels the view reads: the repetition levels of a column with
+/// repetition, and the definition levels of a batch that is not all present. An all-present batch
+/// of one `REPEATED` layer, whose vector length the fill need not check, writes no levels: its
+/// view is its record offsets, copied from its pages' record starts. Every segment writes its
+/// levels before any writes its values, so the view is built first; where the batch has phantom
+/// positions (null or empty parents), its values are allocated at the real leaf count and each
+/// segment writes only its real leaves, each straight to its real position.
 final class NestedFill {
 
     private static final DecodeBuffers.Slot<PageDecoder.LevelScratch> VIEW_LEVELS = DecodeBuffers.slot();
@@ -75,11 +77,15 @@ final class NestedFill {
             allPresent &= page.definitionLevels() == null;
         }
         boolean fixedWidth = k > 0;
+        // An all-present batch of one REPEATED layer has its record offsets as its only offsets,
+        // which its pages' record starts give without its levels
+        boolean fromRecordStarts = !fixedWidth && allPresent && column.maxRepetitionLevel() == 1
+                && layers.vectorLength() == FiniteVectors.NONE;
 
         int[] definitionLevels = null;
         int[] repetitionLevels = null;
         PageDecoder.LevelScratch viewLevels = null;
-        if (!fixedWidth) {
+        if (!fixedWidth && !fromRecordStarts) {
             viewLevels = buffers.get(VIEW_LEVELS);
             if (viewLevels == null) {
                 viewLevels = new PageDecoder.LevelScratch();
@@ -96,8 +102,10 @@ final class NestedFill {
             requireVectorLength(segments, layers.vectorLength(), fixedWidth ? k : 0, definitionLevels,
                     repetitionLevels, values, maxDefinitionLevel, column.maxRepetitionLevel());
         }
-        NestedLevelComputer.RealView realView = NestedLevelComputer.realView(definitionLevels, repetitionLevels,
-                values, records, fixedWidth ? k : 0, allPresent, maxDefinitionLevel, layers);
+        NestedLevelComputer.RealView realView = fromRecordStarts
+                ? NestedLevelComputer.recordOffsetsView(recordOffsets(segments, records, values), values, layers)
+                : NestedLevelComputer.realView(definitionLevels, repetitionLevels, values, records,
+                        fixedWidth ? k : 0, allPresent, maxDefinitionLevel, layers);
         // A row below the leaf's item threshold is a phantom position, which takes no value slot.
         // The leaf's item repetition threshold is the number of REPEATED layers, which is the
         // column's maximum repetition level, so the definition level alone tells a phantom; each
@@ -134,6 +142,25 @@ final class NestedFill {
             viewLevels.trim();
         }
         return batch;
+    }
+
+    /// The sentinel-suffixed offsets of the cell's `records` records among its `values` values,
+    /// from where its segments' pages start them.
+    private static int[] recordOffsets(List<NestedSegment> segments, int records, int values) {
+        int[] offsets = new int[records + 1];
+        int written = 0;
+        for (int i = 0; i < segments.size(); i++) {
+            NestedSegment segment = segments.get(i);
+            segment.page.decoded.recordStarts(segment.recordStart, segment.recordEnd, offsets,
+                    segment.cellRecordOffset, segment.cellValueOffset - segment.valueStart);
+            written += segment.recordEnd - segment.recordStart;
+        }
+        if (written != records) {
+            throw new IllegalStateException("A cell's segments hold " + written + " records where the cell has "
+                    + records);
+        }
+        offsets[records] = values;
+        return offsets;
     }
 
     /// Refuses a batch of a `FINITE_VECTOR` column holding a vector of another length, naming the
