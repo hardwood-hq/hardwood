@@ -118,8 +118,9 @@ public final class FlatCell implements BatchCell<FlatColumnBatch> {
     }
 
     /// Takes the holder the cell fills from `exchange` (a returned one, in recycling mode, or a
-    /// new one) and gives it a value array of at least [#capacity] values, unless a task already
-    /// did: a returned holder's array when it is large enough, a new one otherwise. Runs on the first task that reaches the cell; another that reaches it
+    /// new one) and gives it a value array of at least [#capacity] values, and a level array as
+    /// large to a column that keeps its definition levels, unless a task already did: a returned
+    /// holder's arrays when they are large enough, new ones otherwise. Runs on the first task that reaches the cell; another that reaches it
     /// meanwhile parks on the cell's lock until the array exists, rather than spinning while it is
     /// zeroed, and the lock orders the array's creation before its writes into it.
     public FlatColumnBatch allocate(BatchExchange exchange, BatchValueForm form) {
@@ -132,7 +133,8 @@ public final class FlatCell implements BatchCell<FlatColumnBatch> {
                         taken.values = form.allocate(capacity);
                         taken.capacity = capacity;
                     }
-                    if (taken.definitionLevels != null && taken.definitionLevels.length < capacity) {
+                    if (taken.keepsDefinitionLevels
+                            && (taken.definitionLevels == null || taken.definitionLevels.length < capacity)) {
                         taken.definitionLevels = new int[capacity];
                     }
                     if (taken.values instanceof BinaryBatchValues binary) {
