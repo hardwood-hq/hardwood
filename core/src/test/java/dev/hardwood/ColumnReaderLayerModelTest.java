@@ -15,8 +15,11 @@ import org.junit.jupiter.api.Test;
 
 import dev.hardwood.reader.BinaryValues;
 import dev.hardwood.reader.ColumnReader;
+import dev.hardwood.reader.ColumnReaders;
+import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.schema.ColumnProjection;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -353,6 +356,42 @@ class ColumnReaderLayerModelTest {
             assertThat(structValidity.isNotNull(2)).isTrue();
             assertThat(leafValidity.isNotNull(2)).isTrue();
             assertThat(col.getInts()[2]).isEqualTo(42);
+        }
+    }
+
+    /// A filtered read keeps each struct layer's validity aligned with the records it keeps:
+    /// dropping row 0 (`point` null) leaves row 1 (`point` present, `x` null) and row 2 (both
+    /// present); dropping row 1 leaves a null struct beside a present leaf.
+    @Test
+    void filteredReadCompactsStructLayerValidity() throws Exception {
+        Path file = Paths.get("src/test/resources/optional_struct_optional_leaf_test.parquet");
+
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns("point.x"))
+                     .filter(FilterPredicate.gt("id", 1)).build()) {
+            ColumnReader col = columns.getColumnReader("point.x");
+            assertThat(columns.nextBatch()).isTrue();
+            assertThat(col.getRecordCount()).isEqualTo(2);
+            assertThat(col.getLayerValidity(0).hasNulls()).isFalse();
+            assertThat(col.getLeafValidity().isNull(0)).isTrue();
+            assertThat(col.getLeafValidity().isNotNull(1)).isTrue();
+            assertThat(col.getInts()[1]).isEqualTo(42);
+            assertThat(columns.nextBatch()).isFalse();
+        }
+
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns("point.x"))
+                     .filter(FilterPredicate.notEq("id", 2)).build()) {
+            ColumnReader col = columns.getColumnReader("point.x");
+            assertThat(columns.nextBatch()).isTrue();
+            assertThat(col.getRecordCount()).isEqualTo(2);
+            Validity structValidity = col.getLayerValidity(0);
+            assertThat(structValidity.isNull(0)).isTrue();
+            assertThat(structValidity.isNotNull(1)).isTrue();
+            assertThat(col.getLeafValidity().isNull(0)).isTrue();
+            assertThat(col.getLeafValidity().isNotNull(1)).isTrue();
+            assertThat(col.getInts()[1]).isEqualTo(42);
+            assertThat(columns.nextBatch()).isFalse();
         }
     }
 

@@ -17,7 +17,7 @@ A column is decoded through its levels into `NestedColumnBatch`es when:
 
 | Reader | Condition |
 |---|---|
-| `ColumnReader` / `ColumnReaders` | the column has at least one layer or `maxRepetitionLevel > 0` (`ColumnCursor.isNested`). A leaf below required groups only is flat. |
+| `ColumnReader` / `ColumnReaders` | the column has `maxRepetitionLevel > 0` (`ColumnCursor.isNested`). A leaf of non-repeated structs is flat; below an optional struct it keeps its definition levels, from which the reader builds the struct layers ([COLUMN_READER.md](COLUMN_READER.md#real-view)). |
 | `NestedRowReader` | every decoded column, flat or not, when some decoded column has `maxRepetitionLevel > 0` or some decoded top-level field is a group. A column only the predicate references counts. See [ROW_READER.md](ROW_READER.md#flat-and-nested-readers). |
 
 All other columns are flat columns (see [READ_PIPELINE.md](READ_PIPELINE.md#decoded-columns)).
@@ -27,7 +27,7 @@ Being decoded through levels and having repetition are two questions, and the en
 - **`throughLevels`**: whether the column is decoded through levels, by the table above. It decides when a page is placed: after its decode, rather than from its metadata before it.
 - **`repeated`**: whether `maxRepetitionLevel > 0`, so that a record can hold several values and a page's values are not its rows. It decides every rule that counts a page's rows: whether a page's metadata gives its records before decode, whether placement counts one record per value, whether a unit can take a page mask ([FETCH_PLANNING.md](FETCH_PLANNING.md#the-mask-capability-gate)), and how the scan of a chunk without an OffsetIndex counts its rows, masks its pages, checks the chunk's values against its row group and stops.
 
-A column decoded through levels without repetition, such as a struct's leaf in a column read, keeps one record per value.
+A column decoded through levels without repetition, such as a column without repetition in a nested row read, keeps one record per value.
 
 ## Schema to layers
 
@@ -182,7 +182,7 @@ Tests: `FixedSizeListDetectorTest`, `FixedSizeListEngagementTest`, `FixedSizeLis
 
 ## Boundaries
 
-- **Columns without repetition decoded through levels (#1169).** Every column of a nested row read, and a struct's leaf in a column read, is decoded through levels and pays the levels machinery, although its records are known before decode. Decoding exactly the columns with repetition through levels, with readers building struct layers from a flat column's definition levels, is #1169.
+- **Columns without repetition decoded through levels (#1169).** Every column of a nested row read is decoded through levels and pays the levels machinery, although its records are known before decode. Decoding exactly the columns with repetition through levels in the row readers too, as the column readers do, is #1169.
 - **Two representations of nested structure (#2083).** The row readers navigate the all-items index and the column readers the real view, so nested structure is derived and navigated twice.
 - **Fixed-size list, 2-level required lists and bare repeated primitives** (`maxDefinitionLevel == 1` with a `REPEATED` leaf) take the regular path; #808.
 - **Fixed-size list with null rows** takes the regular path: the definition gate accepts a single max-value run only; #809.

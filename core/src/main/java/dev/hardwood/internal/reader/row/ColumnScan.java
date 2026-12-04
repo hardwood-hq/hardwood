@@ -135,10 +135,13 @@ public final class ColumnScan implements Closeable {
                 : NestedIndexMode.REAL_VIEW;
         ProjectedSchema decoded = projection.decoded();
         List<NestedLevelComputer.Layers> nestedLayers = new ArrayList<>();
+        boolean[] keepsLevels = new boolean[decoded.getProjectedColumnCount()];
         for (int i = 0; i < decoded.getProjectedColumnCount(); i++) {
             ColumnSchema column = schema.getColumn(decoded.toOriginalIndex(i));
             NestedLevelComputer.Layers columnLayers = NestedLevelComputer.layersOf(layers, column, read.referenceFileName());
-            nestedLayers.add(ColumnCursor.isNested(columnLayers, column) ? columnLayers : null);
+            boolean nested = ColumnCursor.isNested(column);
+            nestedLayers.add(nested ? columnLayers : null);
+            keepsLevels[i] = !nested && ColumnCursor.keepsDefinitionLevels(columnLayers);
         }
         CompiledBatchFilter compiled = filter == null ? null : SelectionEngine.compile(schema, decoded, filter);
         SelectionEngine selection = null;
@@ -152,10 +155,9 @@ public final class ColumnScan implements Closeable {
                 throw ExceptionContext.addFileContext(read.referenceFileName(), e);
             }
         }
-        ReadEngine engine = compiled == null
-                ? read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, false, batchSize, budgetRows)
-                : read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, false, batchSize, budgetRows,
-                        exchanges(schema, decoded, nestedLayers, compiled, batchSize), compiled.columnMatchers());
+        ColumnBatchMatcher[] matchers = compiled == null ? null : compiled.columnMatchers();
+        ReadEngine engine = read.start(decoded, nestedLayers, indexMode, fixedListFastPathEnabled, false, batchSize,
+                budgetRows, exchanges(schema, decoded, nestedLayers, keepsLevels, matchers, batchSize), matchers);
         List<BatchExchange> exchanges = engine.exchanges();
         ColumnCursor[] cursors = new ColumnCursor[exchanges.size()];
         for (int i = 0; i < cursors.length; i++) {
@@ -164,20 +166,22 @@ public final class ColumnScan implements Closeable {
         return new ColumnScan(cursors, projection.payloadColumnCount(), selection, engine, false, drop, limit);
     }
 
-    /// The detaching exchange of each decoded column, in decoded order, for a read whose filter
-    /// compiled to batch matchers: a column with a matcher gets batches carrying a `matches`
-    /// array, which its matcher fills as each batch's cell completes.
+    /// The detaching exchange of each decoded column, in decoded order. A flat column whose
+    /// `keepsLevels` entry is set gets batches carrying its definition levels; one with a batch
+    /// matcher, batches carrying a `matches` array, which its matcher fills as each batch's cell
+    /// completes.
     ///
+    /// @param matchers the batch matchers by decoded column index, `null` for a read without
     /// @throws IllegalStateException if a matcher is compiled for a column decoded through
     ///         levels, whose batches carry no `matches` array
     private static List<BatchExchange> exchanges(FileSchema schema, ProjectedSchema decoded,
                                                     List<NestedLevelComputer.Layers> nestedLayers,
-                                                    CompiledBatchFilter compiled, int batchSize) {
-        ColumnBatchMatcher[] matchers = compiled.columnMatchers();
+                                                    boolean[] keepsLevels, ColumnBatchMatcher[] matchers,
+                                                    int batchSize) {
         List<BatchExchange> exchanges = new ArrayList<>(nestedLayers.size());
         for (int c = 0; c < nestedLayers.size(); c++) {
             String name = schema.getColumn(decoded.toOriginalIndex(c)).name();
-            boolean matched = c < matchers.length && matchers[c] != null;
+            boolean matched = matchers != null && c < matchers.length && matchers[c] != null;
             if (nestedLayers.get(c) != null) {
                 if (matched) {
                     throw new IllegalStateException("Column '" + name
@@ -186,7 +190,7 @@ public final class ColumnScan implements Closeable {
                 exchanges.add(BatchExchange.detachingNested(name, batchSize));
             }
             else {
-                exchanges.add(BatchExchange.detachingFlat(name, batchSize, matched));
+                exchanges.add(BatchExchange.detachingFlat(name, batchSize, matched, keepsLevels[c]));
             }
         }
         return exchanges;
@@ -361,7 +365,8 @@ public final class ColumnScan implements Closeable {
     /// observed by a view, so mutating it is safe and avoids a fresh per-batch
     /// `values[]` allocation on the common path. Variable-length
     /// (`BinaryBatchValues`) leaves can't gather in place and get a compacted
-    /// copy; validity is rebuilt only when a kept record is null.
+    /// copy; validity is rebuilt only when a kept record is null. Kept definition
+    /// levels are gathered in place as the values are.
     private static void compactFlatBatchInPlace(FlatColumnBatch batch, int[] kept, int count) {
         Object values = batch.values;
         if (values instanceof BinaryBatchValues binary) {
@@ -369,6 +374,9 @@ public final class ColumnScan implements Closeable {
         }
         else {
             compactPrimitiveInPlace(values, kept, count);
+        }
+        if (batch.definitionLevels != null) {
+            compactPrimitiveInPlace(batch.definitionLevels, kept, count);
         }
         batch.validity = compactValidity(batch.validity, kept, count);
         batch.recordCount = count;

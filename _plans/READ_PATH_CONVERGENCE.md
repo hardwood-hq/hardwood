@@ -85,12 +85,14 @@ No regression: `rowListOfStruct`, `rowListOfList`, `columnListOfStruct` (`MixedS
 | # | Step | Gate |
 |---|---|---|
 | 1 | The benchmark matrix, `run-mixed.sh` (done) | none |
-| 2 | A column read decodes a struct's leaf flat: `ColumnCursor.isNested` asks repetition; questions 1 and 2 | `hardwoodColumnIdCity(Filtered)` toward `hardwoodColumnId`; `ColumnReaderLayerModelTest`, `ColumnReaderExactFilterTest` |
+| 2 | A column read decodes a struct's leaf flat: `ColumnCursor.isNested` asks repetition; questions 1 and 2, and question 5's null test on a struct from its leaf's levels (`DefinitionLevels`) for column reads (done) | `hardwoodColumnIdCity(Filtered)` toward `hardwoodColumnId`; `ColumnReaderLayerModelTest`, `ColumnReaderExactFilterTest` |
 | 3 | A row read decodes each column by its repetition: `NestedRowReader` reads columns without repetition flat and addresses them by row; questions 3 to 5. `throughLevels` goes | `hardwoodRowIdTags(Filtered)` down; the no-regression set |
 | 4 | One row reader: `FlatRowReader`'s reads become the all-flat case of the merged reader, `isFlatProjection` goes; questions 6 and 7 | the all-flat reads (`hardwoodRowReaderIndexed` of `run-flat.sh` and `run-narrow.sh`, `hardwoodRowIdCode`, `FlatStructPerformanceTest`) unchanged; `hardwoodRowIdCity` toward `hardwoodRowIdCode`; the no-regression set |
 | 5 | One setup: the row reader is set up through `ColumnScan.open`, differing in exchange mode | with #2083, one index mode |
 
 Step 2 is independent of steps 3 to 5. Step 3 can come after step 4 instead, if one reader is simpler to give mixed columns than `NestedRowReader` is.
+
+Step 2 leaves two ways of reading a struct's nullness from a flat leaf's levels: the column readers keep the levels of every leaf below an optional struct and derive each layer's validity through `NestedLevelComputer.computeRealView`, while `FlatStructs` keeps one witness leaf's per nullable struct and derives the struct's nullness from them itself (`FlatColumnBatch.presence` for a top-level struct). Step 3 makes them one.
 
 Steps 3 and 4 come after #2088, which makes a struct's access in the flat row reader cheaper; step 4 takes `hardwoodRowIdCity` from its value after #2088 toward `hardwoodRowIdCode`. Step 2 also removes the struct-leaf half of #2087 (a filtered column read compacts a nested batch by copying it); the repeated-column half is #2087's own.
 

@@ -199,22 +199,29 @@ public class BatchExchange {
     /// @param batchCapacity the most rows a batch holds
     /// @return a detaching [BatchExchange] of [FlatColumnBatch]es
     public static BatchExchange detachingFlat(String columnName, int batchCapacity) {
-        return detachingFlat(columnName, batchCapacity, false);
+        return detachingFlat(columnName, batchCapacity, false, false);
     }
 
     /// Creates a detaching exchange for flat batches, as [#detachingFlat(String, int)] does,
     /// whose batches carry a [FlatColumnBatch#matches] array for the column's filter fragment when
-    /// `matches` is set.
+    /// `matches` is set, and the column's definition levels when `definitionLevels` is set.
     ///
     /// @param columnName column name for error messages
     /// @param batchCapacity the most rows a batch holds
     /// @param matches whether each batch carries a [FlatColumnBatch#matches] array of `batchCapacity` bits
+    /// @param definitionLevels whether each batch keeps the column's
+    ///        [FlatColumnBatch#definitionLevels]
     /// @return a detaching [BatchExchange] of [FlatColumnBatch]es
-    public static BatchExchange detachingFlat(String columnName, int batchCapacity, boolean matches) {
+    public static BatchExchange detachingFlat(String columnName, int batchCapacity, boolean matches,
+                                              boolean definitionLevels) {
         int matchWords = (batchCapacity + 63) >>> 6;
-        Supplier<FlatColumnBatch> factory = matches ? () -> {
+        Supplier<FlatColumnBatch> factory = matches || definitionLevels ? () -> {
             FlatColumnBatch batch = new FlatColumnBatch();
-            batch.matches = new long[matchWords];
+            if (matches) {
+                batch.matches = new long[matchWords];
+            }
+            // the fill allocates the levels, as it does the values
+            batch.keepsDefinitionLevels = definitionLevels;
             return batch;
         } : FlatColumnBatch::new;
         return detaching(columnName, factory, batch -> ((FlatColumnBatch) batch).capacity, batchCapacity);

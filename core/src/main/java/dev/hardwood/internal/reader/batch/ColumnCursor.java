@@ -38,12 +38,24 @@ public final class ColumnCursor {
         this.nested = nested;
     }
 
-    /// Whether a column with `layers` decodes through the nested pipeline: any
-    /// column whose schema chain contributes a `STRUCT` or `REPEATED` layer, or
-    /// that repeats, needs its definition levels to derive per-layer validity.
-    /// Only the no-layers case is read as a flat column.
-    public static boolean isNested(NestedLevelComputer.Layers layers, ColumnSchema column) {
-        return layers.count() > 0 || column.maxRepetitionLevel() > 0;
+    /// Whether a column decodes through the nested pipeline: a column that repeats. A column
+    /// without repetition, top-level or a leaf of structs, holds one value per record and decodes
+    /// flat; a leaf below an optional struct keeps its definition levels for the struct's
+    /// validity ([#keepsDefinitionLevels]).
+    public static boolean isNested(ColumnSchema column) {
+        return column.maxRepetitionLevel() > 0;
+    }
+
+    /// Whether a flat column with `layers` keeps its definition levels
+    /// ([FlatColumnBatch#definitionLevels]): a leaf below a struct that a record can leave
+    /// absent, whose levels alone tell that struct's absence from the leaf's.
+    public static boolean keepsDefinitionLevels(NestedLevelComputer.Layers layers) {
+        for (int threshold : layers.defThresholds()) {
+            if (threshold > 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// The cursor over `exchange`, which publishes [NestedColumnBatch]es where `nested` is set and

@@ -92,8 +92,8 @@ public class ColumnReader implements Closeable {
     private NestedColumnBatch currentNestedBatch;
     private int recordCount;
 
-    // Real-items-only view for nested batches, computed lazily and cached per
-    // batch. Invalidated when a step is adopted.
+    // Real-items-only view, computed lazily and cached per batch: of a nested batch, or of the
+    // struct layers above a flat leaf. Invalidated when a step is adopted.
     private NestedLevelComputer.RealView currentRealView;
     private boolean realViewComputed;
 
@@ -122,7 +122,7 @@ public class ColumnReader implements Closeable {
         this.groupMember = groupMember;
         this.column = column;
         this.layers = layers;
-        this.nested = ColumnCursor.isNested(layers, column);
+        this.nested = ColumnCursor.isNested(column);
     }
 
     // ==================== Batch Iteration ====================
@@ -474,9 +474,13 @@ public class ColumnReader implements Closeable {
             return currentRealView;
         }
         if (!nested) {
-            throw new IllegalStateException(prefix() + "Real view not available for flat columns");
+            // A leaf of non-repeated structs: each struct layer's validity from the levels the
+            // batch keeps, or none absent where no struct above the leaf can be
+            FlatColumnBatch flat = currentFlatBatch;
+            currentRealView = NestedLevelComputer.computeRealView(flat.definitionLevels, null, recordCount,
+                    recordCount, column.maxDefinitionLevel(), layers, false);
         }
-        if (currentNestedBatch.realView != null) {
+        else if (currentNestedBatch.realView != null) {
             // Computed as the cell was filled, before publish (real-items ColumnReader path).
             currentRealView = currentNestedBatch.realView;
         }

@@ -509,22 +509,54 @@ class ColumnReaderExactFilterTest {
         assertIdsAgreeWithRowReader(OPTIONAL_LEAF_FILE, filter, expectedIds);
     }
 
+    /// `account`, `account.organization` and `account.organization.address` are optional structs:
+    /// all present for customer 1, `address` null for 2, `organization` null for 3 and `account`
+    /// null for 4. A null test on each of them separates its own absence from a deeper struct's.
+    static Stream<Arguments> structChainFilters() {
+        return Stream.of(
+                Arguments.of(FilterPredicate.isNull("account"), List.of(4)),
+                Arguments.of(FilterPredicate.isNull("account.organization"), List.of(3, 4)),
+                Arguments.of(FilterPredicate.isNotNull("account.organization"), List.of(1, 2)),
+                Arguments.of(FilterPredicate.isNull("account.organization.address"), List.of(2, 3, 4)),
+                Arguments.of(FilterPredicate.isNotNull("account.organization.address"), List.of(1)),
+                Arguments.of(FilterPredicate.and(FilterPredicate.isNotNull("account.organization"),
+                        FilterPredicate.isNull("account.organization.address")), List.of(2)),
+                Arguments.of(FilterPredicate.or(FilterPredicate.isNull("account"),
+                        FilterPredicate.eq("account.organization.address.zip", 10001)), List.of(1, 4)));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("structChainFilters")
+    void structChainNullTestsAgreeWithRowReader(FilterPredicate filter, List<Integer> expectedIds)
+            throws Exception {
+        assertIdsAgreeWithRowReader(Paths.get("src/test/resources/deep_nested_struct_test.parquet"), "customer_id",
+                filter, expectedIds);
+    }
+
     /// Reads the `INT32` column `id` of `file` under `filter` through the row reader, a single
     /// column reader and a column-reader group, and asserts that each yields `expectedIds`.
     private static void assertIdsAgreeWithRowReader(Path file, FilterPredicate filter, List<Integer> expectedIds)
+            throws Exception {
+        assertIdsAgreeWithRowReader(file, "id", filter, expectedIds);
+    }
+
+    /// As [#assertIdsAgreeWithRowReader(Path, FilterPredicate, List)], reading the `INT32` column
+    /// `idColumn`.
+    private static void assertIdsAgreeWithRowReader(Path file, String idColumn, FilterPredicate filter,
+                                                    List<Integer> expectedIds)
             throws Exception {
         List<Integer> rowIds = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
              RowReader rows = reader.buildRowReader().filter(filter).build()) {
             while (rows.hasNext()) {
                 rows.next();
-                rowIds.add(rows.getInt("id"));
+                rowIds.add(rows.getInt(idColumn));
             }
         }
 
         List<Integer> singleIds = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
-             ColumnReader idReader = reader.buildColumnReader("id").filter(filter).build()) {
+             ColumnReader idReader = reader.buildColumnReader(idColumn).filter(filter).build()) {
             while (idReader.nextBatch()) {
                 int[] ids = idReader.getInts();
                 for (int i = 0; i < idReader.getRecordCount(); i++) {
@@ -535,10 +567,10 @@ class ColumnReaderExactFilterTest {
 
         List<Integer> groupedIds = new ArrayList<>();
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
-             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns("id"))
+             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns(idColumn))
                      .filter(filter).build()) {
             while (columns.nextBatch()) {
-                int[] ids = columns.getColumnReader("id").getInts();
+                int[] ids = columns.getColumnReader(idColumn).getInts();
                 for (int i = 0; i < columns.getRecordCount(); i++) {
                     groupedIds.add(ids[i]);
                 }

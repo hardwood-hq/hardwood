@@ -64,7 +64,7 @@ Tests: `ReadProjectionTest`, `RequiredStructPredicateTest`.
 
 **Fields that share a name.** A name-keyed leaf walks its path by name, and the view it walks holds the filter's columns only, so the walk is ambiguous exactly when two of the filter's columns lie under two sibling fields of one name. `FilterPredicateResolver.requireDistinctlyNamedPaths` refuses such a filter once, when the reader is built, so every reader refuses the same filters whichever of its leaves it matches by index. The compiler finds the nodes on a column's path by its column index (`SchemaPathResolver.nodesOnPath`), and top-level columns map to the view by position (`PredicateView`).
 
-**Missing intermediate structs.** A name-keyed leaf walks the intermediate struct path; if any struct on it is null the walk yields no accessor. A value leaf then does not match, `IS NULL` matches and `IS NOT NULL` does not. A group null predicate (`IsNullPredicate.group()`) tests the first field on the path at the predicate's definition level, which separates a null group from a present group with a null child. A null predicate on a node required from the root, whose maximum definition level is 0, compiles to a constant, `false` for `IS NULL` and `true` for `IS NOT NULL`: no row lacks the node. The matcher reads no field for it: the leaves of such a struct can decode as flat columns, and a view over flat batches, the flat row reader's or a column reader's, offers them by index only, with no struct to look up by name.
+**Missing intermediate structs.** A name-keyed leaf walks the intermediate struct path; if any struct on it is null the walk yields no accessor. A value leaf then does not match, `IS NULL` matches and `IS NOT NULL` does not. A group null predicate (`IsNullPredicate.group()`) tests the first field on the path at the predicate's definition level, which separates a null group from a present group with a null child. Where the view holds the leaf as a flat column with its definition levels, as a column read's does, the predicate compares the leaf's level with its own instead, without a walk: the group is absent where the level stays below it (`DefinitionLevels`, which `PredicateView` implements). A null predicate on a node required from the root, whose maximum definition level is 0, compiles to a constant, `false` for `IS NULL` and `true` for `IS NOT NULL`: no row lacks the node. The matcher reads no field for it: the leaves of such a struct can decode as flat columns, and a view over flat batches, the flat row reader's or a column reader's, offers them by index only, with no struct to look up by name.
 
 Tests: `RecordFilterCompilerTest`, `RecordFilterIndexedTest`, `ColumnReaderExactFilterTest`, `RequiredGroupNullPruningTest`.
 
@@ -81,11 +81,10 @@ A predicate is eligible when every leaf is:
 
 and no column appears in two independent subtrees. `Not` never reaches the compiler, since resolution lowers it to operator inversion.
 
-A leaf below a struct is eligible on the flat row reader because no column it decodes repeats, and a flat batch's validity is clear wherever the leaf or a group above it is absent. A value test then fails and a leaf's `IS NULL` holds on exactly the rows where the per-row matcher's walk finds no accessor ([Missing intermediate structs](#per-row-matcher)). The caller states which applies (`tryCompile`'s `structLeaves`), since the compiler sees the schema and not how the reader decodes it.
+A leaf below a struct is eligible on the flat row reader and on a column reader because both decode a column without repetition flat, and a flat batch's validity is clear wherever the leaf or a group above it is absent. A value test then fails and a leaf's `IS NULL` holds on exactly the rows where the per-row matcher's walk finds no accessor ([Missing intermediate structs](#per-row-matcher)). The caller states which applies (`tryCompile`'s `structLeaves`), since the compiler sees the schema and not how the reader decodes it.
 
 | Falls back to the per-row matcher | Reason |
 |---|---|
-| A leaf below a struct, on a column reader | The column path decodes a leaf below an optional group as nested, and batch matchers read a flat typed array per column |
 | A null test on a group (`IsNullPredicate.group()`) | A leaf's validity is clear below a present group as well as below an absent one; only the definition level at the group's threshold tells them apart |
 | `FLOAT16` comparison or `IN` | No batch matcher |
 | `intersects` | Row-group decision only |
@@ -141,7 +140,7 @@ Every reader consumes a read through `ColumnScan` (`internal.reader.row`): a fil
 
 `SelectionEngine` has one of two backends, fixed before the read starts:
 
-- `BatchFilterCompiler.tryCompile` accepts the predicate: a `BatchMatchMerger` over the bitmaps the predicate columns' fragments wrote. The reader compiles the filter before it starts the read and hands each fragment to its column, whose exchange gives every batch a `matches` array, so the fragments run on the jobs that complete the cells. A column reader accepts top-level leaves only, since it decodes a leaf below a struct through its levels, into a batch with no `matches` array; the flat row reader accepts every leaf ([Eligibility](#eligibility)).
+- `BatchFilterCompiler.tryCompile` accepts the predicate: a `BatchMatchMerger` over the bitmaps the predicate columns' fragments wrote. The reader compiles the filter before it starts the read and hands each fragment to its column, whose exchange gives every batch a `matches` array, so the fragments run on the jobs that complete the cells. A column reader and the flat row reader accept a leaf below non-repeated structs as they accept a top-level one, since both decode it flat ([Eligibility](#eligibility)).
 - Otherwise: the `RowMatcher` compiled against a `PredicateView` over the cursors' batches, evaluated for every record of the batch, setting a bit per match. Nested predicate columns of a column read arrive without element validity on this path, and the view derives it from the definition levels.
 
 Both backends produce the same selection representation, so its consumers do not depend on the backend.
@@ -221,7 +220,7 @@ Tests: `RowGroupFilterTest`, `PredicatePushDownTest`, `BuilderCombinationTest`.
 
 ## Boundaries
 
-- **Nested and remaining leaf shapes as batch matchers (#485).** Nested-path leaves, leaves below a struct on the column readers, `FLOAT16`, `intersects` and every predicate on `NestedRowReader` are evaluated a row at a time on the consumer thread. Moving them to batch matchers would let `RecordFilterCompiler` go.
+- **Nested and remaining leaf shapes as batch matchers (#485).** Nested-path leaves, `FLOAT16`, `intersects` and every predicate on `NestedRowReader` are evaluated a row at a time on the consumer thread. Moving them to batch matchers would let `RecordFilterCompiler` go.
 - **Late materialization (#500).** Payload columns are decoded in full for every undecided row group and then compacted; decoding them only for matching rows is a different pipeline shape.
 - **Fixed-width dictionary-space evaluation (#1447).** Binary matchers decide referenced dictionary entries once; fixed-width primitive matchers still evaluate dictionary-encoded columns per row.
 - **Fused same-column range matchers (#454)** and **Vector API matchers (#456).** `id >= a AND id < b` runs two passes over the column and one word-wise AND.

@@ -31,7 +31,7 @@ public final class RecordFilterCompiler {
     }
 
     public static RowMatcher compile(ResolvedPredicate predicate, FileSchema schema) {
-        return compile(predicate, schema, null);
+        return compile(predicate, schema, null, null);
     }
 
     /// Indexed-access overload: when the accessor the matcher is tested against
@@ -45,9 +45,12 @@ public final class RecordFilterCompiler {
     ///
     /// The callback decides for a column at any depth: a leaf below a struct
     /// that the accessor holds as a flat column of its own is addressable by
-    /// index as well.
+    /// index as well. A null test on a group above such a leaf reads the leaf's
+    /// definition level from `levels`, which holds those of the current record,
+    /// where `levels` reaches the leaf; `null` where the accessor walks to every
+    /// group by name.
     public static RowMatcher compile(ResolvedPredicate predicate, FileSchema schema,
-            IntUnaryOperator leafIndex) {
+            IntUnaryOperator leafIndex, DefinitionLevels levels) {
         return switch (predicate) {
             case ResolvedPredicate.IntPredicate p -> {
                 int idx = indexedLeaf(p.columnIndex(), leafIndex);
@@ -175,6 +178,10 @@ public final class RecordFilterCompiler {
                             : isNullLeaf(pathSegments(schema, p.columnIndex()), leafName(schema, p.columnIndex()));
                 }
 
+                int levelIdx = levelIndexed(p.columnIndex(), levels);
+                if (levelIdx >= 0) {
+                    yield groupIsNull(levels, levelIdx, p.definitionLevel());
+                }
                 NullFieldTarget target = nullFieldTarget(schema, p.columnIndex(), p.definitionLevel());
                 yield isNullLeaf(target.path(), target.name());
             }
@@ -186,6 +193,10 @@ public final class RecordFilterCompiler {
                             : isNotNullLeaf(pathSegments(schema, p.columnIndex()), leafName(schema, p.columnIndex()));
                 }
 
+                int levelIdx = levelIndexed(p.columnIndex(), levels);
+                if (levelIdx >= 0) {
+                    yield groupIsNotNull(levels, levelIdx, p.definitionLevel());
+                }
                 NullFieldTarget target = nullFieldTarget(schema, p.columnIndex(), p.definitionLevel());
                 yield isNotNullLeaf(target.path(), target.name());
             }
@@ -199,8 +210,8 @@ public final class RecordFilterCompiler {
                         : isNotNullLeaf(pathSegments(schema, p.columnIndex()), leafName(schema, p.columnIndex()));
             }
             case ResolvedPredicate.NoRowPredicate ignored -> row -> false;
-            case ResolvedPredicate.And and -> compileAnd(and.children(), schema, leafIndex);
-            case ResolvedPredicate.Or or -> compileOr(or.children(), schema, leafIndex);
+            case ResolvedPredicate.And and -> compileAnd(and.children(), schema, leafIndex, levels);
+            case ResolvedPredicate.Or or -> compileOr(or.children(), schema, leafIndex, levels);
             // Spatial intersects is bbox-only pushdown (row group level). Per-row WKB
             // decoding is left to the caller, so every surviving row passes here.
             case ResolvedPredicate.GeospatialPredicate p -> row -> true;
@@ -217,11 +228,26 @@ public final class RecordFilterCompiler {
         return leafIndex.applyAsInt(columnIndex);
     }
 
+    /// Returns the index `levels` reads a column's definition levels at, or `-1` when no levels
+    /// were supplied or they do not reach this column.
+    private static int levelIndexed(int columnIndex, DefinitionLevels levels) {
+        return levels == null ? -1 : levels.levelIndexOf(columnIndex);
+    }
+
+    /// A group is absent where the leaf's definition level stays below the group's.
+    private static RowMatcher groupIsNull(DefinitionLevels levels, int idx, int definitionLevel) {
+        return row -> levels.definitionLevel(idx) < definitionLevel;
+    }
+
+    private static RowMatcher groupIsNotNull(DefinitionLevels levels, int idx, int definitionLevel) {
+        return row -> levels.definitionLevel(idx) >= definitionLevel;
+    }
+
     // ==================== Compounds ====================
 
     private static RowMatcher compileAnd(List<ResolvedPredicate> children, FileSchema schema,
-            IntUnaryOperator leafIndex) {
-        RowMatcher[] compiled = compileAll(children, schema, leafIndex);
+            IntUnaryOperator leafIndex, DefinitionLevels levels) {
+        RowMatcher[] compiled = compileAll(children, schema, leafIndex, levels);
         return switch (compiled.length) {
             case 1 -> compiled[0];
             case 2 -> new And2Matcher(compiled[0], compiled[1]);
@@ -232,8 +258,8 @@ public final class RecordFilterCompiler {
     }
 
     private static RowMatcher compileOr(List<ResolvedPredicate> children, FileSchema schema,
-            IntUnaryOperator leafIndex) {
-        RowMatcher[] compiled = compileAll(children, schema, leafIndex);
+            IntUnaryOperator leafIndex, DefinitionLevels levels) {
+        RowMatcher[] compiled = compileAll(children, schema, leafIndex, levels);
         return switch (compiled.length) {
             case 1 -> compiled[0];
             case 2 -> new Or2Matcher(compiled[0], compiled[1]);
@@ -374,10 +400,10 @@ public final class RecordFilterCompiler {
     }
 
     private static RowMatcher[] compileAll(List<ResolvedPredicate> children, FileSchema schema,
-            IntUnaryOperator leafIndex) {
+            IntUnaryOperator leafIndex, DefinitionLevels levels) {
         RowMatcher[] out = new RowMatcher[children.size()];
         for (int i = 0; i < out.length; i++) {
-            out[i] = compile(children.get(i), schema, leafIndex);
+            out[i] = compile(children.get(i), schema, leafIndex, levels);
         }
         return out;
     }

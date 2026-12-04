@@ -81,11 +81,11 @@ final class SelectionEngine {
     }
 
     /// Compiles `resolved` to batch matchers for a column read over `decoded`, or returns `null`
-    /// where the compiler does not accept it and the record matcher evaluates it instead. Only
-    /// top-level leaves are accepted: a column read decodes a leaf below a struct through its
-    /// levels, into a batch that carries no `matches` array.
+    /// where the compiler does not accept it and the record matcher evaluates it instead. A leaf
+    /// below non-repeated structs is accepted as a top-level one is: a column read decodes it
+    /// flat, with its validity clear wherever it or a struct above it is absent.
     static CompiledBatchFilter compile(FileSchema schema, ProjectedSchema decoded, ResolvedPredicate resolved) {
-        return BatchFilterCompiler.tryCompile(resolved, schema, decoded::toProjectedIndex, false, false);
+        return BatchFilterCompiler.tryCompile(resolved, schema, decoded::toProjectedIndex, true, false);
     }
 
     /// Builds an engine for `resolved` over the decoded projection, whose
@@ -103,12 +103,13 @@ final class SelectionEngine {
                                   ResolvedPredicate resolved, CompiledBatchFilter compiled,
                                   IntPredicate nestedAt, boolean deriveElementValidity, int batchSize) {
         int columnCount = decoded.getProjectedColumnCount();
+        PredicateView.requireSupportedShredding(schema, decoded, resolved, nestedAt);
         if (compiled != null) {
             BatchMatchMerger merger = new BatchMatchMerger(compiled.mergePlan(), columnCount, (batchSize + 63) >>> 6);
             return new SelectionEngine(merger, columnCount, null, null, batchSize);
         }
         PredicateView view = PredicateView.create(schema, decoded, resolved, nestedAt, deriveElementValidity);
-        RowMatcher matcher = RecordFilterCompiler.compile(resolved, schema, view::indexOf);
+        RowMatcher matcher = RecordFilterCompiler.compile(resolved, schema, view::indexOf, view);
         return new SelectionEngine(null, columnCount, matcher, view, batchSize);
     }
 

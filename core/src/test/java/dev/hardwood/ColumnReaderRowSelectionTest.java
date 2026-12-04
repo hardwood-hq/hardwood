@@ -26,6 +26,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.reader.fetch.IoBudget;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.FilterPredicate;
@@ -33,6 +35,10 @@ import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetFileReader.ColumnReadersBuilder;
 import dev.hardwood.schema.ColumnProjection;
+import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ParquetFileWriter;
+import dev.hardwood.writer.RowWriter;
+import dev.hardwood.writer.WriterConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -182,6 +188,61 @@ class ColumnReaderRowSelectionTest {
                 .containsExactlyElementsOf(filtered);
     }
 
+    /// A leaf below an optional struct reads as a flat column that keeps its definition levels. A
+    /// skip that masks its leading pages, a head, a filter and a read across files keep the struct's
+    /// validity aligned with the leaf: `address` is null on every fifth row and `city` on every
+    /// seventh of the others.
+    @Test
+    void structLeafAcrossSkipHeadFilterAndFiles(@TempDir Path dir) throws Exception {
+        Path first = dir.resolve("part-0.parquet");
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .struct("address", RepetitionType.OPTIONAL, address -> address
+                        .primitive("city", PhysicalType.INT32, RepetitionType.OPTIONAL))
+                .build();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(first), schema,
+                WriterConfig.builder().pageTargetRows(50).rowGroupTargetRows(1_000).build())) {
+            RowWriter rows = writer.rowWriter();
+            for (int i = 0; i < 3000; i++) {
+                int id = i;
+                rows.writeRow(row -> {
+                    row.setLong("id", id);
+                    if (id % 5 != 0) {
+                        row.setStruct("address", address -> {
+                            if (id % 7 == 0) {
+                                address.setNull("city");
+                            }
+                            else {
+                                address.setInt("city", id);
+                            }
+                        });
+                    }
+                });
+            }
+        }
+        Path second = Files.copy(first, dir.resolve("part-1.parquet"));
+        ColumnProjection projection = ColumnProjection.columns("id", "address.city");
+
+        List<String> all = records(first, projection, b -> b);
+        assertThat(all).hasSize(3000);
+        assertThat(all.subList(0, 8)).containsExactly("0 {null}", "1 1", "2 2", "3 3", "4 4", "5 {null}", "6 6",
+                "7 null");
+        assertThat(records(first, projection, b -> b.skip(1234).head(500)))
+                .containsExactlyElementsOf(all.subList(1234, 1734));
+        assertThat(records(first, projection, b -> b.batchSize(37).skip(987).head(1100)))
+                .containsExactlyElementsOf(all.subList(987, 2087));
+        assertThat(records(first, projection, b -> b.filter(FilterPredicate.gtEq("id", 1000L)).skip(123).head(754)))
+                .containsExactlyElementsOf(all.subList(1123, 1877));
+
+        List<String> both = new ArrayList<>(all);
+        both.addAll(all);
+        List<InputFile> files = InputFile.ofPaths(first, second);
+        assertThat(records(files, projection, b -> b.skip(2500).head(1000)))
+                .containsExactlyElementsOf(both.subList(2500, 3500));
+        assertThat(records(files, projection, b -> b.filter(FilterPredicate.isNull("address")).skip(500)))
+                .containsExactlyElementsOf(both.stream().filter(r -> r.endsWith("{null}")).skip(500).toList());
+    }
+
     /// The fast path for fixed-size lists under a skip and a head, with and without a filter.
     @ParameterizedTest
     @ValueSource(strings = { "fixed_size_list_k4_v1.parquet", "fixed_size_list_k4_v2.parquet" })
@@ -222,7 +283,8 @@ class ColumnReaderRowSelectionTest {
         return records;
     }
 
-    /// Item `i` of layer `layer` of the current batch of `column`, with its nested items.
+    /// Item `i` of layer `layer` of the current batch of `column`, with its nested items. A null
+    /// struct renders as `{null}`, apart from a null leaf or list below a present one.
     private static String render(ColumnReader column, int layer, int i) {
         if (layer == column.getLayerCount()) {
             if (column.getLeafValidity().isNull(i)) {
@@ -236,7 +298,7 @@ class ColumnReaderRowSelectionTest {
             };
         }
         if (column.getLayerValidity(layer).isNull(i)) {
-            return "null";
+            return column.getLayerKind(layer) == LayerKind.STRUCT ? "{null}" : "null";
         }
         if (column.getLayerKind(layer) != LayerKind.REPEATED) {
             return render(column, layer + 1, i);
