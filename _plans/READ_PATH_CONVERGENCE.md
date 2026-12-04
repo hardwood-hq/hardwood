@@ -1,335 +1,85 @@
-# Plan: converging the flat and nested read paths
-
-Tracking issue: #1169. Stage issues: #1334, #1335, #475, #631, #732, #1024, #750,
-#1045.
-
-The row-read path exists twice. This document maps where the two copies are, what
-each one costs, and the order in which they are merged.
-
-## Where the split is
-
-| Layer | Flat | Nested | Shared |
-| --- | --- | --- | --- |
-| Fetch, scheduling, page read | — | — | `ReadEngine`, `PageWalk`, `PageDecoder`, `NumericPageValues`, `BinaryPageValues` |
-| Decoded column | `FlatColumn` (`Cell`, `FlatFill`) | `NestedColumn` (`NestedCell`, `PageMeasure`, `NestedFill`) | `DecodedColumn`, `Placer` |
-| Batch | `FlatBatch` | `NestedBatch` | `BatchExchange`, `BinaryBatchValues` |
-| Reader | `FlatRowReader` | `NestedRowReader` → `NestedBatchDataView` | `StructAccessor` |
-| Flyweights | — | `PqStructImpl`, `PqListImpl`, `PqMapImpl` | `NestedBatchIndex` |
-| Leaf decode | — | — | `LeafDecoder`, `LogicalTypeConverter`, `LeafKind` |
-
-The IO, scheduling and page-read layers are path-agnostic. The duplication is in the
-decoded column, the batch and the accessors.
-
-**Flat and repeated, not flat and nested.** The two paths are named for schema shape,
-but the property that decides addressing is repetition. A column with
-`maxRepetitionLevel == 0` holds one value per row, so `valueIndex == rowIndex` however
-many groups the leaf sits under; only a repeated column needs offsets. A non-repeated
-struct is therefore flat work wearing a nested shape, which is why #475 exists. This
-document says *nested* only where it names today's classes or the path a read takes
-today, and *repeated* wherever the axis is meant.
-
-## Finding 1 — dispatch is per file, and reads the file schema (closed by #1335; stage 5 owns the remainder)
-
-`ParquetFileReader.createRowReader` routed on `FileSchema.isFlatSchema()`. That method
-asks about the file, so a projection of nothing but top-level primitives landed on
-`NestedRowReader` whenever the file held one list column anywhere — including a
-column the projection never names. Stage 3 moved the choice to the decoded projection; a
-read that decodes a repeated column or a group still puts every column on the nested
-reader, which stage 5 removes.
-
-Measured before #1287, on a 1M-row uncompressed file holding twenty `int32` columns
-and one `list<string>`, projecting the twenty scalars and reading two or all twenty of them per
-row. The dispatch predicate below was applied and reverted, so the file, the projection
-and the reads are identical between the two columns and only the reader differs.
-Minimum of 5 runs after 3 warmups, one JVM per figure, taken in the dev container
-without a pinned clock.
-
-| Read per row | `NestedRowReader` (before #1335) | `FlatRowReader` | ratio |
-| --- | --- | --- | --- |
-| 2 of 20 columns | 46.0 ms | 15.2 ms | 3.03× |
-| 20 of 20 columns | 63.7 ms | 26.1 ms | 2.44× |
-
-The fixed part of the gap — 30.8 ms at two reads per row, before per-read work dominates
-— is the producer costs of finding 2 plus the per-row index refresh below. The part that
-scales with reads (nested adds 17.7 ms for eighteen further reads per row against flat's
-10.9 ms) is accessor indirection through `NestedBatchDataView`. Only the first is
-recoverable without changing which reader serves the read.
-
-## Finding 2 — what a non-repeated column pays on the nested path
-
-`NestedRowReader` reads every projected column through `NestedColumn`. Per
-batch, per column, for a column with `maxRepetitionLevel == 0`, `NestedFill` and
-`NestedIndex` under `NestedIndexMode.ALL_ITEMS` pay:
-
-- the definition levels, `valueCount` ints allocated per batch, copied from the page or
-  filled at the maximum level.
-- the repetition levels, `valueCount` ints allocated per batch, all zero.
-- `recordOffsets`, `recordCount` ints allocated per batch, exactly `[0, 1, 2, …]`.
-- `computeElementValidity`, an O(valueCount) scan of the definition levels.
-- a value array allocated per batch: a nested batch's arrays are never refilled
-  ([NESTED_DECODE.md](../_designs/NESTED_DECODE.md#cells)).
-
-`FlatColumn` does none of these: its cells take the value array of a recycled
-batch holder, and allocate a validity bitmap only for a batch holding a null.
-
-`NestedBatchDataView.setRowIndex` refreshes the cached value index for every projected
-column on every row, whether or not the row reads that column. The flat reader stores
-one `rowIndex`.
-
-## Finding 3 — the nested layout is already dense
-
-`NestedFill` allocates a cell's value array at its values, levels included, and writes
-each segment's values from the page in place, a null keeping its slot. A null occupies
-a slot on both paths.
-
-So for a non-repeated column the nested column's `recordOffsets` is the identity,
-`valueCount == recordCount`, and the value layout is the one `FlatColumn`
-produces. The "layout is coupled to addressing" section of #732 describes a compaction
-the row-reader path does not perform, and the addressing seam it calls for is already
-written and already correct:
-
-- `NestedBatchIndex.getValueIndex`: `recordOffsets != null ? recordOffsets[i] : i`
-- `NestedBatchDataView.setRowIndex`: the same expression
-
-Nulling the offsets for a non-repeated column is a change to the producer alone.
-
-Per-column pipeline selection is also not hypothetical: the columnar path already does
-it. `ColumnCursor.isNested` picks the decoded column per column on `layers.count() > 0
-|| maxRepetitionLevel > 0`, taking `FlatColumn` otherwise. #732's model is
-shipped — on the `ColumnReader` API rather than the row reader. It splits on shape
-rather than repetition, sending a non-repeated leaf under a group to
-`NestedColumn`, so it agrees with stage 3's interim predicate and not with the
-end state's.
-
-## Finding 4 — two copies of the leaf decode
-
-The typed decodes behind `getDate`, `getTime`, `getTimestamp`, `getLocalTimestamp`,
-`getDecimal`, `getUuid`, `getInterval` and `getFloat` (FLOAT16) were stated twice: in
-`NestedLeafDecoder`, which `NestedBatchDataView` and the three flyweights shared but which
-was typed on `NestedBatchIndex`, and inline in `FlatRowReader`. The FLOAT16 guard existed
-twice as well, as `NestedBatchIndex.requireFloatAccess` and a private copy in
-`FlatRowReader`.
-
-| Class | Container | Index | Leaf schema |
-| --- | --- | --- | --- |
-| `FlatRowReader` | `flatValueArrays` | `rowIndex` | `ColumnSchema` |
-| `NestedBatchDataView` | `batchIndex.valueArrays` | `cachedValueIndex[col]` | `SchemaNode.PrimitiveNode` |
-| `PqStructImpl` | `batch.valueArrays` | `resolveValueIndex(projCol)` | `SchemaNode.PrimitiveNode` |
-| `PqMapImpl` | `batch.valueArrays` | `valueIdx` | `SchemaNode.PrimitiveNode` |
-| `PqListImpl` | `batch.valueArrays` | `pos` | `SchemaNode.PrimitiveNode` |
-
-Every container is an `Object[]` holding the same element types, so a decode over
-`(values, idx)` serves all five. Stage 1 closes this.
-
-What remains differs by caller, not by decode. The nested readers call
-`TimestampAccessorKind` before their null check, `FlatRowReader` after it, so a null
-value of the wrong timestamp kind is refused on one path and returned as `null` on the
-other. `ExceptionContext` enrichment reaches the two readers and none of the three
-flyweights, which is #1156 and #447. The CLI's four renderers (#1021) decode from the
-same table again.
-
-`SchemaNode.PrimitiveNode` holds the leaf's `ColumnSchema` (`column()`), so a decode
-taking the `ColumnSchema` serves both carriers.
-
-## Finding 5 — batch sizing under-counts the nested path
-
-`BatchSizing.levelBytesPerValue` returns `0` for `maxRepetitionLevel == 0`, on the
-stated grounds that a non-repeated column carries no per-value level arrays. That holds
-on the flat path. On the nested path every column carries two `int[]`, so a mixed
-file's batches exceed the 6 MB target by `8 × valueCount` bytes per non-repeated column
-— the opposite direction from the cache budget the sizing exists to hold.
-
-## Finding 6 — the trim copy defeats batch recycling (closed by #1287)
-
-Every nested column, repeated ones included, copied its value array, and a byte-array
-leaf its whole byte buffer, at every publish to trim it to its length. `NestedFill`
-allocates a cell's arrays once at their final size, so no publish copies.
-
-## Intended end state
-
-One row reader over a heterogeneous set of columns, each read by the decoded column its
-shape calls for — `FlatColumn` where `maxRepetitionLevel == 0`,
-`NestedColumn` otherwise — addressed through one seam,
-`offsets == null ? rowIndex : offsets[rowIndex]`, with one statement of the leaf decode
-behind the accessors.
-
-This is #732's model, and `ColumnReader` already implements it on the columnar path
-(finding 3), splitting on `layers.count() > 0 || maxRepetitionLevel > 0`. The row path
-splits on repetition alone: a column with `maxRepetitionLevel == 0` is row-aligned and
-needs no offsets whatever its depth, which is what makes a non-repeated struct flat work
-in a nested shape.
-
-Two constraints come with it, both named by #732 and neither designed away here:
-
-- **The reader holds two batch types.** `FlatBatch` and `NestedBatch` are
-  separate subclasses of `DecodedBatch` so `FlatBatch` stays a leaf type for the JIT, so the
-  reader dispatches addressing per column rather than over one uniform batch.
-- **The fully-flat path must not regress.** Finding 1 puts part of today's gap in
-  accessor indirection, so the flat case survives as a performance specialization of one
-  model rather than as a second implementation of the accessor contract.
-
-Today's reader, decoded-column and batch class names still describe what they hold under this
-model, so none of them is renamed.
-
-## Delivery plan
-
-Six stages. Each names the findings it closes, so no work item stands on anything but
-the evidence above.
-
-The order removes cruft first. Few stages strictly depend on their predecessors — stage
-2 gates the numbers stages 3 and 5 are judged on, and stage 1 has to precede stage 4 —
-but every stage after the first works in code the first has already deduplicated, and
-the reader merge is the last thing that should meet two copies of a decode.
-
-| # | Stage | Closes | Issues | Depends on |
-| --- | --- | --- | --- | --- |
-| 1 | State the leaf decode once | Finding 4 | #1334; unblocks #971, #1156, #447, #1021 | — |
-| 2 | Benchmark projected reads | — | none (hardwood-benchmarks) | — |
-| 3 | Choose the reader from the projection (done in #1335, see below) | Finding 1 | #1335 | 2 for numbers |
-| 4 | Non-repeated structs on the flat path (done in #475 and #631, see below) | — | #475, #631 | 1, 3 |
-| 5 | One reader, pipeline chosen per column | Findings 2 and 5; remainder of 1 | #732 | 1, 4 |
-| 6 | Cut the nested column's per-batch cost (done in #1287, see below) | Finding 6 | #1024, #750, #1045 | — |
-
-Stages 3 and 5 both decide which pipeline serves a column, at different granularity:
-stage 3 chooses one reader per read from the projection, stage 5 chooses one decoded
-column per column and needs no reader dispatch at all. Stage 5 subsumes stage 3, which is why stage
-3 is worth doing anyway — a change at one call site, 3.03× measured, long before the
-reader merge is ready. Stage 6 is on the other axis entirely: it cut what
-`NestedColumn` spends per batch on every column it reads. The costs finding 2
-lists for a *non-repeated* column are closed by stage 5 moving those columns off it, not
-by optimising the column that would no longer see them.
-
-### Stage 1 — state the decode once
-
-Closes finding 4. Issue: #1334.
-
-First because every stage after it touches these classes. It carries no performance
-claim beyond not regressing, so it does not wait on stage 2.
-
-`NestedLeafDecoder` becomes `LeafDecoder`, its guardless reads taking the column's value
-array rather than a `NestedBatchIndex`, and `FlatRowReader` reads through it. The FLOAT16
-guard moves to `LogicalAccessorKind.requireFloat16`. Every annotation cast in the flat
-accessors then runs inside the file-name enrichment, as on the nested path, and
-`ExceptionContext` keeps a `ClassCastException` a `ClassCastException` when it adds the
-file name. `FlatPerformanceTest` and `NestedPerformanceTest` call none of the typed
-accessors, so the gate is a scan that does: the NYC taxi timestamp columns read through
-`getLocalTimestamp` must not slow down.
-
-#1156 and #447 (nested accessors name the file), #971 (a type mismatch names the column)
-and #1021 (the CLI renderers) are then each one change against the shared decode. The
-timestamp guard's position relative to the null check is decided with #971.
-
-### Stage 2 — benchmark projected reads
-
-Issues: none. The work is in the standalone `hardwood-benchmarks` repository, not this
-one.
-
-`NestedScanBenchmark` covers a full read of Overture Maps places against
-`AvroParquetReader`, named and indexed, behind a checksum gate. Every benchmark method
-calls `reader.rowReader()` with no projection and recurses the whole record, so nothing
-in the benchmark set reads a subset of any file — the shape findings 1 and 2 are about
-is unmeasured.
-
-Two workloads close that, each with the same two contenders the full-record workload
-already has — Hardwood's row reader and `AvroParquetReader` — under one projection:
-
-- **`projectedScalars`** — the top-level primitives only.
-- **`projectedScalarsAndList`** — the same projection plus one list column.
-
-Four `@Benchmark` methods, named access only; indexed access stays on the full-record
-workload rather than doubling the matrix again. The checksum gate extends to both
-projections.
-
-### Stage 3 — choose the reader from the projection, not the file
-
-Done in #1335: `ParquetFileReader.isFlatProjection` takes the flat reader when every
-decoded column, predicate-only columns included, has `maxRepetitionLevel == 0` and every
-decoded top-level field is a primitive
-([ROW_READER.md](../_designs/ROW_READER.md#flat-and-nested-readers)). Stage 4 deletes the
-second clause. `ColumnProjectionTest` asserts the concrete reader class for flat, flipped,
-repeated, struct and filter-only reads. Closes finding 1 except the reads stage 5 owns.
-Issue: #1335.
-
-Measured with `MixedSchemaReadBenchmark`'s `rowScalars*` methods rather than stage 2's
-`projectedScalars`, which stays open: 12 scalars read by row from a 2M-row file that also
-holds two lists went from 60.4 to 35.3 ms, and from 56.9 to 24.8 ms under a filter on one
-of them, matching the scalar-only twin file.
-
-### Stage 4 — non-repeated structs on the flat path
-
-Issues: #475, #631.
-
-Done in #475: `isFlatProjection` takes the flat reader when nothing in the decoded
-projection repeats and every top-level field is a primitive or a plain struct of such
-fields; a variant, a `FILE` group and a filter testing a group for null stay nested
-([ROW_READER.md](../_designs/ROW_READER.md#flat-and-nested-readers)). The flat accessors
-address top-level fields, and a group name resolves to a record-mode `PqStructImpl` over a
-`NestedBatchIndex` of the row-aligned batches, with no offsets. Leaf-null and struct-null
-stay distinct through the definition levels of each nullable struct's first projected leaf,
-which `FlatColumn` keeps beside the values for that leaf alone; a top-level struct's
-presence bitmap is derived from them per batch. A filter leaf below a struct compiles to a batch
-matcher on the flat reader, as a top-level one does. That is the capability stage 5 needs for
-every non-repeated struct: nothing here is written to be deleted.
-
-Done in #631: `FlatStructPerformanceTest` in `performance-testing/end-to-end` reads a
-file of primitives and optional structs of primitives, and asserts that its projection
-dispatches to `FlatRowReader`, the in-repo counterpart of the assertion stage 3 adds.
-
-### Stage 5 — one reader, pipeline chosen per column
-
-Reaches the end state. Closes findings 2 and 5, and the remainder of finding 1, on the
-seam finding 3 shows is already in place. Issue: #732.
-
-One reader holding columns of both decoded kinds, selecting on `maxRepetitionLevel` and
-addressing each through `offsets == null ? rowIndex : offsets[rowIndex]`. A
-non-repeated column is then read flat wherever it appears, which is what closes finding
-2 — not by making `NestedColumn` cheaper for it, but by no longer sending it
-there. Finding 5 goes with it: `BatchSizing.levelBytesPerValue` returning `0` for a
-non-repeated column becomes true, because such a column no longer carries level arrays.
-The scalar columns of a mixed projection gain batch-matcher filtering, which exists
-only on the flat column.
-
-The work is the heterogeneous batch set: reconciling addressing and the batch-matcher
-intersect-matches logic across `FlatBatch` and `NestedBatch`. #732 prices this
-as one hoistable per-column branch in the accessor. `ColumnReader` is the existence
-proof — it has selected its pipeline per column since it shipped — though it splits on
-shape rather than repetition; `ColumnCursor.isNested` moves to the repetition predicate
-in this stage.
-
-The fully-flat projection must come out no slower than stage 3 leaves it. Finding 1 puts
-part of today's gap in accessor indirection, so the all-non-repeated case keeps a
-specialization; #732 requires the same. Judged on both stage 2 workloads plus
-`NestedScanBenchmark`'s full-record workload.
-
-### Stage 6 — cut the nested column's per-batch cost
-
-Done in #1287: a nested column's page tasks fill its values, levels and bytes into batch arrays
-allocated once at their final size, so there is no accumulator left to swap or copy
-([NESTED_DECODE.md](../_designs/NESTED_DECODE.md#cells)). Closes finding 6. Issues: #1024,
-#750, #1045.
+# Plan: a column's own repetition chooses its path, under one row reader
+
+Tracking issue: #1169 (stage issue #732). Related: #2083 (the row readers navigate the real view), #1023 (the real view shared across sibling leaves).
+
+## Target
+
+1. **A column without repetition takes the flat path**, whether it is top-level or a leaf of structs, and a column with repetition takes the nested path. Flat: placed from its pages' metadata before decode, decoded straight into a `FlatColumnBatch`, one value per row. Nested: placed after decode, a `NestedColumnBatch` of levels, offsets and values.
+2. **The choice is the column's alone**, from its `maxRepetitionLevel`: the file's schema, the projection, the filter and the reader take no part. A filter-only column follows the same rule.
+3. **The column readers and the row readers follow it alike.**
+4. **One `RowReader` implementation.** It addresses a flat column by the row index and a nested one through its offsets, column by column. A read of flat columns only is no slower than `FlatRowReader` is today.
+5. **One setup for every read.** The column readers and the row reader prepare, start and consume a read through the same code (`ColumnScan`), and differ only where their APIs do: the column API hands its caller batches it keeps (a detaching exchange), the row API reads its batches in place and returns them (a recycling one).
+
+Structure above the leaves is the readers' concern, not the decode's. A flat column keeps its definition levels where a reader needs them for the groups above its leaf: a struct's nullness for the row reader (as `FlatStructs` does today for each nullable struct's first projected leaf), every `STRUCT` layer's validity for a column read of a struct's leaf. Groups the row reader assembles (variant, `FILE`) read their leaves without repetition as flat columns too.
+
+The engine then asks one question of a column, whether it is repeated (`ColumnContext.repeated`); `ColumnContext.throughLevels` goes, and with it the gap between the two that #2080 fell into.
+
+## What differs today
+
+**Who decides a column's path:**
+
+| Read | Decided by | Rule | A column without repetition takes |
+|---|---|---|---|
+| Column readers | the column, by shape | `ColumnCursor.isNested`: a layer or repetition | the nested path when it is a struct's leaf |
+| Row read | the decoded projection and the filter | `ParquetFileReader.isFlatProjection`: no repeated column, every top-level field a primitive or a plain struct, no filter testing a group for null | the nested path whenever another column of the read repeats, or the read holds a variant or `FILE` group, or the filter tests a group for null |
+
+**What a column without repetition pays on the nested path**, per batch, in a nested row read (`NestedIndexMode.ALL_ITEMS`):
+
+- placement after decode, the page's scratch held until every cell it reaches is filled;
+- definition and repetition levels of an `int` a value, the repetition levels all zero; record offsets `[0, 1, 2, …]`; a scan of the definition levels for `elementValidity`;
+- a value array allocated for every batch, where a flat column refills a recycled holder's;
+- no batch matchers: `NestedRowReader` builds its `SelectionEngine` without a compiled filter, so every predicate is evaluated a record at a time;
+- batch sizing and the look-ahead count no levels for it (`BatchSizing.levelBytesPerValue`), though it carries two `int` arrays a value.
+
+A struct's leaf in a column read pays the placement after decode and a real view whose layer offsets are the identity.
+
+**How each read is set up:**
+
+| | Column readers | `FlatRowReader` | `NestedRowReader` |
+|---|---|---|---|
+| Setup | `ColumnScan.open` | `FlatRowReader.create` | `NestedRowReader.create` |
+| Exchange | detaching | recycling, every holder kept | recycling, at most three holders kept |
+| Index mode | `REAL_VIEW`, or `REAL_VIEW_KEEP_LEVELS` when filtered | none (every column flat) | `ALL_ITEMS` |
+| Batch matchers | compiled for top-level flat columns | compiled, struct leaves included | none |
+| Navigation | the real view | `FlatStructs`, `NestedBatchIndex.rowAligned` | `NestedBatchIndex`, `NestedBatchDataView`, `TopLevelFieldMap` |
+
+All three consume through `ColumnScan` over `ColumnCursor`s. The index modes are #2083's to unify; the rest is this plan's.
+
+## Design questions
+
+1. **Definition levels in a column read.** A struct's leaf needs every `STRUCT` layer's validity. Proposed: keep its levels (`FlatFill.copyDefinitionLevels`) and build the layer view on the consumer when asked, as `ColumnReader.ensureRealView` does for a compacted batch; a bitmap per layer built as the cell fills would hold less.
+2. **Filtered column reads.** `ColumnScan.compactFlatBatchInPlace` compacts values and validity, not the kept definition levels.
+3. **A flat batch a flyweight holds.** The row reader's values stay valid after `next()` ([ROW_READER.md](../_designs/ROW_READER.md#values-and-nullness)). A flat holder's arrays are refilled, so the arrays of any flat column a flyweight can reach are taken off the holder before it is recycled, as `FlatStructs.detach` does; top-level primitives return copies and recycle as today.
+4. **Mixed groups.** One struct can hold leaves without repetition and a list (`struct<a: int, b: list<int>>`): its `PqStructImpl` reads `a` by row and `b` through offsets, from one `NestedBatchIndex` over both kinds of column batch. A leaf without repetition appears only where a record is addressed (record mode); below a list or a map it repeats.
+5. **Filters.** The predicate view takes which columns arrive nested (`nestedAt`) by repetition; batch matchers compile for the flat predicate columns, struct leaves included; a filter testing a struct for null reads the struct's witness leaf's definition levels, which the flat path keeps.
+6. **One reader's dispatch.** `FlatRowReader` keeps its hot methods in one class so the JIT inlines `hasNext`, `next` and the primitive accessors. The merged reader addresses per column (`offsets == null ? row : offsets[row]`, or a per-column descriptor), and must keep an all-flat loop to a counter, a compare and an array load.
+
+## Measure first
+
+On ryzen-9950x, against `main`, with `MixedSchemaReadBenchmark` (`performance-testing/micro-benchmarks`):
+
+- **New: `rowScalarsAndList` and `rowScalarsAndListFiltered`** (filtered on a scalar, `i0 > 0`): the mixed file's scalars and one list, by row. Today `NestedRowReader` reads them; `rowScalarsMixed`, the same scalars without the list on `FlatRowReader`, bounds what decoding the scalars flat can recover. The filtered pair shows what the missing batch matchers cost.
+- **`columnStruct` against `columnStructFlat`:** a struct's leaf by column, nested today, against the same leaves top-level.
+- **No regression:** `rowListOfStruct`, `rowListOfList`, `columnListOfStruct`, and `NestedScanBenchmark` (hardwood-benchmarks).
+
+## Steps
+
+| # | Step | Gate |
+|---|---|---|
+| 1 | Benchmarks above | none |
+| 2 | A column read decodes a struct's leaf flat: `ColumnCursor.isNested` asks repetition; questions 1 and 2 | `columnStruct` toward `columnStructFlat`; `ColumnReaderLayerModelTest`, `ColumnReaderExactFilterTest` |
+| 3 | A row read decodes each column by its repetition: `NestedRowReader` reads columns without repetition flat and addresses them by row; questions 3 to 5. `throughLevels` goes | `rowScalarsAndList(Filtered)` toward `rowScalarsMixed`; the no-regression set |
+| 4 | One row reader: `FlatRowReader`'s reads become the all-flat case of the merged reader, `isFlatProjection` goes; question 6 | the all-flat reads (`FlatPerformanceTest`, `rowScalarsFlat`, `FlatStructPerformanceTest`) unchanged; the no-regression set |
+| 5 | One setup: the row reader is set up through `ColumnScan.open`, differing in exchange mode | with #2083, one index mode |
+
+Step 2 is independent of steps 3 to 5. Step 3 can come after step 4 instead, if one reader is simpler to give mixed columns than `NestedRowReader` is.
 
 ## Completion
 
-When stage 5 lands, the intended end state and the constraints it carries fold into
-`_designs/ROW_READER.md` (and the columnar pipeline choice into `_designs/COLUMN_READER.md`),
-and this plan is deleted.
+The rule and the one reader fold into NESTED_DECODE.md (which columns are nested becomes one sentence), ROW_READER.md (one reader, per-column addressing) and COLUMN_READER.md (layers of a flat struct leaf), and this plan is deleted.
 
 ## Not in scope
 
-`FlatBatch` and `NestedBatch` stay separate classes, neither extending the other: `FlatBatch`
-is a leaf type so the JIT keeps its field accesses monomorphic on the flat hot path. Their
-shared supertype `DecodedBatch` holds only fields, which are not dispatched. Aligning the names of
-the fields that mean the same thing (`FlatBatch.validity` and `NestedBatch.elementValidity`,
-same polarity) costs nothing and is worth doing.
-
-Batch-matcher filtering (`FlatBatch.matches`, `BatchMatchMerger`, `ColumnBatchMatcher`)
-exists only on the flat path, so a mixed schema loses it for its scalar columns as well.
-Stage 5 reads those columns flat and gives them the filter; a genuinely repeated
-column still has none, which is a capability gap in the neighbourhood of #222.
-
-The `ColumnReader`'s nested path has its own costs under `NestedIndexMode.REAL_VIEW`,
-which no stage here touches: #756 (leaf compaction on a batch with no phantom positions)
-and #1023 (`NestedLevelComputer.computeRealView` recomputed per leaf, 22.6% to 37.6% of
-self time in nested columnar profiles measured before #1287). #1023 is the largest
-single item measured anywhere in this area and needs coordination across sibling leaves, which a per-column pipeline cannot do
-alone. Both are separate work on a separate surface.
+- Merging `FlatColumnBatch` and `NestedColumnBatch`: `FlatColumnBatch` stays a leaf type for the JIT.
+- Batch matchers on a repeated column (#222).
+- The real view's cost and the row readers' navigation of it (#1023, #756, #2083).
