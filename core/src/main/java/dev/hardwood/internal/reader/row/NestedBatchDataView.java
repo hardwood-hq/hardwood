@@ -7,14 +7,6 @@
  */
 package dev.hardwood.internal.reader.row;
 
-import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.util.Arrays;
-import java.util.UUID;
-
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
@@ -27,7 +19,6 @@ import dev.hardwood.internal.variant.PqVariantImpl;
 import dev.hardwood.internal.variant.VariantMetadata;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.row.PqFile;
-import dev.hardwood.row.PqInterval;
 import dev.hardwood.row.PqList;
 import dev.hardwood.row.PqMap;
 import dev.hardwood.row.PqStruct;
@@ -35,25 +26,20 @@ import dev.hardwood.row.PqVariant;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 
-/// Batch data view for nested schemas.
-///
-/// Uses pre-computed [NestedBatchIndex] and flyweight cursor objects
-/// to navigate directly over column arrays without per-row tree assembly.
-public final class NestedBatchDataView {
+/// The top-level fields of a row read that are read through flyweights, and the nested predicate
+/// columns of a per-record filter, over the column batches of the current batch: maps a field to
+/// its descriptor ([TopLevelFieldMap]) and the current row to its position, and hands out
+/// flyweights over the batch's [NestedBatchIndex], which it rebuilds for each batch.
+final class NestedBatchDataView {
 
-    private final FileSchema schema;
     private final ProjectedSchema projectedSchema;
     private final TopLevelFieldMap fieldMap;
-
-    // Maps projected field index -> original field index in root children
-    private final int[] projectedFieldToOriginal;
 
     private NestedBatchIndex batchIndex;
     private int rowIndex;
 
     // File name from the current batch — used to enrich exception messages
     private String currentFileName;
-
 
     // Direct-access cache for by-index accessors (built once in constructor, arrays refreshed per batch)
     private final TopLevelFieldMap.FieldDesc[] fieldDescs;     // projFieldIdx → FieldDesc
@@ -67,15 +53,14 @@ public final class NestedBatchDataView {
     private final NestedLevelComputer.Layers[] columnLayers;
 
     /// @param layers the layers of every column of `schema`, by column index
-    public NestedBatchDataView(FileSchema schema, NestedLevelComputer.Layers[] layers,
+    NestedBatchDataView(FileSchema schema, NestedLevelComputer.Layers[] layers,
                                ProjectedSchema projectedSchema) {
-        this.schema = schema;
         this.projectedSchema = projectedSchema;
         this.fieldMap = TopLevelFieldMap.build(schema, layers, projectedSchema);
         this.columnLayers = NestedBatchIndex.layersOf(layers, projectedSchema);
-        this.projectedFieldToOriginal = projectedSchema.getProjectedFieldIndices().clone();
 
         // Build direct-access mappings from projected field index
+        int[] projectedFieldToOriginal = projectedSchema.getProjectedFieldIndices();
         int fieldCount = projectedFieldToOriginal.length;
         this.fieldDescs = new TopLevelFieldMap.FieldDesc[fieldCount];
         this.fieldToProjCol = new int[fieldCount];
@@ -95,7 +80,7 @@ public final class NestedBatchDataView {
     /// Install batch data from the columns' batches: [NestedColumnBatch] objects with the real view
     /// the cell's fill built before publish, and flat batches of columns without repetition, read
     /// at the row.
-    public void setBatchData(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas, String fileName) {
+    void setBatchData(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas, String fileName) {
         this.batchIndex = NestedBatchIndex.buildFromBatches(batches, columnSchemas, columnLayers, projectedSchema,
                 fieldMap.siblingChecks());
         this.currentFileName = fileName;
@@ -138,30 +123,17 @@ public final class NestedBatchDataView {
     /// A validity in which no row of a batch is present.
     static final long[] NONE_PRESENT = new long[(BatchSizing.MAX_BATCH + 63) >>> 6];
 
-    public void setRowIndex(int rowIndex) {
+    void setRowIndex(int rowIndex) {
         this.rowIndex = rowIndex;
     }
 
     // ==================== Index Lookup ====================
 
-    private TopLevelFieldMap.FieldDesc lookupField(String name) {
-        return fieldMap.getByName(name);
-    }
-
-    private TopLevelFieldMap.FieldDesc.Primitive lookupPrimitive(String name) {
-        return (TopLevelFieldMap.FieldDesc.Primitive) lookupField(name);
-    }
-
     private TopLevelFieldMap.FieldDesc.Primitive lookupPrimitiveByIndex(int projectedIndex) {
         return (TopLevelFieldMap.FieldDesc.Primitive) fieldDescs[projectedIndex];
     }
 
-    public boolean isNull(String name) {
-        TopLevelFieldMap.FieldDesc desc = lookupField(name);
-        return isFieldNull(desc);
-    }
-
-    public boolean isNull(int projectedIndex) {
+    boolean isNull(int projectedIndex) {
         int projCol = fieldToProjCol[projectedIndex];
         if (projCol >= 0) {
             int valueIdx = rowIndex;
@@ -173,7 +145,7 @@ public final class NestedBatchDataView {
 
     /// Whether the leaf at projected column `projCol` is null in the current row. The leaf must
     /// not be below a repeated field, so that it holds one entry per row.
-    public boolean isLeafNull(int projCol) {
+    boolean isLeafNull(int projCol) {
         return batchIndex.isElementNull(projCol, rowIndex);
     }
 
@@ -189,69 +161,9 @@ public final class NestedBatchDataView {
         return batchIndex.isNull(structDesc, rowIndex);
     }
 
-    // ==================== Primitive Type Accessors (by name) ====================
-
-    public int getInt(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
-        }
-        return ((int[]) batchIndex.valueArrays[projCol])[valueIdx];
-    }
-
-    public long getLong(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
-        }
-        return ((long[]) batchIndex.valueArrays[projCol])[valueIdx];
-    }
-
-    public float getFloat(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
-        }
-        if (p.schema().type() != PhysicalType.FLOAT) {
-            LogicalAccessorKind.requireFloat16(batchIndex.fileName, p.schema());
-        }
-        try {
-            return LeafDecoder.floatAt(batchIndex.valueArrays[projCol], valueIdx);
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
-    }
-
-    public double getDouble(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
-        }
-        return ((double[]) batchIndex.valueArrays[projCol])[valueIdx];
-    }
-
-    public boolean getBoolean(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
-        }
-        return ((boolean[]) batchIndex.valueArrays[projCol])[valueIdx];
-    }
-
     // ==================== Primitive Type Accessors (by index) ====================
 
-    public int getInt(int projectedIndex) {
+    int getInt(int projectedIndex) {
         int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
@@ -260,7 +172,7 @@ public final class NestedBatchDataView {
         return ((int[]) fieldValueArrays[projectedIndex])[valueIdx];
     }
 
-    public long getLong(int projectedIndex) {
+    long getLong(int projectedIndex) {
         int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
@@ -269,7 +181,7 @@ public final class NestedBatchDataView {
         return ((long[]) fieldValueArrays[projectedIndex])[valueIdx];
     }
 
-    public float getFloat(int projectedIndex) {
+    float getFloat(int projectedIndex) {
         int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
@@ -287,7 +199,7 @@ public final class NestedBatchDataView {
         }
     }
 
-    public double getDouble(int projectedIndex) {
+    double getDouble(int projectedIndex) {
         int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
@@ -296,7 +208,7 @@ public final class NestedBatchDataView {
         return ((double[]) fieldValueArrays[projectedIndex])[valueIdx];
     }
 
-    public boolean getBoolean(int projectedIndex) {
+    boolean getBoolean(int projectedIndex) {
         int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
@@ -305,66 +217,9 @@ public final class NestedBatchDataView {
         return ((boolean[]) fieldValueArrays[projectedIndex])[valueIdx];
     }
 
-    // ==================== Object Type Accessors (by name) ====================
-
-    public String getString(String name) {
-        return getString(lookupPrimitive(name));
-    }
-
-    public byte[] getBinary(String name) {
-        return getBinary(lookupPrimitive(name));
-    }
-
-    /// Tests the value of the binary field `name`; see [InPlaceBinaryAccessor#testBinary(String, BinaryValueTest)].
-    public boolean testBinary(String name, BinaryValueTest test) {
-        return testBinary(lookupPrimitive(name), test);
-    }
-
-    public LocalDate getDate(String name) {
-        return readDate(lookupPrimitive(name));
-    }
-
-    public LocalTime getTime(String name) {
-        return readTime(lookupPrimitive(name));
-    }
-
-    public Instant getTimestamp(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        TimestampAccessorKind.require(p.schema(), true);
-        return readTimestamp(p);
-    }
-
-    public LocalDateTime getLocalTimestamp(String name) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
-        TimestampAccessorKind.require(p.schema(), false);
-        return readLocalTimestamp(p);
-    }
-
-    public BigDecimal getDecimal(String name) {
-        return readDecimal(lookupPrimitive(name));
-    }
-
-    public UUID getUuid(String name) {
-        return readUuid(lookupPrimitive(name));
-    }
-
-    public PqInterval getInterval(String name) {
-        return readInterval(lookupPrimitive(name));
-    }
-
     // ==================== Object Type Accessors (by index) ====================
 
-    public String getString(int projectedIndex) {
-        int valueIdx = rowIndex;
-        long[] validity = fieldElementValidity[projectedIndex];
-        if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
-            return null;
-        }
-        LogicalAccessorKind.requireText(currentFileName, lookupPrimitiveByIndex(projectedIndex).schema());
-        return ((BinaryBatchValues) fieldValueArrays[projectedIndex]).stringAt(valueIdx);
-    }
-
-    public byte[] getBinary(int projectedIndex) {
+    byte[] getBinary(int projectedIndex) {
         int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
@@ -380,7 +235,7 @@ public final class NestedBatchDataView {
 
     /// Tests the value of the binary field at `projectedIndex`; see
     /// [InPlaceBinaryAccessor#testBinary(int, BinaryValueTest)].
-    public boolean testBinary(int projectedIndex, BinaryValueTest test) {
+    boolean testBinary(int projectedIndex, BinaryValueTest test) {
         int valueIdx = rowIndex;
         long[] validity = fieldElementValidity[projectedIndex];
         if (validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L) {
@@ -395,59 +250,9 @@ public final class NestedBatchDataView {
                 test);
     }
 
-    public LocalDate getDate(int projectedIndex) {
-        return readDate(lookupPrimitiveByIndex(projectedIndex));
-    }
-
-    public LocalTime getTime(int projectedIndex) {
-        return readTime(lookupPrimitiveByIndex(projectedIndex));
-    }
-
-    public Instant getTimestamp(int projectedIndex) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitiveByIndex(projectedIndex);
-        TimestampAccessorKind.require(p.schema(), true);
-        return readTimestamp(p);
-    }
-
-    public LocalDateTime getLocalTimestamp(int projectedIndex) {
-        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitiveByIndex(projectedIndex);
-        TimestampAccessorKind.require(p.schema(), false);
-        return readLocalTimestamp(p);
-    }
-
-    public BigDecimal getDecimal(int projectedIndex) {
-        return readDecimal(lookupPrimitiveByIndex(projectedIndex));
-    }
-
-    public UUID getUuid(int projectedIndex) {
-        return readUuid(lookupPrimitiveByIndex(projectedIndex));
-    }
-
-    public PqInterval getInterval(int projectedIndex) {
-        return readInterval(lookupPrimitiveByIndex(projectedIndex));
-    }
-
-    // ==================== Nested Type Accessors (by name) ====================
-
-    public PqStruct getStruct(String name) {
-        TopLevelFieldMap.FieldDesc.Struct structDesc = (TopLevelFieldMap.FieldDesc.Struct) lookupField(name);
-        if (isStructNull(structDesc)) {
-            return null;
-        }
-        return new PqStructImpl(batchIndex, structDesc, rowIndex);
-    }
-
-    public PqList getList(String name) {
-        return createList((TopLevelFieldMap.FieldDesc.ListOf) lookupField(name));
-    }
-
-    public PqMap getMap(String name) {
-        return createMap((TopLevelFieldMap.FieldDesc.MapOf) lookupField(name));
-    }
-
     // ==================== Nested Type Accessors (by index) ====================
 
-    public PqStruct getStruct(int projectedIndex) {
+    PqStruct getStruct(int projectedIndex) {
         TopLevelFieldMap.FieldDesc.Struct structDesc = (TopLevelFieldMap.FieldDesc.Struct) fieldDescs[projectedIndex];
         if (isStructNull(structDesc)) {
             return null;
@@ -455,50 +260,131 @@ public final class NestedBatchDataView {
         return new PqStructImpl(batchIndex, structDesc, rowIndex);
     }
 
-    public PqList getList(int projectedIndex) {
+    PqList getList(int projectedIndex) {
         return createList((TopLevelFieldMap.FieldDesc.ListOf) fieldDescs[projectedIndex]);
     }
 
-    public PqMap getMap(int projectedIndex) {
+    PqMap getMap(int projectedIndex) {
         return createMap((TopLevelFieldMap.FieldDesc.MapOf) fieldDescs[projectedIndex]);
     }
 
     // ==================== Generic Value Access ====================
 
-    public Object getValue(String name) {
-        TopLevelFieldMap.FieldDesc desc = lookupField(name);
-        return readValueImpl(desc, true);
-    }
-
-    public Object getValue(int projectedIndex) {
+    Object getValue(int projectedIndex) {
         return readValueImpl(fieldDescs[projectedIndex], true);
     }
 
-    public Object getRawValue(String name) {
-        TopLevelFieldMap.FieldDesc desc = lookupField(name);
-        return readValueImpl(desc, false);
-    }
-
-    public Object getRawValue(int projectedIndex) {
+    Object getRawValue(int projectedIndex) {
         return readValueImpl(fieldDescs[projectedIndex], false);
     }
 
-    // ==================== Metadata ====================
+    // ==================== By name, for the per-record filter (PredicateView) ====================
 
-    public int getFieldCount() {
-        return projectedFieldToOriginal.length;
+    boolean isNull(String name) {
+        TopLevelFieldMap.FieldDesc desc = lookupField(name);
+        return isFieldNull(desc);
     }
 
-    public String getFieldName(int projectedIndex) {
-        if (projectedIndex < 0 || projectedIndex >= projectedFieldToOriginal.length) {
-            throw new IndexOutOfBoundsException(prefix() + "Field index " + projectedIndex
-                    + " is out of bounds for a projection of " + projectedFieldToOriginal.length + " fields");
+    int getInt(String name) {
+        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
+        int projCol = p.projectedCol();
+        int valueIdx = rowIndex;
+        if (batchIndex.isElementNull(projCol, valueIdx)) {
+            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
         }
-        int originalFieldIndex = projectedFieldToOriginal[projectedIndex];
-        return schema.getRootNode().children().get(originalFieldIndex).name();
+        return ((int[]) batchIndex.valueArrays[projCol])[valueIdx];
     }
 
+    long getLong(String name) {
+        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
+        int projCol = p.projectedCol();
+        int valueIdx = rowIndex;
+        if (batchIndex.isElementNull(projCol, valueIdx)) {
+            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
+        }
+        return ((long[]) batchIndex.valueArrays[projCol])[valueIdx];
+    }
 
+    float getFloat(String name) {
+        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
+        int projCol = p.projectedCol();
+        int valueIdx = rowIndex;
+        if (batchIndex.isElementNull(projCol, valueIdx)) {
+            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
+        }
+        if (p.schema().type() != PhysicalType.FLOAT) {
+            LogicalAccessorKind.requireFloat16(batchIndex.fileName, p.schema());
+        }
+        try {
+            return LeafDecoder.floatAt(batchIndex.valueArrays[projCol], valueIdx);
+        }
+        catch (RuntimeException e) {
+            throw ExceptionContext.addFileContext(currentFileName, e);
+        }
+    }
+
+    double getDouble(String name) {
+        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
+        int projCol = p.projectedCol();
+        int valueIdx = rowIndex;
+        if (batchIndex.isElementNull(projCol, valueIdx)) {
+            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
+        }
+        return ((double[]) batchIndex.valueArrays[projCol])[valueIdx];
+    }
+
+    boolean getBoolean(String name) {
+        TopLevelFieldMap.FieldDesc.Primitive p = lookupPrimitive(name);
+        int projCol = p.projectedCol();
+        int valueIdx = rowIndex;
+        if (batchIndex.isElementNull(projCol, valueIdx)) {
+            throw new NullPointerException(prefix() + "Column '" + name + "' is null");
+        }
+        return ((boolean[]) batchIndex.valueArrays[projCol])[valueIdx];
+    }
+
+    byte[] getBinary(String name) {
+        return getBinary(lookupPrimitive(name));
+    }
+
+    /// Tests the value of the binary field `name`; see [InPlaceBinaryAccessor#testBinary(String, BinaryValueTest)].
+    boolean testBinary(String name, BinaryValueTest test) {
+        return testBinary(lookupPrimitive(name), test);
+    }
+
+    PqStruct getStruct(String name) {
+        TopLevelFieldMap.FieldDesc.Struct structDesc = (TopLevelFieldMap.FieldDesc.Struct) lookupField(name);
+        if (isStructNull(structDesc)) {
+            return null;
+        }
+        return new PqStructImpl(batchIndex, structDesc, rowIndex);
+    }
+
+    private TopLevelFieldMap.FieldDesc lookupField(String name) {
+        return fieldMap.getByName(name);
+    }
+
+    private TopLevelFieldMap.FieldDesc.Primitive lookupPrimitive(String name) {
+        return (TopLevelFieldMap.FieldDesc.Primitive) lookupField(name);
+    }
+
+    private byte[] getBinary(TopLevelFieldMap.FieldDesc.Primitive p) {
+        int projCol = p.projectedCol();
+        int valueIdx = rowIndex;
+        if (batchIndex.isElementNull(projCol, valueIdx)) {
+            return null;
+        }
+        return batchIndex.getBinary(projCol, valueIdx);
+    }
+
+    private boolean testBinary(TopLevelFieldMap.FieldDesc.Primitive p, BinaryValueTest test) {
+        int projCol = p.projectedCol();
+        int valueIdx = rowIndex;
+        if (batchIndex.isElementNull(projCol, valueIdx)) {
+            throw new IllegalStateException("Field '" + p.schema().name() + "' is null");
+        }
+        return batchIndex.testBinary(projCol, valueIdx, test);
+    }
 
     // ==================== Internal Helpers ====================
 
@@ -511,134 +397,6 @@ public final class NestedBatchDataView {
                 fieldValueArrays[f] = batchIndex.valueArrays[projCol];
                 fieldElementValidity[f] = batchIndex.elementValidity[projCol];
             }
-        }
-    }
-
-    private String getString(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            return null;
-        }
-        return LeafDecoder.readString(batchIndex, projCol, valueIdx, p.schema());
-    }
-
-    private byte[] getBinary(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            return null;
-        }
-        return batchIndex.getBinary(projCol, valueIdx);
-    }
-
-    /// The value index of `p` in the current record, or -1 when the field is null.
-    private int valueIndexOrNull(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        return batchIndex.isElementNull(projCol, valueIdx) ? -1 : valueIdx;
-    }
-
-    private boolean testBinary(TopLevelFieldMap.FieldDesc.Primitive p, BinaryValueTest test) {
-        int projCol = p.projectedCol();
-        int valueIdx = rowIndex;
-        if (batchIndex.isElementNull(projCol, valueIdx)) {
-            throw new IllegalStateException("Field '" + p.schema().name() + "' is null");
-        }
-        return batchIndex.testBinary(projCol, valueIdx, test);
-    }
-
-    private LocalDate readDate(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int valueIdx = valueIndexOrNull(p);
-        if (valueIdx < 0) {
-            return null;
-        }
-        try {
-            return LeafDecoder.readDate(batchIndex, p.projectedCol(), valueIdx, p.schema());
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
-    }
-
-    private LocalTime readTime(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int valueIdx = valueIndexOrNull(p);
-        if (valueIdx < 0) {
-            return null;
-        }
-        try {
-            return LeafDecoder.readTime(batchIndex, p.projectedCol(), valueIdx, p.schema());
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
-    }
-
-    /// The [Instant] a UTC-adjusted `TIMESTAMP` field holds, or the one a legacy
-    /// `INT96` field holds by convention. The caller has already established through
-    /// [TimestampAccessorKind] that the field is the UTC-adjusted kind.
-    private Instant readTimestamp(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int valueIdx = valueIndexOrNull(p);
-        if (valueIdx < 0) {
-            return null;
-        }
-        try {
-            return LeafDecoder.readTimestamp(batchIndex, p.projectedCol(), valueIdx, p.schema());
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
-    }
-
-    private LocalDateTime readLocalTimestamp(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int valueIdx = valueIndexOrNull(p);
-        if (valueIdx < 0) {
-            return null;
-        }
-        try {
-            return LeafDecoder.readLocalTimestamp(batchIndex, p.projectedCol(), valueIdx, p.schema());
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
-    }
-
-    private BigDecimal readDecimal(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int valueIdx = valueIndexOrNull(p);
-        if (valueIdx < 0) {
-            return null;
-        }
-        try {
-            return LeafDecoder.readDecimal(batchIndex, p.projectedCol(), valueIdx, p.schema());
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
-    }
-
-    private UUID readUuid(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int valueIdx = valueIndexOrNull(p);
-        if (valueIdx < 0) {
-            return null;
-        }
-        try {
-            return LeafDecoder.readUuid(batchIndex, p.projectedCol(), valueIdx, p.schema());
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
-    }
-
-    private PqInterval readInterval(TopLevelFieldMap.FieldDesc.Primitive p) {
-        int valueIdx = valueIndexOrNull(p);
-        if (valueIdx < 0) {
-            return null;
-        }
-        try {
-            return LeafDecoder.readInterval(batchIndex, p.projectedCol(), valueIdx, p.schema());
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
         }
     }
 
@@ -675,11 +433,7 @@ public final class NestedBatchDataView {
 
     // ==================== FILE accessor ====================
 
-    public PqFile getFile(String name) {
-        return readFile(lookupField(name));
-    }
-
-    public PqFile getFile(int projectedIndex) {
+    PqFile getFile(int projectedIndex) {
         return readFile(fieldDescs[projectedIndex]);
     }
 
@@ -694,11 +448,7 @@ public final class NestedBatchDataView {
 
     // ==================== Variant accessor ====================
 
-    public PqVariant getVariant(String name) {
-        return createVariant((TopLevelFieldMap.FieldDesc.Variant) lookupField(name));
-    }
-
-    public PqVariant getVariant(int projectedIndex) {
+    PqVariant getVariant(int projectedIndex) {
         return createVariant((TopLevelFieldMap.FieldDesc.Variant) fieldDescs[projectedIndex]);
     }
 
