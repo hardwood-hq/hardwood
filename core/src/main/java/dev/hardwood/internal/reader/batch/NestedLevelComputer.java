@@ -24,7 +24,7 @@ import dev.hardwood.schema.SchemaNode;
 /// Computes multi-level offsets and null bitmaps from Parquet repetition/definition levels.
 ///
 /// The real view these algorithms build is what both [dev.hardwood.reader.ColumnReader] and the row
-/// reader's flyweights ([dev.hardwood.internal.reader.row.NestedBatchIndex]) navigate.
+/// reader's flyweights ([dev.hardwood.internal.reader.row.HeldBatch]) navigate.
 public final class NestedLevelComputer {
 
     /// The layers of a column with no `STRUCT` or `REPEATED` layer, shared by every such column.

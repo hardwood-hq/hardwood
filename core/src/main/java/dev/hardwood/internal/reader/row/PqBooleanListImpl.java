@@ -12,12 +12,12 @@ import dev.hardwood.row.PqBooleanList;
 /// Flyweight [PqBooleanList] that reads boolean values directly from a column array.
 final class PqBooleanListImpl implements PqBooleanList {
 
-    private final NestedBatchIndex batch;
+    private final HeldBatch batch;
     private final int projectedCol;
     private final int start;
     private final int end;
 
-    PqBooleanListImpl(NestedBatchIndex batch, int projectedCol, int start, int end) {
+    PqBooleanListImpl(HeldBatch batch, int projectedCol, int start, int end) {
         this.batch = batch;
         this.projectedCol = projectedCol;
         this.start = start;
@@ -38,25 +38,25 @@ final class PqBooleanListImpl implements PqBooleanList {
     public boolean get(int index) {
         checkBounds(index);
         int valueIdx = start + index;
-        if (batch.isElementNull(projectedCol, valueIdx)) {
+        if (batch.isLeafNull(projectedCol, valueIdx)) {
             throw new NullPointerException("Element at index " + index + " is null");
         }
-        return ((boolean[]) batch.valueArrays[projectedCol])[valueIdx];
+        return ((boolean[]) batch.values[projectedCol])[valueIdx];
     }
 
     @Override
     public boolean isNull(int index) {
         checkBounds(index);
-        return batch.isElementNull(projectedCol, start + index);
+        return batch.isLeafNull(projectedCol, start + index);
     }
 
     @Override
     public boolean[] toArray() {
         int size = size();
         boolean[] result = new boolean[size];
-        boolean[] values = (boolean[]) batch.valueArrays[projectedCol];
+        boolean[] values = (boolean[]) batch.values[projectedCol];
         for (int i = 0; i < size; i++) {
-            if (batch.isElementNull(projectedCol, start + i)) {
+            if (batch.isLeafNull(projectedCol, start + i)) {
                 throw new NullPointerException("Element at index " + i + " is null");
             }
             result[i] = values[start + i];
@@ -72,11 +72,11 @@ final class PqBooleanListImpl implements PqBooleanList {
 
     @Override
     public String toString() {
-        boolean[] values = (boolean[]) batch.valueArrays[projectedCol];
+        boolean[] values = (boolean[]) batch.values[projectedCol];
         StringBuilder sb = new StringBuilder("[");
         for (int i = start; i < end; i++) {
             if (i > start) sb.append(", ");
-            if (batch.isElementNull(projectedCol, i)) {
+            if (batch.isLeafNull(projectedCol, i)) {
                 sb.append("null");
             } else {
                 sb.append(values[i]);

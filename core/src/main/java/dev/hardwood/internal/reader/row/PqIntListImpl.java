@@ -17,12 +17,12 @@ import dev.hardwood.row.PqIntList;
 /// Zero boxing for [#forEach(IntConsumer)], [#toArray()], and [#get(int)].
 final class PqIntListImpl implements PqIntList {
 
-    private final NestedBatchIndex batch;
+    private final HeldBatch batch;
     private final int projectedCol;
     private final int start;
     private final int end;
 
-    PqIntListImpl(NestedBatchIndex batch, int projectedCol, int start, int end) {
+    PqIntListImpl(HeldBatch batch, int projectedCol, int start, int end) {
         this.batch = batch;
         this.projectedCol = projectedCol;
         this.start = start;
@@ -43,16 +43,16 @@ final class PqIntListImpl implements PqIntList {
     public int get(int index) {
         checkBounds(index);
         int valueIdx = start + index;
-        if (batch.isElementNull(projectedCol, valueIdx)) {
+        if (batch.isLeafNull(projectedCol, valueIdx)) {
             throw new NullPointerException("Element at index " + index + " is null");
         }
-        return ((int[]) batch.valueArrays[projectedCol])[valueIdx];
+        return ((int[]) batch.values[projectedCol])[valueIdx];
     }
 
     @Override
     public boolean isNull(int index) {
         checkBounds(index);
-        return batch.isElementNull(projectedCol, start + index);
+        return batch.isLeafNull(projectedCol, start + index);
     }
 
     @Override
@@ -70,19 +70,19 @@ final class PqIntListImpl implements PqIntList {
                 if (!hasNext()) {
                     throw new NoSuchElementException();
                 }
-                if (batch.isElementNull(projectedCol, pos)) {
+                if (batch.isLeafNull(projectedCol, pos)) {
                     throw new NullPointerException("Element at index " + (pos - start) + " is null");
                 }
-                return ((int[]) batch.valueArrays[projectedCol])[pos++];
+                return ((int[]) batch.values[projectedCol])[pos++];
             }
         };
     }
 
     @Override
     public void forEach(IntConsumer action) {
-        int[] values = (int[]) batch.valueArrays[projectedCol];
+        int[] values = (int[]) batch.values[projectedCol];
         for (int i = start; i < end; i++) {
-            if (batch.isElementNull(projectedCol, i)) {
+            if (batch.isLeafNull(projectedCol, i)) {
                 throw new NullPointerException("Element at index " + (i - start) + " is null");
             }
             action.accept(values[i]);
@@ -93,9 +93,9 @@ final class PqIntListImpl implements PqIntList {
     public int[] toArray() {
         int size = size();
         int[] result = new int[size];
-        int[] values = (int[]) batch.valueArrays[projectedCol];
+        int[] values = (int[]) batch.values[projectedCol];
         for (int i = 0; i < size; i++) {
-            if (batch.isElementNull(projectedCol, start + i)) {
+            if (batch.isLeafNull(projectedCol, start + i)) {
                 throw new NullPointerException("Element at index " + i + " is null");
             }
             result[i] = values[start + i];
@@ -111,11 +111,11 @@ final class PqIntListImpl implements PqIntList {
 
     @Override
     public String toString() {
-        int[] values = (int[]) batch.valueArrays[projectedCol];
+        int[] values = (int[]) batch.values[projectedCol];
         StringBuilder sb = new StringBuilder("[");
         for (int i = start; i < end; i++) {
             if (i > start) sb.append(", ");
-            if (batch.isElementNull(projectedCol, i)) {
+            if (batch.isLeafNull(projectedCol, i)) {
                 sb.append("null");
             } else {
                 sb.append(values[i]);

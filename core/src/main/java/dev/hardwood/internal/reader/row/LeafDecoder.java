@@ -77,46 +77,46 @@ final class LeafDecoder {
 
     // ==================== Typed reads on the nested path ====================
 
-    static LocalDate readDate(NestedBatchIndex batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
+    static LocalDate readDate(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
         LogicalAccessorKind.requireDate(batch.fileName, leaf);
-        return dateAt(batch.valueArrays[projCol], idx);
+        return dateAt(batch.values[projCol], idx);
     }
 
-    static LocalTime readTime(NestedBatchIndex batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
-        return timeAt(batch.valueArrays[projCol], idx, leaf.type(), leaf.logicalType());
+    static LocalTime readTime(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
+        return timeAt(batch.values[projCol], idx, leaf.type(), leaf.logicalType());
     }
 
     /// The [Instant] a UTC-adjusted `TIMESTAMP` leaf holds, or the one a legacy `INT96`
     /// leaf holds by convention. The caller has already established through
     /// [TimestampAccessorKind] that the leaf is the UTC-adjusted kind.
-    static Instant readTimestamp(NestedBatchIndex batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
-        return timestampAt(batch.valueArrays[projCol], idx, leaf.type(), leaf.logicalType());
+    static Instant readTimestamp(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
+        return timestampAt(batch.values[projCol], idx, leaf.type(), leaf.logicalType());
     }
 
     static LocalDateTime readLocalTimestamp(
-            NestedBatchIndex batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
-        return localTimestampAt(batch.valueArrays[projCol], idx, leaf.type(), leaf.logicalType());
+            HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
+        return localTimestampAt(batch.values[projCol], idx, leaf.type(), leaf.logicalType());
     }
 
-    static BigDecimal readDecimal(NestedBatchIndex batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
-        return decimalAt(batch.valueArrays[projCol], idx, leaf.type(), leaf.logicalType());
+    static BigDecimal readDecimal(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
+        return decimalAt(batch.values[projCol], idx, leaf.type(), leaf.logicalType());
     }
 
     /// The text a leaf holds, once [LogicalAccessorKind] has established that its stored
     /// bytes are the UTF-8 encoding of a string rather than a payload read as something else.
-    static String readString(NestedBatchIndex batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
+    static String readString(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
         LogicalAccessorKind.requireText(batch.fileName, leaf);
         return batch.getString(projCol, idx);
     }
 
-    static UUID readUuid(NestedBatchIndex batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
+    static UUID readUuid(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
         LogicalAccessorKind.requireUuid(batch.fileName, leaf);
-        return uuidAt(batch.valueArrays[projCol], idx);
+        return uuidAt(batch.values[projCol], idx);
     }
 
-    static PqInterval readInterval(NestedBatchIndex batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
+    static PqInterval readInterval(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
         LogicalAccessorKind.requireInterval(batch.fileName, leaf);
-        return intervalAt(batch.valueArrays[projCol], idx);
+        return intervalAt(batch.values[projCol], idx);
     }
 
     // ==================== Guardless reads out of a column's value array ====================

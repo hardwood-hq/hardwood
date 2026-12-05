@@ -67,7 +67,7 @@ class VariantShredReassemblerTest {
         byte[] unshreddedObject = encode(buf ->
                 VariantValueEncoder.writeObject(buf, 0, new int[] { 0 }, new byte[][] { innerValue }, 0));
 
-        NestedBatchIndex batch = singleRowObjectBatch(unshreddedObject, 42L);
+        HeldBatch batch = singleRowObjectBatch(unshreddedObject, 42L);
 
         VariantShredReassembler reassembler = new VariantShredReassembler();
         reassembler.setCurrentMetadata(new VariantMetadata(METADATA_DUP));
@@ -88,7 +88,7 @@ class VariantShredReassemblerTest {
         byte[] innerValue = encode(buf -> VariantValueEncoder.writeInt8(buf, 0, 5));
         byte[] unshreddedObject = encode(buf ->
                 VariantValueEncoder.writeObject(buf, 0, new int[]{1}, new byte[][]{innerValue}, 1));
-        NestedBatchIndex batch = singleRowObjectBatch(unshreddedObject, 42L);
+        HeldBatch batch = singleRowObjectBatch(unshreddedObject, 42L);
 
         VariantShredReassembler reassembler = new VariantShredReassembler();
         reassembler.setCurrentMetadata(new VariantMetadata(METADATA_DUP));
@@ -106,7 +106,7 @@ class VariantShredReassemblerTest {
                 new Typed.Object(1, new String[]{"missing"}, new ShredLevel[]{fieldMissing}));
         byte[] unshreddedObject = encode(buf ->
                 VariantValueEncoder.writeObject(buf, 0, new int[0], new byte[0][], 0));
-        NestedBatchIndex batch = singleRowObjectBatch(unshreddedObject, 42L);
+        HeldBatch batch = singleRowObjectBatch(unshreddedObject, 42L);
 
         VariantShredReassembler reassembler = new VariantShredReassembler();
         reassembler.setCurrentMetadata(new VariantMetadata(METADATA_DUP));
@@ -123,7 +123,7 @@ class VariantShredReassemblerTest {
         ShredLevel root = new ShredLevel(-1,
                 new Typed.Primitive(0, PhysicalType.BYTE_ARRAY, LogicalType.decimal(20, 2)));
 
-        NestedBatchIndex batch = index(column(BinaryBatchValuesFixtures.contiguous(new byte[0], new int[] { 0, 0 }),
+        HeldBatch batch = heldBatch(column(BinaryBatchValuesFixtures.contiguous(new byte[0], new int[] { 0, 0 }),
                 1, 1, NO_LAYERS));
 
         VariantShredReassembler reassembler = new VariantShredReassembler();
@@ -192,7 +192,7 @@ class VariantShredReassemblerTest {
     void typedValueCarrierWithAVariantTypeIsEncoded(PhysicalType physicalType, LogicalType logicalType,
                                                     Object values, byte[] expected) {
         ShredLevel root = new ShredLevel(-1, new Typed.Primitive(0, physicalType, logicalType));
-        NestedBatchIndex batch = singleValueBatch(values);
+        HeldBatch batch = singleValueBatch(values);
 
         VariantShredReassembler reassembler = new VariantShredReassembler();
         reassembler.setCurrentMetadata(new VariantMetadata(METADATA_DUP));
@@ -214,7 +214,7 @@ class VariantShredReassemblerTest {
     @MethodSource("typedValuesPastTheirAnnotation")
     void typedValuePastItsAnnotationIsRefused(LogicalType logicalType, int stored, String message) {
         ShredLevel root = new ShredLevel(-1, new Typed.Primitive(0, PhysicalType.INT32, logicalType));
-        NestedBatchIndex batch = singleValueBatch(new int[] { stored });
+        HeldBatch batch = singleValueBatch(new int[] { stored });
 
         VariantShredReassembler reassembler = new VariantShredReassembler();
         reassembler.setCurrentMetadata(new VariantMetadata(METADATA_DUP));
@@ -231,7 +231,7 @@ class VariantShredReassemblerTest {
         ShredLevel root = new ShredLevel(0,
                 new Typed.Primitive(1, PhysicalType.INT64, null));
 
-        NestedBatchIndex batch = index(binaryColumn(new byte[0], 0, NO_LAYERS), longColumn(0L, 0, 1, NO_LAYERS));
+        HeldBatch batch = heldBatch(binaryColumn(new byte[0], 0, NO_LAYERS), longColumn(0L, 0, 1, NO_LAYERS));
 
         VariantShredReassembler reassembler = new VariantShredReassembler();
         reassembler.setCurrentMetadata(new VariantMetadata(METADATA_DUP));
@@ -247,7 +247,7 @@ class VariantShredReassemblerTest {
         ShredLevel element = new ShredLevel(-1, new Typed.Primitive(1, PhysicalType.INT64, null));
         ShredLevel root = new ShredLevel(0, new Typed.Array(1, element));
 
-        NestedBatchIndex batch = index(
+        HeldBatch batch = heldBatch(
                 binaryColumn(encode(buf -> VariantValueEncoder.writeInt8(buf, 0, 5)), 1, NO_LAYERS),
                 longColumn(7L, 3, 3, layers(LayerKind.REPEATED, 1)));
 
@@ -263,7 +263,7 @@ class VariantShredReassemblerTest {
         ShredLevel outerElement = new ShredLevel(1, new Typed.Array(3, innerElement));
         ShredLevel root = new ShredLevel(0, new Typed.Array(1, outerElement));
 
-        NestedBatchIndex batch = index(
+        HeldBatch batch = heldBatch(
                 binaryColumn(new byte[0], 0, NO_LAYERS),
                 binaryColumn(encode(buf -> VariantValueEncoder.writeInt8(buf, 0, 5)), 3, layers(LayerKind.REPEATED, 1)),
                 longColumn(7L, 5, 5, layers(LayerKind.REPEATED, 1, LayerKind.REPEATED, 3)));
@@ -284,7 +284,7 @@ class VariantShredReassemblerTest {
         ShredLevel root = new ShredLevel(0, new Typed.Array(1, element));
 
         byte[] variantNull = encode(buf -> VariantValueEncoder.writeNull(buf, 0));
-        NestedBatchIndex batch = index(
+        HeldBatch batch = heldBatch(
                 binaryColumn(new byte[0], 0, NO_LAYERS),
                 binaryColumn(variantNull, 3, layers(LayerKind.REPEATED, 1)),
                 longColumn(0L, 3, 6, ELEMENT_STRUCT));
@@ -307,7 +307,7 @@ class VariantShredReassemblerTest {
 
         // col 1 = the element's `value`, null; col 2 = field "a"'s typed_value, defined up to
         // the element's struct
-        NestedBatchIndex batch = index(
+        HeldBatch batch = heldBatch(
                 binaryColumn(new byte[0], 0, NO_LAYERS),
                 binaryColumn(new byte[0], 2, layers(LayerKind.REPEATED, 1)),
                 longColumn(0L, 4, 6, ELEMENT_STRUCT));
@@ -329,7 +329,7 @@ class VariantShredReassemblerTest {
                 new Typed.Object(4, new String[] { "a" }, new ShredLevel[] { fieldA }));
         ShredLevel root = new ShredLevel(0, new Typed.Array(1, element));
 
-        NestedBatchIndex batch = index(
+        HeldBatch batch = heldBatch(
                 binaryColumn(new byte[0], 0, NO_LAYERS),
                 binaryColumn(encode(buf -> VariantValueEncoder.writeNull(buf, 0)), 3, layers(LayerKind.REPEATED, 1)),
                 longColumn(7L, 6, 6, ELEMENT_STRUCT));
@@ -342,7 +342,7 @@ class VariantShredReassemblerTest {
                 .hasMessage("Malformed shredded Variant: typed_value holds shredded object fields but value is not an object");
     }
 
-    private static void assertConflictRejected(ShredLevel root, NestedBatchIndex batch) {
+    private static void assertConflictRejected(ShredLevel root, HeldBatch batch) {
         VariantShredReassembler reassembler = new VariantShredReassembler();
         reassembler.setCurrentMetadata(new VariantMetadata(METADATA_DUP));
 
@@ -383,10 +383,10 @@ class VariantShredReassemblerTest {
         return NestedLevelComputer.Layers.of(kinds, thresholds);
     }
 
-    /// The batch index over `columns`, each a batch of one record whose real view is that of its
+    /// The held batch of `columns`, each a batch of one record whose real view is that of its
     /// definition level, at repetition level 0. A value below its leaf's item threshold is past the view's
     /// leaves, where nothing reads it.
-    private static NestedBatchIndex index(Column... columns) {
+    private static HeldBatch heldBatch(Column... columns) {
         NestedColumnBatch[] batches = new NestedColumnBatch[columns.length];
         ColumnSchema[] schemas = new ColumnSchema[columns.length];
         NestedLevelComputer.Layers[] layers = new NestedLevelComputer.Layers[columns.length];
@@ -405,7 +405,7 @@ class VariantShredReassemblerTest {
                     column.maxDefLevel(), maxRep, null, null);
             layers[c] = column.layers();
         }
-        return NestedBatchIndex.buildFromBatches(batches, schemas, layers, null, new TopLevelFieldMap.SiblingCheck[0]);
+        return HeldBatch.of(batches, schemas, layers, null, new TopLevelFieldMap.SiblingCheck[0]);
     }
 
     /// The view of a record of `column`, whose layers are all `STRUCT` layers: an item of each
@@ -426,8 +426,8 @@ class VariantShredReassemblerTest {
     }
 
     /// Build a single-row batch of one non-null, non-repeated column holding `values`.
-    private static NestedBatchIndex singleValueBatch(Object values) {
-        return index(column(values, 1, 1, NO_LAYERS));
+    private static HeldBatch singleValueBatch(Object values) {
+        return heldBatch(column(values, 1, 1, NO_LAYERS));
     }
 
     /// A one-value BYTE_ARRAY column holding `value` at definition level `defLevel`, whose
@@ -457,8 +457,8 @@ class VariantShredReassemblerTest {
     /// col 0 is a top-level `value` BYTE_ARRAY holding `valueObject`; col 1 is
     /// the shredded field's INT64 `typed_value`, below the `typed_value` struct at definition
     /// level 1. Both are non-null at def level 1.
-    private static NestedBatchIndex singleRowObjectBatch(byte[] valueObject, long typedFieldValue) {
-        return index(
+    private static HeldBatch singleRowObjectBatch(byte[] valueObject, long typedFieldValue) {
+        return heldBatch(
                 new Column(BinaryBatchValuesFixtures.contiguous(valueObject, new int[] { 0, valueObject.length }),
                         PhysicalType.BYTE_ARRAY, 1, 1, NO_LAYERS),
                 longColumn(typedFieldValue, 1, 1, layers(LayerKind.STRUCT, 1)));

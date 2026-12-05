@@ -85,7 +85,7 @@ class FixedSizeListFastPathReadTest {
         }
     }
 
-    /// The row-reader path routes fixed-width batches through `NestedBatchIndex` /
+    /// The row-reader path routes fixed-width batches through `HeldBatch` /
     /// `PqList`, which read the (now `null`) level arrays and the arithmetic
     /// offsets. This confirms those consumers tolerate the fixed-width-batch shape.
     @ParameterizedTest

@@ -19,7 +19,7 @@ final class VariantValues {
     private VariantValues() {
     }
 
-    /// The Variant `desc` describes at `position` of `index`, which the caller has established is
+    /// The Variant `desc` describes at `position` of `batch`, which the caller has established is
     /// present.
     ///
     /// @param reassembler the reassembler a shredded Variant is assembled with; unused, and may be
@@ -28,21 +28,21 @@ final class VariantValues {
     /// @throws dev.hardwood.reader.ParquetReadException if the stored `metadata` or value is
     ///         malformed
     /// @throws IllegalStateException if the Variant is shredded and `reassembler` is `null`
-    static PqVariant read(TopLevelFieldMap.FieldDesc.Variant desc, NestedBatchIndex index, int position,
+    static PqVariant read(TopLevelFieldMap.FieldDesc.Variant desc, HeldBatch batch, int position,
                           VariantShredReassembler reassembler, String fileName) {
         if (desc.root().typed() != null && reassembler == null) {
             throw new IllegalStateException("Shredded Variant '" + desc.name() + "' read without a reassembler");
         }
-        byte[] metadataBytes = index.getBinary(desc.metadataCol(), position);
+        byte[] metadataBytes = batch.getBinary(desc.metadataCol(), position);
         try {
             if (desc.root().typed() != null) {
                 VariantMetadata meta = new VariantMetadata(metadataBytes);
                 reassembler.setCurrentMetadata(meta);
-                byte[] value = reassembler.reassemble(desc.root(), index, position);
+                byte[] value = reassembler.reassemble(desc.root(), batch, position);
                 return new PqVariantImpl(meta, value, 0);
             }
             // Unshredded: the raw value bytes are the canonical value bytes
-            return new PqVariantImpl(metadataBytes, index.getBinary(desc.valueCol(), position));
+            return new PqVariantImpl(metadataBytes, batch.getBinary(desc.valueCol(), position));
         }
         catch (RuntimeException e) {
             throw desc.decodeFailure(fileName, e);

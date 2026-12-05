@@ -47,7 +47,7 @@ final class FileValues {
     /// @param desc the group's descriptor, which names it in the message
     /// @param batch the batch being read, which supplies the file name and the group's path
     /// @throws ParquetReadException if the stored value is not a valid reference
-    static PqFile read(PqStructImpl group, TopLevelFieldMap.FieldDesc.Struct desc, NestedBatchIndex batch) {
+    static PqFile read(PqStructImpl group, TopLevelFieldMap.FieldDesc.Struct desc, HeldBatch batch) {
         String uri = null;
         String contentType = null;
         String checksum = null;
@@ -93,7 +93,7 @@ final class FileValues {
 
     /// The group's dotted path in the file schema, found from its first child's column; every child
     /// of a `FILE` group is a leaf. A group with no children is named by its own name.
-    private static String path(TopLevelFieldMap.FieldDesc.Struct desc, NestedBatchIndex batch) {
+    private static String path(TopLevelFieldMap.FieldDesc.Struct desc, HeldBatch batch) {
         if (desc.children().length == 0) {
             // A group with no children has no column to find its path from.
             return desc.schema().name();
