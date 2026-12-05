@@ -40,7 +40,7 @@ import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 /// the cell's values without a lock; the validity words at the edges of a segment's bits are
 /// merged atomically ([FlatFill]). A binary column's segments copy their plain bytes into chunks
 /// of their own ([BinaryFill]), so no fill waits for another.
-public final class FlatCell implements BatchCell<FlatColumnBatch> {
+public final class FlatCell extends BatchCell<FlatColumnBatch> {
 
     /// [#plannedRecords] of a cell whose batch the plan leaves open past the row group it opens in.
     static final int UNKNOWN_RECORDS = -1;
@@ -56,33 +56,19 @@ public final class FlatCell implements BatchCell<FlatColumnBatch> {
         }
     }
 
-    /// The file the batch is attributed to, from the batch plan.
-    final String fileName;
-    /// Whether statistics proved every row of the batch matches the filter, from the batch plan.
-    final boolean alwaysMatches;
     /// The records the plan puts in the batch when the plan closes it in the row group it opens
     /// in, [#UNKNOWN_RECORDS] otherwise.
     final int plannedRecords;
     /// The records the arrays of the column's batch take: [#plannedRecords], or the batch capacity when the plan
     /// leaves the batch open.
     final int capacity;
-    /// The read's row of the batch's first record.
-    final long firstRow;
-    /// The index of its batch among the read's batches, set as the cell is opened.
-    private long batchIndex = -1;
 
-    /// The column's batch, created by [#allocate].
-    private FlatColumnBatch columnBatch;
-    /// Set once [#columnBatch] holds its arrays.
+    /// Set once [#columnBatch()] holds its arrays.
     private volatile boolean allocated;
     private final ReentrantLock allocation = new ReentrantLock();
 
-    /// Guarded by the column lock: the segments placed, in page order, and their records.
+    /// Guarded by the column lock: the segments placed, in page order.
     private final List<FlatSegment> segments = new ArrayList<>();
-    private int records;
-    /// The page of the last segment placed, which a failure while completing the cell is placed
-    /// with.
-    private PageTask lastPage;
     /// Which task completes the cell; see the class description.
     final AtomicInteger pending;
 
@@ -91,11 +77,9 @@ public final class FlatCell implements BatchCell<FlatColumnBatch> {
     private volatile long[] validity;
 
     public FlatCell(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow) {
-        this.fileName = fileName;
-        this.alwaysMatches = alwaysMatches;
+        super(fileName, alwaysMatches, firstRow);
         this.plannedRecords = plannedRecords;
         this.capacity = capacity;
-        this.firstRow = firstRow;
         this.pending = new AtomicInteger(1);
     }
 
@@ -105,14 +89,14 @@ public final class FlatCell implements BatchCell<FlatColumnBatch> {
     /// @throws IllegalStateException if the batch cannot take them
     public FlatSegment add(PageTask page, int recordStart, int recordEnd) {
         int count = recordEnd - recordStart;
+        int records = records();
         if (count > capacity - records) {
             throw new IllegalStateException("Batch plan mismatch: a batch of " + capacity
                     + " rows cannot take " + count + " more after " + records);
         }
         FlatSegment segment = new FlatSegment(this, page, recordStart, recordEnd, records);
-        records += count;
+        placed(page, count);
         segments.add(segment);
-        lastPage = page;
         pending.incrementAndGet();
         return segment;
     }
@@ -140,7 +124,7 @@ public final class FlatCell implements BatchCell<FlatColumnBatch> {
                     if (taken.values instanceof BinaryBatchValues binary) {
                         binary.prepareForFill();
                     }
-                    columnBatch = taken;
+                    columnBatch(taken);
                     allocated = true;
                 }
             }
@@ -148,36 +132,14 @@ public final class FlatCell implements BatchCell<FlatColumnBatch> {
                 allocation.unlock();
             }
         }
-        return columnBatch;
-    }
-
-    @Override
-    public long batchIndex() {
-        return batchIndex;
-    }
-
-    @Override
-    public void batchIndex(long index) {
-        batchIndex = index;
-    }
-
-    @Override
-    public long firstRow() {
-        return firstRow;
-    }
-
-    /// The column's batch, once [#allocate] ran.
-    @Override
-    public FlatColumnBatch columnBatch() {
-        return columnBatch;
+        return columnBatch();
     }
 
     @Override
     public void release() {
         segments.clear();
-        lastPage = null;
-        columnBatch = null;
         validity = null;
+        super.release();
     }
 
     /// The segments placed, in page order.
@@ -185,25 +147,9 @@ public final class FlatCell implements BatchCell<FlatColumnBatch> {
         return segments;
     }
 
-    public int records() {
-        return records;
-    }
-
-    public String fileName() {
-        return fileName;
-    }
-
-    public boolean alwaysMatches() {
-        return alwaysMatches;
-    }
-
     /// The tokens the cell waits for before it completes: one per segment's fill, and its seal.
     public AtomicInteger pending() {
         return pending;
-    }
-
-    PageTask lastPage() {
-        return lastPage;
     }
 
     /// The cell's validity bits, `null` while no segment met a null.

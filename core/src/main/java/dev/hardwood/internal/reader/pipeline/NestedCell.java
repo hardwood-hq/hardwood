@@ -39,28 +39,16 @@ import dev.hardwood.schema.ColumnSchema;
 ///
 /// The segments and totals are guarded by the column lock until the cell is sealed; the thread
 /// that takes it off the sealed cells then owns it until it is completed.
-public final class NestedCell implements BatchCell<NestedColumnBatch> {
-
-    final String fileName;
-    final boolean alwaysMatches;
-    private final long firstRow;
-    /// The index of its batch among the read's batches, set as the cell is opened.
-    private long batchIndex = -1;
+public final class NestedCell extends BatchCell<NestedColumnBatch> {
 
     private final List<NestedSegment> segments = new ArrayList<>(2);
-    private int records;
     private int values;
     /// What the column keeps of the pages the cell has values of, and how many they are.
     private long keptBytes;
     private int pages;
-    /// The page of the last segment placed, which a failure while filling the cell is placed with.
-    private PageTask lastPage;
 
-    private NestedColumnBatch columnBatch;
     public NestedCell(String fileName, boolean alwaysMatches, long firstRow) {
-        this.fileName = fileName;
-        this.alwaysMatches = alwaysMatches;
-        this.firstRow = firstRow;
+        super(fileName, alwaysMatches, firstRow);
     }
 
     /// Places the page's records `[recordStart, recordEnd)`, holding its values `[valueStart,
@@ -79,15 +67,14 @@ public final class NestedCell implements BatchCell<NestedColumnBatch> {
             throw new ParquetReadException("A batch holds more than " + Integer.MAX_VALUE
                     + " values of the column, more than an array can hold", e);
         }
-        if (page != lastPage) {
+        if (page != lastPage()) {
             this.keptBytes += keptBytes;
             pages++;
         }
         page.unfilledSegments.incrementAndGet();
-        segments.add(new NestedSegment(page, recordStart, recordEnd, valueStart, valueEnd, records, values));
-        records += recordEnd - recordStart;
+        segments.add(new NestedSegment(page, recordStart, recordEnd, valueStart, valueEnd, records(), values));
+        placed(page, recordEnd - recordStart);
         values = cellValues;
-        lastPage = page;
     }
 
     /// What the column keeps of the pages the cell has values of, the sum of their `keptBytes`.
@@ -104,22 +91,14 @@ public final class NestedCell implements BatchCell<NestedColumnBatch> {
         return segments;
     }
 
-    int records() {
-        return records;
-    }
-
     int values() {
         return values;
-    }
-
-    public PageTask lastPage() {
-        return lastPage;
     }
 
     /// Drops the segments, and with them the pages, once the cell is filled.
     void dropSegments() {
         segments.clear();
-        lastPage = null;
+        dropLastPage();
     }
 
     /// Fills the sealed cell ([NestedFill]) and drops its segments, returning the scratch of each
@@ -128,7 +107,7 @@ public final class NestedCell implements BatchCell<NestedColumnBatch> {
                      NestedLevelComputer.Layers layers,
                      BinaryBatchValues.ViewDemand viewDemand, DecodeBuffers buffers,
                      ArrayBlockingQueue<PageDecoder.LevelScratch> pool) {
-        filled(NestedFill.fill(this, exchange, column, form, layers, viewDemand, buffers));
+        columnBatch(NestedFill.fill(this, exchange, column, form, layers, viewDemand, buffers));
         for (NestedSegment segment : segments()) {
             if (segment.page.unfilledSegments.decrementAndGet() == 0) {
                 segment.page.releaseScratch(pool);
@@ -139,35 +118,9 @@ public final class NestedCell implements BatchCell<NestedColumnBatch> {
         dropSegments();
     }
 
-    /// Sets the column's batch the cell's fill produced.
-    void filled(NestedColumnBatch columnBatch) {
-        this.columnBatch = columnBatch;
-    }
-
-    @Override
-    public long batchIndex() {
-        return batchIndex;
-    }
-
-    @Override
-    public void batchIndex(long index) {
-        batchIndex = index;
-    }
-
-    @Override
-    public long firstRow() {
-        return firstRow;
-    }
-
-    @Override
-    public NestedColumnBatch columnBatch() {
-        return columnBatch;
-    }
-
     @Override
     public void release() {
         segments.clear();
-        lastPage = null;
-        columnBatch = null;
+        super.release();
     }
 }

@@ -217,38 +217,14 @@ class BatchPublisherTest {
     }
 
     /// A cell holding a batch of its exchange, complete as soon as it is marked so.
-    private static final class TestCell implements BatchCell<FlatColumnBatch> {
-        private final long firstRow;
+    private static final class TestCell extends BatchCell<FlatColumnBatch> {
+        /// The cell's batch, kept for the assertions past the cell's release.
         private final FlatColumnBatch batch;
-        private long batchIndex = -1;
 
         TestCell(long firstRow, FlatColumnBatch batch) {
-            this.firstRow = firstRow;
+            super(null, false, firstRow);
             this.batch = batch;
-        }
-
-        @Override
-        public long firstRow() {
-            return firstRow;
-        }
-
-        @Override
-        public long batchIndex() {
-            return batchIndex;
-        }
-
-        @Override
-        public void batchIndex(long index) {
-            batchIndex = index;
-        }
-
-        @Override
-        public FlatColumnBatch columnBatch() {
-            return batch;
-        }
-
-        @Override
-        public void release() {
+            columnBatch(batch);
         }
     }
 }
