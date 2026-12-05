@@ -33,7 +33,6 @@ import dev.hardwood.internal.reader.step.ByteSource;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ParquetReadException;
-import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 import jdk.jfr.Event;
 
@@ -93,7 +92,6 @@ final class RowGroupPlanner {
     private final HeaderScanner scanner;
     private final ColumnContext columns;
     private final BatchPlan batchPlan;
-    private final ColumnSchema[] schemas;
     private final List<Unit> units = new ArrayList<>();
     /// the rows a unit not yet planned is taken to keep, for the look-ahead
     private final KeptRowsEstimate keptEstimate;
@@ -125,13 +123,13 @@ final class RowGroupPlanner {
     private final PreparedRead.SkipLanding landing;
 
     RowGroupPlanner(JobScheduler scheduler, RangeFetcher fetcher, BatchPublisher publisher, ReadFailure readFailure,
-                    PageTracker tracker, HeaderScanner scanner, ColumnContext columns, BatchPlan batchPlan, ColumnSchema[] schemas, boolean[] filterOnly, RowGroupPruning pruning,
+                    PageTracker tracker, HeaderScanner scanner, ColumnContext columns, BatchPlan batchPlan, boolean[] filterOnly, RowGroupPruning pruning,
                     long budget, boolean filteredRead, PreparedRead.SkipLanding landing) {
         this.budget = budget;
         this.keptEstimate = new KeptRowsEstimate(batchPlan.capacity());
         this.filteredRead = filteredRead;
         this.landing = landing;
-        this.pages = new PagePlanner(schemas, columns.forms(), filterOnly, pruning);
+        this.pages = new PagePlanner(columns, filterOnly, pruning);
         this.pruning = pruning;
         this.scheduler = scheduler;
         this.publisher = publisher;
@@ -141,7 +139,6 @@ final class RowGroupPlanner {
         this.scanner = scanner;
         this.columns = columns;
         this.batchPlan = batchPlan;
-        this.schemas = schemas;
     }
 
     /// Lists `filtered`, the row groups of a file, `file`, that its statistics keep, as units
@@ -178,9 +175,9 @@ final class RowGroupPlanner {
             // the leading rows of a skip the plan cannot mask are read, and the reader drops them
             long first = landed ? landing.maskedRows() : 0;
             long end = leading + Math.min(rg.numRows() - leading, budget);
-            ColumnChunk[] chunks = new ColumnChunk[schemas.length];
-            for (int c = 0; c < schemas.length; c++) {
-                chunks[c] = rg.columns().get(ordinals.fileOrdinal(schemas[c].columnIndex()));
+            ColumnChunk[] chunks = new ColumnChunk[columns.count()];
+            for (int c = 0; c < columns.count(); c++) {
+                chunks[c] = rg.columns().get(ordinals.fileOrdinal(columns.schema(c).columnIndex()));
             }
             UnitListing u = new UnitListing(file, fileIndex, fileSchema, ordinals, rg, kept.fileRowGroupIndex(),
                     from + listings.size(), sequence, kept.alwaysMatches(), kept.leafDecisions(), kept.bloomFilterColumns(),
@@ -217,9 +214,9 @@ final class RowGroupPlanner {
         }
         BitSet columnIndexes = RowGroupPruning.columnIndexColumns(u, pruning.pageFiltering(u));
         BitSet offsetIndexes = (BitSet) columnIndexes.clone();
-        for (int c = 0; c < schemas.length; c++) {
+        for (int c = 0; c < columns.count(); c++) {
             if (!pages.filterOnly(c) || !kept.alwaysMatches()) {
-                offsetIndexes.set(u.columnOrdinals().fileOrdinal(schemas[c].columnIndex()));
+                offsetIndexes.set(u.columnOrdinals().fileOrdinal(columns.schema(c).columnIndex()));
             }
         }
         for (int o = offsetIndexes.nextSetBit(0); o >= 0; o = offsetIndexes.nextSetBit(o + 1)) {
@@ -374,7 +371,7 @@ final class RowGroupPlanner {
     private void pruned(Unit.BloomAndDictionaryPruning p, RowGroupPruning.Arrival arrival) {
         List<Event> events = arrival.dropEvent() == null ? List.of() : List.of(arrival.dropEvent());
         if (arrival.dropped()) {
-            set(new Unit.Planned(p.listing(), UnitPlan.empty(schemas.length, RowRanges.NONE), events));
+            set(new Unit.Planned(p.listing(), UnitPlan.empty(columns.count(), RowRanges.NONE), events));
             batchPlanned();
             return;
         }
@@ -582,20 +579,20 @@ final class RowGroupPlanner {
         }
         // a unit with no parts (it keeps no row, or lies past the read's row limit) reads no page
         Unit.Batched p = new Unit.Batched(u, parts.partCount() == 0
-                ? UnitPlan.empty(schemas.length, planned.plan().rows()) : planned.plan(), parts, planned.events());
+                ? UnitPlan.empty(columns.count(), planned.plan().rows()) : planned.plan(), parts, planned.events());
         set(p);
         if (parts.endsRead()) {
             // the row cap ends the read in it: no further file is listed
             budget = 0;
         }
-        BitSet skipped = new BitSet(schemas.length);
-        for (int c = 0; c < schemas.length; c++) {
+        BitSet skipped = new BitSet(columns.count());
+        for (int c = 0; c < columns.count(); c++) {
             if (pages.skips(u, c)) {
                 skipped.set(c);
             }
         }
         publisher.add(parts, skipped);
-        for (int c = 0; c < schemas.length; c++) {
+        for (int c = 0; c < columns.count(); c++) {
             if (p.plan().dictionaries()[c] instanceof DictionaryPlan.Preloaded preloaded) {
                 chargePreloaded(p, c, preloaded.values());
             }

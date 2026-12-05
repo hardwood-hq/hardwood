@@ -85,7 +85,7 @@ public final class ReadEngine implements Closeable {
 
     /// Starts `read`'s decoded columns; see [PreparedRead#start]. Closes what it started where its
     /// first file's listing fails, before the failure propagates.
-    ReadEngine(PreparedRead read, ProjectedSchema decoded, List<NestedLevelComputer.Layers> layers,
+    ReadEngine(PreparedRead read, List<NestedLevelComputer.Layers> layers,
                boolean fixedListFastPathEnabled, boolean widensFloat16, int batchSize,
                long budgetRows,
                List<BatchExchange> exchanges, ColumnBatchMatcher[] filters, Runnable closeListener)
@@ -94,6 +94,7 @@ public final class ReadEngine implements Closeable {
         HardwoodContextImpl context = read.context();
         FileSchema schema = read.schema();
         ResolvedPredicate filter = read.filter();
+        ProjectedSchema decoded = read.projection().decoded();
         long limit = read.limit();
         // a context of zero threads runs the read's CPU jobs on a queue of its own
         ReadQueue readQueue = context.hasPool() ? null : new ReadQueue(context);
@@ -126,7 +127,7 @@ public final class ReadEngine implements Closeable {
                 read.pruning().prunesByMetadata() ? PageDropPredicates.byColumn(filter) : Map.of());
         planner = new RowGroupPlanner(scheduler, fetcher, publisher, readFailure, tracker, scanner, columns,
                 new BatchPlan(batchSize, BatchPlan.endsBatchesAtRowGroupBoundaries(forms),
-                        filter != null, BatchPlan.raiseCap(limit, read.leadingRows())), schemas, filterOnly,
+                        filter != null, BatchPlan.raiseCap(limit, read.leadingRows())), filterOnly,
                 read.pruning(), limit > 0 ? limit : Long.MAX_VALUE, filter != null, read.landing());
         footers = new FooterReader(read.files(), scheduler, planner, readFailure, read.compatibility(), filter,
                 read.pruning(), limit > 0, driver::submitOrAbandon);

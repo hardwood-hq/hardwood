@@ -26,7 +26,6 @@ import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.plan.ReadEngines;
-import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.FilterPredicate;
@@ -67,8 +66,7 @@ class RowCapRetentionTest {
         layers.add(null);
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2);
              ReadEngine engine = ReadEngines.prepared(List.of(file), context, ColumnProjection.all(),
-                     FilterPredicate.gtEq("v", 0L), 10).start(ProjectedSchema.create(SCHEMA, ColumnProjection.all()),
-                     layers, false, false, BATCH_SIZE, BATCH_SIZE, List.of(exchange), null)) {
+                     FilterPredicate.gtEq("v", 0L), 10).start(layers, false, false, BATCH_SIZE, BATCH_SIZE, List.of(exchange), null)) {
             long rows = 0;
             Object batch;
             while ((batch = exchange.poll()) != null && ((FlatColumnBatch) batch).recordCount > 0) {

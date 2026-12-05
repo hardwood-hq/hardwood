@@ -29,7 +29,6 @@ import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.reader.plan.ReadEngines;
-import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
@@ -108,11 +107,10 @@ class FlatBinaryViewsTest {
                         b.matches = new long[1];
                         return b;
                     }, batch -> ((FlatColumnBatch) batch).capacity, 10);
-            ProjectedSchema decoded = ProjectedSchema.create(schema, ColumnProjection.all());
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             flat.add(null);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context, ColumnProjection.all(), null, 0);
-            try (ReadEngine engine = prepared.start(decoded, flat, false, false, 10, 10,
+            try (ReadEngine engine = prepared.start(flat, false, false, 10, 10,
                     List.of(exchange), new ColumnBatchMatcher[]{ filter })) {
                 List<BinaryBatchValues> batches = new ArrayList<>();
                 FlatColumnBatch batch;

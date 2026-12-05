@@ -26,10 +26,7 @@ import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.plan.ReadEngines;
-import dev.hardwood.internal.schema.ProjectedSchema;
-import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnProjection;
-import dev.hardwood.schema.FileSchema;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -82,13 +79,9 @@ class SpeculativeErrorTest {
     /// row.
     private static ReadEngine start(PreparedRead read, BatchExchange exchange)
             throws IOException {
-        FileSchema schema;
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(FILE))) {
-            schema = reader.getFileSchema();
-        }
         List<NestedLevelComputer.Layers> flat = new ArrayList<>();
         flat.add(null);
-        return read.start(ProjectedSchema.create(schema, ROW), flat, false, false, 10, 1,
+        return read.start(flat, false, false, 10, 1,
                 List.of(exchange), null);
     }
 

@@ -95,8 +95,11 @@ final class NestedFill {
             repetitionLevels = column.maxRepetitionLevel() > 0 ? viewLevels.repetitionLevels(values) : null;
         }
 
+        int valueOffset = 0;
         for (int i = 0; i < segments.size(); i++) {
-            copyLevels(segments.get(i), definitionLevels, repetitionLevels, maxDefinitionLevel);
+            NestedSegment segment = segments.get(i);
+            copyLevels(segment, valueOffset, definitionLevels, repetitionLevels, maxDefinitionLevel);
+            valueOffset += segment.values();
         }
         if (layers.vectorLength() != FiniteVectors.NONE) {
             requireVectorLength(segments, layers.vectorLength(), fixedWidth ? k : 0, definitionLevels,
@@ -149,11 +152,13 @@ final class NestedFill {
     private static int[] recordOffsets(List<NestedSegment> segments, int records, int values) {
         int[] offsets = new int[records + 1];
         int written = 0;
+        int valueOffset = 0;
         for (int i = 0; i < segments.size(); i++) {
             NestedSegment segment = segments.get(i);
-            segment.page.decoded.recordStarts(segment.recordStart, segment.recordEnd, offsets,
-                    segment.cellRecordOffset, segment.cellValueOffset - segment.valueStart);
+            segment.page.decoded.recordStarts(segment.recordStart, segment.recordEnd, offsets, written,
+                    valueOffset - segment.valueStart);
             written += segment.recordEnd - segment.recordStart;
+            valueOffset += segment.values();
         }
         if (written != records) {
             throw new IllegalStateException("A cell's segments hold " + written + " records where the cell has "
@@ -174,9 +179,11 @@ final class NestedFill {
         if (wrong == null) {
             return;
         }
+        int valueEnd = 0;
         for (int i = 0; i < segments.size(); i++) {
             NestedSegment segment = segments.get(i);
-            if (wrong.position() < segment.cellValueOffset + segment.values()) {
+            valueEnd += segment.values();
+            if (wrong.position() < valueEnd) {
                 throw new SegmentFillException(segment.page, wrong.failure());
             }
         }
@@ -270,12 +277,12 @@ final class NestedFill {
         return end - valueStart;
     }
 
-    /// Writes the segment's levels into the arrays given, each `null` when it is not written.
-    private static void copyLevels(NestedSegment segment, int[] definitionLevels, int[] repetitionLevels,
+    /// Writes the segment's levels into the arrays given from position `dest`, each `null` when it
+    /// is not written.
+    private static void copyLevels(NestedSegment segment, int dest, int[] definitionLevels, int[] repetitionLevels,
                                    int maxDefinitionLevel) {
         PageDecoder.DecodedPage decoded = segment.page.decoded;
         int from = segment.valueStart;
-        int dest = segment.cellValueOffset;
         int length = segment.values();
         int k = decoded.fixedListK();
         if (definitionLevels != null) {

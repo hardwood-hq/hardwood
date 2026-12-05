@@ -18,7 +18,6 @@ import dev.hardwood.internal.io.HeldBytes;
 import dev.hardwood.internal.io.ReadRanges;
 import dev.hardwood.internal.predicate.LogContext;
 import dev.hardwood.internal.predicate.PageFilterEvaluator;
-import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.DictionaryParser;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
@@ -32,27 +31,23 @@ import dev.hardwood.jfr.PageFilterEvent;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.PageLocation;
 import dev.hardwood.reader.ParquetReadException;
-import dev.hardwood.schema.ColumnSchema;
 import jdk.jfr.Event;
 
 /// Plans a unit's pages and ranges on its plan job, once its page index has arrived: each decoded
 /// column's pages and dictionary page from its OffsetIndex, kept by the rows it reads (its
 /// listing's rows, which the ColumnIndex narrows to those its filter can match), and the ranges
 /// they are fetched in, coalesced. Also gives the planner a unit's checked chunk extents, on its
-/// pruning job, and the columns a unit skips. Holds no state of the read.
+/// pruning job, and the columns a unit skips. Changes no state of the read.
 final class PagePlanner {
 
-    private final ColumnSchema[] schemas;
-    /// per column, the form its values and dictionary entries take in the read
-    private final BatchValueForm[] forms;
+    private final ColumnContext columns;
     /// per decoded column, whether only the filter reads it
     private final boolean[] filterOnly;
     private final RowGroupPruning pruning;
     private final int maxSpan = CoalescingPolicy.maxSpanBytes();
 
-    PagePlanner(ColumnSchema[] schemas, BatchValueForm[] forms, boolean[] filterOnly, RowGroupPruning pruning) {
-        this.forms = forms;
-        this.schemas = schemas;
+    PagePlanner(ColumnContext columns, boolean[] filterOnly, RowGroupPruning pruning) {
+        this.columns = columns;
         this.filterOnly = filterOnly;
         this.pruning = pruning;
     }
@@ -71,10 +66,10 @@ final class PagePlanner {
     /// `u`'s chunks' extents, checked to lie in its file.
     CoalescingPolicy.Extent[] extents(UnitListing u) throws IOException {
         u.requireSameFile();
-        CoalescingPolicy.Extent[] extents = new CoalescingPolicy.Extent[schemas.length];
-        for (int c = 0; c < schemas.length; c++) {
+        CoalescingPolicy.Extent[] extents = new CoalescingPolicy.Extent[columns.count()];
+        for (int c = 0; c < columns.count(); c++) {
             ColumnChunk chunk = u.chunks()[c];
-            extents[c] = new CoalescingPolicy.Extent(c, schemas[c].fieldPath().toString(), chunk.chunkStartOffset(),
+            extents[c] = new CoalescingPolicy.Extent(c, columns.schema(c).fieldPath().toString(), chunk.chunkStartOffset(),
                     chunk.chunkStartOffset() + chunk.metaData().totalCompressedSize());
         }
         return extents(u, extents);
@@ -93,7 +88,7 @@ final class PagePlanner {
         }
         RowRanges matching = PageFilterEvaluator.computeMatchingRows(u.columnOrdinals().filter(), u.metaData(),
                 indexes, new LogContext(u.file().name(), u.rowGroup()), u.columnOrdinals().boundsReadability());
-        return matching.isAll() || matching.isEmpty() || UnitPlan.takesMask(schemas, u.chunks())
+        return matching.isAll() || matching.isEmpty() || UnitPlan.takesMask(columns.schemas(), u.chunks())
                 ? matching : RowRanges.ALL;
     }
 
@@ -112,7 +107,7 @@ final class PagePlanner {
         // whether a predicate narrowed the pages, which is what a page filter event reports
         boolean pageFiltered = !matching.isAll();
         RowRanges rows = matching.intersect(u.rows());
-        int n = schemas.length;
+        int n = columns.count();
         List<NeededPage>[] pages = new List[n];
         DictionaryPlan[] dictionaries = new DictionaryPlan[n];
         List<CoalescingPolicy.Need> needs = new ArrayList<>();
@@ -122,14 +117,14 @@ final class PagePlanner {
         String[] names = new String[n];
         for (int c = 0; c < n; c++) {
             ColumnChunk chunk = u.chunks()[c];
-            String path = schemas[c].fieldPath().toString();
-            names[c] = schemas[c].name();
-            int ordinal = u.columnOrdinals().fileOrdinal(schemas[c].columnIndex());
+            String path = columns.schema(c).fieldPath().toString();
+            names[c] = columns.schema(c).name();
+            int ordinal = u.columnOrdinals().fileOrdinal(columns.schema(c).columnIndex());
             long extentStart = chunk.chunkStartOffset();
             if (p.dictionaries() != null && p.dictionaries().loaded(ordinal) != null) {
                 long pageEnd = p.dictionaries().loadedPageEnd(ordinal);
                 dictionaries[c] = new DictionaryPlan.Preloaded(
-                        Dictionary.inForm(p.dictionaries().loaded(ordinal), schemas[c], forms[c]), pageEnd);
+                        Dictionary.inForm(p.dictionaries().loaded(ordinal), columns.schema(c), columns.form(c)), pageEnd);
                 extentStart = pageEnd;
             }
             extents[c] = new CoalescingPolicy.Extent(c, path, extentStart,
@@ -147,7 +142,7 @@ final class PagePlanner {
                 List<PageLocation> all = indexes.offsetIndex(ordinal).pageLocations();
                 pages[c] = indexes.neededPages(ordinal, rows);
                 if (pageFiltered) {
-                    events.add(pageFilterEvent(u, schemas[c].name(), all.size(), pages[c].size()));
+                    events.add(pageFilterEvent(u, columns.schema(c).name(), all.size(), pages[c].size()));
                 }
                 if (!all.isEmpty() && dictionaries[c] == null) {
                     long firstDataPage = all.getFirst().offset();

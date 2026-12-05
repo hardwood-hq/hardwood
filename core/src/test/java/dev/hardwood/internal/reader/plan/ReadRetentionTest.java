@@ -60,7 +60,7 @@ class ReadRetentionTest {
                 exchanges.add(BatchExchange.detachingFlat(first.schema().getColumn(column).name(), BATCH_SIZE));
                 flat.add(null);
             }
-            try (ReadEngine engine = prepared.start(decoded, flat, false, false, BATCH_SIZE,
+            try (ReadEngine engine = prepared.start(flat, false, false, BATCH_SIZE,
                     BATCH_SIZE, exchanges, null)) {
                 int read = 0;
                 while (takeBatch(exchanges)) {
