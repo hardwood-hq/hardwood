@@ -31,6 +31,7 @@ final class LongChunkValues extends ChunkValues {
     private int size;
     private int windowBase;
     private int windowLength;
+    private int pageMaxIndex;
 
     LongChunkValues(boolean buildDictionary, boolean unsignedOrder, int startingCapacity) {
         this.unsignedOrder = unsignedOrder;
@@ -49,12 +50,18 @@ final class LongChunkValues extends ChunkValues {
     }
 
     private long valueAt(int index) {
+        return window[windowOffset(index)];
+    }
+
+    /// The offset in the window of the value at `index`, refilling the window from `index` when it
+    /// lies past what the window holds. Indices only move forward between two calls of [#reset].
+    private int windowOffset(int index) {
         if (index >= windowBase + windowLength) {
             windowBase = index;
             windowLength = Math.min(window.length, size - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
-        return window[index - windowBase];
+        return index - windowBase;
     }
 
     @Override
@@ -71,10 +78,13 @@ final class LongChunkValues extends ChunkValues {
 
     @Override
     void internRun(int from, int count, int[] indices, int at) {
-        for (int i = 0; i < count; i++) {
-            long value = valueAt(from + i);
-            int index = dictionary.indexOf(value);
-            indices[at + i] = index >= 0 ? index : dictionary.add(value);
+        checkRun(from, count, size);
+        int done = 0;
+        while (done < count) {
+            int offset = windowOffset(from + done);
+            int taken = Math.min(count - done, windowLength - offset);
+            dictionary.internRun(window, offset, taken, indices, at + done);
+            done += taken;
         }
     }
 
@@ -140,11 +150,7 @@ final class LongChunkValues extends ChunkValues {
 
     @Override
     void reinternStored(int[] indices) {
-        for (int i = 0; i < plainCount; i++) {
-            long value = plain[i];
-            int index = dictionary.indexOf(value);
-            indices[i] = index >= 0 ? index : dictionary.add(value);
-        }
+        dictionary.internRun(plain, 0, plainCount, indices, 0);
         plainCount = 0;
     }
 
@@ -182,24 +188,31 @@ final class LongChunkValues extends ChunkValues {
         return PageBounds.finish(statistics, page, valueCount, nullCount);
     }
 
-    /// Takes the bounds of a page whose values are the dictionary entries `indices` names. It has a
-    /// method of its own, apart from [#plainBounds], for the reason [ChunkValues#pageStatistics]
-    /// gives.
+    /// Takes the bounds of a page whose values are the dictionary entries `indices` names, and its
+    /// largest index in the same pass ([#pageMaxIndex]), so a dictionary page is read once whatever
+    /// its dictionary's size. It has a method of its own, apart from [#plainBounds], for the reason
+    /// [ChunkValues#pageStatistics] gives.
     private void dictionaryBounds(LongStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
         long[] entries = dictionary.values();
         int end = valueFrom + valueCount;
         long flip = unsignedOrder ? Long.MIN_VALUE : 0;
         long min = Long.MAX_VALUE;
         long max = Long.MIN_VALUE;
+        int maxIndex = 0;
         for (int i = valueFrom; i < end; i++) {
-            long value = entries[indices[i]] ^ flip;
+            int index = indices[i];
+            long value = entries[index] ^ flip;
             if (value < min) {
                 min = value;
             }
             if (value > max) {
                 max = value;
             }
+            if (index > maxIndex) {
+                maxIndex = index;
+            }
         }
+        pageMaxIndex = maxIndex;
         page.acceptPage(min ^ flip, max ^ flip, valueCount);
     }
 
@@ -223,14 +236,13 @@ final class LongChunkValues extends ChunkValues {
     }
 
     @Override
-    PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
-                                        long nullCount) {
-        LongStatisticsCollector page = new LongStatisticsCollector(unsignedOrder);
-        long[] values = dictionary.values();
-        for (int k = 0; k < distinct; k++) {
-            page.accept(values[entries[k]]);
-        }
-        return PageBounds.finish(statistics, page, valueCount, nullCount);
+    boolean takesPageMaxIndex() {
+        return true;
+    }
+
+    @Override
+    int pageMaxIndex() {
+        return pageMaxIndex;
     }
 
     @Override

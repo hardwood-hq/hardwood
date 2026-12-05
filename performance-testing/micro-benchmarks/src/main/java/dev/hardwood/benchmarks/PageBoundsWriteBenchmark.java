@@ -49,7 +49,7 @@ import dev.hardwood.writer.WriterConfig;
 /// | Parameter | Values | What it selects |
 /// |---|---|---|
 /// | `type` | `INT32` / `INT64` / `FLOAT` / `DOUBLE` | the physical type of both columns, and so the encoder whose bounds loops run |
-/// | `distinct` | 1,000 / 100,000 | the dictionary's entries per row group; above 65,536 a page's bounds are taken value by value through the dictionary, below it once per distinct entry |
+/// | `distinct` | 1,000 / 100,000 | the dictionary's entries per row group, which a page's bounds are read through value by value: 1,000 stay in the first-level cache, 100,000 do not |
 ///
 /// The file has 8 row groups of 1,000,000 rows. `id` draws its values at random from `distinct`
 /// values per row group, so a page's values name entries all over the dictionary; `payload`

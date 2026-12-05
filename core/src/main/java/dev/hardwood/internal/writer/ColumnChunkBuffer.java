@@ -834,9 +834,12 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         // A dictionary chunk's values are its indices, one width whatever the values behind them
         // were, so its store's offsets say nothing about what its pages carry.
         int[] valueOffsets = hasDictionary ? null : values.storedValueOffsets();
-        // A dictionary small enough to track per entry is scanned page by page for the distinct
-        // entries each page names, so its statistics compare each entry once rather than each value.
-        boolean trackEntries = hasDictionary && dictionarySize <= MAX_TRACKED_DICTIONARY_ENTRIES;
+        // A numeric dictionary page is read once, value by value, for its bounds and its largest
+        // index together. Any other dictionary small enough to track per entry is scanned page by
+        // page for the distinct entries each page names, so its statistics compare each entry once
+        // rather than each value.
+        boolean scanValues = hasDictionary && values.takesPageMaxIndex();
+        boolean trackEntries = hasDictionary && !scanValues && dictionarySize <= MAX_TRACKED_DICTIONARY_ENTRIES;
         ColumnIndexBuilder columnIndex = new ColumnIndexBuilder(values, boundedStatistics);
         SizeStatisticsBuilder sizes = new SizeStatisticsBuilder(column);
         byte[] repetitions = maxRepLevel > 0 ? repLevels.array() : null;
@@ -853,7 +856,11 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
                 int valueCount = (int) cut;
                 long nulls = entries - valueCount;
                 int maxIndex = 0;
-                if (trackEntries) {
+                if (scanValues) {
+                    columnIndex.add(values.pageStatistics(indices, valueFrom, valueCount, nulls));
+                    maxIndex = values.pageMaxIndex();
+                }
+                else if (trackEntries) {
                     int distinct = collectPageEntries(valueFrom, valueCount, dictionarySize);
                     maxIndex = pageMaxIndex;
                     columnIndex.add(values.dictionaryPageStatistics(pageEntries, pageEntryOccurrences, distinct,

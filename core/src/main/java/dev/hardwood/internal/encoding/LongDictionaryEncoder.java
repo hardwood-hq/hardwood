@@ -16,7 +16,9 @@ import java.util.Arrays;
 ///
 /// Backed by an open-addressed value → index hash table (primitive, no boxing); the distinct
 /// values are also kept in index order so the dictionary page can be `PLAIN`-encoded directly
-/// from [#values].
+/// from [#values]. The writer interns a run of present values through
+/// [#internRun(long\[\], int, int, int\[\], int)] or its `double[]` counterpart, and a single
+/// one through [#indexOf] / [#add].
 public final class LongDictionaryEncoder {
 
     private static final int EMPTY = -1;
@@ -60,6 +62,80 @@ public final class LongDictionaryEncoder {
             resizeTable();
         }
         return index;
+    }
+
+    /// Interns `input[from, from + count)`, writing each value's index to `indices` from `at`:
+    /// what [#indexOf] and, for a value not yet seen, [#add] give for each of them in turn. The
+    /// caller bounds `count` so that the dictionary cannot pass [DictionaryEncoder#MAX_SIZE] part
+    /// way through.
+    public void internRun(long[] input, int from, int count, int[] indices, int at) {
+        int done = 0;
+        while (done < count) {
+            done += indexSeenPrefix(input, from + done, count - done, indices, at + done);
+            if (done < count) {
+                indices[at + done] = add(input[from + done]);
+                done++;
+            }
+        }
+    }
+
+    /// Writes the indices of the leading values of `input[from, from + count)` that have been seen
+    /// to `indices` from `at`, and returns how many there are: `count`, or the offset of the first
+    /// value not yet seen. Stopping there keeps [#add], and the reload of the table a call to it
+    /// forces, out of this loop, which holds the table in locals for the whole run.
+    private int indexSeenPrefix(long[] input, int from, int count, int[] indices, int at) {
+        long[] slotValue = this.slotValue;
+        int[] slotIndex = this.slotIndex;
+        int mask = this.mask;
+        int shift = this.shift;
+        for (int i = 0; i < count; i++) {
+            long value = input[from + i];
+            int slot = DictionarySlots.home(value, shift);
+            int index;
+            while ((index = slotIndex[slot]) != EMPTY && slotValue[slot] != value) {
+                slot = (slot + 1) & mask;
+            }
+            if (index == EMPTY) {
+                return i;
+            }
+            indices[at + i] = index;
+        }
+        return count;
+    }
+
+    /// [#internRun(long\[\], int, int, int\[\], int)] for `DOUBLE` values, which intern by their raw bit pattern.
+    public void internRun(double[] input, int from, int count, int[] indices, int at) {
+        int done = 0;
+        while (done < count) {
+            done += indexSeenPrefix(input, from + done, count - done, indices, at + done);
+            if (done < count) {
+                indices[at + done] = add(Double.doubleToRawLongBits(input[from + done]));
+                done++;
+            }
+        }
+    }
+
+    /// [#indexSeenPrefix(long\[\], int, int, int\[\], int)] for `DOUBLE` values, by their raw bit
+    /// pattern. A loop of its own rather than a conversion of the run into `long` values first, which
+    /// would cost every `DOUBLE` column an array to convert into.
+    private int indexSeenPrefix(double[] input, int from, int count, int[] indices, int at) {
+        long[] slotValue = this.slotValue;
+        int[] slotIndex = this.slotIndex;
+        int mask = this.mask;
+        int shift = this.shift;
+        for (int i = 0; i < count; i++) {
+            long value = Double.doubleToRawLongBits(input[from + i]);
+            int slot = DictionarySlots.home(value, shift);
+            int index;
+            while ((index = slotIndex[slot]) != EMPTY && slotValue[slot] != value) {
+                slot = (slot + 1) & mask;
+            }
+            if (index == EMPTY) {
+                return i;
+            }
+            indices[at + i] = index;
+        }
+        return count;
     }
 
     /// Empties the dictionary for a new column chunk, keeping the hash table and value array

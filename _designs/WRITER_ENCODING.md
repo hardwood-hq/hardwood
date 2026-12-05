@@ -165,7 +165,7 @@ Tests: `WriterDictionaryProbeTest`, `FlatAppendTest`, `ChunkValuesReinternTest`,
 
 A value is interned by a primitive key wherever its type allows: `INT32` and `FLOAT` (its raw bits) through `DictionaryEncoder`, `INT64` and `DOUBLE` through `LongDictionaryEncoder`, a `FIXED_LEN_BYTE_ARRAY` of at most eight bytes, such as a `FLOAT16` or a small decimal, through `FixedWidthDictionaryEncoder`, keyed by its bytes read as a `long`, and any other binary value by content through `BinaryDictionaryEncoder`. The two binary dictionaries (`BinaryDictionary`) assign every value the same index and retain the same bytes for the same values, so which of them a column uses changes neither the file nor where its row groups are cut. A key of at most two bytes indexes a table of one entry per possible key, which a lookup reads without hashing or probing, once the hash table would grow to half the key space: a column of few distinct values keeps the hash table rather than holding an entry for every key, and from that point on the direct table is no larger than `BinaryDictionaryEncoder`'s would be.
 
-Tests: `FixedWidthDictionaryEncoderTest`, `ChunkValuesReinternTest`.
+Tests: `DictionaryEncoderTest`, `LongDictionaryEncoderTest`, `FixedWidthDictionaryEncoderTest`, `ChunkValuesReinternTest`.
 
 ### Dictionary size
 
@@ -229,7 +229,7 @@ Tests: `WriterCompressionTest`, `CompressionTest`, `CompressorFactoryTest`, `Wri
 
 ## Statistics
 
-Every column chunk carries a `Statistics`, independent of encoding. Statistics are taken at flush, page by page, from the values the chunk holds: the stored values, or for a dictionary chunk the dictionary entries its indices name. A dictionary chunk's page is first scanned for the distinct entries it names, with how often each occurs, and its largest index, which the page's bit width also needs; its bounds are then taken over those entries, so a page compares each entry once however often it repeats. The scan marks entries in two `int` arrays sized to the dictionary, so a dictionary too large to mark that way is taken value by value instead. A `BOOLEAN` page's bounds follow from counting its set bits a word at a time. Each page's collector is merged into the chunk's (`StatisticsCollector.merge`), so a value is compared once and the chunk's statistics and its page index describe the same bounds. `StatisticsWriter` emits:
+Every column chunk carries a `Statistics`, independent of encoding. Statistics are taken at flush, page by page, from the values the chunk holds: the stored values, or for a dictionary chunk the dictionary entries its indices name. A numeric dictionary chunk's page (`INT32`, `INT64`, `FLOAT`, `DOUBLE`) is read once, value by value through the dictionary, for its bounds and for its largest index, which the page's bit width also needs: comparing a numeric entry costs no more than finding out whether the page has named it before. A `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` dictionary chunk's page is first scanned for the distinct entries it names, with how often each occurs, and its largest index; its bounds are then taken over those entries, so a page compares each entry once however often it repeats. The scan marks entries in two `int` arrays sized to the dictionary, so a dictionary too large to mark that way is taken value by value instead. A `BOOLEAN` page's bounds follow from counting its set bits a word at a time. Each page's collector is merged into the chunk's (`StatisticsCollector.merge`), so a value is compared once and the chunk's statistics and its page index describe the same bounds. `StatisticsWriter` emits:
 
 | Field | Written |
 |---|---|
@@ -287,7 +287,7 @@ The count is written only where it is exact, since the format asks for the count
 
 The footer carries `column_orders` with one `TYPE_DEFINED_ORDER` per leaf column, in schema order (`ParquetFileWriter.columnOrders`), since the format leaves `min_value` / `max_value` undefined without it. It is the order every collector implements, the floating-point ones included. `IEEE754_TOTAL_ORDER` does not describe these bounds: it requires the exact smallest and largest non-`NaN` values, where the collectors normalize zero bounds, and the smallest and largest `NaN` as the bounds of an all-`NaN` chunk, where the collectors record none.
 
-Tests: `WriterStatisticsTest`, `WriterLogicalTypeStatisticsTest`, `WriterFixedWidthTypeRoundTripTest`, `WriterVariableWidthTypeRoundTripTest`, `WriterFlba12TimestampTest`, `WriterDictionaryTest`.
+Tests: `WriterStatisticsTest`, `ChunkValuesPageMaxIndexTest`, `WriterLogicalTypeStatisticsTest`, `WriterFixedWidthTypeRoundTripTest`, `WriterVariableWidthTypeRoundTripTest`, `WriterFlba12TimestampTest`, `WriterDictionaryTest`.
 
 ## Size statistics
 

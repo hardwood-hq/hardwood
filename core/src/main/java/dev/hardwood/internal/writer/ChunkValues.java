@@ -151,12 +151,22 @@ abstract class ChunkValues {
         return capacity;
     }
 
+    /// Rejects a run `[from, from + count)` that passes the `size` values of the bound source, which
+    /// a subclass taking the run a window at a time would otherwise never finish.
+    static void checkRun(int from, int count, int size) {
+        if (from + count > size) {
+            throw new IllegalStateException(
+                    "Run [" + from + ", " + (from + count) + ") passes the " + size + " values of its source");
+        }
+    }
+
     /// The capacity of the fixed window a column reads its source through.
     ///
     /// The window is scratch, not storage: it is filled from the batch in bulk and read value by
-    /// value, so it needs to be long enough that a fill is a bulk copy and no longer. It spans
-    /// the smallest slice ([RowGroupBuffer#recordsPerSlice(int)]), so a wide schema's column fills
-    /// it once per slice and a narrow schema's, whose slices are longer, a few times.
+    /// value, or a segment at a time where a run is interned, so it needs to be long enough that a
+    /// fill is a bulk copy and no longer. It spans the smallest slice
+    /// ([RowGroupBuffer#recordsPerSlice(int)]), so a wide schema's column fills it once per slice
+    /// and a narrow schema's, whose slices are longer, a few times.
     ///
     /// It is held to the column's starting capacity as well, so that a schema wide enough for the
     /// per-column buffers to dominate does not pay a slice-sized window on every column. A window
@@ -283,21 +293,38 @@ abstract class ChunkValues {
     /// The numeric subclasses scan the two cases in a method each, keep the bounds in locals and hand
     /// them to the collector once per page. Two loops in one method share its profile, so the one
     /// a flush reaches second can be compiled before its call sites count as hot, and a call in it
-    /// then stays a call per value. `PageBoundsWriteBenchmark` measures that.
+    /// then stays a call per value. `PageBoundsWriteBenchmark` measures that. Their scan of a
+    /// dictionary page takes its largest index as well ([#takesPageMaxIndex]).
     ///
     /// @param nullCount the page's absent slots
     /// @return the page's bounds for the chunk's `ColumnIndex`
     abstract PageBounds pageStatistics(int[] indices, int valueFrom, int valueCount, long nullCount);
 
-    /// Collects the statistics of one data page of a dictionary chunk from the distinct entries it
-    /// names, and merges them into the chunk's: `entries[0, distinct)`, each occurring as often
+    /// Collects the statistics of one data page of a binary dictionary chunk from the distinct entries
+    /// it names, and merges them into the chunk's: `entries[0, distinct)`, each occurring as often
     /// as `occurrences` says, which only a `NaN` count depends on.
     ///
     /// @param valueCount the page's present values
     /// @param nullCount the page's absent slots
     /// @return the page's bounds for the chunk's `ColumnIndex`
-    abstract PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
-                                                 long nullCount);
+    PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
+                                        long nullCount) {
+        throw new IllegalStateException("Only a binary column takes its bounds entry by entry");
+    }
+
+    /// Whether [#pageStatistics] takes a dictionary page's largest index in the pass that takes its
+    /// bounds, and states it through [#pageMaxIndex]: the numeric types, whose entries cost a
+    /// comparison no more than an index does, so a page's values are read once and its entries are
+    /// not collected first.
+    boolean takesPageMaxIndex() {
+        return false;
+    }
+
+    /// The largest dictionary index of the page last given to [#pageStatistics] with its indices,
+    /// `0` for a page of no values.
+    int pageMaxIndex() {
+        throw new IllegalStateException("Only a numeric column takes a page's largest index with its bounds");
+    }
 
     /// The bytes of one data page's present values without the length prefix `PLAIN` gives each,
     /// as `unencoded_byte_array_data_bytes` counts them. The values are the stored values

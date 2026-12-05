@@ -27,17 +27,6 @@ final class LongStatisticsCollector extends StatisticsCollector<LongStatisticsCo
         this.bias = unsigned ? Long.MIN_VALUE : 0L;
     }
 
-    void accept(long value) {
-        long key = value ^ bias;
-        if (key < min) {
-            min = key;
-        }
-        if (key > max) {
-            max = key;
-        }
-        hasValues = true;
-    }
-
     /// Extends the statistics by one page whose bounds the caller has taken.
     ///
     /// @param low the page's least value in the column's order, ignored for a page without values
