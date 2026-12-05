@@ -36,9 +36,6 @@ sealed interface UnitStats {
     /// count yields [FilterDecision#MIGHT_MATCH] without one.
     long UNKNOWN_ROW_COUNT = -1;
 
-    /// The number of rows the unit covers, or [#UNKNOWN_ROW_COUNT].
-    long rowCount();
-
     /// The unit's min/max statistics, decoded as `leaf` reads them.
     MinMaxStats minMax(ResolvedPredicate leaf);
 

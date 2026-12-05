@@ -50,10 +50,16 @@ public final class BinaryComparator {
         return Arrays.compareUnsigned(a, aFrom, aTo, b, 0, b.length);
     }
 
-    /// Compare the slice `a[aFrom, aTo)` against all of `b` as big-endian two's complement values,
-    /// sign-extending the shorter to the longer exactly as [#compareSigned(byte[], byte[])] does: a
-    /// `BYTE_ARRAY` `DECIMAL` stores each value in the fewest bytes that hold it, so the widths
-    /// legitimately differ. An empty slice is the value zero.
+    /// Compare the slice `a[aFrom, aTo)` against all of `b` as big-endian two's complement signed
+    /// values, the order a `DECIMAL`'s unscaled value sorts in.
+    ///
+    /// The two may differ in length. A `FIXED_LEN_BYTE_ARRAY` decimal pads every value to the
+    /// column width, so its values always match; a `BYTE_ARRAY` decimal stores each value in the
+    /// fewest bytes that hold it, so `127` is one byte and `128` is two. Length is not magnitude
+    /// under that encoding — a byte-wise comparison would rank `0x7F` above `0x00 0x80` — so the
+    /// shorter value is sign-extended to the longer before the bytes are compared.
+    ///
+    /// An empty slice or array is the value zero.
     ///
     /// @return negative if the slice < b, zero if equal, positive if the slice > b
     public static int compareSigned(byte[] a, int aFrom, int aTo, byte[] b) {
@@ -125,22 +131,6 @@ public final class BinaryComparator {
     /// spelling of the literal's value holds different bytes.
     public static boolean sliceEquals(byte[] a, int aFrom, int aTo, byte[] b) {
         return Arrays.equals(a, aFrom, aTo, b, 0, b.length);
-    }
-
-    /// Compare two byte arrays as big-endian two's complement signed values, the order a
-    /// `DECIMAL`'s unscaled value sorts in.
-    ///
-    /// The two may differ in length. A `FIXED_LEN_BYTE_ARRAY` decimal pads every value to the
-    /// column width, so its values always match; a `BYTE_ARRAY` decimal stores each value in the
-    /// fewest bytes that hold it, so `127` is one byte and `128` is two. Length is not magnitude
-    /// under that encoding — a byte-wise comparison would rank `0x7F` above `0x00 0x80` — so the
-    /// shorter value is sign-extended to the longer before the bytes are compared.
-    ///
-    /// An empty array is the value zero.
-    ///
-    /// @return negative if a < b, zero if equal, positive if a > b
-    public static int compareSigned(byte[] a, byte[] b) {
-        return compareSigned(a, 0, a.length, b);
     }
 
     /// Compare two little-endian two's complement values of equal width, the order a
