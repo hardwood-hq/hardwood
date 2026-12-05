@@ -109,6 +109,10 @@ final class FooterReader {
     /// per file, its footer once started, until the consumer passes the file
     private final FooterLoad[] footers;
     private int nextList;
+    /// the files listed in order, which a read whose row limit is covered passes `nextList` over
+    private int listedTo;
+    /// the index past the last file whose footer has started
+    private int started;
     private int dropped;
     /// once set, another read's load ending starts nothing: the read is done with its footers
     private boolean closed;
@@ -157,6 +161,8 @@ final class FooterReader {
         }
         footers[0] = new Listed(null);
         nextList = 1;
+        listedTo = 1;
+        started = 1;
         if (count == 1 || !planner.budgetLeft()) {
             nextList = count;
             planner.listed();
@@ -174,6 +180,7 @@ final class FooterReader {
         for (int i = nextList; i < count && i <= reached + filesAhead && planner.budgetLeft(); i++) {
             if (footers[i] == null) {
                 footers[i] = WAITING;
+                started = Math.max(started, i + 1);
                 startFooter(i);
             }
         }
@@ -309,6 +316,7 @@ final class FooterReader {
                 break;
             }
             nextList++;
+            listedTo = nextList;
             if (!planner.budgetLeft()) {
                 // the row limit is covered: no further file is listed
                 nextList = count;
@@ -357,9 +365,10 @@ final class FooterReader {
 
     /// Gives up the loads whose next job is past `end`, where the read ends at its failure or
     /// at its last page, and has not started: no job past it starts, and other reads of the file
-    /// then load it themselves.
+    /// then load it themselves. A file loading lies past those listed in order and before the
+    /// last started, at most [#filesAhead] past the file the read has reached.
     void endAt(long end) {
-        for (int i = dropped; i < count; i++) {
+        for (int i = Math.max(dropped, listedTo); i < started; i++) {
             if (footers[i] instanceof Loading loading && loading.job().sequence() > end && scheduler.remove(loading.job())) {
                 loading.load().abandon();
                 returnCharge(loading);

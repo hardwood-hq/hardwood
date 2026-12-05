@@ -243,6 +243,7 @@ final class RowGroupPlanner {
                 List<RangeFetch> pruningPages = ranges(file, dictionaries.get(i - from), 1);
                 request(u, pruningPages);
                 units.add(new Unit.Listed(u, m.offsetIndexColumns(), m.columnIndexColumns(), w, pruningPages));
+                keptEstimate.listed(u.metaData().numRows());
             }
             request(w.first(), w.bloomFilters());
             for (int i = first; i < first + count; i++) {
@@ -402,7 +403,7 @@ final class RowGroupPlanner {
         fetcher.readersDone(done);
         units.set(u.listing().index(), u);
         if (u instanceof Unit.Planned p) {
-            keptEstimate.planned(p.keptRows(), p.listing().metaData().numRows());
+            keptEstimate.planned(p.listing().index(), p.keptRows(), p.listing().metaData().numRows());
         }
     }
 
@@ -435,28 +436,29 @@ final class RowGroupPlanner {
     /// counted in unit order: a planned unit by the rows it reads, one not yet planned by the rows
     /// it is taken to keep ([KeptRowsEstimate]), and past the units listed every row.
     long sequencePastBatched(long rows) {
-        return keptEstimate.sequencePast(nextBatched, units.size(), i -> units.get(i).listing().base(),
-                i -> units.get(i).listing().metaData().numRows(), this::plannedKept, endSequence, rows);
-    }
-
-    /// The rows unit `i` keeps once planned, `-1` before.
-    private long plannedKept(int i) {
-        return units.get(i) instanceof Unit.Planned p ? p.keptRows() : -1;
+        return keptEstimate.sequencePast(nextBatched, i -> units.get(i).listing().base(), endSequence, rows);
     }
 
     /// The file of the unit holding `sequence`, `-1` where none is listed; `consumer` where
     /// `sequence` is the consumer's first unpublished row, which only moves on, else a sequence
-    /// number at or past it.
+    /// number at or past it. A search over the units from the consumer's, which lie in base order.
     int fileAt(long sequence, boolean consumer) {
-        int i = consumerUnit;
-        while (i < units.size()
-                && units.get(i).listing().base() + units.get(i).listing().metaData().numRows() <= sequence) {
-            i++;
+        int low = consumerUnit;
+        int high = units.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            UnitListing u = units.get(mid).listing();
+            if (u.base() + u.metaData().numRows() <= sequence) {
+                low = mid + 1;
+            }
+            else {
+                high = mid;
+            }
         }
         if (consumer) {
-            consumerUnit = i;
+            consumerUnit = low;
         }
-        return i < units.size() ? units.get(i).listing().fileIndex() : -1;
+        return low < units.size() ? units.get(low).listing().fileIndex() : -1;
     }
 
     boolean allBatched() {

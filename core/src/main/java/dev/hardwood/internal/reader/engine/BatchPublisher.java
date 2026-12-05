@@ -146,6 +146,9 @@ final class BatchPublisher {
     /// the batched units, in unit order, from the first not done at index `firstSpan`
     private final List<Span> spans = new ArrayList<>();
     private int firstSpan;
+    /// the last unit batched that starts a batch, whose last batch a unit batched after it may
+    /// continue; `null` before any
+    private Span lastStarting;
     /// the index past the last batch of every unit batched
     private long planned;
     /// the rows every unit batched keeps, from the read's first
@@ -186,24 +189,18 @@ final class BatchPublisher {
         Span span = new Span(parts, skipped, planned);
         keptBatched = parts.readRow(parts.plannedRows());
         if (span.continues()) {
-            Span owner = continuedSpan(spans.size());
-            if (owner.madeAll()) {
-                continueBatch(owner, span);
+            if (lastStarting == null) {
+                throw new IllegalStateException("A row group continues a batch that is not open");
+            }
+            if (lastStarting.madeAll()) {
+                continueBatch(lastStarting, span);
             }
         }
         spans.add(span);
-        planned = span.end();
-    }
-
-    /// The span whose last batch the span at position `p` continues: the last before it that
-    /// starts a batch.
-    private Span continuedSpan(int p) {
-        for (int q = p - 1; q >= firstSpan; q--) {
-            if (spans.get(q).count() > 0) {
-                return spans.get(q);
-            }
+        if (span.count() > 0) {
+            lastStarting = span;
         }
-        throw new IllegalStateException("A row group continues a batch that is not open");
+        planned = span.end();
     }
 
     /// Extends `owner`'s last batch by `span`'s first part.
