@@ -75,11 +75,6 @@ public final class LongDictionaryEncoder {
         return size;
     }
 
-    /// The byte size of the dictionary body if `PLAIN`-encoded now (eight bytes per value).
-    public long byteSize() {
-        return (long) size * Long.BYTES;
-    }
-
     /// The distinct values in index order; only indices `[0, size)` are meaningful.
     public long[] values() {
         return values;

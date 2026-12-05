@@ -31,7 +31,6 @@ class DictionaryEncoderTest {
         assertThat(dict.indexOf(7)).isEqualTo(1);
         assertThat(dict.indexOf(-3)).isEqualTo(2);
         assertThat(dict.size()).isEqualTo(3);
-        assertThat(dict.byteSize()).isEqualTo(3L * Integer.BYTES);
         assertThat(Arrays.copyOf(dict.values(), dict.size())).containsExactly(42, 7, -3);
     }
 
