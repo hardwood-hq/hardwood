@@ -16,7 +16,7 @@ import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 /// Both children must be valid matchers for the column's batch — the composite
 /// is type-agnostic and delegates the `batch.values` cast to each child. The
 /// second child's mask goes to the batch's scratch bitmap at this composite's
-/// [#slot()], so the composite holds no state of its own and the tasks completing
+/// slot, so the composite holds no state of its own and the tasks completing
 /// a column's batches call it at once.
 public final class AndBatchMatcher implements ColumnBatchMatcher {
 
@@ -49,9 +49,5 @@ public final class AndBatchMatcher implements ColumnBatchMatcher {
 
     ColumnBatchMatcher second() {
         return second;
-    }
-
-    int slot() {
-        return slot;
     }
 }
