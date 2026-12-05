@@ -39,11 +39,12 @@ final class BatchCompaction {
     private int[] leaves = new int[0];
 
     /// Compacts a flat `batch` to the `count` records whose ascending positions occupy
-    /// `kept[0..count)`. The fixed-width value array is gathered in place: `kept` is strictly
-    /// ascending with `kept[j] >= j`, so `values[j] = values[kept[j]]` never overwrites a slot
-    /// still to be read, and the batch is detached and not yet observed by a reader. A
-    /// variable-length leaf gets a compacted copy ([BinaryBatchValues#compact]).
-    void compact(FlatColumnBatch batch, int[] kept, int count) {
+    /// `kept[0..count)`, which are the set bits of `words` between the first and the last of
+    /// them, or every position between them where `words` is `null`. The fixed-width value array is gathered in place:
+    /// `kept` is strictly ascending with `kept[j] >= j`, so `values[j] = values[kept[j]]` never
+    /// overwrites a slot still to be read, and the batch is detached and not yet observed by a
+    /// reader. A variable-length leaf gets a compacted copy ([BinaryBatchValues#compact]).
+    void compact(FlatColumnBatch batch, int[] kept, int count, long[] words) {
         Object values = batch.values;
         if (values instanceof BinaryBatchValues binary) {
             batch.values = binary.compact(kept, count);
@@ -51,11 +52,11 @@ final class BatchCompaction {
         else {
             gatherInPlace(values, kept, count);
         }
-        batch.validity = gatherBitsAt(batch.validity, kept, count);
+        batch.validity = gatherValidity(batch.validity, kept, count, words);
         long[][] layerValidity = batch.layerValidity;
         if (layerValidity != null) {
             for (int k = 0; k < layerValidity.length; k++) {
-                layerValidity[k] = gatherBitsAt(layerValidity[k], kept, count);
+                layerValidity[k] = gatherValidity(layerValidity[k], kept, count, words);
             }
         }
         // the layers' validity holds all the levels told
@@ -63,14 +64,28 @@ final class BatchCompaction {
         batch.recordCount = count;
     }
 
-    /// The validity of the `count` kept records, gathered from `src` bit by bit at the kept
-    /// positions, without a branch; `null` where `src` is, or where every kept record is present.
-    /// A flat batch's selection runs are short where it is scattered, so one step per kept record
-    /// costs less than one per run.
-    private static long[] gatherBitsAt(long[] src, int[] kept, int count) {
+    /// The validity of the `count` kept records, `kept[0..count)`, which are the set bits of
+    /// `words` between the first and the last of them (every position between them where
+    /// `words` is `null`); `null` where `src` is, or where every kept record is present. A
+    /// selection keeping at least a third of the records it spans is gathered a word at a time
+    /// ([#gatherSelectedBits]), a sparser one a record at a time ([#gatherBitsAt]): the word
+    /// gather costs a [Long#compress] per word, which on a JVM that compiles it from its
+    /// bytecode rather than to `PEXT`, such as JDK 25.0.5, costs as much as gathering up to
+    /// about twenty records one by one.
+    private static long[] gatherValidity(long[] src, int[] kept, int count, long[] words) {
         if (src == null) {
             return null;
         }
+        int from = kept[0];
+        int to = kept[count - 1] + 1;
+        return count < (to - from) / 3
+                ? gatherBitsAt(src, kept, count)
+                : gatherSelectedBits(src, words, from, to, count);
+    }
+
+    /// The validity of the `count` kept records, gathered from `src` bit by bit at the kept
+    /// positions, without a branch; `null` where every kept record is present.
+    private static long[] gatherBitsAt(long[] src, int[] kept, int count) {
         long[] out = new long[(count + 63) >>> 6];
         for (int j = 0; j < count; j++) {
             int k = kept[j];
@@ -79,6 +94,41 @@ final class BatchCompaction {
         int present = 0;
         for (long word : out) {
             present += Long.bitCount(word);
+        }
+        return present == count ? null : out;
+    }
+
+    /// The validity of the `count` kept records, the bits of `src` at the set bits of `words` in
+    /// `[from, to)` (every position of it where `words` is `null`), gathered a word at a time
+    /// with [Long#compress]; `null` where every kept record is present. `from` and `to - 1` are
+    /// kept records, so every word of the span adds at least one bit and none is written past
+    /// the last.
+    private static long[] gatherSelectedBits(long[] src, long[] words, int from, int to, int count) {
+        long[] out = new long[(count + 63) >>> 6];
+        int firstWord = from >>> 6;
+        int lastWord = (to - 1) >>> 6;
+        int pos = 0;
+        int present = 0;
+        for (int w = firstWord; w <= lastWord; w++) {
+            long selection = words == null ? -1L : words[w];
+            if (w == firstWord) {
+                selection &= -1L << from;
+            }
+            if (w == lastWord) {
+                selection &= -1L >>> -to;
+            }
+            long bits = Long.compress(src[w], selection);
+            int shift = pos & 63;
+            out[pos >>> 6] |= bits << shift;
+            int n = Long.bitCount(selection);
+            if (shift + n > 64) {
+                out[(pos >>> 6) + 1] = bits >>> (64 - shift);
+            }
+            present += Long.bitCount(bits);
+            pos += n;
+        }
+        if (pos != count) {
+            throw new IllegalStateException("Selection holds " + pos + " records, expected " + count);
         }
         return present == count ? null : out;
     }
@@ -95,8 +145,10 @@ final class BatchCompaction {
     }
 
     /// Compacts a nested `batch` in place to the `count` records whose ascending positions occupy
-    /// `kept[0..count)`.
-    void compact(NestedColumnBatch batch, int[] kept, int count) {
+    /// `kept[0..count)`, which are the set bits of `words` between the first and the last of
+    /// them, or every position between them where `words` is `null`. Layer 0's items are the records, so its validity is
+    /// gathered as a flat batch's is; the deeper layers' over the ranges the records span.
+    void compact(NestedColumnBatch batch, int[] kept, int count, long[] words) {
         NestedLevelComputer.RealView view = batch.realView;
         int ranges = recordRanges(kept, count);
         int[][] layerOffsets = view.layerOffsets();
@@ -106,7 +158,9 @@ final class BatchCompaction {
         long[][] validity = new long[layerCount][];
         int items = count;
         for (int k = 0; k < layerCount; k++) {
-            validity[k] = gatherBits(layerValidity[k], ranges, items);
+            validity[k] = k == 0
+                    ? gatherValidity(layerValidity[k], kept, count, words)
+                    : gatherBits(layerValidity[k], ranges, items);
             if (layerOffsets != null && layerOffsets[k] != null) {
                 offsets[k] = new int[items + 1];
                 items = descend(layerOffsets[k], ranges, offsets[k]);
