@@ -49,11 +49,9 @@ public final class ColumnPlacer<C> {
 
         /// Opens the cell of a batch whose first record is the read's row `firstRow`.
         ///
-        /// @param plannedRecords the records the plan puts in the batch when the plan closes it in
-        ///        the row group it opens in, [FlatCell#UNKNOWN_RECORDS] otherwise
         /// @param capacity the records a cell of a column without repetition takes: the planned
         ///        records, or the batch capacity when the plan leaves the batch open
-        C open(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow);
+        C open(String fileName, boolean alwaysMatches, int capacity, long firstRow);
 
         /// Places the page's kept records `[recordStart, recordEnd)`, which hold its kept values
         /// `[valueStart, valueEnd)`, into `cell` after every segment placed so far.
@@ -325,10 +323,8 @@ public final class ColumnPlacer<C> {
     /// takes the plan's records, or a full batch when the plan leaves the batch open past this
     /// row group.
     private C open() {
-        boolean closes = rowGroupParts.closes(part);
         C cell = sink.open(rowGroupParts.fileName(), rowGroupParts.alwaysMatches(),
-                closes ? partRowsLeft : FlatCell.UNKNOWN_RECORDS, closes ? partRowsLeft : batchCapacity,
-                nextRow());
+                rowGroupParts.closes(part) ? partRowsLeft : batchCapacity, nextRow());
         openCell = cell;
         return cell;
     }

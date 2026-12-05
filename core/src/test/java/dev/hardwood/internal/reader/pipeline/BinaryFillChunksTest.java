@@ -54,7 +54,7 @@ class BinaryFillChunksTest {
         page.add(null);
         page.add("z".repeat(chunk + 1));
         page.add("tail");
-        FlatCell cell = new FlatCell("f.parquet", false, page.size(), page.size(), 0);
+        FlatCell cell = new FlatCell("f.parquet", false, page.size(), 0);
         BinaryBatchValues out = (BinaryBatchValues) cell.allocate(BatchExchange.detachingFlat("v", page.size()), BatchValueForm.of(COLUMN))
                 .values;
         BatchPlan.RowGroupParts rowGroup = new BatchPlan(page.size(), false, false, 0)

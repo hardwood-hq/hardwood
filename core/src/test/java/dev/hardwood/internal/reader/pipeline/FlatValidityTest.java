@@ -41,7 +41,7 @@ class FlatValidityTest {
         for (int length : SEGMENTS) {
             total += length;
         }
-        FlatCell cell = new FlatCell("f.parquet", false, total, total, 0);
+        FlatCell cell = new FlatCell("f.parquet", false, total, 0);
         Random random = new Random(pattern);
         boolean[] expected = new boolean[total];
         int dest = 0;

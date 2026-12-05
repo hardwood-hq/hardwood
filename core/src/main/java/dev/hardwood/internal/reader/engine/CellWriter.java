@@ -458,8 +458,8 @@ final class CellWriter {
         }
 
         @Override
-        public FlatCell open(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow) {
-            FlatCell cell = new FlatCell(fileName, alwaysMatches, plannedRecords, capacity, firstRow);
+        public FlatCell open(String fileName, boolean alwaysMatches, int capacity, long firstRow) {
+            FlatCell cell = new FlatCell(fileName, alwaysMatches, capacity, firstRow);
             publisher.open(column, cell);
             return cell;
         }
@@ -489,8 +489,7 @@ final class CellWriter {
         }
 
         @Override
-        public NestedCell open(String fileName, boolean alwaysMatches, int plannedRecords, int capacity,
-                               long firstRow) {
+        public NestedCell open(String fileName, boolean alwaysMatches, int capacity, long firstRow) {
             NestedCell cell = new NestedCell(fileName, alwaysMatches, firstRow);
             publisher.open(column, cell);
             return cell;
