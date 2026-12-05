@@ -144,8 +144,8 @@ public final class SchemaPathResolver {
     /// The outcome of resolving a dot-separated path over a schema tree.
     ///
     /// @param node the node at the requested path, or `null` when the path names no node
-    /// @param topLevelChildIndex index of the path's first segment among the root's children,
-    ///        or `-1` when the root has no child of that name
+    /// @param topLevelChildIndex the index among the root's children of the top-level field the
+    ///        node is or lies under, or `-1` when the path names no node
     /// @param blockedByPrimitive `true` when the path names no node because one of its segments
     ///        would have had to descend into a primitive column
     /// @param variantAncestor the path of the innermost `VARIANT` group above the node, or `null`
@@ -208,21 +208,17 @@ public final class SchemaPathResolver {
         return a == null && b == null;
     }
 
-    /// Why `path`, which names no node, names none: the nodes its leading segments name, which
-    /// are the prefixes ending before one of its dots.
+    /// Why `path`, which names no node, names none: whether one of the prefixes ending before
+    /// one of its dots names a leaf, which the rest of the path would have had to descend into.
     private static Resolution unresolved(Index nodes, String path) {
-        int topLevelChildIndex = -1;
-        boolean blockedByPrimitive = false;
         for (int dot = path.indexOf('.'); dot >= 0; dot = path.indexOf('.', dot + 1)) {
-            String prefix = path.substring(0, dot);
-            for (Entry entry : nodes.entriesAt(prefix)) {
-                if (entry.parent() == null && (topLevelChildIndex < 0 || entry.topLevel() < topLevelChildIndex)) {
-                    topLevelChildIndex = entry.topLevel();
+            for (Entry entry : nodes.entriesAt(path.substring(0, dot))) {
+                if (entry.node() instanceof SchemaNode.PrimitiveNode) {
+                    return new Resolution(null, -1, true, null);
                 }
-                blockedByPrimitive |= entry.node() instanceof SchemaNode.PrimitiveNode;
             }
         }
-        return new Resolution(null, topLevelChildIndex, blockedByPrimitive, null);
+        return new Resolution(null, -1, false, null);
     }
 
     private static IllegalArgumentException ambiguous(String path) {

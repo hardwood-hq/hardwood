@@ -76,11 +76,11 @@ class SchemaPathResolverTest {
     }
 
     @Test
-    void unknownNestedNameKeepsTheTopLevelIndex() {
+    void unknownNestedNameResolvesToNothing() {
         SchemaPathResolver.Resolution resolution = SchemaPathResolver.of(SCHEMA).resolve("address.nope");
 
         assertThat(resolution.node()).isNull();
-        assertThat(resolution.topLevelChildIndex()).isEqualTo(1);
+        assertThat(resolution.topLevelChildIndex()).isEqualTo(-1);
         assertThat(resolution.blockedByPrimitive()).isFalse();
     }
 
@@ -89,7 +89,7 @@ class SchemaPathResolverTest {
         SchemaPathResolver.Resolution resolution = SchemaPathResolver.of(SCHEMA).resolve("id.city");
 
         assertThat(resolution.node()).isNull();
-        assertThat(resolution.topLevelChildIndex()).isZero();
+        assertThat(resolution.topLevelChildIndex()).isEqualTo(-1);
         assertThat(resolution.blockedByPrimitive()).isTrue();
     }
 
@@ -160,7 +160,7 @@ class SchemaPathResolverTest {
         SchemaPathResolver.Resolution resolution = SchemaPathResolver.of(DOTTED_SCHEMA).resolve("x.y.z");
 
         assertThat(resolution.node()).isNull();
-        assertThat(resolution.topLevelChildIndex()).isEqualTo(4);
+        assertThat(resolution.topLevelChildIndex()).isEqualTo(-1);
         assertThat(resolution.blockedByPrimitive()).isTrue();
     }
 
