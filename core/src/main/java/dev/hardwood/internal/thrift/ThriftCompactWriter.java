@@ -116,11 +116,6 @@ public class ThriftCompactWriter {
         return Arrays.copyOf(buffer, length);
     }
 
-    /// Returns the number of bytes written so far.
-    public int size() {
-        return length;
-    }
-
     private void writeZigzag(long value) {
         writeVarint((value << 1) ^ (value >> 63));
     }

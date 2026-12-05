@@ -297,11 +297,6 @@ public final class RowGroupBuffer {
         throw new IllegalStateException("No column's stores reject record " + from);
     }
 
-    /// The number of records buffered so far.
-    public int rowCount() {
-        return rowCount;
-    }
-
     /// The most any of a column chunk's `int`-indexed stores may hold: entries in a level store,
     /// values or offsets in a value store, indices in the index store, bytes in a binary column's
     /// packed content, and bytes in a dictionary page body. Below the JVM's array-length ceiling.

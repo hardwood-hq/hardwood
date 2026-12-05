@@ -980,11 +980,6 @@ public final class ColumnBatch {
         consumed = true;
     }
 
-    /// The number of rows in this batch (zero if no columns were added).
-    int rowCount() {
-        return rowCount < 0 ? 0 : rowCount;
-    }
-
     /// The value sources in column order, after checking every column was set.
     ColumnSource[] completedSources() {
         for (int c = 0; c < sources.length; c++) {

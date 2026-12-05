@@ -112,7 +112,6 @@ public final class ParquetFileWriter implements Closeable {
     private final FileSchema schema;
     private final WriterConfig config;
     private final RecordShredder shredder;
-    private final Compressor compressor;
     /// The range each column's annotation declares, resolved once and handed to every batch.
     private final LogicalTypeValueRange[] ranges;
     /// The length each column declares as the element of a `FINITE_VECTOR`, which every batch's
@@ -178,7 +177,6 @@ public final class ParquetFileWriter implements Closeable {
         boolean multiprocessor = Runtime.getRuntime().availableProcessors() > 1;
         this.appendsInParallel = schema.getColumnCount() > 1 && multiprocessor;
         this.handsOffPages = config.compression().codec() != CompressionCodec.UNCOMPRESSED && multiprocessor;
-        this.compressor = compressor;
         this.ranges = LogicalTypeValueRange.forSchema(schema);
         this.vectorLengths = FiniteVectors.declaredLengths(schema);
         // One buffer serves every row group: flushing it resets it in place, so the writer's

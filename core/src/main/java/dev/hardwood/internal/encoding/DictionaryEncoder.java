@@ -14,8 +14,7 @@ import java.util.Arrays;
 ///
 /// Backed by an open-addressed value → index hash table (primitive, no boxing); the distinct
 /// values are also kept in index order so the dictionary page can be `PLAIN`-encoded directly
-/// from [#values]. The writer interns each present value through [#indexOf] / [#add] and
-/// consults [#byteSize] to decide when to fall back to `PLAIN`.
+/// from [#values]. The writer interns each present value through [#indexOf] / [#add].
 public final class DictionaryEncoder {
 
     private static final int EMPTY = -1;
@@ -82,11 +81,6 @@ public final class DictionaryEncoder {
     /// The number of distinct values assigned so far.
     public int size() {
         return size;
-    }
-
-    /// The byte size of the dictionary body if `PLAIN`-encoded now (four bytes per `INT32`).
-    public long byteSize() {
-        return (long) size * Integer.BYTES;
     }
 
     /// The distinct values in index order; only indices `[0, size)` are meaningful.
