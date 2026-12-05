@@ -146,6 +146,9 @@ final class BatchPublisher {
     /// the batched units, in unit order, from the first not done at index `firstSpan`
     private final List<Span> spans = new ArrayList<>();
     private int firstSpan;
+    /// the position [#spanOf] found last: the read asks for the span of the head and of the
+    /// consumer's next batch on each reconcile, which mostly lie in one span or the next
+    private int lastSpan;
     /// the last unit batched that starts a batch, whose last batch a unit batched after it may
     /// continue; `null` before any
     private Span lastStarting;
@@ -213,8 +216,27 @@ final class BatchPublisher {
         span.continued = true;
     }
 
-    /// The position in `spans` of the span holding batch `i`, which a unit batched holds.
+    /// The position in `spans` of the span holding batch `i`, which a unit batched holds: the one
+    /// found last or the next where either holds it, else found by a search.
     private int spanOf(long i) {
+        if (holds(lastSpan, i)) {
+            return lastSpan;
+        }
+        if (holds(lastSpan + 1, i)) {
+            return ++lastSpan;
+        }
+        lastSpan = searchSpan(i);
+        return lastSpan;
+    }
+
+    /// Whether the span at position `p` is the last that starts at or before batch `i`.
+    private boolean holds(int p, long i) {
+        return p >= firstSpan && p < spans.size() && spans.get(p).firstIndex <= i
+                && (p + 1 == spans.size() || spans.get(p + 1).firstIndex > i);
+    }
+
+    /// The position in `spans` of the span holding batch `i`, found by a search.
+    private int searchSpan(long i) {
         // the last span that starts at or before i; spans that start no batch share their index
         // with the span after them
         int low = firstSpan;
@@ -440,6 +462,7 @@ final class BatchPublisher {
         // the units done leave the front once they are half the list
         if (firstSpan > spans.size() / 2) {
             spans.subList(0, firstSpan).clear();
+            lastSpan -= firstSpan;
             firstSpan = 0;
         }
     }

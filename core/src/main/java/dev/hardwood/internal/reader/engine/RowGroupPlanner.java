@@ -106,8 +106,10 @@ final class RowGroupPlanner {
     private final List<FileReport> fileReports = new ArrayList<>();
     private int reportedFiles;
     private int reportedUnits;
-    /// the unit holding the consumer's first unpublished row, as far as [#fileAt] has moved it
+    /// the unit holding the consumer's first unpublished row, as far as [#fileAt] has moved it,
+    /// and the unit [#fileAt] found last for a sequence number past it
     private int consumerUnit;
+    private int reachUnit;
     /// the units let go of: the consumer has passed them, and they are batched and reported
     private int passedUnits;
 
@@ -441,24 +443,29 @@ final class RowGroupPlanner {
 
     /// The file of the unit holding `sequence`, `-1` where none is listed; `consumer` where
     /// `sequence` is the consumer's first unpublished row, which only moves on, else a sequence
-    /// number at or past it. A search over the units from the consumer's, which lie in base order.
+    /// number at or past it, the read's reach, which mostly moves on. Each is found from the unit
+    /// found last for it, so a call costs the units its sequence number has moved over.
     int fileAt(long sequence, boolean consumer) {
-        int low = consumerUnit;
-        int high = units.size();
-        while (low < high) {
-            int mid = (low + high) >>> 1;
-            UnitListing u = units.get(mid).listing();
-            if (u.base() + u.metaData().numRows() <= sequence) {
-                low = mid + 1;
-            }
-            else {
-                high = mid;
-            }
+        int i = consumer ? consumerUnit : Math.max(reachUnit, consumerUnit);
+        while (i < units.size() && endOf(i) <= sequence) {
+            i++;
+        }
+        while (i > consumerUnit && endOf(i - 1) > sequence) {
+            i--;
         }
         if (consumer) {
-            consumerUnit = low;
+            consumerUnit = i;
         }
-        return low < units.size() ? units.get(low).listing().fileIndex() : -1;
+        else {
+            reachUnit = i;
+        }
+        return i < units.size() ? units.get(i).listing().fileIndex() : -1;
+    }
+
+    /// The sequence number past unit `i`'s rows.
+    private long endOf(int i) {
+        UnitListing u = units.get(i).listing();
+        return u.base() + u.metaData().numRows();
     }
 
     boolean allBatched() {
