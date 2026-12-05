@@ -157,22 +157,6 @@ public final class PreparedRead {
         return files.inputFiles().getFirst().name();
     }
 
-    /// Starts the read's decoded columns, publishing into detaching exchanges without filter
-    /// fragments, as a column read without batch matchers does ([ReadEngine#exchanges]).
-    ///
-    /// @param layers the layers of each decoded column decoded through levels, `null` for a flat
-    ///        one, in decoded order
-    /// @param widensFloat16 whether the read decodes a `FLOAT16` column into floats
-    ///        ([dev.hardwood.internal.reader.batch.BatchValueForm])
-    /// @throws IllegalStateException if the read has started already
-    /// @throws IOException if the first file cannot be read as its row groups are listed
-    public ReadEngine start(ProjectedSchema decoded, List<NestedLevelComputer.Layers> layers,
-                            boolean fixedListFastPathEnabled, boolean widensFloat16,
-                            int batchSize, long budgetRows) throws IOException {
-        return start(decoded, layers, fixedListFastPathEnabled, widensFloat16, batchSize, budgetRows,
-                null, null);
-    }
-
     /// Starts the read's decoded columns, and the reader tracks its engine until it closes.
     ///
     /// @param layers the layers of each decoded column decoded through levels, `null` for a flat

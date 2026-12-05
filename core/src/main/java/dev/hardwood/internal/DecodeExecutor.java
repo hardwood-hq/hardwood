@@ -82,8 +82,8 @@ public final class DecodeExecutor {
         return await(result);
     }
 
-    /// The work queue for a context's pool: a decode a thread waits for and a walk job go to its
-    /// head, every other task to its tail.
+    /// The work queue for a context's pool: a decode a thread waits for goes to its head, every
+    /// other task to its tail.
     public static BlockingQueue<Runnable> newWorkQueue() {
         return new AwaitedFirstQueue();
     }
@@ -96,20 +96,11 @@ public final class DecodeExecutor {
         }
     }
 
-    /// A task without buffers that goes to the head of the queue.
-    private record First(Runnable task) implements Runnable {
-
-        @Override
-        public void run() {
-            task.run();
-        }
-    }
-
     private static final class AwaitedFirstQueue extends LinkedBlockingDeque<Runnable> {
 
         @Override
         public boolean offer(Runnable task) {
-            return task instanceof Awaited<?> || task instanceof First ? offerFirst(task) : offerLast(task);
+            return task instanceof Awaited<?> ? offerFirst(task) : offerLast(task);
         }
     }
 

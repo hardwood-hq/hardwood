@@ -282,11 +282,6 @@ public final class BinaryBatchValues {
         return window != null;
     }
 
-    /// The values this batch can hold.
-    public int capacity() {
-        return capacity;
-    }
-
     private void allocateViews() {
         starts = new int[capacity];
         ends = new int[capacity];

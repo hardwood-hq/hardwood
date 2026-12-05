@@ -52,11 +52,6 @@ public final class ReadTasks {
         }
     }
 
-    /// The walk advances and page tasks submitted and not finished.
-    public int count() {
-        return count.get();
-    }
-
     /// Whether no walk advance or page task of the read is submitted and not finished.
     public boolean idle() {
         return count.get() == 0;

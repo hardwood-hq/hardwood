@@ -51,16 +51,6 @@ class ContainerGroupsTest {
     }
 
     @Test
-    void pulledInLeavesSitWithTheRequestSelectingTheirGroup() {
-        ProjectedSchema projected = ProjectedSchema.create(SCHEMA,
-                ColumnProjection.columns("tail", "m.key_value.value.key_value.value.b", "id"), true);
-
-        assertThat(exposedPaths(projected)).containsExactly("tail",
-                "m.key_value.key", "m.key_value.value.key_value.key", "m.key_value.value.key_value.value.b",
-                "id");
-    }
-
-    @Test
     void aFileGroupSubFieldPullsInTheWholeGroup() {
         ProjectedSchema projected = ProjectedSchema.create(SCHEMA, ColumnProjection.columns("f.uri"), true);
 
@@ -89,13 +79,5 @@ class ContainerGroupsTest {
 
     private static List<String> paths(ProjectedSchema projected) {
         return projected.getProjectedColumns().stream().map(column -> column.fieldPath().toString()).toList();
-    }
-
-    private static List<String> exposedPaths(ProjectedSchema projected) {
-        List<String> paths = new ArrayList<>();
-        for (int position = 0; position < projected.getProjectedColumnCount(); position++) {
-            paths.add(projected.getProjectedColumn(projected.exposedColumn(position)).fieldPath().toString());
-        }
-        return paths;
     }
 }

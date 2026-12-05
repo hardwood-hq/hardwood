@@ -24,7 +24,7 @@ import dev.hardwood.internal.reader.select.PageRowMask;
 /// known before its bytes are, where it came from, the decoder its job decodes it with, and the
 /// [FlatSegment]s the column placed it as.
 ///
-/// [#mask()] selects which records of the page are kept: [PageRowMask#ALL] unless filter pushdown
+/// Its mask selects which records of the page are kept: [PageRowMask#ALL] unless filter pushdown
 /// attaches a tighter mask to a page that only partially overlaps the matching rows. A masked
 /// page is trimmed to its kept records when it is decoded ([#decode]), and its fill reads the kept
 /// values through the trimmed page's runs. [#records()] is the number of records the page contributes after its mask, from its
@@ -34,7 +34,7 @@ import dev.hardwood.internal.reader.select.PageRowMask;
 ///
 /// A **null placeholder** stands for a page whose inline statistics prove that none of its rows
 /// can match the active filter predicate ([dev.hardwood.internal.predicate.PageDropPredicates]):
-/// [#placeholderNumValues()] gives the number of rows it stands in for, and it decodes as an
+/// it carries the number of rows it stands in for, and it decodes as an
 /// all-null page without bytes, keeping the column row-aligned with its siblings.
 ///
 /// The column creates and places it under the read's lock, and the read hands it to its job
@@ -88,12 +88,7 @@ public class PageTask {
         this.decoder = decoder;
     }
 
-    /// Per-page row selection: [PageRowMask#ALL] when every record is kept.
-    public PageRowMask mask() {
-        return mask;
-    }
-
-    /// The records the page contributes after its [#mask()], or [#UNKNOWN_RECORDS] for a column
+    /// The records the page contributes after its mask, or [#UNKNOWN_RECORDS] for a column
     /// with repetition.
     public int records() {
         return records;
@@ -101,11 +96,6 @@ public class PageTask {
 
     public boolean isNullPlaceholder() {
         return placeholderNumValues > 0;
-    }
-
-    /// The rows a null placeholder stands in for; `0` for a page read from its bytes.
-    public int placeholderNumValues() {
-        return placeholderNumValues;
     }
 
     public String fileName() {
@@ -118,10 +108,6 @@ public class PageTask {
 
     public int pageIndex() {
         return pageIndex;
-    }
-
-    public PageDecoder decoder() {
-        return decoder;
     }
 
     /// The segments the page was placed as, in page order.

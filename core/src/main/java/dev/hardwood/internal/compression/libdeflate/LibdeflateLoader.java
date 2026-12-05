@@ -19,9 +19,4 @@ public final class LibdeflateLoader {
     public static boolean isAvailable() {
         return false;
     }
-
-    /// Not available on Java 21.
-    static Object getSymbolLookup() {
-        throw new UnsupportedOperationException("libdeflate requires Java 22+");
-    }
 }

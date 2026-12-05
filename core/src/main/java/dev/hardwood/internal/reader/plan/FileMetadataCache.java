@@ -26,7 +26,6 @@ import dev.hardwood.internal.reader.footer.FileFooter;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader.FooterRead;
 import dev.hardwood.internal.schema.UnreadableGroups;
-import dev.hardwood.internal.util.Lazy;
 import dev.hardwood.jfr.FileOpenedEvent;
 import dev.hardwood.metadata.FileMetaData;
 import dev.hardwood.metadata.RowGroup;
@@ -48,8 +47,6 @@ import dev.hardwood.schema.FileSchema;
 /// files holds the footers of the files it is reading, not of every file it has read. A later read
 /// of the same reader reads a dropped footer again.
 public final class FileMetadataCache {
-
-    private static final Lazy<System.Logger> LOG = Lazy.of(() -> System.getLogger(FileMetadataCache.class.getName()));
 
     private final List<InputFile> inputFiles;
     private final MetadataSource metadataSource;

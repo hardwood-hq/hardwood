@@ -594,10 +594,6 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         return batch.isNull(child, position);
     }
 
-    private boolean isVariantNull(TopLevelFieldMap.FieldDesc.Variant desc) {
-        return batch.isNull(desc, position);
-    }
-
     private boolean isStructNull(TopLevelFieldMap.FieldDesc.Struct structDesc) {
         return batch.isNull(structDesc, position);
     }

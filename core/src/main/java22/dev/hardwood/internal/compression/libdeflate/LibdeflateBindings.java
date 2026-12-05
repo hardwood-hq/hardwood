@@ -32,8 +32,6 @@ final class LibdeflateBindings {
     final MethodHandle allocDecompressor;
     final MethodHandle freeDecompressor;
     final MethodHandle gzipDecompressEx;
-    final MethodHandle deflateDecompressEx;
-    final MethodHandle zlibDecompressEx;
 
     private LibdeflateBindings() {
         SymbolLookup lookup = LibdeflateLoader.getSymbolLookup();
@@ -66,14 +64,6 @@ final class LibdeflateBindings {
 
         this.gzipDecompressEx = LINKER.downcallHandle(
                 lookup.find("libdeflate_gzip_decompress_ex").orElseThrow(),
-                decompressExDescriptor);
-
-        this.deflateDecompressEx = LINKER.downcallHandle(
-                lookup.find("libdeflate_deflate_decompress_ex").orElseThrow(),
-                decompressExDescriptor);
-
-        this.zlibDecompressEx = LINKER.downcallHandle(
-                lookup.find("libdeflate_zlib_decompress_ex").orElseThrow(),
                 decompressExDescriptor);
     }
 

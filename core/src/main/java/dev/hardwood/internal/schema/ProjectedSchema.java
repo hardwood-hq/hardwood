@@ -36,9 +36,9 @@ import dev.hardwood.schema.SchemaNode;
 /// - [#requestedColumn] lists the leaf columns each request selects, request after request,
 ///   so a column selected by several requests appears once for each. The columnar readers
 ///   expose this list.
-/// - [#exposedColumn], [#getProjectedFieldIndices] and [#projectedChildren] give every leaf
-///   column, top-level field and struct child one position, ordered by the first request that
-///   selects it. The row readers expose these.
+/// - [#getProjectedFieldIndices] and [#projectedChildren] give every top-level field and
+///   struct child one position, ordered by the first request that selects it. The row readers
+///   expose these.
 ///
 /// Either way, the columns a single request selects follow schema order among themselves.
 public final class ProjectedSchema {
@@ -49,8 +49,6 @@ public final class ProjectedSchema {
     private final List<ColumnSchema> projectedColumns;
     private final int[] projectedFieldIndices; // projected top-level fields in root children, in request order
     private final int[] requestByOriginal;     // original index -> first request selecting it (-1 if not projected)
-    private final int[] exposedToProjected;    // exposed position -> projected index
-    private final int[] projectedToExposed;    // projected index -> exposed position
     private final int[] requestedOriginals;    // requested position -> original index, repeats included
     private final int[] requestedToProjected;  // requested position -> projected index
 
@@ -67,17 +65,10 @@ public final class ProjectedSchema {
         this.originalToProjected = new int[originalColumns.size()];
         Arrays.fill(originalToProjected, -1);
         this.projectedColumns = new ArrayList<>(projectedCount);
-        long[] exposureKeys = new long[projectedCount];
         for (int i = 0; i < projectedCount; i++) {
             int originalIndex = projectedToOriginal[i];
             originalToProjected[originalIndex] = i;
             projectedColumns.add(originalColumns.get(originalIndex));
-            exposureKeys[i] = requestOrderKey(requestByOriginal[originalIndex], i);
-        }
-        this.exposedToProjected = sortedByRequest(exposureKeys);
-        this.projectedToExposed = new int[projectedCount];
-        for (int position = 0; position < projectedCount; position++) {
-            projectedToExposed[exposedToProjected[position]] = position;
         }
         this.requestedToProjected = new int[requestedOriginals.length];
         for (int position = 0; position < requestedOriginals.length; position++) {
@@ -145,7 +136,7 @@ public final class ProjectedSchema {
     }
 
     /// Requests may repeat or overlap: a column selected by several of them is projected once,
-    /// and takes its [#exposedColumn] position from the first.
+    /// and its field takes its position from the first.
     private static ProjectedSchema resolve(FileSchema schema, ColumnRequests requests, ContainerGroups containers) {
         int originalCount = schema.getColumnCount();
         int fieldCount = schema.getRootNode().children().size();
@@ -421,22 +412,6 @@ public final class ProjectedSchema {
         return projectedFieldIndices;
     }
 
-    /// Returns the projected index of the column a reader exposes at `position`.
-    ///
-    /// @param position the column's position in request order (0-based)
-    /// @return the corresponding index in the projected schema
-    public int exposedColumn(int position) {
-        return exposedToProjected[position];
-    }
-
-    /// Returns the position, in request order, a reader exposes a projected column at.
-    ///
-    /// @param projectedIndex the index in the projected schema (0-based)
-    /// @return the column's position in request order
-    public int exposedPosition(int projectedIndex) {
-        return projectedToExposed[projectedIndex];
-    }
-
     /// Returns the number of leaf columns the requests select, counting a column once for
     /// every request that selects it.
     public int requestedColumnCount() {
@@ -462,16 +437,5 @@ public final class ProjectedSchema {
         }
         children.sort(Comparator.comparingInt(child -> firstRequest(child, requestByOriginal)));
         return children;
-    }
-
-    /// Returns a copy of the projected-to-original index mapping.
-    /// Each element is the original column index for the corresponding projected index.
-    public int[] toOriginalIndices() {
-        return projectedToOriginal.clone();
-    }
-
-    /// Returns true if all columns are projected.
-    public boolean projectsAll() {
-        return projectedToOriginal.length == originalSchema.getColumnCount();
     }
 }

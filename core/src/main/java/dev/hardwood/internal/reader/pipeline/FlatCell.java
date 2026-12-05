@@ -87,7 +87,7 @@ public final class FlatCell extends BatchCell<FlatColumnBatch> {
             throw new IllegalStateException("Batch plan mismatch: a batch of " + capacity
                     + " rows cannot take " + count + " more after " + records);
         }
-        FlatSegment segment = new FlatSegment(this, page, recordStart, recordEnd, records);
+        FlatSegment segment = new FlatSegment(this, recordStart, recordEnd, records);
         placed(page, count);
         segments.add(segment);
         pending.incrementAndGet();

@@ -31,9 +31,8 @@ public final class InternedNameMap {
     /// What [#get] answers for a name that is not in the map.
     public static final int NOT_FOUND = -1;
 
-    /// What [#get] answers for a name given more than once, the same marker
-    /// [StringToIntMap#putOrMarkAmbiguous] leaves.
-    public static final int AMBIGUOUS = StringToIntMap.AMBIGUOUS;
+    /// What [#get] answers for a name given more than once.
+    public static final int AMBIGUOUS = -2;
 
     /// The table's size to start from, in slots a name. At this size four names in five or more
     /// already have a slot of their own.
