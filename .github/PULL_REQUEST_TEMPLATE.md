@@ -10,6 +10,6 @@ Check this box to confirm:
 ## Checklist
 
 - [ ] Build via `./mvnw clean verify` passes
-- [ ] The commit message is prefixed with the issue key ("#123 Adding support for...")
+- [ ] The commit message is prefixed with the issue key ("#123 Adding support for..."), or for a small fix without an issue with `[build]`, `[docs]`, `[infra]` or `[release]`
 - [ ] Code changes are covered by tests
 - [ ] If this PR adds or changes user-facing behaviour, `docs/` has been updated

@@ -96,6 +96,16 @@ Every commit message begins with the issue key:
 
 This applies to every commit, including fixups.
 
+A small fix that changes no behaviour of the published modules needs no issue; its message begins
+with its area instead:
+
+```
+[build] Brief description    (Maven, the dev container, test setup)
+[docs] Brief description     (user and design documentation)
+[infra] Brief description    (CI workflows, repository tooling, skills)
+[release] Brief description  (version bumps and other commits of a release)
+```
+
 Focus the body on **why** the change is being made, with at most a high-level overview of **what**. The diff already shows the what; don't restate it as a bullet list. Keep it concise — a short paragraph is usually enough.
 
 ## Local git configuration
