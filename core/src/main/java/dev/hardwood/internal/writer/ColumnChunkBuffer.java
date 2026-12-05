@@ -141,19 +141,22 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// policy names an encoding outright.
     private static final int[] NO_INDICES = new int[0];
 
-    /// The largest dictionary whose entries a page scan tracks one by one, which costs two `int`s
-    /// per entry held from flush to flush. A larger dictionary's pages are taken value by value.
+    /// The largest dictionary of a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` column whose entries a
+    /// page scan tracks one by one, which costs two `int`s per entry held from flush to flush. A
+    /// larger one's pages are taken value by value, as a numeric column's always are.
     private static final int MAX_TRACKED_DICTIONARY_ENTRIES = 1 << 16;
-    /// Per dictionary entry, the stamp of the last page that named it and its slot in
-    /// [#pageEntries] for that page; see [#collectPageEntries].
+    /// The fewest distinct entries of a page the tracking arrays make room for.
+    private static final int MIN_PAGE_ENTRIES = 64;
+    /// Per dictionary entry of a tracked dictionary, the stamp of the last page that named it and
+    /// its slot in [#pageEntries] for that page; see [#collectPageEntries].
     private int[] entryStamps = NO_INDICES;
     private int[] entrySlots = NO_INDICES;
     private int pageStamp;
-    /// The distinct dictionary entries of the page being written and how often each occurs.
-    private int[] pageEntries = new int[64];
-    private int[] pageEntryOccurrences = new int[64];
-    /// The largest dictionary entry of the page being written.
-    private int pageMaxIndex;
+    /// The distinct entries of the tracked page being written and how often each occurs.
+    private int[] pageEntries = NO_INDICES;
+    private int[] pageEntryOccurrences = NO_INDICES;
+    /// The largest dictionary entry of the tracked page being written.
+    private int trackedMaxIndex;
     private int indexCount;
     private int plainCount;  // values appended to the value encoder's store
     private int entryCount;  // level entries accumulated across the chunk
@@ -834,9 +837,12 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         // A dictionary chunk's values are its indices, one width whatever the values behind them
         // were, so its store's offsets say nothing about what its pages carry.
         int[] valueOffsets = hasDictionary ? null : values.storedValueOffsets();
-        // A dictionary small enough to track per entry is scanned page by page for the distinct
-        // entries each page names, so its statistics compare each entry once rather than each value.
-        boolean trackEntries = hasDictionary && dictionarySize <= MAX_TRACKED_DICTIONARY_ENTRIES;
+        // A binary dictionary small enough to track per entry is scanned page by page for the
+        // distinct entries each page names, so its statistics compare each entry once rather than
+        // each value. Any other page is read once, value by value, a dictionary page for its
+        // bounds and its largest index together.
+        boolean trackEntries = hasDictionary && !values.scansDictionaryPagesByValue()
+                && dictionarySize <= MAX_TRACKED_DICTIONARY_ENTRIES;
         ColumnIndexBuilder columnIndex = new ColumnIndexBuilder(values, boundedStatistics);
         SizeStatisticsBuilder sizes = new SizeStatisticsBuilder(column);
         byte[] repetitions = maxRepLevel > 0 ? repLevels.array() : null;
@@ -855,13 +861,14 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
                 int maxIndex = 0;
                 if (trackEntries) {
                     int distinct = collectPageEntries(valueFrom, valueCount, dictionarySize);
-                    maxIndex = pageMaxIndex;
+                    maxIndex = trackedMaxIndex;
                     columnIndex.add(values.dictionaryPageStatistics(pageEntries, pageEntryOccurrences, distinct,
                             valueCount, nulls));
                 }
                 else if (hasDictionary) {
-                    maxIndex = maxIndex(valueFrom, valueCount);
-                    columnIndex.add(values.pageStatistics(indices, valueFrom, valueCount, nulls));
+                    PageBounds bounds = values.pageStatistics(indices, valueFrom, valueCount, nulls);
+                    maxIndex = bounds.dictionaryMaxIndex();
+                    columnIndex.add(bounds);
                 }
                 else {
                     columnIndex.add(values.pageStatistics(null, valueFrom, valueCount, nulls));
@@ -1141,7 +1148,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
 
     /// Collects the distinct dictionary entries the page's values `[valueFrom, valueFrom +
     /// valueCount)` name into [#pageEntries], in first-seen order, with how often each occurs in
-    /// [#pageEntryOccurrences], and the largest of them into [#pageMaxIndex]. Returns how many
+    /// [#pageEntryOccurrences], and the largest of them into [#trackedMaxIndex]. Returns how many
     /// there are. An entry is marked with the page's stamp, so no per-page clearing is needed.
     private int collectPageEntries(int valueFrom, int valueCount, int dictionarySize) {
         if (entryStamps.length < dictionarySize) {
@@ -1164,25 +1171,17 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
                 continue;
             }
             if (distinct == pageEntries.length) {
-                pageEntries = Arrays.copyOf(pageEntries, distinct * 2);
-                pageEntryOccurrences = Arrays.copyOf(pageEntryOccurrences, distinct * 2);
+                int capacity = Math.max(MIN_PAGE_ENTRIES, distinct * 2);
+                pageEntries = Arrays.copyOf(pageEntries, capacity);
+                pageEntryOccurrences = Arrays.copyOf(pageEntryOccurrences, capacity);
             }
             entryStamps[entry] = stamp;
             entrySlots[entry] = distinct;
             pageEntries[distinct] = entry;
             pageEntryOccurrences[distinct++] = 1;
         }
-        pageMaxIndex = max;
+        trackedMaxIndex = max;
         return distinct;
-    }
-
-    /// The largest dictionary index in one page's value range.
-    private int maxIndex(int valueFrom, int valueCount) {
-        int max = 0;
-        for (int i = valueFrom; i < valueFrom + valueCount; i++) {
-            max = Math.max(max, indices[i]);
-        }
-        return max;
     }
 
     /// Builds the dictionary page: a `DICTIONARY_PAGE` header over the distinct values,

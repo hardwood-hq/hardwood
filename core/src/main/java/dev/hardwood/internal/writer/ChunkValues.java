@@ -296,18 +296,30 @@ abstract class ChunkValues {
     /// then stays a call per value. `PageBoundsWriteBenchmark` measures that.
     ///
     /// @param nullCount the page's absent slots
-    /// @return the page's bounds for the chunk's `ColumnIndex`
+    /// @return the page's bounds for the chunk's `ColumnIndex`, with the page's largest index where
+    ///     `indices` is given, taken in the same pass
     abstract PageBounds pageStatistics(int[] indices, int valueFrom, int valueCount, long nullCount);
 
-    /// Collects the statistics of one data page of a dictionary chunk from the distinct entries it
-    /// names, and merges them into the chunk's: `entries[0, distinct)`, each occurring as often
-    /// as `occurrences` says, which only a `NaN` count depends on.
+    /// Collects the statistics of one data page of a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY`
+    /// dictionary chunk from the distinct entries it names, and merges them into the chunk's:
+    /// `entries[0, distinct)`, each occurring as often as `occurrences` says, which only a `NaN`
+    /// count depends on.
     ///
     /// @param valueCount the page's present values
     /// @param nullCount the page's absent slots
     /// @return the page's bounds for the chunk's `ColumnIndex`
-    abstract PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
-                                                 long nullCount);
+    PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
+                                        long nullCount) {
+        throw new IllegalStateException(
+                "Only a BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY column takes its bounds entry by entry");
+    }
+
+    /// Whether a dictionary page's bounds are always taken value by value ([#pageStatistics]) and
+    /// never from its distinct entries ([#dictionaryPageStatistics]). True for the numeric types:
+    /// comparing an entry is as cheap as finding out whether the page has named it before.
+    boolean scansDictionaryPagesByValue() {
+        return false;
+    }
 
     /// The bytes of one data page's present values without the length prefix `PLAIN` gives each,
     /// as `unencoded_byte_array_data_bytes` counts them. The values are the stored values

@@ -14,14 +14,35 @@ package dev.hardwood.internal.writer;
 /// @param valueCount the page's present values
 /// @param nullCount the page's absent slots
 /// @param nanCount the page's `NaN` values, or [StatisticsCollector#NO_NAN_COUNT]
-record PageBounds(byte[] min, byte[] max, int valueCount, long nullCount, long nanCount) {
+/// @param maxIndex the largest dictionary index among the page's values, `0` for a page of none, or
+///     [#NO_INDICES] where the page was not read through its indices
+record PageBounds(byte[] min, byte[] max, int valueCount, long nullCount, long nanCount, int maxIndex) {
+
+    /// The [#maxIndex] of a page that was not read through its indices.
+    static final int NO_INDICES = -1;
+
+    /// The bounds of a page of stored values, which `page` has collected, merging it into `chunk`.
+    static <C extends StatisticsCollector<C>> PageBounds finish(C chunk, C page, int valueCount, long nullCount) {
+        return finish(chunk, page, valueCount, nullCount, NO_INDICES);
+    }
 
     /// The bounds of a page whose values `page` has collected, merging it into `chunk`.
-    static <C extends StatisticsCollector<C>> PageBounds finish(C chunk, C page, int valueCount, long nullCount) {
+    static <C extends StatisticsCollector<C>> PageBounds finish(C chunk, C page, int valueCount, long nullCount,
+                                                                int maxIndex) {
         page.addNulls(nullCount);
         chunk.merge(page);
         boolean bounded = page.hasValues();
         return new PageBounds(bounded ? page.indexMin() : null, bounded ? page.indexMax() : null, valueCount,
-                nullCount, page.nanCount());
+                nullCount, page.nanCount(), maxIndex);
+    }
+
+    /// The largest dictionary index among the page's values, which sizes the page's bit width.
+    ///
+    /// @throws IllegalStateException where the page was not read through its indices
+    int dictionaryMaxIndex() {
+        if (maxIndex == NO_INDICES) {
+            throw new IllegalStateException("The page's bounds were not taken through its indices");
+        }
+        return maxIndex;
     }
 }

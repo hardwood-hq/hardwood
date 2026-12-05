@@ -22,6 +22,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -63,8 +64,8 @@ class WriterPageIndexTest {
             .pageTargetRows(PAGE_ROWS)
             .build();
 
-    /// The largest dictionary whose entries a page scan tracks. A chunk with a larger one, like a
-    /// `PLAIN` chunk, has its page bounds taken value by value.
+    /// The largest dictionary whose entries a binary column's page scan tracks. A numeric column's
+    /// bounds do not depend on it; its two dictionary cases sit either side of it to keep it so.
     private static final int MAX_TRACKED_DICTIONARY_ENTRIES = 1 << 16;
 
     @Test
@@ -156,6 +157,50 @@ class WriterPageIndexTest {
     }
 
     @Test
+    void boundsThePagesOfARepeatedDictionaryColumnByTheirOwnValues() throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .list("v", RepetitionType.REQUIRED, el -> el.primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
+                .build();
+        // 1,000 records a page. Every fourth list is empty and the others hold three elements, so
+        // a page's level entries outnumber its values; its values' range moves up by 1,000 from
+        // one page to the next.
+        int pages = 6;
+        int pageRecords = 1_000;
+        int records = pages * pageRecords;
+        int[] offsets = new int[records + 1];
+        for (int r = 0; r < records; r++) {
+            offsets[r + 1] = offsets[r] + (r % 4 == 3 ? 0 : 3);
+        }
+        long[] elements = new long[offsets[records]];
+        for (int r = 0; r < records; r++) {
+            for (int e = offsets[r]; e < offsets[r + 1]; e++) {
+                elements[e] = e * 7919L % 97 - 48 + r / pageRecords * 1_000L;
+            }
+        }
+        WriterConfig config = WriterConfig.builder()
+                .compression(Compression.uncompressed())
+                .pageTargetRows(pageRecords)
+                .build();
+        byte[] file = write(schema, config, batch -> batch.list("v", offsets).longs("v.list.element", elements));
+
+        Index index = index(file, 0, 0);
+        assertThat(index.chunk().metaData().dictionaryPageOffset()).as("dictionary page").isNotNull();
+        ColumnIndex columns = index.columns();
+        assertThat(columns.minValues()).hasSize(pages);
+        for (int page = 0; page < pages; page++) {
+            long[] values = Arrays.copyOfRange(elements, offsets[page * pageRecords],
+                    offsets[(page + 1) * pageRecords]);
+            assertThat(columns.minValues().get(page)).as("min of page %d", page)
+                    .isEqualTo(littleEndian(Arrays.stream(values).min().getAsLong()));
+            assertThat(columns.maxValues().get(page)).as("max of page %d", page)
+                    .isEqualTo(littleEndian(Arrays.stream(values).max().getAsLong()));
+        }
+        Statistics statistics = index.chunk().metaData().statistics();
+        assertThat(statistics.minValue()).isEqualTo(littleEndian(-48));
+        assertThat(statistics.maxValue()).isEqualTo(littleEndian(5_048));
+    }
+
+    @Test
     void givesARecordLargerThanTheByteTargetAPageOfItsOwnAmongSmallerOnes() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .list("v", RepetitionType.REQUIRED, el -> el.primitive(PhysicalType.INT32, RepetitionType.REQUIRED))
@@ -219,6 +264,97 @@ class WriterPageIndexTest {
         assertThat(statistics.maxValue()).isEqualTo(utf8("echo"));
     }
 
+    /// A binary dictionary within the tracked size has its pages' bounds taken from the entries each
+    /// page names, and a larger one value by value. Either way a page states its own bounds and
+    /// sizes its indices by its own largest index.
+    @ParameterizedTest
+    @ValueSource(ints = { 500, 70_000 })
+    void boundsBinaryDictionaryPagesEitherSideOfTheTrackedSize(int distinct) throws Exception {
+        // Every value four times or more, scattered, so a page names entries all over the
+        // dictionary and far more than its scan first makes room for.
+        int rows = Math.max(4 * PAGE_ROWS, 4 * distinct);
+        int[] keys = new int[rows];
+        String[] values = new String[rows];
+        for (int i = 0; i < rows; i++) {
+            keys[i] = Math.toIntExact(i * 7919L % distinct);
+            values[i] = String.format("%05d", keys[i]);
+        }
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("s", new LogicalType.StringType(), RepetitionType.REQUIRED)
+                .build();
+        byte[] file = write(schema, UNCOMPRESSED, batch -> batch.bytes(0, utf8(values)));
+
+        Index index = index(file, 0, 0);
+        boolean tracked = distinct <= MAX_TRACKED_DICTIONARY_ENTRIES;
+        assertChunkIs(tracked ? ChunkEncoding.SMALL_DICTIONARY : ChunkEncoding.LARGE_DICTIONARY, file, index.chunk());
+        List<PageLocation> pages = index.offsets().pageLocations();
+        assertThat(pages).hasSize(rows / PAGE_ROWS);
+        // A key's index is its place in first-seen order.
+        int[] indexOf = new int[distinct];
+        Arrays.fill(indexOf, -1);
+        int seen = 0;
+        for (int page = 0; page < pages.size(); page++) {
+            int min = Integer.MAX_VALUE;
+            int max = Integer.MIN_VALUE;
+            int maxIndex = 0;
+            for (int i = page * PAGE_ROWS; i < (page + 1) * PAGE_ROWS; i++) {
+                if (indexOf[keys[i]] < 0) {
+                    indexOf[keys[i]] = seen++;
+                }
+                min = Math.min(min, keys[i]);
+                max = Math.max(max, keys[i]);
+                maxIndex = Math.max(maxIndex, indexOf[keys[i]]);
+            }
+            assertThat(index.columns().minValues().get(page)).as("min of page %d", page)
+                    .isEqualTo(utf8(String.format("%05d", min)));
+            assertThat(index.columns().maxValues().get(page)).as("max of page %d", page)
+                    .isEqualTo(utf8(String.format("%05d", max)));
+            assertThat(indexBitWidth(file, pages.get(page))).as("index bit width of page %d", page)
+                    .isEqualTo(Integer.SIZE - Integer.numberOfLeadingZeros(maxIndex));
+        }
+    }
+
+    /// A dictionary page's indices are as wide as its own largest index needs, not as wide as the
+    /// dictionary's: a width too large reads back correctly, so only the page's bytes show it.
+    @ParameterizedTest
+    @EnumSource(value = PhysicalType.class, names = { "INT32", "INT64", "FLOAT", "DOUBLE", "BYTE_ARRAY" })
+    void sizesADictionaryPagesIndicesByItsOwnLargestIndex(PhysicalType type) throws Exception {
+        // Value `k` is entry `k` of the dictionary: the first page names entries 0 to 299 in order,
+        // the pages after it the first 4, 17, 16 and 1 of them.
+        int[] distinctOfPage = { 300, 4, 17, 16, 1 };
+        int[] keys = new int[distinctOfPage.length * PAGE_ROWS];
+        for (int i = 0; i < keys.length; i++) {
+            keys[i] = i % distinctOfPage[i / PAGE_ROWS];
+        }
+        FileSchema schema = FileSchema.builder("schema").primitive("v", type, RepetitionType.REQUIRED).build();
+        byte[] file = write(schema, UNCOMPRESSED, batch -> fill(batch, type, keys));
+
+        Index index = index(file, 0, 0);
+        assertThat(index.chunk().metaData().dictionaryPageOffset()).as("dictionary page").isNotNull();
+        assertThat(index.offsets().pageLocations()).extracting(page -> indexBitWidth(file, page))
+                .containsExactly(9, 2, 5, 4, 0);
+    }
+
+    private static void fill(ColumnBatch batch, PhysicalType type, int[] keys) {
+        switch (type) {
+            case INT32 -> batch.ints(0, keys);
+            case INT64 -> batch.longs(0, Arrays.stream(keys).asLongStream().toArray());
+            case FLOAT -> {
+                float[] floats = new float[keys.length];
+                for (int i = 0; i < keys.length; i++) {
+                    floats[i] = keys[i];
+                }
+                batch.floats(0, floats);
+            }
+            case DOUBLE -> batch.doubles(0, Arrays.stream(keys).asDoubleStream().toArray());
+            case BYTE_ARRAY -> {
+                String[] strings = Arrays.stream(keys).mapToObj(Integer::toString).toArray(String[]::new);
+                batch.bytes(0, utf8(strings));
+            }
+            default -> throw new IllegalArgumentException("No values for " + type);
+        }
+    }
+
     @Test
     void boundsBooleanPagesByTheirOwnValues() throws Exception {
         // Pages of 10,000 values start part-way into a 64-bit word of the store.
@@ -238,7 +374,7 @@ class WriterPageIndexTest {
     }
 
     @Test
-    void countsNaNByOccurrenceOnADictionaryPage() throws Exception {
+    void countsNaNOnADictionaryPage() throws Exception {
         float[] values = new float[20_000];
         for (int i = 0; i < values.length; i++) {
             values[i] = i % 3 == 0 ? Float.NaN : i % 3;
@@ -253,15 +389,38 @@ class WriterPageIndexTest {
         assertThat(chunk(file, 0, 0).metaData().statistics().nanCount()).isEqualTo(6_667);
     }
 
-    @ParameterizedTest(name = "{0}, dictionary = {1}")
+    /// A `FLOAT16` page's bounds are taken from the distinct entries it names, so its `NaN` count
+    /// is the `NaN` entry's occurrences, not one.
+    @Test
+    void countsNaNByOccurrenceOnAFloat16DictionaryPage() throws Exception {
+        // Little-endian half-precision NaN, 1.0 and 2.0.
+        byte[][] halves = { { 0x00, 0x7E }, { 0x00, 0x3C }, { 0x00, 0x40 } };
+        byte[][] values = new byte[20_000][];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = halves[i % 3];
+        }
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("h", LogicalType.float16(), RepetitionType.REQUIRED, col -> col.typeLength(2))
+                .build();
+        byte[] file = write(schema, UNCOMPRESSED, batch -> batch.fixed(0, values));
+
+        assertThat(chunk(file, 0, 0).metaData().dictionaryPageOffset()).isNotNull();
+        ColumnIndex columns = index(file, 0, 0).columns();
+        assertThat(columns.nanCounts()).containsExactly(3_334, 3_333);
+        assertThat(columns.minValues()).containsExactly(halves[1], halves[1]);
+        assertThat(columns.maxValues()).containsExactly(halves[2], halves[2]);
+        assertThat(chunk(file, 0, 0).metaData().statistics().nanCount()).isEqualTo(6_667);
+    }
+
+    @ParameterizedTest(name = "{0}, {1}")
     @MethodSource("numericColumns")
-    void boundsEveryPageOfANumericColumnByItsOwnValues(Numeric kind, boolean dictionary) throws Exception {
-        long[] values = kind.values(false);
+    void boundsEveryPageOfANumericColumnByItsOwnValues(Numeric kind, ChunkEncoding chunk) throws Exception {
+        long[] values = kind.values(false, chunk);
         boolean[] nulls = Numeric.nulls();
-        byte[] file = write(kind.schema(), Numeric.config(dictionary), batch -> kind.fill(batch, values, nulls));
+        byte[] file = write(kind.schema(), Numeric.config(chunk), batch -> kind.fill(batch, values, nulls));
 
         Index index = index(file, 0, 0);
-        assertBoundsAreTakenValueByValue(file, index.chunk(), dictionary);
+        assertChunkIs(chunk, file, index.chunk());
         ColumnIndex columns = index.columns();
         assertThat(columns.nullPages()).hasSize(Numeric.PAGES);
         long nans = 0;
@@ -291,15 +450,15 @@ class WriterPageIndexTest {
         assertThat(statistics.nanCount()).as("NaNs of the chunk").isEqualTo(kind.floatingPoint ? expected.nans() : null);
     }
 
-    @ParameterizedTest(name = "{0}, dictionary = {1}")
+    @ParameterizedTest(name = "{0}, {1}")
     @MethodSource("floatingPointColumns")
-    void writesNoColumnIndexForAPageOfNothingButNaN(Numeric kind, boolean dictionary) throws Exception {
-        long[] values = kind.values(true);
+    void writesNoColumnIndexForAPageOfNothingButNaN(Numeric kind, ChunkEncoding chunk) throws Exception {
+        long[] values = kind.values(true, chunk);
         boolean[] nulls = Numeric.nulls();
-        byte[] file = write(kind.schema(), Numeric.config(dictionary), batch -> kind.fill(batch, values, nulls));
+        byte[] file = write(kind.schema(), Numeric.config(chunk), batch -> kind.fill(batch, values, nulls));
 
         Index index = index(file, 0, 0);
-        assertBoundsAreTakenValueByValue(file, index.chunk(), dictionary);
+        assertChunkIs(chunk, file, index.chunk());
         assertThat(index.chunk().columnIndexOffset()).isNull();
         assertThat(index.chunk().columnIndexLength()).isNull();
         assertThat(index.offsets().pageLocations()).hasSize(Numeric.PAGES);
@@ -447,27 +606,35 @@ class WriterPageIndexTest {
     // ==================== Helpers ====================
 
     static Stream<Arguments> numericColumns() {
-        return Stream.of(Numeric.values()).flatMap(WriterPageIndexTest::plainAndDictionary);
+        return Stream.of(Numeric.values()).flatMap(WriterPageIndexTest::everyChunk);
     }
 
     static Stream<Arguments> floatingPointColumns() {
-        return Stream.of(Numeric.FLOAT, Numeric.DOUBLE).flatMap(WriterPageIndexTest::plainAndDictionary);
+        return Stream.of(Numeric.FLOAT, Numeric.DOUBLE).flatMap(WriterPageIndexTest::everyChunk);
     }
 
-    private static Stream<Arguments> plainAndDictionary(Numeric kind) {
-        return Stream.of(Arguments.of(kind, false), Arguments.of(kind, true));
+    private static Stream<Arguments> everyChunk(Numeric kind) {
+        return Stream.of(ChunkEncoding.values()).map(chunk -> Arguments.of(kind, chunk));
     }
 
-    /// A numeric column of 40 pages whose bounds the writer takes value by value, either as a
-    /// `PLAIN` chunk or behind a dictionary too large to track per page. Values are held as bit
-    /// patterns, one `long` per row.
+    /// How a [Numeric] column's chunk is written: `PLAIN`, or behind a dictionary of fewer or more
+    /// entries than [#MAX_TRACKED_DICTIONARY_ENTRIES].
+    private enum ChunkEncoding {
+        PLAIN,
+        SMALL_DICTIONARY,
+        LARGE_DICTIONARY
+    }
+
+    /// A numeric column of 40 pages, written as each [ChunkEncoding]. Values are held as bit patterns, one
+    /// `long` per row.
     ///
     /// Three pages hold zeros only (of both signs, positive, negative), one holds nulls only, and
     /// two hold a single value: the greatest of the column's order, then the least, which in a
     /// floating-point column are the infinities, each among `NaN`s. Every other page holds 2,500
     /// random bit patterns, each four times in a row, so a floating-point column has `NaN`s of
-    /// many payloads. Such a page has one special value at its middle and the column's least or
-    /// greatest value in its first or last row, so a scan that drops that row has the wrong bound.
+    /// many payloads; a small dictionary's are drawn from 512. Such a page has one special value at
+    /// its middle and the column's least or greatest value in its first or last row, so a scan that
+    /// drops that row has the wrong bound.
     /// Every seventh row is null, a page's first and last row excepted.
     private enum Numeric {
         INT32(Integer.BYTES, false),
@@ -494,11 +661,11 @@ class WriterPageIndexTest {
             this.floatingPoint = floatingPoint;
         }
 
-        static WriterConfig config(boolean dictionary) {
+        static WriterConfig config(ChunkEncoding chunk) {
             WriterConfig.Builder config = WriterConfig.builder()
                     .compression(Compression.uncompressed())
                     .pageTargetRows(PAGE_ROWS);
-            return dictionary ? config.build() : config.encoding("v", ColumnEncoding.PLAIN).build();
+            return chunk == ChunkEncoding.PLAIN ? config.encoding("v", ColumnEncoding.PLAIN).build() : config.build();
         }
 
         /// A null every seventh row, except in the first and last row of a page, and in every row
@@ -527,8 +694,17 @@ class WriterPageIndexTest {
         /// The column's values, one per row.
         ///
         /// @param nanPage whether the last page holds nothing but `NaN`, each of its own payload
-        long[] values(boolean nanPage) {
+        /// @param chunk how the column is written, which decides how many values it draws from
+        long[] values(boolean nanPage, ChunkEncoding chunk) {
             Random random = new Random(1787L);
+            long[] pool = new long[chunk == ChunkEncoding.SMALL_DICTIONARY ? 512 : 0];
+            for (int i = 0; i < pool.length; i++) {
+                pool[i] = width == Integer.BYTES ? random.nextInt() : random.nextLong();
+                if (floatingPoint && i % 64 == 0) {
+                    // A random bit pattern is rarely a NaN, so some are put in.
+                    pool[i] = nan(i + 1);
+                }
+            }
             long[] special = special();
             long[] values = new long[ROWS];
             int mixedPages = nanPage ? PAGES - 1 : PAGES;
@@ -536,6 +712,9 @@ class WriterPageIndexTest {
                 int entry = i / REPEATS;
                 int page = i / PAGE_ROWS;
                 long value = width == Integer.BYTES ? random.nextInt() : random.nextLong();
+                if (pool.length > 0) {
+                    value = pool[(int) Long.remainderUnsigned(value, pool.length)];
+                }
                 if (page < ZERO_PAGES) {
                     // Both signs, then positive zeros only, then negative zeros only.
                     value = zero(page == 0 ? (entry & 1) == 0 : page == 2);
@@ -693,18 +872,28 @@ class WriterPageIndexTest {
         }
     }
 
-    /// Asserts that a chunk is one whose page bounds are taken value by value: a chunk without a
-    /// dictionary, or, where `dictionary` is set, one whose dictionary is too large to track.
-    private static void assertBoundsAreTakenValueByValue(byte[] file, ColumnChunk chunk, boolean dictionary) {
+    /// Asserts that a chunk was written as `expected`: without a dictionary, or with one whose
+    /// entries number on the expected side of [#MAX_TRACKED_DICTIONARY_ENTRIES].
+    private static void assertChunkIs(ChunkEncoding expected, byte[] file, ColumnChunk chunk) {
         Long offset = chunk.metaData().dictionaryPageOffset();
-        if (!dictionary) {
+        if (expected == ChunkEncoding.PLAIN) {
             assertThat(offset).as("dictionary page of a PLAIN chunk").isNull();
             return;
         }
         assertThat(offset).as("dictionary page").isNotNull();
         PageHeader header = PageHeaderReader.read(new ThriftCompactReader(ByteBuffer.wrap(file), Math.toIntExact(offset)));
-        assertThat(header.dictionaryPageHeader().numValues()).as("dictionary entries")
-                .isGreaterThan(MAX_TRACKED_DICTIONARY_ENTRIES);
+        if (expected == ChunkEncoding.SMALL_DICTIONARY) {
+            assertThat(header.dictionaryPageHeader().numValues()).as("dictionary entries")
+                    .isLessThanOrEqualTo(MAX_TRACKED_DICTIONARY_ENTRIES);
+        }
+        else {
+            assertThat(header.dictionaryPageHeader().numValues()).as("dictionary entries")
+                    .isGreaterThan(MAX_TRACKED_DICTIONARY_ENTRIES);
+        }
+    }
+
+    private static byte[] littleEndian(long value) {
+        return ByteBuffer.allocate(Long.BYTES).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array();
     }
 
     private record Index(ColumnChunk chunk, OffsetIndex offsets, ColumnIndex columns) {
@@ -779,6 +968,14 @@ class WriterPageIndexTest {
         }
         int first = file[at + 1] & 0xFF;
         return (header & 1) == 0 ? first : first & 1;
+    }
+
+    /// The index bit width of an uncompressed V1 dictionary-encoded page of a `REQUIRED` flat
+    /// column, whose body opens with it.
+    private static int indexBitWidth(byte[] file, PageLocation page) {
+        ThriftCompactReader reader = new ThriftCompactReader(ByteBuffer.wrap(file), Math.toIntExact(page.offset()));
+        PageHeaderReader.read(reader);
+        return file[Math.toIntExact(page.offset() + reader.getBytesRead())] & 0xFF;
     }
 
     private static byte[] le(int value) {
