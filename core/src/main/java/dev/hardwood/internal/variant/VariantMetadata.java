@@ -79,11 +79,6 @@ public final class VariantMetadata {
         return dictionarySize;
     }
 
-    /// Whether the writer declared the dictionary as sorted (enables binary search).
-    public boolean isSorted() {
-        return sorted;
-    }
-
     /// Returns `id` once it is known to name an entry of this dictionary. Field ids
     /// are read from a Variant value buffer, so one outside the dictionary is a
     /// malformed file.

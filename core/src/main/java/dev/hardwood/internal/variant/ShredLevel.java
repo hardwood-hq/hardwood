@@ -7,7 +7,6 @@
  */
 package dev.hardwood.internal.variant;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import dev.hardwood.internal.schema.AnnotationKind;
@@ -259,36 +258,4 @@ public record ShredLevel(int valueCol, Typed typed) {
         }
         return new Typed.Object(group.maxDefinitionLevel(), names, fields);
     }
-
-    // ==================== Convenience ====================
-
-    /// All projected column indices referenced by this shredded subtree,
-    /// in an unspecified but deterministic order. Useful for diagnostics.
-    public int[] allProjectedCols() {
-        List<Integer> out = new ArrayList<>();
-        collectCols(this, out);
-        int[] arr = new int[out.size()];
-        for (int i = 0; i < out.size(); i++) {
-            arr[i] = out.get(i);
-        }
-        return arr;
-    }
-
-    private static void collectCols(ShredLevel level, List<Integer> out) {
-        if (level.valueCol >= 0) {
-            out.add(level.valueCol);
-        }
-        if (level.typed instanceof Typed.Primitive p && p.col >= 0) {
-            out.add(p.col);
-        }
-        else if (level.typed instanceof Typed.Array a) {
-            collectCols(a.element, out);
-        }
-        else if (level.typed instanceof Typed.Object o) {
-            for (ShredLevel f : o.fields) {
-                collectCols(f, out);
-            }
-        }
-    }
-
 }

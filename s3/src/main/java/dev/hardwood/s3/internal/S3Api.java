@@ -206,11 +206,6 @@ public final class S3Api {
         }
     }
 
-    /// Sends a PUT request to upload a byte array.
-    public void putObject(String bucket, String key, byte[] body) throws IOException {
-        putObject(bucket, key, body, body.length);
-    }
-
     /// Sends a PUT request uploading the first `length` bytes of `body` as the whole object.
     public void putObject(String bucket, String key, byte[] body, int length) throws IOException {
         String description = "PUT s3://" + bucket + "/" + key;
@@ -297,13 +292,6 @@ public final class S3Api {
                 + S3Xml.errorSummary(response.body()));
     }
 
-    /// Sends a PUT request to create a bucket.
-    public void createBucket(String bucket) throws IOException {
-        HttpRequest request = signRequest("PUT", bucketUri(bucket),
-                SHA256_EMPTY, HttpRequest.BodyPublishers.noBody());
-        sendAndCheck(request, "PUT bucket " + bucket);
-    }
-
     // ==================== URI construction ====================
 
     /// Builds the request URI for an object.
@@ -313,13 +301,6 @@ public final class S3Api {
             return URI.create(pathStyleBase(bucket) + "/" + encodedKey);
         }
         return URI.create(virtualHostedBase(bucket) + "/" + encodedKey);
-    }
-
-    private URI bucketUri(String bucket) {
-        if (pathStyle) {
-            return URI.create(pathStyleBase(bucket));
-        }
-        return URI.create(virtualHostedBase(bucket) + "/");
     }
 
     /// Path-style: `{endpoint}/{bucket}` or `https://s3.{region}.amazonaws.com/{bucket}`.
@@ -404,20 +385,6 @@ public final class S3Api {
         jdkBuilder.header("Authorization", signed.authorizationHeader());
 
         return jdkBuilder.build();
-    }
-
-    private void sendAndCheck(HttpRequest request, String description) throws IOException {
-        try {
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() >= 300) {
-                throw new IOException(description + " failed: HTTP "
-                        + response.statusCode() + " " + response.body());
-            }
-        }
-        catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw interrupted("Interrupted during " + description, e);
-        }
     }
 
     private static InterruptedIOException interrupted(String message, InterruptedException cause) {
