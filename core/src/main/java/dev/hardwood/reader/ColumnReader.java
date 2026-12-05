@@ -122,7 +122,7 @@ public class ColumnReader implements Closeable {
         this.groupMember = groupMember;
         this.column = column;
         this.layers = layers;
-        this.nested = ColumnCursor.isNested(column);
+        this.nested = ColumnCursor.repeats(column);
     }
 
     // ==================== Batch Iteration ====================

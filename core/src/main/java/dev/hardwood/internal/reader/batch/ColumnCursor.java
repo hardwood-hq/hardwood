@@ -15,7 +15,7 @@ import dev.hardwood.schema.ColumnSchema;
 
 /// One decoded column of a read, as its consumer takes it: the [BatchExchange] the column
 /// publishes into, and the column batch most recently taken from it, a [FlatColumnBatch] or,
-/// where [#isNested()], a [NestedColumnBatch]. The column readers and the row reader take their
+/// where the column [repeats][#repeats(ColumnSchema)], a [NestedColumnBatch]. The column readers and the row reader take their
 /// column batches through cursors, and advance a read's cursors together through
 /// [#advance(ColumnCursor\[\], int)], which holds them to one batch plan.
 ///
@@ -39,11 +39,11 @@ public final class ColumnCursor {
         this.nested = nested;
     }
 
-    /// Whether a column decodes through the nested pipeline: a column that repeats. A column
-    /// without repetition, top-level or a leaf of structs, holds one value per record and decodes
-    /// flat; a leaf below an optional struct keeps its definition levels for the struct's
+    /// Whether a column repeats, and so decodes through its levels into [NestedColumnBatch]es. A
+    /// column without repetition, top-level or a leaf of structs, holds one value per record and
+    /// decodes flat; a leaf below an optional struct keeps its definition levels for the struct's
     /// validity ([#keepsDefinitionLevels]).
-    public static boolean isNested(ColumnSchema column) {
+    public static boolean repeats(ColumnSchema column) {
         return column.maxRepetitionLevel() > 0;
     }
 
@@ -191,10 +191,6 @@ public final class ColumnCursor {
     /// The column's name, as its exchange names it.
     public String name() {
         return exchange.columnName();
-    }
-
-    public boolean isNested() {
-        return nested;
     }
 
     /// The current column batch; `null` when none is current.

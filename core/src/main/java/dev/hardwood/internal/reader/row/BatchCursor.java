@@ -135,7 +135,7 @@ public final class BatchCursor implements Closeable {
     }
 
     /// A cursor over every decoded column of `projection` for `reader`, driven by the engine `read`
-    /// starts. Each column is decoded as its own repetition asks ([ColumnCursor#isNested]). With
+    /// starts. Each column is decoded as its own repetition asks ([ColumnCursor#repeats]). With
     /// a `filter`, the filter-only columns past the payload carry the predicate and are decoded to
     /// evaluate it; a column read compacts its payload columns to the matching records, a row read
     /// serves them in place. `layers` holds the layers of every column of `schema`, indexed by
@@ -163,7 +163,7 @@ public final class BatchCursor implements Closeable {
         for (int i = 0; i < columnCount; i++) {
             columns[i] = schema.getColumn(decoded.toOriginalIndex(i));
             columnLayers[i] = NestedLevelComputer.layersOf(layers, columns[i], read.referenceFileName());
-            nestedLayers.add(ColumnCursor.isNested(columns[i]) ? columnLayers[i] : null);
+            nestedLayers.add(ColumnCursor.repeats(columns[i]) ? columnLayers[i] : null);
         }
         CompiledBatchFilter compiled = null;
         SelectionEngine selection = null;

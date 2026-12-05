@@ -291,7 +291,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
         boolean[] heldFlat = new boolean[payload.getProjectedColumnCount()];
         for (int i = 0; i < columnCount; i++) {
             ColumnSchema column = schema.getColumn(decoded.toOriginalIndex(i));
-            if (ColumnCursor.isNested(column)) {
+            if (ColumnCursor.repeats(column)) {
                 continue;
             }
             // a filter-only column lies past the payload, and no field reaches it
