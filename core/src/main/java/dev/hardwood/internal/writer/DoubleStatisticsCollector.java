@@ -22,16 +22,6 @@ final class DoubleStatisticsCollector extends StatisticsCollector<DoubleStatisti
     private long nanCount;
     private boolean hasValues;
 
-    /// Extends the statistics by `value`, occurring `times` times, which only the `NaN` count
-    /// depends on.
-    void accept(double value, int times) {
-        if (Double.isNaN(value)) {
-            nanCount += times;
-            return;
-        }
-        extend(value, value);
-    }
-
     /// Extends the statistics by one page whose bounds the caller has taken.
     ///
     /// @param low the least of the page's values that are not `NaN`, ignored where there is none.

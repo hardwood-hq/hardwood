@@ -229,15 +229,17 @@ final class BinaryChunkValues extends ChunkValues {
         int end = valueFrom + valueCount;
         if (indices != null) {
             byte[][] entries = dictionary.values();
+            int maxIndex = 0;
             for (int i = valueFrom; i < end; i++) {
-                byte[] entry = entries[indices[i]];
+                int index = indices[i];
+                byte[] entry = entries[index];
                 page.accept(entry, 0, entry.length);
+                maxIndex = Math.max(maxIndex, index);
             }
+            return PageBounds.finish(statistics, page, valueCount, nullCount, maxIndex);
         }
-        else {
-            byte[] data = plainData.array();
-            page.acceptAll(data, plainOffsets, valueFrom, end);
-        }
+        byte[] data = plainData.array();
+        page.acceptAll(data, plainOffsets, valueFrom, end);
         return PageBounds.finish(statistics, page, valueCount, nullCount);
     }
 

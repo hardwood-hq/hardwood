@@ -194,12 +194,6 @@ final class BooleanChunkValues extends ChunkValues {
     }
 
     @Override
-    PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
-                                        long nullCount) {
-        throw new UnsupportedOperationException("BOOLEAN columns are never dictionary-encoded");
-    }
-
-    @Override
     int compareBounds(byte[] left, byte[] right) {
         return statistics.compareBounds(left, right);
     }

@@ -179,33 +179,38 @@ final class LongChunkValues extends ChunkValues {
     PageBounds pageStatistics(int[] indices, int valueFrom, int valueCount, long nullCount) {
         LongStatisticsCollector page = new LongStatisticsCollector(unsignedOrder);
         if (indices != null) {
-            dictionaryBounds(page, indices, valueFrom, valueCount);
+            int maxIndex = dictionaryBounds(page, indices, valueFrom, valueCount);
+            return PageBounds.finish(statistics, page, valueCount, nullCount, maxIndex);
         }
-        else {
-            plainBounds(page, valueFrom, valueCount);
-        }
+        plainBounds(page, valueFrom, valueCount);
         return PageBounds.finish(statistics, page, valueCount, nullCount);
     }
 
-    /// Takes the bounds of a page whose values are the dictionary entries `indices` names. It has a
-    /// method of its own, apart from [#plainBounds], for the reason [ChunkValues#pageStatistics]
-    /// gives.
-    private void dictionaryBounds(LongStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
+    /// Takes the bounds of a page whose values are the dictionary entries `indices` names, and
+    /// returns its largest index, taken in the same pass. It has a method of its own, apart from [#plainBounds], for the reason
+    /// [ChunkValues#pageStatistics] gives.
+    private int dictionaryBounds(LongStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
         long[] entries = dictionary.values();
         int end = valueFrom + valueCount;
         long flip = unsignedOrder ? Long.MIN_VALUE : 0;
         long min = Long.MAX_VALUE;
         long max = Long.MIN_VALUE;
+        int maxIndex = 0;
         for (int i = valueFrom; i < end; i++) {
-            long value = entries[indices[i]] ^ flip;
+            int index = indices[i];
+            long value = entries[index] ^ flip;
             if (value < min) {
                 min = value;
             }
             if (value > max) {
                 max = value;
             }
+            if (index > maxIndex) {
+                maxIndex = index;
+            }
         }
         page.acceptPage(min ^ flip, max ^ flip, valueCount);
+        return maxIndex;
     }
 
     /// Takes the bounds of a page of stored values, as [#dictionaryBounds] does for dictionary entries.
@@ -228,14 +233,8 @@ final class LongChunkValues extends ChunkValues {
     }
 
     @Override
-    PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
-                                        long nullCount) {
-        LongStatisticsCollector page = new LongStatisticsCollector(unsignedOrder);
-        long[] values = dictionary.values();
-        for (int k = 0; k < distinct; k++) {
-            page.accept(values[entries[k]]);
-        }
-        return PageBounds.finish(statistics, page, valueCount, nullCount);
+    boolean scansDictionaryPagesByValue() {
+        return true;
     }
 
     @Override
