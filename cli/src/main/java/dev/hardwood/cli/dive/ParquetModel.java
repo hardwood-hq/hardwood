@@ -10,7 +10,6 @@ package dev.hardwood.cli.dive;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -210,37 +209,6 @@ public final class ParquetModel implements AutoCloseable {
                     + displayPath + ", which has " + rowGroupCount() + " row groups");
         }
         return rowGroupFirstRows[rowGroupIndex];
-    }
-
-    /// The row group the absolute row index `row` falls in.
-    ///
-    /// Rejects a row past the end rather than clamping to the last row group:
-    /// a position that silently answers with a different one is worse than no
-    /// answer.
-    ///
-    /// @throws IndexOutOfBoundsException if `row` is negative or past the last
-    ///         row of the file
-    public int rowGroupOf(long row) {
-        long totalRows = rowGroupFirstRows[rowGroupFirstRows.length - 1];
-        if (row < 0 || row >= totalRows) {
-            throw new IndexOutOfBoundsException(
-                    "Row " + row + " is out of range for " + displayPath + ", which has " + totalRows + " rows");
-        }
-        return rowGroupOf(rowGroupFirstRows, row);
-    }
-
-    /// The search itself, over the cumulative counts alone, so that the empty
-    /// row groups a foreign writer may leave in a file can be exercised
-    /// without one on disk.
-    static int rowGroupOf(long[] firstRows, long row) {
-        int found = Arrays.binarySearch(firstRows, row);
-        int rowGroupIndex = found >= 0 ? found : -found - 2;
-        // Empty row groups repeat their predecessor's cumulative count, so the
-        // search can land on one; no row is ever inside them.
-        while (firstRows[rowGroupIndex + 1] <= row) {
-            rowGroupIndex++;
-        }
-        return rowGroupIndex;
     }
 
     public ColumnChunk chunk(int rowGroupIndex, int columnIndex) {
@@ -466,10 +434,6 @@ public final class ParquetModel implements AutoCloseable {
                 schema.getColumn(columnIndex).fieldPath().toString(), e);
     }
 
-    public InputFile inputFile() {
-        return inputFile;
-    }
-
     /// Network usage of the underlying [InputFile] for this session.
     /// Returns `null` for local files; for [S3InputFile] returns a live
     /// snapshot of request count and bytes fetched since `open()`.
@@ -481,10 +445,6 @@ public final class ParquetModel implements AutoCloseable {
     }
 
     public record NetStats(long requestCount, long bytesFetched) {
-    }
-
-    public ParquetFileReader reader() {
-        return reader;
     }
 
     /// Reads a page of rows starting at `firstRow`. The `consumer` is

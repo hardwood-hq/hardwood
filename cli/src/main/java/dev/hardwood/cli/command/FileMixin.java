@@ -30,16 +30,6 @@ public class FileMixin {
     private S3Source s3Source;
     private RangeBacking s3RangeBacking;
 
-    boolean isRemoteUri() {
-        for (String prefix : UNSUPPORTED_REMOTE_PREFIXES) {
-            if (file.startsWith(prefix)) {
-                System.err.println("Remote paths are not implemented yet for this command.");
-                return true;
-            }
-        }
-        return false;
-    }
-
     InputFile toInputFile() {
         return toInputFile(RangeBacking.NONE);
     }
@@ -139,9 +129,5 @@ public class FileMixin {
             return "true".equalsIgnoreCase(pathStyle);
         }
         return "true".equalsIgnoreCase(System.getenv("AWS_PATH_STYLE"));
-    }
-
-    Path toPath() {
-        return Path.of(file);
     }
 }
