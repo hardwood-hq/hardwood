@@ -52,18 +52,6 @@ public final class PqVariantImpl implements PqVariant {
         this.depth = depth;
     }
 
-    VariantMetadata metadataView() {
-        return metadata;
-    }
-
-    byte[] valueBuffer() {
-        return valueBuf;
-    }
-
-    int valueHeaderOffset() {
-        return valueOffset;
-    }
-
     /// The metadata bytes, wrapped without a copy. The reader builds a variant over its own copy
     /// of the batch's bytes, so the buffer exposes no batch storage; writing into it changes what
     /// this value and the values nested in it read.
