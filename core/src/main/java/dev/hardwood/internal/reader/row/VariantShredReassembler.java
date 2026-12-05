@@ -40,7 +40,7 @@ import dev.hardwood.reader.ParquetReadException;
 /// primitive or array level is a malformed file and fails the read.
 ///
 /// Not thread-safe: the internal scratch buffer is reused across calls.
-/// [NestedBatchDataView] holds one instance for the top-level Variants of a
+/// [FlyweightFields] holds one instance for the top-level Variants of a
 /// reader and reuses it across rows; [PqStructImpl] creates one per
 /// struct-nested Variant read.
 public final class VariantShredReassembler {

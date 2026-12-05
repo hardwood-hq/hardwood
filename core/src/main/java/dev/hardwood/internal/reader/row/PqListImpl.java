@@ -20,9 +20,7 @@ import java.util.function.IntFunction;
 
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
-import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.row.TopLevelFieldMap.FieldDesc.ListOf;
-import dev.hardwood.internal.variant.PqVariantImpl;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.row.PqBooleanList;
@@ -388,15 +386,8 @@ final class PqListImpl implements PqList {
         if (batch.isElementNull(variantDesc.metadataCol(), valueIdx)) {
             return null;
         }
-        byte[] metadataBytes = ((BinaryBatchValues) batch.valueArrays[variantDesc.metadataCol()]).byteArrayAt(valueIdx);
-        int valueCol = variantDesc.valueCol();
-        byte[] value = ((BinaryBatchValues) batch.valueArrays[valueCol]).byteArrayAt(valueIdx);
-        try {
-            return new PqVariantImpl(metadataBytes, value);
-        }
-        catch (RuntimeException e) {
-            throw variantDesc.decodeFailure(batch.fileName, e);
-        }
+        // unshredded, so no reassembler is needed
+        return VariantValues.read(variantDesc, batch, valueIdx, null, batch.fileName);
     }
 
     @Override

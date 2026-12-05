@@ -56,7 +56,7 @@ import dev.hardwood.schema.SchemaNode;
 ///
 /// Flat predicate columns are served from their typed arrays. A nested predicate column repeats,
 /// so no value predicate reads it; the null tests on the lists and maps it lies below, and the
-/// walk through the structs above them, go through a [NestedBatchDataView] over a projection of
+/// walk through the structs above them, go through a [FlyweightFields] over a projection of
 /// the predicate paths. Only the accessors the compiled matcher calls are implemented; the rest
 /// throw.
 ///
@@ -82,7 +82,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
     private final List<int[]> groups = new ArrayList<>();
 
     /// `null` when every predicate column is flat.
-    private final NestedBatchDataView nestedView;
+    private final FlyweightFields repeatedFields;
     /// Decoded column index of each nested predicate column, in the nested projection's order.
     private final int[] nestedProjected;
     private final ColumnSchema[] nestedSchemas;
@@ -100,7 +100,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
 
     private PredicateView(int[] flatProjected, ColumnSchema[] flatSchemas,
                           NestedLevelComputer.Layers[] flatColumnLayers,
-                          NestedBatchDataView nestedView, int[] nestedProjected, ColumnSchema[] nestedSchemas,
+                          FlyweightFields repeatedFields, int[] nestedProjected, ColumnSchema[] nestedSchemas,
                           int[] indexByColumn,
                           int variantLeafBase, int[] variantLeafCols) {
         this.flatProjected = flatProjected;
@@ -109,7 +109,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
         this.flatValues = new Object[flatProjected.length];
         this.flatValidity = new long[flatProjected.length][];
         this.flatLayers = new long[flatProjected.length][][];
-        this.nestedView = nestedView;
+        this.repeatedFields = repeatedFields;
         this.nestedProjected = nestedProjected;
         this.nestedSchemas = nestedSchemas;
         this.nestedBatches = new NestedColumnBatch[nestedProjected.length];
@@ -185,7 +185,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
             }
         }
         return new PredicateView(flatProjected, flatSchemas, flatColumnLayers,
-                new NestedBatchDataView(schema, layers, nestedProjection), nestedProjected, nestedSchemas,
+                new FlyweightFields(schema, layers, nestedProjection), nestedProjected, nestedSchemas,
                 indexByColumn,
                 variantLeafBase, Arrays.copyOf(variantLeafCols, variantLeafCount));
     }
@@ -208,7 +208,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
     /// `nestedAt` does not hold nested, which rejects a `typed_value` the Variant shredding
     /// specification does not allow. Such a column is tested without assembling its Variant, by a
     /// batch matcher or through a flat slot, so nothing else checks the carriers; a nested one's are
-    /// checked as the nested view is built.
+    /// checked as the repeated fields are built.
     ///
     /// @throws ParquetReadException if a `typed_value`'s type is not one the specification lists
     static void requireSupportedShredding(FileSchema schema, ProjectedSchema decoded, ResolvedPredicate resolved,
@@ -282,7 +282,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
     }
 
     /// Builds a `fileLeafColumnIndex → projectedTopLevelFieldIndex` lookup, the index space of
-    /// [NestedBatchDataView]'s indexed accessors. `-1` for any column whose path is not a single
+    /// [FlyweightFields]'s indexed accessors. `-1` for any column whose path is not a single
     /// top-level element, or whose top-level field is not in the projection.
     private static int[] topLevelFieldIndexLookup(FileSchema schema, ProjectedSchema projectedSchema) {
         int columnCount = schema.getColumnCount();
@@ -324,19 +324,19 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
             flatValidity[slot] = batch.validity;
             flatLayers[slot] = batch.layerValidity;
         }
-        if (nestedView != null) {
+        if (repeatedFields != null) {
             for (int j = 0; j < nestedProjected.length; j++) {
                 this.nestedBatches[j] = nestedBatches[nestedProjected[j]];
             }
-            nestedView.setBatchData(this.nestedBatches, nestedSchemas, fileName);
+            repeatedFields.setBatchData(this.nestedBatches, nestedSchemas, fileName);
         }
     }
 
     /// Positions the view at `record` of the current batches.
     public void setRecord(int record) {
         this.record = record;
-        if (nestedView != null) {
-            nestedView.setRowIndex(record);
+        if (repeatedFields != null) {
+            repeatedFields.setRowIndex(record);
         }
     }
 
@@ -396,26 +396,26 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
 
     /// The null test on a group the matcher reaches by name: a list or map, or a struct its walk
     /// passes. A flat predicate column, top-level or below a struct, is tested by index
-    /// ([#indexOf]), so every name the matcher passes is one the nested view holds.
+    /// ([#indexOf]), so every name the matcher passes is one the repeated fields hold.
     @Override public boolean isNull(String name) {
-        return nested(name).isNull(name);
+        return repeated(name).isNull(name);
     }
 
     @Override public PqStruct getStruct(String name) {
-        return nested(name).getStruct(name);
+        return repeated(name).getStruct(name);
     }
 
-    /// The nested view, which answers the null tests and the struct walk by name; it serves no
+    /// The repeated fields, which answer the null tests and the struct walk by name; they serve no
     /// value ([#requireValueSlot]). A leaf below a struct that
-    /// decodes as a flat column (every level of its path required) is not navigated by name:
+    /// decodes as a flat column (no level of its path repeats) is not navigated by name:
     /// [#indexOf] maps it to its flat slot, and every leaf the matcher compiles for it reads by
     /// index.
-    private NestedBatchDataView nested(String name) {
-        if (nestedView == null) {
-            throw new IllegalStateException("Predicate view has no nested column to serve field '"
+    private FlyweightFields repeated(String name) {
+        if (repeatedFields == null) {
+            throw new IllegalStateException("Predicate view has no repeated column to serve field '"
                     + name + "'; a flat column below a struct is read by index");
         }
-        return nestedView;
+        return repeatedFields;
     }
 
     // ==================== Indexed ====================
@@ -425,8 +425,8 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
             return flatNull(index);
         }
         return index < variantLeafBase
-                ? nestedView.isNull(nestedIndex(index))
-                : nestedView.isLeafNull(variantLeafCols[index - variantLeafBase]);
+                ? repeatedFields.isNull(nestedIndex(index))
+                : repeatedFields.isLeafNull(variantLeafCols[index - variantLeafBase]);
     }
 
     @Override public int getInt(int index) {
@@ -465,9 +465,9 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
     }
 
     /// Checks that `index` is a flat predicate column, the only kind a value is read from: a column
-    /// the nested view holds repeats, and the filter resolver refuses a value predicate on a
-    /// repeated column ([dev.hardwood.internal.predicate.FilterPredicateResolver]), so the nested
-    /// view serves null tests and the struct walk to them alone.
+    /// [FlyweightFields] holds repeats, and the filter resolver refuses a value predicate on a
+    /// repeated column ([dev.hardwood.internal.predicate.FilterPredicateResolver]), so the repeated
+    /// fields serve null tests and the struct walk to them alone.
     ///
     /// @throws IllegalStateException if it is not
     private void requireValueSlot(int index) {

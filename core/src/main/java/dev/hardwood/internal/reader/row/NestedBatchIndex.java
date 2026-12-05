@@ -161,21 +161,6 @@ final class NestedBatchIndex {
         return index;
     }
 
-    /// Builds the batch index over row-aligned batches, in which no column repeats: every column
-    /// holds one value per record, at the record's index, so no column has offsets.
-    ///
-    /// @param valueArrays each column's values, by projected column
-    /// @param layerValidity each column's `STRUCT` layers' validity, or `null` for a column whose
-    ///        layers no reader of the index consults
-    /// @param elementValidity each column's validity (set bit = present), or `null` for a
-    ///        column every value of which is present
-    static NestedBatchIndex rowAligned(Object[] valueArrays, long[][][] layerValidity, long[][] elementValidity,
-                                       ColumnSchema[] columnSchemas, NestedLevelComputer.Layers[] layers,
-                                       ProjectedSchema projectedSchema, String fileName) {
-        return new NestedBatchIndex(valueArrays, columnSchemas, new int[valueArrays.length][][], layerValidity,
-                elementValidity, layers, projectedSchema, fileName);
-    }
-
     // ==================== Value Access ====================
 
     /// Get the boxed physical value at the given index (for generic access paths).
