@@ -30,12 +30,14 @@ import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 /// before any other CPU job, whatever its sequence number: it leads to a fetch, whose latency the
 /// decodes ahead of it would otherwise wait out first.
 ///
-/// **Invariant: while no job below need (the first row past the consumer's next batch) is in
-/// flight, the lowest ready job below it starts, refused by no bound: a fetch at once, a CPU job at
-/// the next free slot a plan job does not take.** It is the progress guarantee and no bound of its
-/// own: the look-ahead never reaches below need ([Position]), and that one job holds what it reads
-/// uncharged to R and counts against no F, so the next batch advances one job at a time where the
-/// bounds hold everything else back.
+/// **Invariant: while no job that started below need (the first row past the consumer's next
+/// batch) is in flight, the next ready job below need in start order starts, refused by no bound: a
+/// fetch at once, a CPU job at the next free slot a plan job does not take.** It is the progress
+/// guarantee and no bound of its own: the look-ahead never reaches below need ([Position]), and that
+/// one job holds what it reads uncharged to R and counts against no F, so the next batch advances
+/// one job at a time where the bounds hold everything else back. A job counts by where it stood as
+/// it started: one that started at or past need does not hold the next forced job back once need
+/// passes it, and ends on its own.
 final class JobScheduler {
 
     enum Kind {
@@ -150,8 +152,8 @@ final class JobScheduler {
         }
     }
 
-    /// Where the consumer stands: below `need`, the lowest job starts whatever R and F while no
-    /// other job below it is in flight; decodes start only below `reach`, which is never below
+    /// Where the consumer stands: below `need`, the next job in start order starts whatever R and F
+    /// while no job that started below `need` is in flight; decodes start only below `reach`, which is never below
     /// `need`; nothing past `end` starts, so the jobs at a failure's row still run and the
     /// lowest column's failure there wins.
     record Position(long need, long reach, long end) {
