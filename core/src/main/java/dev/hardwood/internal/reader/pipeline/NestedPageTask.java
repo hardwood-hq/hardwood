@@ -7,6 +7,7 @@
  */
 package dev.hardwood.internal.reader.pipeline;
 
+import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -44,12 +45,15 @@ public final class NestedPageTask extends PageTask {
     private BinaryPageValues parkedBinary;
     private NumericPageValues parkedNumeric;
 
-    /// The task of `page`, as [PageTask#PageTask] makes it, which keeps `scratch` and counts
-    /// `keptBytes` until its cells are filled.
-    public NestedPageTask(NeededPage page, int placeholderNumValues, boolean repeated, int rowGroup,
-                          BatchPlan.RowGroupParts parts, PageDecoder decoder, PageDecoder.LevelScratch scratch,
-                          long keptBytes) {
-        super(page, placeholderNumValues, repeated, rowGroup, parts, decoder);
+    /// The task of `page` of a column with repetition, whose records its levels give once decoded
+    /// ([#UNKNOWN_RECORDS]), which keeps `scratch` and counts `keptBytes` until its cells are filled.
+    ///
+    /// @param placeholderNumValues the rows a null placeholder stands in for; `0` for a page read
+    ///        from its bytes
+    /// @throws IllegalArgumentException if a null placeholder carries a mask other than `PageRowMask.ALL`
+    public NestedPageTask(NeededPage page, int placeholderNumValues, int rowGroup, BatchPlan.RowGroupParts parts,
+                          PageDecoder decoder, PageDecoder.LevelScratch scratch, long keptBytes) {
+        super(page, placeholderNumValues, UNKNOWN_RECORDS, List.of(), rowGroup, parts, decoder);
         this.scratch = scratch;
         this.keptBytes = keptBytes;
     }

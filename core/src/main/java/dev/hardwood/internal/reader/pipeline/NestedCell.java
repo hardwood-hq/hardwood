@@ -73,7 +73,7 @@ public final class NestedCell extends BatchCell<NestedColumnBatch> {
         }
         page.unfilledSegments.incrementAndGet();
         segments.add(new NestedSegment(page, recordStart, recordEnd, valueStart, valueEnd, records(), values));
-        placed(page, recordEnd - recordStart);
+        placed(recordEnd - recordStart);
         values = cellValues;
     }
 
@@ -91,6 +91,12 @@ public final class NestedCell extends BatchCell<NestedColumnBatch> {
         return segments;
     }
 
+    /// The page of the last segment placed, which a failure while the cell is filled is placed
+    /// with; `null` before the first and once the cell has dropped its segments.
+    public PageTask lastPage() {
+        return segments.isEmpty() ? null : segments.getLast().page;
+    }
+
     int values() {
         return values;
     }
@@ -98,7 +104,6 @@ public final class NestedCell extends BatchCell<NestedColumnBatch> {
     /// Drops the segments, and with them the pages, once the cell is filled.
     void dropSegments() {
         segments.clear();
-        dropLastPage();
     }
 
     /// Fills the sealed cell ([NestedFill]) and drops its segments, returning the scratch of each

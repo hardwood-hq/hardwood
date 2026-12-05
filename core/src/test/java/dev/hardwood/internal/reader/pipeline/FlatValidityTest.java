@@ -47,7 +47,7 @@ class FlatValidityTest {
         int dest = 0;
         for (int s = 0; s < SEGMENTS.length; s++) {
             int length = SEGMENTS[s];
-            FlatSegment segment = cell.add(null, 0, length);
+            FlatSegment segment = cell.add(0, length);
             // The page holds the segment's values with skipped rows between runs, as a masked page does
             int gap = 3;
             int[] levels = new int[length + 2 * gap];

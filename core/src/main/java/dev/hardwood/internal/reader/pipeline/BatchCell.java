@@ -17,8 +17,7 @@ import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 /// column's batch it filled goes on to the consumer.
 ///
 /// This class holds what every cell states alike: what the batch plan gives it, its batch's index,
-/// the records of the segments placed so far and the page of the last, and the column's batch once
-/// it exists. Each cell keeps its own segments and decides how it is filled.
+/// the records of the segments placed so far, and the column's batch once it exists. Each cell keeps its own segments and decides how it is filled.
 ///
 /// @param <B> the type of the column's batch
 public abstract class BatchCell<B extends DecodedColumnBatch> {
@@ -28,7 +27,6 @@ public abstract class BatchCell<B extends DecodedColumnBatch> {
     private final long firstRow;
     private long batchIndex = -1;
     private int records;
-    private PageTask lastPage;
     private B columnBatch;
 
     /// @param fileName the file the batch is attributed to, from the batch plan
@@ -71,21 +69,14 @@ public abstract class BatchCell<B extends DecodedColumnBatch> {
         return records;
     }
 
-    /// The page of the last segment placed, which a failure while the cell is filled or completed
-    /// is placed with; `null` before the first and once the cell has dropped its segments.
-    public final PageTask lastPage() {
-        return lastPage;
-    }
-
     /// The column's batch, once the cell has one.
     public final B columnBatch() {
         return columnBatch;
     }
 
-    /// Counts a segment of `count` records from `page`, placed after every one before it.
-    protected final void placed(PageTask page, int count) {
+    /// Counts a segment of `count` records, placed after every one before it.
+    protected final void placed(int count) {
         records += count;
-        lastPage = page;
     }
 
     /// Sets the column's batch the cell fills.
@@ -93,16 +84,10 @@ public abstract class BatchCell<B extends DecodedColumnBatch> {
         columnBatch = batch;
     }
 
-    /// Forgets the page of the last segment, once the cell holds its segments no longer.
-    protected final void dropLastPage() {
-        lastPage = null;
-    }
-
     /// Drops what the cell references once it is published. A page usually spans several cells
     /// and reaches each through its segments until its last cell is published; a published cell
     /// that kept the column's batch would keep its arrays alive as long as the page.
     public void release() {
-        lastPage = null;
         columnBatch = null;
     }
 }

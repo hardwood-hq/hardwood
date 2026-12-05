@@ -22,7 +22,7 @@ import dev.hardwood.reader.ParquetReadException;
 ///
 /// A record never spans two batches. A column without repetition seals a batch as soon as its
 /// last planned record is placed, and is placed from its pages' metadata ([#place(PageTask)]). A
-/// column with repetition is placed from its decoded pages ([#place(PageTask, PageDecoder.DecodedPage, boolean)]) and
+/// column with repetition is placed from its decoded pages ([#place(PageTask, PageDecoder.DecodedPage)]) and
 /// seals a batch at the next record start, at the end of the row group or at the end of the read,
 /// since a record's last values may lie on a later page: the values a page begins with before its
 /// first record start go, as a segment of no records, into the cell holding the previous page's
@@ -68,10 +68,9 @@ public final class ColumnPlacer<C> {
 
     /// The parts of the row group being placed, `null` before the first page.
     private BatchPlan.RowGroupParts rowGroupParts;
-    /// The row group of the column chunk the current row group's pages come from, for failures.
-    private int rowGroup = ExceptionContext.UNKNOWN_ROW_GROUP;
-    /// The ordinal of the page entered last, for failures.
-    private int page = ExceptionContext.UNKNOWN_PAGE;
+    /// The page entered last, whose row group and ordinal a failure is placed with; `null` before
+    /// the first.
+    private PageTask lastEntered;
     /// The part of [#rowGroupParts] the next records go to.
     private int part;
     /// Records the current plan part still takes.
@@ -108,19 +107,18 @@ public final class ColumnPlacer<C> {
         return placeRecords(page, page.records());
     }
 
-    /// Places the next page of a column decoded through levels, from its decoded records: one record
-    /// per value for a column without repetition, records at its repetition levels' zeros otherwise.
+    /// Places the next page of a column with repetition, from its decoded records: records at its
+    /// repetition levels' zeros.
     ///
-    /// @param repeated whether the column has repetition
     /// @return whether the column goes on
     /// @throws ParquetReadException if the page begins inside a record that its column chunk does
     ///         not start before it, that begins on a page the read skips, or that the previous
     ///         page's row mask drops
-    public boolean place(PageTask page, PageDecoder.DecodedPage decoded, boolean repeated) {
+    public boolean place(PageTask page, PageDecoder.DecodedPage decoded) {
         if (!enter(page)) {
             return false;
         }
-        return repeated ? placeRecordsWithRepetition(page, decoded) : placeRecords(page, decoded.records());
+        return placeRecordsWithRepetition(page, decoded);
     }
 
     /// Enters the page's row group if it starts one.
@@ -128,15 +126,10 @@ public final class ColumnPlacer<C> {
         if (stopped) {
             return false;
         }
-        if (page.parts == rowGroupParts) {
-            this.page = page.pageIndex;
-            return true;
-        }
-        if (!enterRowGroup(page.parts)) {
+        if (page.parts != rowGroupParts && !enterRowGroup(page.parts)) {
             return false;
         }
-        rowGroup = page.rowGroup;
-        this.page = page.pageIndex;
+        lastEntered = page;
         return true;
     }
 
@@ -145,17 +138,14 @@ public final class ColumnPlacer<C> {
     /// and counts every record the plan takes from it as placed. Ends the read where the row cap
     /// ends it in the row group.
     ///
-    /// @param rowGroup the row group of the column chunk the column is not read in, for failures
     /// @return whether the column goes on
-    public boolean pass(BatchPlan.RowGroupParts parts, int rowGroup) {
+    public boolean pass(BatchPlan.RowGroupParts parts) {
         if (stopped) {
             return false;
         }
         if (!enterRowGroup(parts)) {
             return false;
         }
-        this.rowGroup = rowGroup;
-        this.page = ExceptionContext.UNKNOWN_PAGE;
         part = Math.max(0, parts.partCount() - 1);
         partRowsLeft = 0;
         rowsPlaced = parts.plannedRows();
@@ -188,8 +178,8 @@ public final class ColumnPlacer<C> {
         }
         stopped = true;
         if (!placedRowGroup()) {
-            failure.addSuppressed(ExceptionContext.addReadContext(rowGroupParts.fileName(), rowGroup, column,
-                    shortOfPlan()));
+            failure.addSuppressed(ExceptionContext.addReadContext(rowGroupParts.fileName(), lastEntered.rowGroup,
+                    column, shortOfPlan()));
             C cell = openCell;
             openCell = null;
             return cell;
@@ -219,6 +209,12 @@ public final class ColumnPlacer<C> {
         openCell = null;
         stopped = true;
         return cell;
+    }
+
+    /// The page entered last, `null` before the first: the page a failure the column meets past
+    /// it, such as a shortfall at the read's end, is placed with.
+    public PageTask lastEntered() {
+        return lastEntered;
     }
 
     /// Whether the column places nothing more: the read ended in it, or its placement was stopped
@@ -364,7 +360,8 @@ public final class ColumnPlacer<C> {
         if (!placedRowGroup()) {
             // placed at the last page of the row group it falls short in, not at the page that
             // finds it, which may lie in the next
-            throw ExceptionContext.addReadContext(parts.fileName(), rowGroup, column, page, shortOfPlan());
+            throw ExceptionContext.addReadContext(parts.fileName(), lastEntered.rowGroup, column,
+                    lastEntered.pageIndex, shortOfPlan());
         }
         if (last >= 0 && parts.closes(last) && openCell != null) {
             return closePartBatch();

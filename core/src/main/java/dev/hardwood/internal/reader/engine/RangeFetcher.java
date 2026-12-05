@@ -9,9 +9,7 @@ package dev.hardwood.internal.reader.engine;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
@@ -25,8 +23,6 @@ import dev.hardwood.internal.io.ReadRanges;
 final class RangeFetcher {
 
     private final JobScheduler scheduler;
-    /// the job fetching each range, until it has ended or is taken out
-    private final Map<RangeFetch, JobScheduler.Job<ByteBuffer>> fetching = new IdentityHashMap<>();
 
     RangeFetcher(JobScheduler scheduler) {
         this.scheduler = scheduler;
@@ -42,7 +38,7 @@ final class RangeFetcher {
         if (r.output().hasValue()) {
             return;
         }
-        if (r.output().ended() || fetching.containsKey(r)) {
+        if (r.output().ended() || r.fetch() != null) {
             throw new IllegalStateException("The range at offset " + r.range().start() + " (length "
                     + r.range().length() + ") is fetched twice");
         }
@@ -52,16 +48,16 @@ final class RangeFetcher {
                         return ReadRanges.read(file, r.range().start(), r.range().length());
                     }
                 }, bytes -> {
-                    fetching.remove(r);
+                    r.fetch(null);
                     r.output().arrived(bytes);
                 }, t -> {
-                    fetching.remove(r);
+                    r.fetch(null);
                     r.output().failed(t instanceof Exception e
                             ? new IOException(ExceptionContext.filePrefix(file.name()) + "Failed to fetch data at offset "
                                     + r.range().start() + " (length " + r.range().length() + ")", e)
                             : t);
                 });
-        fetching.put(r, job);
+        r.fetch(job);
         scheduler.add(job);
     }
 
@@ -72,9 +68,9 @@ final class RangeFetcher {
         for (RangeFetch r : ranges) {
             if (r.readerDone()) {
                 scheduler.release(r.charge());
-                JobScheduler.Job<ByteBuffer> job = fetching.get(r);
+                JobScheduler.Job<ByteBuffer> job = r.fetch();
                 if (job != null && scheduler.remove(job)) {
-                    fetching.remove(r);
+                    r.fetch(null);
                 }
             }
         }
@@ -86,7 +82,7 @@ final class RangeFetcher {
     void pageIn(List<RangeFetch> ranges, long sequence) {
         for (RangeFetch r : ranges) {
             r.addReader();
-            JobScheduler.Job<ByteBuffer> job = fetching.get(r);
+            JobScheduler.Job<ByteBuffer> job = r.fetch();
             if (job != null) {
                 scheduler.lower(job, sequence);
             }

@@ -18,8 +18,7 @@ import dev.hardwood.internal.reader.plan.NeededPage;
 
 /// A page of a batched unit, from the start of its tracking until it is decoded: the page, the ranges its bytes
 /// lie in, its chunk's dictionary (`null` for a chunk without one), and, once [CellWriter] has
-/// given them, its decoder and task and whether it is ready
-/// to be placed. A dictionary page ([NeededPage#isDictionary]) produces its chunk's dictionary's values. Used
+/// given them, its decoder and the task it is placed as. A dictionary page ([NeededPage#isDictionary]) produces its chunk's dictionary's values. Used
 /// under the read's lock.
 final class TrackedPage {
 
@@ -36,8 +35,8 @@ final class TrackedPage {
     /// R ([PageTracker]); `null` until then, and for a header that did not parse
     private PageFormatProbe.HeaderAt header;
     private PageDecoder decoder;
+    /// its task, `null` until it is ready to be placed
     private PageTask task;
-    private boolean ready;
     /// whether it is done with its ranges
     private boolean done;
 
@@ -118,13 +117,12 @@ final class TrackedPage {
 
     /// Whether it is ready to be placed.
     boolean ready() {
-        return ready;
+        return task != null;
     }
 
     /// It is ready to be placed as `task`.
     void ready(PageTask task) {
         this.task = task;
-        this.ready = true;
     }
 
     /// The page's bytes, from its ranges: `null` where one has not arrived.

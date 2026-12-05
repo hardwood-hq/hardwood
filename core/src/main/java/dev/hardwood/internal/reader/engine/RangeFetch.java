@@ -27,6 +27,8 @@ final class RangeFetch {
     private final FileRange range;
     private final Charge charge = new Charge();
     private final Output<ByteBuffer> bytes = new Output<>();
+    /// the job fetching it, until that has ended or is taken out
+    private JobScheduler.Job<ByteBuffer> fetch;
 
     RangeFetch(FileRange range) {
         this.range = range;
@@ -67,6 +69,15 @@ final class RangeFetch {
     /// reader.
     Charge charge() {
         return charge;
+    }
+
+    /// The job fetching it, `null` where none is under way.
+    JobScheduler.Job<ByteBuffer> fetch() {
+        return fetch;
+    }
+
+    void fetch(JobScheduler.Job<ByteBuffer> job) {
+        this.fetch = job;
     }
 
     /// One more reader, before the bytes can be let go.
