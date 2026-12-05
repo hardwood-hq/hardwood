@@ -44,8 +44,8 @@ import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.plan.BatchSizing;
 import dev.hardwood.internal.reader.plan.FileMetadataCache;
 import dev.hardwood.internal.reader.row.BatchCursor;
-import dev.hardwood.internal.reader.row.RowReaderImpl;
 import dev.hardwood.internal.reader.row.PredicateView;
+import dev.hardwood.internal.reader.row.RowReaderImpl;
 import dev.hardwood.internal.schema.ColumnRequests;
 import dev.hardwood.internal.schema.ContainerGroups;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -61,7 +61,6 @@ import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
-import dev.hardwood.schema.SchemaNode;
 
 /// Reader for one or more Parquet files.
 ///
