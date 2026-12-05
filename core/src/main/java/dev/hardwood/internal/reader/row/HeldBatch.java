@@ -22,8 +22,14 @@ import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.SchemaNode;
 
-/// The column batches of a row read's batch, as the flyweights navigate them: each column's values
-/// at its real leaf positions and its real view ([NestedLevelComputer.RealView]).
+/// One batch of a row read as the flyweights navigate it: each column's values at its real leaf
+/// positions and its real view ([NestedLevelComputer.RealView]), taken from the batch's column
+/// batches.
+///
+/// A flyweight the reader returns may be held past `next()` and read on another thread, and keeps
+/// the held batch it was built over. A held batch is therefore built anew for each batch and never
+/// changes: [ColumnBatches] is re-pointed at every batch, and the holders of its flat column batches
+/// are recycled once the values below a group field have been taken off them.
 ///
 /// A position is an item's index among the real items of its layer. Sibling columns share it at
 /// every layer they share, so a flyweight reads a group's structure from one column and its
@@ -31,19 +37,20 @@ import dev.hardwood.schema.SchemaNode;
 /// a column without repetition is a record. A null list or map is a clear bit of its `REPEATED`
 /// layer's validity, an empty one equal offsets; a null struct or variant is a clear bit of its
 /// `STRUCT` layer's validity; a null value a clear bit of the leaf validity.
-final class NestedBatchIndex {
+final class HeldBatch {
 
-    final Object[] valueArrays;    // [projectedCol] -> typed value array (int[], long[], etc.)
+    /// `[projectedCol]`: the column's values, as its column batch holds them.
+    final Object[] values;
     /// `[projectedCol]`: the column's values where they are of the array's type, `null` otherwise,
     /// so a flyweight reads a primitive without a cast.
     final int[][] ints;
     final long[][] longs;
     final double[][] doubles;
     final boolean[][] booleans;
-    /// `[projectedCol]`: the column's leaf validity, all set where every value is present
+    /// `[projectedCol]`: [#leafValidity], all set where every value is present
     /// ([RowReaderImpl#ALL_PRESENT] where the column's leaves fit it), so a flyweight tests a value
     /// without a check for a missing bitmap.
-    final long[][] presence;
+    final long[][] leafPresence;
     final ColumnSchema[] columnSchemas; // [projectedCol] -> column schema
     /// `[projectedCol][layer]`: the sentinel-suffixed offsets of each `REPEATED` layer, `null`
     /// for a `STRUCT` layer; `null` for a column without repetition.
@@ -51,7 +58,9 @@ final class NestedBatchIndex {
     /// `[projectedCol][layer]`: each layer's validity over its items (set bit = present), `null`
     /// where every item is present; `null` for a column whose layers no flyweight reads.
     private final long[][][] layerValidity;
-    final long[][] elementValidity; // [projectedCol] -> leaf validity bitmap (set bit = present)
+    /// `[projectedCol]`: the column's leaf validity (set bit = present), `null` where every value is
+    /// present.
+    final long[][] leafValidity;
     /// `[projectedCol]`: the column's layers.
     private final NestedLevelComputer.Layers[] layers;
     final ProjectedSchema projectedSchema;
@@ -59,49 +68,38 @@ final class NestedBatchIndex {
     /// straddle files.
     final String fileName;
 
-    private NestedBatchIndex(Object[] valueArrays, ColumnSchema[] columnSchemas, int[][][] layerOffsets,
-                             long[][][] layerValidity, long[][] elementValidity,
-                             NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema,
-                             String fileName) {
-        this.valueArrays = valueArrays;
-        int columnCount = valueArrays.length;
+    private HeldBatch(Object[] values, ColumnSchema[] columnSchemas, int[][][] layerOffsets,
+                      long[][][] layerValidity, long[][] leafValidity,
+                      NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema,
+                      String fileName) {
+        this.values = values;
+        int columnCount = values.length;
         this.ints = new int[columnCount][];
         this.longs = new long[columnCount][];
         this.doubles = new double[columnCount][];
         this.booleans = new boolean[columnCount][];
-        this.presence = new long[columnCount][];
+        this.leafPresence = new long[columnCount][];
         for (int col = 0; col < columnCount; col++) {
-            switch (valueArrays[col]) {
-                case int[] values -> ints[col] = values;
-                case long[] values -> longs[col] = values;
-                case double[] values -> doubles[col] = values;
-                case boolean[] values -> booleans[col] = values;
+            switch (values[col]) {
+                case int[] typed -> ints[col] = typed;
+                case long[] typed -> longs[col] = typed;
+                case double[] typed -> doubles[col] = typed;
+                case boolean[] typed -> booleans[col] = typed;
                 case null, default -> {
                 }
             }
-            presence[col] = elementValidity[col] != null ? elementValidity[col] : RowReaderImpl.ALL_PRESENT;
+            leafPresence[col] = leafValidity[col] != null ? leafValidity[col] : RowReaderImpl.ALL_PRESENT;
         }
         this.columnSchemas = columnSchemas;
         this.layerOffsets = layerOffsets;
         this.layerValidity = layerValidity;
-        this.elementValidity = elementValidity;
+        this.leafValidity = leafValidity;
         this.layers = layers;
         this.projectedSchema = projectedSchema;
         this.fileName = fileName;
     }
 
-    /// The layers of each column of `projection`, by projected index, from `schemaLayers`, those
-    /// of every column of the schema by column index.
-    static NestedLevelComputer.Layers[] layersOf(NestedLevelComputer.Layers[] schemaLayers,
-                                                 ProjectedSchema projection) {
-        NestedLevelComputer.Layers[] result = new NestedLevelComputer.Layers[projection.getProjectedColumnCount()];
-        for (int c = 0; c < result.length; c++) {
-            result[c] = schemaLayers[projection.toOriginalIndex(c)];
-        }
-        return result;
-    }
-
-    /// Builds the batch index from the columns' batches: a [NestedColumnBatch] whose real view
+    /// The held batch of the columns' batches: a [NestedColumnBatch] whose real view
     /// the cell's fill built, or a [FlatColumnBatch] of a column without repetition, which holds
     /// one value per record and the validity of the `STRUCT` layers a flyweight reads from it.
     ///
@@ -109,30 +107,30 @@ final class NestedBatchIndex {
     /// @param siblingChecks the pairs of columns whose structure at a shared layer must agree
     /// @throws ParquetReadException if two columns disagree on the structure of a list or map both
     ///         lie below
-    static NestedBatchIndex buildFromBatches(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas,
-                                             NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema,
-                                             TopLevelFieldMap.SiblingCheck[] siblingChecks) {
+    static HeldBatch of(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas,
+                        NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema,
+                        TopLevelFieldMap.SiblingCheck[] siblingChecks) {
         int colCount = batches.length;
-        Object[] valueArrays = new Object[colCount];
+        Object[] values = new Object[colCount];
         int[][][] layerOffsets = new int[colCount][][];
         long[][][] layerValidity = new long[colCount][][];
-        long[][] elementValidity = new long[colCount][];
+        long[][] leafValidity = new long[colCount][];
         int[] leafCounts = new int[colCount];
 
         for (int col = 0; col < colCount; col++) {
             switch (batches[col]) {
                 case NestedColumnBatch batch -> {
                     NestedLevelComputer.RealView view = batch.realView;
-                    valueArrays[col] = batch.values;
+                    values[col] = batch.values;
                     leafCounts[col] = view.valueCount();
                     layerOffsets[col] = view.layerOffsets();
                     layerValidity[col] = view.layerValidity();
-                    elementValidity[col] = view.leafValidity();
+                    leafValidity[col] = view.leafValidity();
                 }
                 case FlatColumnBatch batch -> {
-                    valueArrays[col] = batch.values;
+                    values[col] = batch.values;
                     layerValidity[col] = batch.layerValidity;
-                    elementValidity[col] = batch.validity;
+                    leafValidity[col] = batch.validity;
                 }
             }
         }
@@ -148,17 +146,17 @@ final class NestedBatchIndex {
                         + check.group() + "'"));
             }
         }
-        NestedBatchIndex index = new NestedBatchIndex(valueArrays, columnSchemas, layerOffsets, layerValidity,
-                elementValidity, layers, projectedSchema, fileName);
+        HeldBatch batch = new HeldBatch(values, columnSchemas, layerOffsets, layerValidity,
+                leafValidity, layers, projectedSchema, fileName);
         for (int col = 0; col < colCount; col++) {
             // a nested column can hold more leaves than a batch has rows, past the sentinel
-            if (elementValidity[col] == null && leafCounts[col] > RowReaderImpl.ALL_PRESENT.length << 6) {
+            if (leafValidity[col] == null && leafCounts[col] > RowReaderImpl.ALL_PRESENT.length << 6) {
                 long[] present = new long[(leafCounts[col] + 63) >>> 6];
                 Arrays.fill(present, ~0L);
-                index.presence[col] = present;
+                batch.leafPresence[col] = present;
             }
         }
-        return index;
+        return batch;
     }
 
     // ==================== Value Access ====================
@@ -168,27 +166,27 @@ final class NestedBatchIndex {
     /// copy out of [BinaryBatchValues], or, for a `FLOAT16` held widened to floats, the two bytes
     /// it stores.
     Object getValue(int projectedCol, int valueIndex) {
-        return LeafDecoder.storedAt(valueArrays[projectedCol], valueIndex, column(projectedCol));
+        return LeafDecoder.storedAt(values[projectedCol], valueIndex, column(projectedCol));
     }
 
-    /// The schema of `projectedCol`, `null` for an index built without schemas.
+    /// The schema of `projectedCol`, `null` for a held batch built without schemas.
     private ColumnSchema column(int projectedCol) {
         return columnSchemas != null ? columnSchemas[projectedCol] : null;
     }
 
     /// Get a fresh byte[] copy of value `valueIndex` for a varlength column.
     byte[] getBinary(int projectedCol, int valueIndex) {
-        return LeafDecoder.bytesAt(valueArrays[projectedCol], valueIndex, column(projectedCol));
+        return LeafDecoder.bytesAt(values[projectedCol], valueIndex, column(projectedCol));
     }
 
     /// Tests value `valueIndex` of a varlength column with `test`, without a copy of it.
     boolean testBinary(int projectedCol, int valueIndex, BinaryValueTest test) {
-        return LeafDecoder.testBytesAt(valueArrays[projectedCol], valueIndex, column(projectedCol), test);
+        return LeafDecoder.testBytesAt(values[projectedCol], valueIndex, column(projectedCol), test);
     }
 
     /// Get a UTF-8 decoded string for value `valueIndex` of a varlength column.
     String getString(int projectedCol, int valueIndex) {
-        return ((BinaryBatchValues) valueArrays[projectedCol]).stringAt(valueIndex);
+        return ((BinaryBatchValues) values[projectedCol]).stringAt(valueIndex);
     }
 
     /// Decode value `valueIndex` of `projectedCol` to its boxed Java value: an
@@ -197,7 +195,7 @@ final class NestedBatchIndex {
     Object decodeLeaf(int projectedCol, int valueIndex, SchemaNode schema) {
         return switch (LeafKind.of(schema)) {
             case STRING -> getString(projectedCol, valueIndex);
-            case INT96_TIMESTAMP -> LeafDecoder.int96TimestampAt(valueArrays[projectedCol], valueIndex);
+            case INT96_TIMESTAMP -> LeafDecoder.int96TimestampAt(values[projectedCol], valueIndex);
             case CONVERT -> convertLeaf(projectedCol, valueIndex, schema);
             case GROUP, RAW -> getValue(projectedCol, valueIndex);
         };
@@ -208,7 +206,7 @@ final class NestedBatchIndex {
     private Object convertLeaf(int projectedCol, int valueIndex, SchemaNode schema) {
         try {
             // only a leaf is classified CONVERT
-            return LeafDecoder.convertAt(valueArrays[projectedCol], valueIndex,
+            return LeafDecoder.convertAt(values[projectedCol], valueIndex,
                     ((SchemaNode.PrimitiveNode) schema).column());
         }
         catch (RuntimeException e) {
@@ -252,7 +250,7 @@ final class NestedBatchIndex {
     /// validity, a group by its layer's validity, read from the column the descriptor names.
     boolean isNull(TopLevelFieldMap.FieldDesc desc, int position) {
         return switch (desc) {
-            case TopLevelFieldMap.FieldDesc.Primitive p -> isElementNull(p.projectedCol(), position);
+            case TopLevelFieldMap.FieldDesc.Primitive p -> isLeafNull(p.projectedCol(), position);
             case TopLevelFieldMap.FieldDesc.Struct s ->
                     s.firstLeafProjCol() >= 0 && isLayerNull(s.firstLeafProjCol(), s.layer(), position);
             case TopLevelFieldMap.FieldDesc.ListOf l -> isLayerNull(l.firstLeafProjCol(), l.layer(), position);
@@ -289,11 +287,11 @@ final class NestedBatchIndex {
     /// Validity polarity is **set bit = present**, so a null leaf is
     /// indicated by a clear bit (or a `null` validity reference means every
     /// leaf in the batch is present).
-    boolean isElementNull(int projectedCol, int valueIndex) {
+    boolean isLeafNull(int projectedCol, int valueIndex) {
         if (projectedCol < 0) {
             return true;
         }
-        long[] validity = elementValidity[projectedCol];
+        long[] validity = leafValidity[projectedCol];
         return validity != null && (validity[valueIndex >>> 6] & (1L << valueIndex)) == 0L;
     }
 }

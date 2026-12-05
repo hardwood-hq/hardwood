@@ -26,7 +26,7 @@ import dev.hardwood.schema.FileSchema;
 /// over the column batches of the current batch: maps a field to its descriptor
 /// ([TopLevelFieldMap]) and the current row to its position, gives a field's nullness over the
 /// batch ([#validity]), and resolves a field at a row to a flyweight over the batch's
-/// [NestedBatchIndex], which it rebuilds for each batch. The flyweights read the columns below
+/// [HeldBatch], which it builds anew for each batch. The flyweights read the columns below
 /// the field, primitive leaves at any depth included, such as a struct's `address.city`; this
 /// class resolves top-level fields alone.
 final class FlyweightFields {
@@ -34,7 +34,7 @@ final class FlyweightFields {
     private final ProjectedSchema projectedSchema;
     private final TopLevelFieldMap fieldMap;
 
-    private NestedBatchIndex batchIndex;
+    private HeldBatch batch;
     private int rowIndex;
 
     // File name from the current batch — used to enrich exception messages
@@ -51,7 +51,7 @@ final class FlyweightFields {
                                ProjectedSchema projectedSchema) {
         this.projectedSchema = projectedSchema;
         this.fieldMap = TopLevelFieldMap.build(schema, layers, projectedSchema);
-        this.columnLayers = NestedBatchIndex.layersOf(layers, projectedSchema);
+        this.columnLayers = layersOf(layers, projectedSchema);
 
         int[] projectedFieldToOriginal = projectedSchema.getProjectedFieldIndices();
         this.fieldDescs = new TopLevelFieldMap.FieldDesc[projectedFieldToOriginal.length];
@@ -64,15 +64,14 @@ final class FlyweightFields {
     /// the cell's fill built before publish, and flat batches of columns without repetition, read
     /// at the row.
     void setBatchData(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas, String fileName) {
-        this.batchIndex = NestedBatchIndex.buildFromBatches(batches, columnSchemas, columnLayers, projectedSchema,
-                fieldMap.siblingChecks());
+        this.batch = HeldBatch.of(batches, columnSchemas, columnLayers, projectedSchema, fieldMap.siblingChecks());
         this.currentFileName = fileName;
     }
 
-    /// The current batch's columns as the flyweights read them, for a reader that builds a
+    /// The current batch as the flyweights read it, for a reader that builds a
     /// flyweight itself.
-    NestedBatchIndex columns() {
-        return batchIndex;
+    HeldBatch batch() {
+        return batch;
     }
 
     /// Whether a flyweight reads a layer's validity from projected column `column`, which a flat
@@ -92,12 +91,12 @@ final class FlyweightFields {
     long[] validity(int projectedIndex) {
         TopLevelFieldMap.FieldDesc desc = fieldDescs[projectedIndex];
         return switch (desc) {
-            case TopLevelFieldMap.FieldDesc.Struct s -> batchIndex.layerValidity(s.firstLeafProjCol(), s.layer());
-            case TopLevelFieldMap.FieldDesc.ListOf l -> batchIndex.layerValidity(l.firstLeafProjCol(), l.layer());
-            case TopLevelFieldMap.FieldDesc.MapOf m -> batchIndex.layerValidity(m.keyProjCol(), m.layer());
+            case TopLevelFieldMap.FieldDesc.Struct s -> batch.layerValidity(s.firstLeafProjCol(), s.layer());
+            case TopLevelFieldMap.FieldDesc.ListOf l -> batch.layerValidity(l.firstLeafProjCol(), l.layer());
+            case TopLevelFieldMap.FieldDesc.MapOf m -> batch.layerValidity(m.keyProjCol(), m.layer());
             case TopLevelFieldMap.FieldDesc.Variant v -> {
                 int col = v.metadataCol() >= 0 ? v.metadataCol() : v.valueCol();
-                yield col < 0 ? NONE_PRESENT : batchIndex.layerValidity(col, v.layer());
+                yield col < 0 ? NONE_PRESENT : batch.layerValidity(col, v.layer());
             }
             case TopLevelFieldMap.FieldDesc.Primitive p ->
                     throw new IllegalStateException("Field '" + p.name() + "' is a primitive, not a group");
@@ -111,6 +110,17 @@ final class FlyweightFields {
         this.rowIndex = rowIndex;
     }
 
+    /// The layers of each column of `projection`, by projected index, from `schemaLayers`, those
+    /// of every column of the schema by column index.
+    private static NestedLevelComputer.Layers[] layersOf(NestedLevelComputer.Layers[] schemaLayers,
+                                                         ProjectedSchema projection) {
+        NestedLevelComputer.Layers[] result = new NestedLevelComputer.Layers[projection.getProjectedColumnCount()];
+        for (int c = 0; c < result.length; c++) {
+            result[c] = schemaLayers[projection.toOriginalIndex(c)];
+        }
+        return result;
+    }
+
     // ==================== Index Lookup ====================
 
     /// Whether the group field at `projectedIndex` is null in the current row.
@@ -121,19 +131,19 @@ final class FlyweightFields {
     /// Whether the leaf at projected column `projCol` is null in the current row. The leaf must
     /// not be below a repeated field, so that it holds one entry per row.
     boolean isLeafNull(int projCol) {
-        return batchIndex.isElementNull(projCol, rowIndex);
+        return batch.isLeafNull(projCol, rowIndex);
     }
 
     private boolean isFieldNull(TopLevelFieldMap.FieldDesc desc) {
-        return batchIndex.isNull(desc, rowIndex);
+        return batch.isNull(desc, rowIndex);
     }
 
     private boolean isVariantNull(TopLevelFieldMap.FieldDesc.Variant desc) {
-        return batchIndex.isNull(desc, rowIndex);
+        return batch.isNull(desc, rowIndex);
     }
 
     private boolean isStructNull(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        return batchIndex.isNull(structDesc, rowIndex);
+        return batch.isNull(structDesc, rowIndex);
     }
 
     // ==================== Nested Type Accessors (by index) ====================
@@ -168,7 +178,7 @@ final class FlyweightFields {
         if (isStructNull(structDesc)) {
             return null;
         }
-        return new PqStructImpl(batchIndex, structDesc, rowIndex);
+        return new PqStructImpl(batch, structDesc, rowIndex);
     }
 
     private TopLevelFieldMap.FieldDesc lookupField(String name) {
@@ -178,11 +188,11 @@ final class FlyweightFields {
     // ==================== Internal Helpers ====================
 
     private PqList createList(TopLevelFieldMap.FieldDesc.ListOf listDesc) {
-        return PqListImpl.createGenericList(batchIndex, listDesc, rowIndex);
+        return PqListImpl.createGenericList(batch, listDesc, rowIndex);
     }
 
     private PqMap createMap(TopLevelFieldMap.FieldDesc.MapOf mapDesc) {
-        return PqMapImpl.create(batchIndex, mapDesc, rowIndex);
+        return PqMapImpl.create(batch, mapDesc, rowIndex);
     }
 
     private Object readValueImpl(TopLevelFieldMap.FieldDesc desc, boolean decode) {
@@ -193,7 +203,7 @@ final class FlyweightFields {
                 if (isStructNull(s)) {
                     yield null;
                 }
-                yield decode && s.schema().isFile() ? createFile(s) : new PqStructImpl(batchIndex, s, rowIndex);
+                yield decode && s.schema().isFile() ? createFile(s) : new PqStructImpl(batch, s, rowIndex);
             }
             case TopLevelFieldMap.FieldDesc.ListOf l -> createList(l);
             case TopLevelFieldMap.FieldDesc.MapOf m -> createMap(m);
@@ -213,7 +223,7 @@ final class FlyweightFields {
     }
 
     private PqFile createFile(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        return FileValues.read(new PqStructImpl(batchIndex, structDesc, rowIndex), structDesc, batchIndex);
+        return FileValues.read(new PqStructImpl(batch, structDesc, rowIndex), structDesc, batch);
     }
 
     // ==================== Variant accessor ====================
@@ -238,6 +248,6 @@ final class FlyweightFields {
 
     private PqVariant createVariantInternal(TopLevelFieldMap.FieldDesc.Variant desc) {
         return isVariantNull(desc) ? null
-                : VariantValues.read(desc, batchIndex, rowIndex, variantReassembler, currentFileName);
+                : VariantValues.read(desc, batch, rowIndex, variantReassembler, currentFileName);
     }
 }

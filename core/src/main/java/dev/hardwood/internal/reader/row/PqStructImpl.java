@@ -30,14 +30,14 @@ import dev.hardwood.schema.SchemaNode;
 /// position is its row; a struct element of a list or map, its element's position.
 final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchemaAccessor {
 
-    private final NestedBatchIndex batch;
+    private final HeldBatch batch;
     private final TopLevelFieldMap.FieldDesc.Struct desc;
     private final int position;
     /// Per child, the projected column of a primitive one, `-1` for a group; held by the flyweight
     /// so that an accessor reaches a child's column in one load.
     private final int[] leafCols;
 
-    PqStructImpl(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.Struct desc, int position) {
+    PqStructImpl(HeldBatch batch, TopLevelFieldMap.FieldDesc.Struct desc, int position) {
         this.batch = batch;
         this.desc = desc;
         this.position = position;
@@ -57,7 +57,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     /// Whether the value of primitive column `col` is null at this struct's position.
     private boolean absent(int col) {
-        long[] present = batch.presence[col];
+        long[] present = batch.leafPresence[col];
         return (present[position >>> 6] & (1L << position)) == 0L;
     }
 
@@ -66,10 +66,10 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     /// when it is asked for, and reads its bytes in place until then.
     BinaryBatchValues binaryValuesAt(int fieldIndex) {
         int projCol = primitiveAt(fieldIndex).projectedCol();
-        if (batch.isElementNull(projCol, position)) {
+        if (batch.isLeafNull(projCol, position)) {
             return null;
         }
-        return (BinaryBatchValues) batch.valueArrays[projCol];
+        return (BinaryBatchValues) batch.values[projCol];
     }
 
     /// The position of the binary field at `fieldIndex` in [#binaryValuesAt].
@@ -380,55 +380,55 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     private int readInt(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
         int idx = position;
-        if (batch.isElementNull(projCol, idx)) {
+        if (batch.isLeafNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
-        return ((int[]) batch.valueArrays[projCol])[idx];
+        return ((int[]) batch.values[projCol])[idx];
     }
 
     private long readLong(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
         int idx = position;
-        if (batch.isElementNull(projCol, idx)) {
+        if (batch.isLeafNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
-        return ((long[]) batch.valueArrays[projCol])[idx];
+        return ((long[]) batch.values[projCol])[idx];
     }
 
     private float readFloat(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
         int idx = position;
-        if (batch.isElementNull(projCol, idx)) {
+        if (batch.isLeafNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
         if (child.schema().type() != PhysicalType.FLOAT) {
             LogicalAccessorKind.requireFloat16(batch.fileName, child.schema());
         }
-        return LeafDecoder.floatAt(batch.valueArrays[projCol], idx);
+        return LeafDecoder.floatAt(batch.values[projCol], idx);
     }
 
     private double readDouble(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
         int idx = position;
-        if (batch.isElementNull(projCol, idx)) {
+        if (batch.isLeafNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
-        return ((double[]) batch.valueArrays[projCol])[idx];
+        return ((double[]) batch.values[projCol])[idx];
     }
 
     private boolean readBoolean(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
         int idx = position;
-        if (batch.isElementNull(projCol, idx)) {
+        if (batch.isLeafNull(projCol, idx)) {
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
-        return ((boolean[]) batch.valueArrays[projCol])[idx];
+        return ((boolean[]) batch.values[projCol])[idx];
     }
 
     private String readString(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
         int idx = position;
-        if (batch.isElementNull(projCol, idx)) {
+        if (batch.isLeafNull(projCol, idx)) {
             return null;
         }
         return LeafDecoder.readString(batch, projCol, idx, child.schema());
@@ -437,7 +437,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     private byte[] readBinary(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
         int idx = position;
-        if (batch.isElementNull(projCol, idx)) {
+        if (batch.isLeafNull(projCol, idx)) {
             return null;
         }
         return batch.getBinary(projCol, idx);
@@ -446,7 +446,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     private boolean testBinary(TopLevelFieldMap.FieldDesc.Primitive child, BinaryValueTest test) {
         int projCol = child.projectedCol();
         int idx = position;
-        if (batch.isElementNull(projCol, idx)) {
+        if (batch.isLeafNull(projCol, idx)) {
             throw new IllegalStateException("Field '" + child.schema().name() + "' is null");
         }
         return batch.testBinary(projCol, idx, test);
@@ -456,7 +456,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     private int valueIndexOrNull(TopLevelFieldMap.FieldDesc.Primitive child) {
         int projCol = child.projectedCol();
         int idx = position;
-        return batch.isElementNull(projCol, idx) ? -1 : idx;
+        return batch.isLeafNull(projCol, idx) ? -1 : idx;
     }
 
     private LocalDate readDate(TopLevelFieldMap.FieldDesc.Primitive child) {
@@ -515,7 +515,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     }
 
     private PqVariant readVariant(TopLevelFieldMap.FieldDesc.Variant variantDesc) {
-        if (batch.isElementNull(variantDesc.metadataCol(), position)) {
+        if (batch.isLeafNull(variantDesc.metadataCol(), position)) {
             return null;
         }
         // The reassembler reads a variant at any position, but no fixture exercises a shredded
@@ -606,7 +606,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         return switch (child) {
             case TopLevelFieldMap.FieldDesc.Primitive p -> {
                 int idx = position;
-                if (batch.isElementNull(p.projectedCol(), idx)) {
+                if (batch.isLeafNull(p.projectedCol(), idx)) {
                     yield null;
                 }
                 yield decode

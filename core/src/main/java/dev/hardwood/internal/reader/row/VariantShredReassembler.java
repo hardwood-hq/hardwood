@@ -56,7 +56,7 @@ public final class VariantShredReassembler {
     ///
     /// @param position the variant's position among the items of its layer: its row, for a
     ///        top-level variant
-    public byte[] reassemble(ShredLevel root, NestedBatchIndex batch, int position) {
+    public byte[] reassemble(ShredLevel root, HeldBatch batch, int position) {
         pos = 0;
         int produced = writeLevel(root, batch, position);
         if (produced < 0) {
@@ -75,9 +75,9 @@ public final class VariantShredReassembler {
     /// an object field, which every column of the level shares. Returns the number of bytes
     /// appended, or `-1` if the level represents a missing variant (both `value` and
     /// `typed_value` absent).
-    private int writeLevel(ShredLevel level, NestedBatchIndex batch, int position) {
+    private int writeLevel(ShredLevel level, HeldBatch batch, int position) {
         int valueCol = level.valueCol();
-        boolean valuePresent = valueCol >= 0 && !batch.isElementNull(valueCol, position);
+        boolean valuePresent = valueCol >= 0 && !batch.isLeafNull(valueCol, position);
 
         if (level.typed() == null) {
             // Purely untyped level: only `value` carries data.
@@ -95,10 +95,10 @@ public final class VariantShredReassembler {
 
     // ==================== Primitive shredding ====================
 
-    private int writePrimitiveLevel(Typed.Primitive typed, NestedBatchIndex batch, int position,
+    private int writePrimitiveLevel(Typed.Primitive typed, HeldBatch batch, int position,
                                     int valueCol, boolean valuePresent) {
         int before = pos;
-        if (typed.col() >= 0 && !batch.isElementNull(typed.col(), position)) {
+        if (typed.col() >= 0 && !batch.isLeafNull(typed.col(), position)) {
             rejectValueAlongsideTypedValue(valuePresent);
             encodePrimitive(typed, batch, position);
             return pos - before;
@@ -110,9 +110,9 @@ public final class VariantShredReassembler {
         return -1;
     }
 
-    private void encodePrimitive(Typed.Primitive typed, NestedBatchIndex batch, int idx) {
+    private void encodePrimitive(Typed.Primitive typed, HeldBatch batch, int idx) {
         ensureCapacity(32);
-        Object arr = batch.valueArrays[typed.col()];
+        Object arr = batch.values[typed.col()];
         switch (typed.carrier()) {
             case BOOLEAN -> pos = VariantValueEncoder.writeBoolean(scratch, pos, ((boolean[]) arr)[idx]);
             case INT8 -> pos = VariantValueEncoder.writeInt8(scratch, pos, narrowInt(typed, ((int[]) arr)[idx]));
@@ -198,7 +198,7 @@ public final class VariantShredReassembler {
 
     // ==================== Object shredding ====================
 
-    private int writeObjectLevel(Typed.Object typed, NestedBatchIndex batch, int position,
+    private int writeObjectLevel(Typed.Object typed, HeldBatch batch, int position,
                                  int valueCol, boolean valuePresent) {
         int before = pos;
         boolean structPresent = isTypedValuePresent(typed.fields(), batch, position, typed.structDefLevel());
@@ -363,7 +363,7 @@ public final class VariantShredReassembler {
 
     // ==================== Array shredding ====================
 
-    private int writeArrayLevel(Typed.Array typed, NestedBatchIndex batch, int position,
+    private int writeArrayLevel(Typed.Array typed, HeldBatch batch, int position,
                                 int valueCol, boolean valuePresent) {
         int before = pos;
         int leafCol = firstLeafCol(typed.element());
@@ -406,7 +406,7 @@ public final class VariantShredReassembler {
     /// `STRUCT` layer, read from a leaf column inside the subtree. Required because the level's
     /// `value` column reflects `value`'s nullness, not `typed_value`'s. A struct without a layer
     /// of its own (a required group) is present wherever its parent is.
-    private static boolean isTypedValuePresent(ShredLevel[] children, NestedBatchIndex batch, int position,
+    private static boolean isTypedValuePresent(ShredLevel[] children, HeldBatch batch, int position,
                                                int containerDefLevel) {
         for (ShredLevel child : children) {
             int leaf = firstLeafCol(child);
@@ -458,7 +458,7 @@ public final class VariantShredReassembler {
 
     // ==================== Raw value helpers ====================
 
-    private int writeRawValue(NestedBatchIndex batch, int valueCol, int valueIdx) {
+    private int writeRawValue(HeldBatch batch, int valueCol, int valueIdx) {
         byte[] raw = rawBytes(batch, valueCol, valueIdx);
         ensureCapacity(raw.length);
         pos = VariantValueEncoder.writeRaw(scratch, pos, raw, 0, raw.length);
@@ -466,7 +466,7 @@ public final class VariantShredReassembler {
     }
 
 
-    private static byte[] rawBytes(NestedBatchIndex batch, int valueCol, int valueIdx) {
+    private static byte[] rawBytes(HeldBatch batch, int valueCol, int valueIdx) {
         return batch.getBinary(valueCol, valueIdx);
     }
 

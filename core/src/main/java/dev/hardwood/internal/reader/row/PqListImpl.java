@@ -42,13 +42,13 @@ import dev.hardwood.schema.SchemaNode;
 /// flyweight at it.
 final class PqListImpl implements PqList {
 
-    private final NestedBatchIndex batch;
+    private final HeldBatch batch;
     private final TopLevelFieldMap.FieldDesc.ListOf listDesc;
     private final SchemaNode elementSchema;
     private final int start;     // the first element's position
     private final int end;       // the position past the last element
 
-    private PqListImpl(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.ListOf listDesc, int start, int end) {
+    private PqListImpl(HeldBatch batch, TopLevelFieldMap.FieldDesc.ListOf listDesc, int start, int end) {
         this.batch = batch;
         this.listDesc = listDesc;
         this.elementSchema = listDesc.elementSchema();
@@ -59,7 +59,7 @@ final class PqListImpl implements PqList {
     // ==================== Factory Methods ====================
 
     /// The list `listDesc` describes at `position`, or `null` where it is null.
-    static PqList createGenericList(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.ListOf listDesc,
+    static PqList createGenericList(HeldBatch batch, TopLevelFieldMap.FieldDesc.ListOf listDesc,
                                     int position) {
         int col = listDesc.firstLeafProjCol();
         int layer = listDesc.layer();
@@ -97,7 +97,7 @@ final class PqListImpl implements PqList {
         TopLevelFieldMap.FieldDesc elementDesc = listDesc.elementDesc();
         return elementDesc != null
                 ? batch.isNull(elementDesc, start + index)
-                : batch.isElementNull(listDesc.firstLeafProjCol(), start + index);
+                : batch.isLeafNull(listDesc.firstLeafProjCol(), start + index);
     }
 
     @Override
@@ -117,7 +117,7 @@ final class PqListImpl implements PqList {
         }
         int projCol = listDesc.firstLeafProjCol();
         int valueIdx = start + index;
-        if (batch.isElementNull(projCol, valueIdx)) {
+        if (batch.isLeafNull(projCol, valueIdx)) {
             return null;
         }
         return batch.getValue(projCol, valueIdx);
@@ -220,7 +220,7 @@ final class PqListImpl implements PqList {
     public List<LocalDate> dates() {
         int projCol = listDesc.firstLeafProjCol();
         LogicalAccessorKind.requireDate(batch.fileName, primitiveViewElement("a date"));
-        return new LeafList<>(pos -> LeafDecoder.dateAt(batch.valueArrays[projCol], pos));
+        return new LeafList<>(pos -> LeafDecoder.dateAt(batch.values[projCol], pos));
     }
 
     @Override
@@ -229,7 +229,7 @@ final class PqListImpl implements PqList {
         SchemaNode.PrimitiveNode leaf = primitiveViewElement("a time");
         PhysicalType type = leaf.type();
         LogicalType.TimeUnit unit = ((LogicalType.TimeType) leaf.logicalType()).unit();
-        return new LeafList<>(pos -> LeafDecoder.timeAt(batch.valueArrays[projCol], pos, type, unit));
+        return new LeafList<>(pos -> LeafDecoder.timeAt(batch.values[projCol], pos, type, unit));
     }
 
     @Override
@@ -238,11 +238,11 @@ final class PqListImpl implements PqList {
         int projCol = listDesc.firstLeafProjCol();
         SchemaNode.PrimitiveNode leaf = primitiveViewElement("a timestamp");
         if (LogicalTypeConverter.isLegacyInt96Timestamp(leaf.type(), leaf.logicalType())) {
-            return new LeafList<>(pos -> LeafDecoder.int96TimestampAt(batch.valueArrays[projCol], pos));
+            return new LeafList<>(pos -> LeafDecoder.int96TimestampAt(batch.values[projCol], pos));
         }
         PhysicalType type = leaf.type();
         LogicalType.TimeUnit unit = ((LogicalType.TimestampType) leaf.logicalType()).unit();
-        return new LeafList<>(pos -> LeafDecoder.timestampAt(batch.valueArrays[projCol], pos, type, unit));
+        return new LeafList<>(pos -> LeafDecoder.timestampAt(batch.values[projCol], pos, type, unit));
     }
 
     @Override
@@ -252,7 +252,7 @@ final class PqListImpl implements PqList {
         SchemaNode.PrimitiveNode leaf = primitiveViewElement("a timestamp");
         PhysicalType type = leaf.type();
         LogicalType.TimeUnit unit = ((LogicalType.TimestampType) leaf.logicalType()).unit();
-        return new LeafList<>(pos -> LeafDecoder.localTimestampAt(batch.valueArrays[projCol], pos, type, unit));
+        return new LeafList<>(pos -> LeafDecoder.localTimestampAt(batch.values[projCol], pos, type, unit));
     }
 
     @Override
@@ -261,21 +261,21 @@ final class PqListImpl implements PqList {
         SchemaNode.PrimitiveNode leaf = primitiveViewElement("a decimal");
         PhysicalType type = leaf.type();
         int scale = ((LogicalType.DecimalType) leaf.logicalType()).scale();
-        return new LeafList<>(pos -> LeafDecoder.decimalAt(batch.valueArrays[projCol], pos, type, scale));
+        return new LeafList<>(pos -> LeafDecoder.decimalAt(batch.values[projCol], pos, type, scale));
     }
 
     @Override
     public List<UUID> uuids() {
         int projCol = listDesc.firstLeafProjCol();
         LogicalAccessorKind.requireUuid(batch.fileName, primitiveViewElement("a UUID"));
-        return new LeafList<>(pos -> LeafDecoder.uuidAt(batch.valueArrays[projCol], pos));
+        return new LeafList<>(pos -> LeafDecoder.uuidAt(batch.values[projCol], pos));
     }
 
     @Override
     public List<PqInterval> intervals() {
         int projCol = listDesc.firstLeafProjCol();
         LogicalAccessorKind.requireInterval(batch.fileName, primitiveViewElement("an interval"));
-        return new LeafList<>(pos -> LeafDecoder.intervalAt(batch.valueArrays[projCol], pos));
+        return new LeafList<>(pos -> LeafDecoder.intervalAt(batch.values[projCol], pos));
     }
 
     // ==================== Nested Type Accessors ====================
@@ -311,7 +311,7 @@ final class PqListImpl implements PqList {
     private Object getLeafValue(int index) {
         int projCol = listDesc.firstLeafProjCol();
         int valueIdx = start + index;
-        if (batch.isElementNull(projCol, valueIdx)) {
+        if (batch.isLeafNull(projCol, valueIdx)) {
             return null;
         }
         return batch.decodeLeaf(projCol, valueIdx, elementSchema);
@@ -383,7 +383,7 @@ final class PqListImpl implements PqList {
                     "Shredded Variant inside a list element is not yet supported");
         }
         int valueIdx = start + index;
-        if (batch.isElementNull(variantDesc.metadataCol(), valueIdx)) {
+        if (batch.isLeafNull(variantDesc.metadataCol(), valueIdx)) {
             return null;
         }
         // unshredded, so no reassembler is needed
@@ -433,7 +433,7 @@ final class PqListImpl implements PqList {
         public T get(int index) {
             Objects.checkIndex(index, size());
             int pos = start + index;
-            if (batch.isElementNull(listDesc.firstLeafProjCol(), pos)) {
+            if (batch.isLeafNull(listDesc.firstLeafProjCol(), pos)) {
                 return null;
             }
             return reader.apply(pos);

@@ -35,14 +35,14 @@ import dev.hardwood.schema.SchemaNode;
 /// Flyweight [PqMap] that reads key-value entries directly from parallel column arrays.
 final class PqMapImpl implements PqMap {
 
-    private final NestedBatchIndex batch;
+    private final HeldBatch batch;
     private final TopLevelFieldMap.FieldDesc.MapOf mapDesc;
     private final int start;
     private final int end;
     private final SchemaNode keySchema;
     private final SchemaNode valueSchema;
 
-    PqMapImpl(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.MapOf mapDesc,
+    PqMapImpl(HeldBatch batch, TopLevelFieldMap.FieldDesc.MapOf mapDesc,
                   int start, int end) {
         this.batch = batch;
         this.mapDesc = mapDesc;
@@ -59,7 +59,7 @@ final class PqMapImpl implements PqMap {
 
     /// The map `mapDesc` describes at `position`, or `null` where it is null. Its entries are the
     /// positions its layer's offsets give, which the key's and the value's columns share.
-    static PqMap create(NestedBatchIndex batch, TopLevelFieldMap.FieldDesc.MapOf mapDesc, int position) {
+    static PqMap create(HeldBatch batch, TopLevelFieldMap.FieldDesc.MapOf mapDesc, int position) {
         int keyProjCol = mapDesc.keyProjCol();
         int layer = mapDesc.layer();
         if (batch.isLayerNull(keyProjCol, layer, position)) {
@@ -174,10 +174,10 @@ final class PqMapImpl implements PqMap {
         Objects.requireNonNull(key, "key");
         requireTextKey();
         int keyProjCol = mapDesc.keyProjCol();
-        BinaryBatchValues keys = (BinaryBatchValues) batch.valueArrays[keyProjCol];
+        BinaryBatchValues keys = (BinaryBatchValues) batch.values[keyProjCol];
         byte[] needle = key.getBytes(StandardCharsets.UTF_8);
         for (int i = end - 1; i >= start; i--) {
-            if (batch.isElementNull(keyProjCol, i)) {
+            if (batch.isLeafNull(keyProjCol, i)) {
                 continue;
             }
             if (keys.equalsAt(i, needle)) {
@@ -190,9 +190,9 @@ final class PqMapImpl implements PqMap {
     private int indexOfIntKey(int key) {
         requireKeyType(PhysicalType.INT32, "an int");
         int keyProjCol = mapDesc.keyProjCol();
-        int[] keys = (int[]) batch.valueArrays[keyProjCol];
+        int[] keys = (int[]) batch.values[keyProjCol];
         for (int i = end - 1; i >= start; i--) {
-            if (batch.isElementNull(keyProjCol, i)) {
+            if (batch.isLeafNull(keyProjCol, i)) {
                 continue;
             }
             if (keys[i] == key) {
@@ -205,9 +205,9 @@ final class PqMapImpl implements PqMap {
     private int indexOfLongKey(long key) {
         requireKeyType(PhysicalType.INT64, "a long");
         int keyProjCol = mapDesc.keyProjCol();
-        long[] keys = (long[]) batch.valueArrays[keyProjCol];
+        long[] keys = (long[]) batch.values[keyProjCol];
         for (int i = end - 1; i >= start; i--) {
-            if (batch.isElementNull(keyProjCol, i)) {
+            if (batch.isLeafNull(keyProjCol, i)) {
                 continue;
             }
             if (keys[i] == key) {
@@ -221,12 +221,12 @@ final class PqMapImpl implements PqMap {
         Objects.requireNonNull(key, "key");
         requireBinaryKey("bytes");
         int keyProjCol = mapDesc.keyProjCol();
-        if (batch.valueArrays[keyProjCol] instanceof float[] floats) {
+        if (batch.values[keyProjCol] instanceof float[] floats) {
             return indexOfFloat16Key(keyProjCol, floats, key);
         }
-        BinaryBatchValues keys = (BinaryBatchValues) batch.valueArrays[keyProjCol];
+        BinaryBatchValues keys = (BinaryBatchValues) batch.values[keyProjCol];
         for (int i = end - 1; i >= start; i--) {
-            if (batch.isElementNull(keyProjCol, i)) {
+            if (batch.isLeafNull(keyProjCol, i)) {
                 continue;
             }
             if (keys.equalsAt(i, key)) {
@@ -244,7 +244,7 @@ final class PqMapImpl implements PqMap {
         }
         int bits = Float.floatToRawIntBits(LogicalTypeConverter.float16At(key, 0));
         for (int i = end - 1; i >= start; i--) {
-            if (!batch.isElementNull(keyProjCol, i) && Float.floatToRawIntBits(keys[i]) == bits) {
+            if (!batch.isLeafNull(keyProjCol, i) && Float.floatToRawIntBits(keys[i]) == bits) {
                 return i;
             }
         }
@@ -360,7 +360,7 @@ final class PqMapImpl implements PqMap {
             throw new UnsupportedOperationException(
                     "Shredded Variant inside a map value is not yet supported");
         }
-        if (batch.isElementNull(variantDesc.metadataCol(), valueIdx)) {
+        if (batch.isLeafNull(variantDesc.metadataCol(), valueIdx)) {
             return null;
         }
         // unshredded, so no reassembler is needed
@@ -374,12 +374,12 @@ final class PqMapImpl implements PqMap {
         }
         // A group value's nullness is its layer's, not its first leaf's
         TopLevelFieldMap.FieldDesc valueDesc = mapDesc.valueDesc();
-        return valueDesc != null ? batch.isNull(valueDesc, valueIdx) : batch.isElementNull(valueProjCol, valueIdx);
+        return valueDesc != null ? batch.isNull(valueDesc, valueIdx) : batch.isLeafNull(valueProjCol, valueIdx);
     }
 
     private Object readValueAt(int valueIdx) {
         int valueProjCol = mapDesc.valueProjCol();
-        if (batch.isElementNull(valueProjCol, valueIdx)) {
+        if (batch.isLeafNull(valueProjCol, valueIdx)) {
             return null;
         }
         return batch.getValue(valueProjCol, valueIdx);
@@ -467,7 +467,7 @@ final class PqMapImpl implements PqMap {
 
     /// `valueIdx` if the value at that position is present, -1 if it is null.
     private int valueIndexOrNull(int valueIdx) {
-        return batch.isElementNull(mapDesc.valueProjCol(), valueIdx) ? -1 : valueIdx;
+        return batch.isLeafNull(mapDesc.valueProjCol(), valueIdx) ? -1 : valueIdx;
     }
 
     private LocalDate readDateValue(int valueIdx) {
@@ -548,27 +548,27 @@ final class PqMapImpl implements PqMap {
         public int getIntKey() {
             requireKeyType(PhysicalType.INT32, "an int");
             int keyProjCol = mapDesc.keyProjCol();
-            if (batch.isElementNull(keyProjCol, valueIdx)) {
+            if (batch.isLeafNull(keyProjCol, valueIdx)) {
                 throw new NullPointerException("Key is null");
             }
-            return ((int[]) batch.valueArrays[keyProjCol])[valueIdx];
+            return ((int[]) batch.values[keyProjCol])[valueIdx];
         }
 
         @Override
         public long getLongKey() {
             requireKeyType(PhysicalType.INT64, "a long");
             int keyProjCol = mapDesc.keyProjCol();
-            if (batch.isElementNull(keyProjCol, valueIdx)) {
+            if (batch.isLeafNull(keyProjCol, valueIdx)) {
                 throw new NullPointerException("Key is null");
             }
-            return ((long[]) batch.valueArrays[keyProjCol])[valueIdx];
+            return ((long[]) batch.values[keyProjCol])[valueIdx];
         }
 
         @Override
         public String getStringKey() {
             requireTextKey();
             int keyProjCol = mapDesc.keyProjCol();
-            if (batch.isElementNull(keyProjCol, valueIdx)) {
+            if (batch.isLeafNull(keyProjCol, valueIdx)) {
                 return null;
             }
             return batch.getString(keyProjCol, valueIdx);
@@ -578,7 +578,7 @@ final class PqMapImpl implements PqMap {
         public byte[] getBinaryKey() {
             requireBinaryKey("bytes");
             int keyProjCol = mapDesc.keyProjCol();
-            if (batch.isElementNull(keyProjCol, valueIdx)) {
+            if (batch.isLeafNull(keyProjCol, valueIdx)) {
                 return null;
             }
             return batch.getBinary(keyProjCol, valueIdx);
@@ -590,7 +590,7 @@ final class PqMapImpl implements PqMap {
                 return groupKeyAt(valueIdx, true);
             }
             int keyProjCol = mapDesc.keyProjCol();
-            if (batch.isElementNull(keyProjCol, valueIdx)) {
+            if (batch.isLeafNull(keyProjCol, valueIdx)) {
                 return null;
             }
             return batch.decodeLeaf(keyProjCol, valueIdx, keySchema);
@@ -606,25 +606,25 @@ final class PqMapImpl implements PqMap {
         @Override
         public int getIntValue() {
             int valueProjCol = mapDesc.valueProjCol();
-            if (batch.isElementNull(valueProjCol, valueIdx)) {
+            if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 throw new NullPointerException("Value is null");
             }
-            return ((int[]) batch.valueArrays[valueProjCol])[valueIdx];
+            return ((int[]) batch.values[valueProjCol])[valueIdx];
         }
 
         @Override
         public long getLongValue() {
             int valueProjCol = mapDesc.valueProjCol();
-            if (batch.isElementNull(valueProjCol, valueIdx)) {
+            if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 throw new NullPointerException("Value is null");
             }
-            return ((long[]) batch.valueArrays[valueProjCol])[valueIdx];
+            return ((long[]) batch.values[valueProjCol])[valueIdx];
         }
 
         @Override
         public float getFloatValue() {
             int valueProjCol = mapDesc.valueProjCol();
-            if (batch.isElementNull(valueProjCol, valueIdx)) {
+            if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 throw new NullPointerException("Value is null");
             }
             SchemaNode.PrimitiveNode primitive = requirePrimitiveValue();
@@ -633,31 +633,31 @@ final class PqMapImpl implements PqMap {
                 // neither, rather than leaving it to the read below.
                 LogicalAccessorKind.requireFloat16(batch.fileName, primitive);
             }
-            return LeafDecoder.floatAt(batch.valueArrays[valueProjCol], valueIdx);
+            return LeafDecoder.floatAt(batch.values[valueProjCol], valueIdx);
         }
 
         @Override
         public double getDoubleValue() {
             int valueProjCol = mapDesc.valueProjCol();
-            if (batch.isElementNull(valueProjCol, valueIdx)) {
+            if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 throw new NullPointerException("Value is null");
             }
-            return ((double[]) batch.valueArrays[valueProjCol])[valueIdx];
+            return ((double[]) batch.values[valueProjCol])[valueIdx];
         }
 
         @Override
         public boolean getBooleanValue() {
             int valueProjCol = mapDesc.valueProjCol();
-            if (batch.isElementNull(valueProjCol, valueIdx)) {
+            if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 throw new NullPointerException("Value is null");
             }
-            return ((boolean[]) batch.valueArrays[valueProjCol])[valueIdx];
+            return ((boolean[]) batch.values[valueProjCol])[valueIdx];
         }
 
         @Override
         public String getStringValue() {
             int valueProjCol = mapDesc.valueProjCol();
-            if (batch.isElementNull(valueProjCol, valueIdx)) {
+            if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 return null;
             }
             return LeafDecoder.readString(batch, valueProjCol, valueIdx, requirePrimitiveValue());
@@ -666,7 +666,7 @@ final class PqMapImpl implements PqMap {
         @Override
         public byte[] getBinaryValue() {
             int valueProjCol = mapDesc.valueProjCol();
-            if (batch.isElementNull(valueProjCol, valueIdx)) {
+            if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 return null;
             }
             return batch.getBinary(valueProjCol, valueIdx);
@@ -756,7 +756,7 @@ final class PqMapImpl implements PqMap {
                 return groupKeyAt(valueIdx, false);
             }
             int keyProjCol = mapDesc.keyProjCol();
-            if (batch.isElementNull(keyProjCol, valueIdx)) {
+            if (batch.isLeafNull(keyProjCol, valueIdx)) {
                 return null;
             }
             return batch.getValue(keyProjCol, valueIdx);

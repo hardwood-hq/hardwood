@@ -124,9 +124,9 @@ public final class RowReaderImpl implements FileAwareRowReader {
     private final double[][] doubleValues;
     private final boolean[][] booleanValues;
     private final BinaryBatchValues[] binaryValues;
-    /// Each primitive field's current values, whichever array they are held in, `null` for a
+    /// Each primitive field's values in the current batch, whichever array holds them, `null` for a
     /// struct field: what the generic and raw reads start from.
-    private final Object[] heldValues;
+    private final Object[] fieldValues;
 
     /// Reads every top-level field that is not a primitive read at the row index (a struct, a
     /// `FILE` group, a Variant, a list, a map or a repeated field) through flyweights, over the
@@ -136,9 +136,9 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// validity slot holds the validity of its layer over the batch's rows, which the batch
     /// carries.
     private final TopLevelFieldMap.FieldDesc[] groupDescs;
-    /// The current batch's columns as the flyweights read them, `null` without a group field;
-    /// what [#getStruct(int)] builds a struct's flyweight over directly.
-    private NestedBatchIndex columns;
+    /// The current batch as the flyweights read it, `null` without a group field; what
+    /// [#getStruct(int)] builds a struct's flyweight over directly.
+    private HeldBatch heldBatch;
     /// Per payload column, whether it does not repeat and lies below a group field, so a value
     /// held past `next()` reads its arrays: they are taken off the holder before it is handed
     /// back.
@@ -186,7 +186,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
         this.doubleValues = new double[fieldCount][];
         this.booleanValues = new boolean[fieldCount][];
         this.binaryValues = new BinaryBatchValues[fieldCount];
-        this.heldValues = new Object[fieldCount];
+        this.fieldValues = new Object[fieldCount];
         this.flatValidity = new long[fieldCount][];
         this.payloadCount = payload.getProjectedColumnCount();
         this.fieldOfColumn = new int[payloadCount];
@@ -699,7 +699,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// fails naming the file and the column it was read from.
     private Object convertedValue(int fieldIndex) {
         try {
-            return LeafDecoder.convertAt(heldValues[fieldIndex], rowIndex, columnSchemas[fieldIndex]);
+            return LeafDecoder.convertAt(fieldValues[fieldIndex], rowIndex, columnSchemas[fieldIndex]);
         }
         catch (RuntimeException e) {
             throw ExceptionContext.addReadContext(currentFileName, ExceptionContext.UNKNOWN_ROW_GROUP,
@@ -764,7 +764,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
             throw notA(fieldIndex, "struct");
         }
         // built here rather than through the group fields: a struct read is the hot group read
-        return isNull(fieldIndex) ? null : new PqStructImpl(columns, struct, rowIndex);
+        return isNull(fieldIndex) ? null : new PqStructImpl(heldBatch, struct, rowIndex);
     }
 
     @Override public PqList getList(String name) { return getList(resolveIndex(name)); }
@@ -912,7 +912,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
                 payloadBatches[i] = batch.columnBatch(i);
             }
             flyweightFields.setBatchData(payloadBatches, payloadSchemas, currentFileName);
-            columns = flyweightFields.columns();
+            heldBatch = flyweightFields.batch();
             for (int field = 0; field < groupDescs.length; field++) {
                 if (groupDescs[field] != null) {
                     long[] validity = flyweightFields.validity(field);
@@ -959,7 +959,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     /// Points the typed slot of the field's type at `values`, leaving the others `null`.
     private void installValues(int fieldIndex, Object values) {
-        heldValues[fieldIndex] = values;
+        fieldValues[fieldIndex] = values;
         intValues[fieldIndex] = values instanceof int[] ints ? ints : null;
         longValues[fieldIndex] = values instanceof long[] longs ? longs : null;
         floatValues[fieldIndex] = values instanceof float[] floats ? floats : null;
@@ -971,7 +971,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// The primitive field's batch values, whichever array the batch holds them in, for the decodes
     /// in [LeafDecoder] that take the array of whichever type the column holds.
     private Object valuesOf(int fieldIndex) {
-        return heldValues[fieldIndex];
+        return fieldValues[fieldIndex];
     }
 
     /// The failure of a primitive accessor for a type the field at `fieldIndex` does not hold,

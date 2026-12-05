@@ -24,14 +24,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// The generic decode of a leaf inside a struct, list or map, which every nested flyweight's
-/// `getValue` reaches through [NestedBatchIndex#decodeLeaf].
-class NestedBatchIndexDecodeTest {
+/// `getValue` reaches through [HeldBatch#decodeLeaf].
+class HeldBatchDecodeTest {
 
     private static final LogicalType INT_8 = LogicalType.intType(8, true);
 
     @Test
     void leafInsideItsAnnotationIsNarrowed() {
-        NestedBatchIndex batch = int8Batch(-128, 127);
+        HeldBatch batch = int8Batch(-128, 127);
 
         assertThat(batch.decodeLeaf(0, 0, leaf())).isEqualTo((byte) -128);
         assertThat(batch.decodeLeaf(0, 1, leaf())).isEqualTo((byte) 127);
@@ -40,7 +40,7 @@ class NestedBatchIndexDecodeTest {
     /// A value past its annotation fails naming the file and the column it was read from.
     @Test
     void leafPastItsAnnotationIsRefusedWithItsColumn() {
-        NestedBatchIndex batch = int8Batch(300);
+        HeldBatch batch = int8Batch(300);
 
         assertThatThrownBy(() -> batch.decodeLeaf(0, 0, leaf()))
                 .isExactlyInstanceOf(ParquetReadException.class)
@@ -61,14 +61,14 @@ class NestedBatchIndexDecodeTest {
         col.fileName = "nested.parquet";
         ColumnSchema schema = new ColumnSchema(FieldPath.of("l", "list", "element"), PhysicalType.INT32,
                 RepetitionType.REQUIRED, null, 0, 1, 1, null, null);
-        NestedBatchIndex batch = NestedBatchIndex.buildFromBatches(new NestedColumnBatch[]{ col },
+        HeldBatch batch = HeldBatch.of(new NestedColumnBatch[]{ col },
                 new ColumnSchema[]{ schema }, new NestedLevelComputer.Layers[]{
                         NestedLevelComputer.Layers.of(new LayerKind[]{ LayerKind.REPEATED }, new int[]{ 0 }) },
                 null, new TopLevelFieldMap.SiblingCheck[0]);
 
         int last = leaves - 1;
-        assertThat(batch.presence[0][last >>> 6] & (1L << last)).isNotZero();
-        assertThat(batch.isElementNull(0, last)).isFalse();
+        assertThat(batch.leafPresence[0][last >>> 6] & (1L << last)).isNotZero();
+        assertThat(batch.isLeafNull(0, last)).isFalse();
     }
 
     private static SchemaNode.PrimitiveNode leaf() {
@@ -76,7 +76,7 @@ class NestedBatchIndexDecodeTest {
                 RepetitionType.REQUIRED, null, 0, 0, 0, INT_8, null));
     }
 
-    private static NestedBatchIndex int8Batch(int... values) {
+    private static HeldBatch int8Batch(int... values) {
         NestedColumnBatch col = new NestedColumnBatch();
         NestedLevelComputer.Layers layers = NestedLevelComputer.Layers.of(new LayerKind[0], new int[0]);
         col.values = values;
@@ -86,7 +86,7 @@ class NestedBatchIndexDecodeTest {
         col.fileName = "nested.parquet";
         ColumnSchema schema = new ColumnSchema(FieldPath.of("s", "i8"), PhysicalType.INT32,
                 RepetitionType.REQUIRED, null, 0, 0, 0, INT_8, null);
-        return NestedBatchIndex.buildFromBatches(new NestedColumnBatch[] { col }, new ColumnSchema[] { schema },
+        return HeldBatch.of(new NestedColumnBatch[] { col }, new ColumnSchema[] { schema },
                 new NestedLevelComputer.Layers[] { layers }, null, new TopLevelFieldMap.SiblingCheck[0]);
     }
 }
