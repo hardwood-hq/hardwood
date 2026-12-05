@@ -11,7 +11,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
@@ -21,7 +20,6 @@ import java.util.function.Supplier;
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.HardwoodContextImpl;
-import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.reader.step.ReadQueue;
 import dev.hardwood.internal.reader.step.ReadTasks;
 
@@ -88,11 +86,9 @@ final class ReadDriver {
     private volatile State state = State.RUNNING;
     private final JobScheduler scheduler;
     private final Supplier<JobScheduler.Position> reconcile;
-    private final ReadAheadBuffer readAhead;
     /// the read's queue on a context of zero threads, `null` on one with a pool
     private final ReadQueue queue;
     private final HardwoodContextImpl context;
-    private final Executor io;
     /// the jobs started and not yet applied, which a close waits for
     private final ReadTasks tasks;
     /// fails the read with what a result threw, which no rule of the read should let happen
@@ -113,13 +109,11 @@ final class ReadDriver {
                Consumer<Throwable> onAbandon) {
         this.onApplyFailure = onApplyFailure;
         this.onAbandon = onAbandon;
-        this.readAhead = context.readAheadBuffer();
         this.queue = queue;
         this.context = context;
-        this.io = context.ioExecutor();
         this.tasks = queue != null ? queue.tasks() : new ReadTasks();
         this.reconcile = reconcile;
-        this.scheduler = new JobScheduler(readAhead, () -> submitOrAbandon(POLL_AGAIN),
+        this.scheduler = new JobScheduler(context.readAheadBuffer(), () -> submitOrAbandon(POLL_AGAIN),
                 2 * (queue != null ? 1 : context.threads()), fetchAheadBytes);
     }
 
@@ -352,7 +346,7 @@ final class ReadDriver {
     private void afterUnlock(long released, int ended, List<JobScheduler.Job<?>> dispatch) {
         try {
             if (released > 0) {
-                readAhead.release(released);
+                context.readAheadBuffer().release(released);
             }
         }
         finally {
@@ -376,7 +370,7 @@ final class ReadDriver {
                 }
             }
             else {
-                io.execute(() -> runJob(job, null));
+                context.ioExecutor().execute(() -> runJob(job, null));
             }
         }
         catch (RejectedExecutionException e) {

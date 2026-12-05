@@ -65,6 +65,11 @@ final class ColumnContext {
         return schemas.length;
     }
 
+    /// Each column's schema, by column.
+    ColumnSchema[] schemas() {
+        return schemas;
+    }
+
     ColumnSchema schema(int column) {
         return schemas[column];
     }

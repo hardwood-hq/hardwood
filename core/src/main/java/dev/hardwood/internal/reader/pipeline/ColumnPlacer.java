@@ -77,13 +77,12 @@ public final class ColumnPlacer<C> {
     private int partRowsLeft;
     /// Records of the current row group placed so far.
     private long rowsPlaced;
-    /// Whether a page with values has been placed in the current column chunk.
-    private boolean chunkStarted;
     /// Whether the last page placed in the current column chunk keeps its last record, which the
     /// next page's leading values continue.
     private boolean lastRecordKept;
-    /// The chunk ordinal of the last page placed in the current column chunk.
-    private int lastPageIndex;
+    /// The chunk ordinal of the last page with values placed in the current column chunk, `-1`
+    /// before the first.
+    private int lastPageIndex = -1;
     /// The cell of the batch holding the last record placed, `null` when that batch is sealed.
     private C openCell;
     private boolean stopped;
@@ -271,7 +270,7 @@ public final class ColumnPlacer<C> {
             return true;
         }
         if (decoded.leadingValues() > 0) {
-            if (!chunkStarted) {
+            if (lastPageIndex < 0) {
                 throw new ParquetReadException("Invalid column chunk: first repetition level must be 0 but was "
                         + decoded.firstRepetitionLevel());
             }
@@ -291,7 +290,6 @@ public final class ColumnPlacer<C> {
             }
             sink.add(openCell, page, 0, 0, 0, decoded.leadingValues());
         }
-        chunkStarted = true;
         lastRecordKept = decoded.keepsLastRecord();
         lastPageIndex = page.pageIndex;
         int records = decoded.records();
@@ -341,7 +339,7 @@ public final class ColumnPlacer<C> {
         }
         rowGroupParts = parts;
         rowsPlaced = 0;
-        chunkStarted = false;
+        lastPageIndex = -1;
         int partCount = parts.partCount();
         part = 0;
         partRowsLeft = partCount > 0 ? parts.partRows(0) : 0;

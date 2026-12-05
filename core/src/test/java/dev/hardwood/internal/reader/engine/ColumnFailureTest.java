@@ -269,7 +269,6 @@ class ColumnFailureTest {
                 return ReadProjection.of(ProjectedSchema.create(read, ColumnProjection.all()));
             }, filter, maxRows);
             FileSchema schema = fileSchema.get();
-            ProjectedSchema decoded = ProjectedSchema.create(schema, ColumnProjection.all());
             NestedLevelComputer.Layers[] allLayers = NestedLevelComputer.computeLayers(schema);
             List<BatchExchange> exchanges = new ArrayList<>();
             List<NestedLevelComputer.Layers> layers = new ArrayList<>();
@@ -281,7 +280,7 @@ class ColumnFailureTest {
                         : BatchExchange.detachingFlat(name, BATCH_SIZE));
                 layers.add(repeated ? allLayers[column] : null);
             }
-            ReadEngine engine = prepared.start(decoded, layers, false, false, BATCH_SIZE,
+            ReadEngine engine = prepared.start(layers, false, false, BATCH_SIZE,
                     BATCH_SIZE, exchanges, null);
             return new Read(context, engine, exchanges);
         }

@@ -104,7 +104,6 @@ final class FooterReader {
     private final RowGroupPruning pruning;
     /// applies a result under the read's lock: the end of another read's load of a footer
     private final Consumer<Runnable> results;
-    private final int count;
     private final int filesAhead;
     /// per file, its footer once started, until the consumer passes the file
     private final FooterLoad[] footers;
@@ -131,9 +130,8 @@ final class FooterReader {
         this.filter = filter;
         this.results = results;
         List<InputFile> inputs = files.inputFiles();
-        this.count = inputs.size();
-        this.filesAhead = filesAhead(limited, inputs.stream().allMatch(HeldBytes::inMemory), count);
-        this.footers = new FooterLoad[count];
+        this.filesAhead = filesAhead(limited, inputs.stream().allMatch(HeldBytes::inMemory), inputs.size());
+        this.footers = new FooterLoad[inputs.size()];
     }
 
     /// The files past the one it has reached whose footers a read of `fileCount` files reads ahead:
@@ -163,8 +161,8 @@ final class FooterReader {
         nextList = 1;
         listedTo = 1;
         started = 1;
-        if (count == 1 || !planner.budgetLeft()) {
-            nextList = count;
+        if (footers.length == 1 || !planner.budgetLeft()) {
+            nextList = footers.length;
             planner.listed();
         }
         advance(0, 1);
@@ -177,7 +175,7 @@ final class FooterReader {
         int at = planner.fileAt(sequence, true);
         int needed = planner.fileAt(reach - 1, false);
         int reached = needed < 0 ? nextList : needed;
-        for (int i = nextList; i < count && i <= reached + filesAhead && planner.budgetLeft(); i++) {
+        for (int i = nextList; i < footers.length && i <= reached + filesAhead && planner.budgetLeft(); i++) {
             if (footers[i] == null) {
                 footers[i] = WAITING;
                 started = Math.max(started, i + 1);
@@ -301,7 +299,7 @@ final class FooterReader {
     /// Lists the files whose footers are in, in order, each checked against the first file's
     /// schema; a file that cannot be listed fails the read at its first row.
     private void list() {
-        while (nextList < count) {
+        while (nextList < footers.length) {
             FooterLoad f = footers[nextList];
             if (f instanceof Loaded l) {
                 f = listed(l);
@@ -319,10 +317,10 @@ final class FooterReader {
             listedTo = nextList;
             if (!planner.budgetLeft()) {
                 // the row limit is covered: no further file is listed
-                nextList = count;
+                nextList = footers.length;
             }
         }
-        if (nextList == count) {
+        if (nextList == footers.length) {
             planner.listed();
         }
     }

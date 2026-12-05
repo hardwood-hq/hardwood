@@ -188,7 +188,7 @@ public final class BatchCursor implements Closeable {
             exchanges.add(exchange(reader, columns[c], nestedLayers.get(c) != null, matched, layerThresholds,
                     batchSize));
         }
-        ReadEngine engine = read.start(decoded, nestedLayers, fixedListFastPathEnabled, rows, batchSize,
+        ReadEngine engine = read.start(nestedLayers, fixedListFastPathEnabled, rows, batchSize,
                 budgetRows, exchanges, matchers);
         ColumnCursor[] cursors = new ColumnCursor[columnCount];
         for (int i = 0; i < cursors.length; i++) {

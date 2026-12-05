@@ -171,7 +171,7 @@ public final class PreparedRead {
     ///        one; `null` for none
     /// @throws IllegalStateException if the read has started already
     /// @throws IOException if the first file cannot be read as its row groups are listed
-    public ReadEngine start(ProjectedSchema decoded, List<NestedLevelComputer.Layers> layers,
+    public ReadEngine start(List<NestedLevelComputer.Layers> layers,
                             boolean fixedListFastPathEnabled, boolean widensFloat16,
                             int batchSize, long budgetRows, List<BatchExchange> exchanges,
                             ColumnBatchMatcher[] filters)
@@ -180,7 +180,7 @@ public final class PreparedRead {
             throw new IllegalStateException("The read has started already");
         }
         started = true;
-        ReadEngine engine = new ReadEngine(this, decoded, layers, fixedListFastPathEnabled, widensFloat16, batchSize,
+        ReadEngine engine = new ReadEngine(this, layers, fixedListFastPathEnabled, widensFloat16, batchSize,
                 budgetRows, exchanges, filters, () -> tracking.closed(this));
         tracking.started(this, engine);
         return engine;

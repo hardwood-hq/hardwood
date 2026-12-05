@@ -23,7 +23,6 @@ import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.plan.ReadEngines;
-import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.thrift.RleExpansionFile;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnProjection;
@@ -64,8 +63,7 @@ class PageFailureRetentionTest {
         layers.add(null);
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2)) {
             PreparedRead prepared = ReadEngines.prepared(List.of(file), context, ColumnProjection.all(), null, 0);
-            try (ReadEngine engine = prepared.start(ProjectedSchema.create(prepared.schema(), ColumnProjection.all()),
-                    layers, false, false, PAGE_VALUES, PAGE_VALUES, List.of(exchange), null)) {
+            try (ReadEngine engine = prepared.start(layers, false, false, PAGE_VALUES, PAGE_VALUES, List.of(exchange), null)) {
                 assertThatThrownBy(() -> {
                     while (exchange.poll() != null) {
                         // drains to the failure

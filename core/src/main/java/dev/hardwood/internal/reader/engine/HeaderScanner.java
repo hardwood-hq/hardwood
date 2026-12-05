@@ -46,7 +46,6 @@ final class HeaderScanner {
 
     /// The scan of one chunk: where it stands, in bytes, values and pages.
     private static final class Scan {
-        private final Unit.Batched unit;
         private final int column;
         private final CellWriter.ChunkPlacement placement;
         private final List<RangeFetch> ranges;
@@ -69,9 +68,9 @@ final class HeaderScanner {
         private boolean running;
         private boolean ended;
 
-        Scan(Unit.Batched unit, int column, CellWriter.ChunkPlacement placement, List<RangeFetch> ranges,
-             long start, long end, ChunkDictionary dictionary) {
-            this.unit = unit;
+        Scan(int column, CellWriter.ChunkPlacement placement, List<RangeFetch> ranges, long start, long end,
+             ChunkDictionary dictionary) {
+            Unit.Batched unit = placement.unit();
             this.column = column;
             this.placement = placement;
             this.ranges = ranges;
@@ -83,7 +82,7 @@ final class HeaderScanner {
         }
 
         Unit.Batched unit() {
-            return unit;
+            return placement.unit();
         }
 
         int column() {
@@ -270,7 +269,7 @@ final class HeaderScanner {
                 ? ChunkDictionary.preloaded(preloaded.values())
                 : null;
         List<RangeFetch> overlapping = RangeFetch.overlapping(ranges, start, end);
-        Scan s = new Scan(u, column, placement, overlapping, start, end, dictionary);
+        Scan s = new Scan(column, placement, overlapping, start, end, dictionary);
         // inline page statistics are bounds like any other: a column whose bounds this file records
         // in an order this reader cannot read drops no page; the leaves are in the reference file's
         // ordinals, so the column's order travels with them

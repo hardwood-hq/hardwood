@@ -8,12 +8,12 @@
 package dev.hardwood.internal.reader.pipeline;
 
 /// The part of one decoded page that goes into one [NestedCell]: a range of the page's records,
-/// the range of its values those records hold, and where both land in the cell.
+/// and the range of its values those records hold. Its records and values land in the cell after
+/// those of the cell's segments before it.
 ///
 /// A page splits into one segment per batch it touches, in page order. A segment of no records
 /// carries the values a page begins with before its first record start: they continue the last
-/// record of the cell they go into. The cell offsets are running sums over the cell's segments in
-/// page order, assigned when the segment is placed.
+/// record of the cell they go into.
 final class NestedSegment {
 
     final NestedPageTask page;
@@ -23,19 +23,13 @@ final class NestedSegment {
     /// The page's values `[valueStart, valueEnd)`.
     final int valueStart;
     final int valueEnd;
-    /// Where the segment's first record and value land in the cell.
-    final int cellRecordOffset;
-    final int cellValueOffset;
 
-    NestedSegment(NestedPageTask page, int recordStart, int recordEnd, int valueStart, int valueEnd,
-                  int cellRecordOffset, int cellValueOffset) {
+    NestedSegment(NestedPageTask page, int recordStart, int recordEnd, int valueStart, int valueEnd) {
         this.page = page;
         this.recordStart = recordStart;
         this.recordEnd = recordEnd;
         this.valueStart = valueStart;
         this.valueEnd = valueEnd;
-        this.cellRecordOffset = cellRecordOffset;
-        this.cellValueOffset = cellValueOffset;
     }
 
     int values() {

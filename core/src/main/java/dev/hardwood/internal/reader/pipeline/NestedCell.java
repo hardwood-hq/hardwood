@@ -72,7 +72,7 @@ public final class NestedCell extends BatchCell<NestedColumnBatch> {
             pages++;
         }
         page.unfilledSegments.incrementAndGet();
-        segments.add(new NestedSegment(page, recordStart, recordEnd, valueStart, valueEnd, records(), values));
+        segments.add(new NestedSegment(page, recordStart, recordEnd, valueStart, valueEnd));
         placed(recordEnd - recordStart);
         values = cellValues;
     }
