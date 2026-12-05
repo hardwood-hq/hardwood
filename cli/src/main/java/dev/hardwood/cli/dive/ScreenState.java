@@ -85,10 +85,6 @@ public sealed interface ScreenState {
             this(rowGroupIndex, focus, menuSelection, 0, 0);
         }
 
-        public RowGroupDetail(int rowGroupIndex, Pane focus, int menuSelection, int scrollTop) {
-            this(rowGroupIndex, focus, menuSelection, scrollTop, 0);
-        }
-
         public enum Pane { FACTS, MENU }
     }
 

@@ -100,10 +100,6 @@ public final class FooterScreen {
         return null;
     }
 
-    private static boolean isAnchorLine(int line, FooterBody body) {
-        return kindAt(line, body) != null;
-    }
-
     private static int firstEnabledAnchorLine(FooterBody body) {
         int best = -1;
         for (int line : anchorLines(body)) {

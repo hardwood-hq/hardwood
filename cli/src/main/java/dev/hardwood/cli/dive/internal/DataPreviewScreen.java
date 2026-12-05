@@ -813,12 +813,6 @@ public final class DataPreviewScreen {
                 s.undecodableCells(), s.expandedUndecodableCells());
     }
 
-    private static ScreenState.DataPreview withModalScroll(ScreenState.DataPreview s, int scroll) {
-        return new ScreenState.DataPreview(s.firstRow(), s.pageSize(), s.columnNames(), s.rows(),
-                s.expandedRows(), s.columnScroll(), s.selectedRow(), s.modalRow(), s.logicalTypes(),
-                s.expandedColumns(), s.modalCursorLine(), scroll, s.undecodableCells(), s.expandedUndecodableCells());
-    }
-
     /// Applies a new expanded set, keeping the cursor on `field` so the user
     /// doesn't lose their place, and scrolling that field to the top so its
     /// newly revealed lines are on screen.

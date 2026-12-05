@@ -24,10 +24,6 @@ public final class RowTable {
     private RowTable() {
     }
 
-    static String[] topLevelFieldNames(FileSchema schema) {
-        return topLevelFieldNames(schema, ColumnProjection.all());
-    }
-
     public static String[] topLevelFieldNames(FileSchema schema, ColumnProjection projection) {
         return projectedFields(schema, projection).stream()
                 .map(SchemaNode::name)

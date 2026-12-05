@@ -60,11 +60,6 @@ public final class OverviewScreen {
     /// Cells the facts pane gives a key/value entry's value.
     private static final int KV_VALUE_WIDTH = 32;
 
-    /// Rows in the facts pane, which is what the cursor moves over.
-    private static int factsRowCount(ParquetModel model) {
-        return FACTS_HEADER_ROWS + model.facts().keyValueMetadata().size();
-    }
-
     /// The key/value entry `row` shows, or `-1` for one of the facts above
     /// the list — a row the cursor rests on but `Enter` cannot act on.
     private static int kvIndexForRow(int row) {

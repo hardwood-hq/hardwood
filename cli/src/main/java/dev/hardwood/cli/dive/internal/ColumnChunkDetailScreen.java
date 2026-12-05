@@ -241,15 +241,6 @@ public final class ColumnChunkDetailScreen {
         };
     }
 
-    /// Number of lines the facts pane holds. Every row is one line and the
-    /// `Path` row splits on a fixed budget rather than the pane's width, so
-    /// this does not depend on the width the lines are later built at — which
-    /// is what lets key handling size a scroll against content it has not
-    /// rendered.
-    private static int factsRowCount(ParquetModel model, ScreenState.ColumnChunkDetail state) {
-        return factsLines(model, state, LevelSummary.MINIMUM_WIDTH).rowCount();
-    }
-
     private static Document factsLines(ParquetModel model, ScreenState.ColumnChunkDetail state,
                                          int innerWidth) {
         ColumnChunk chunk = model.chunk(state.rowGroupIndex(), state.columnIndex());

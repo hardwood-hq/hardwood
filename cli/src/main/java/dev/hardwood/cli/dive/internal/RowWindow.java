@@ -30,10 +30,6 @@ public record RowWindow(int start, int end, int selectionInWindow) {
         return end - start;
     }
 
-    public boolean isEmpty() {
-        return start >= end;
-    }
-
     /// Compute the visible window for a list of `total` rows, given the
     /// caller's current `scrollTop` and `selection`. The window starts at
     /// `scrollTop` clamped so `selection` is visible — if the caller fed in a

@@ -20,8 +20,8 @@ import dev.hardwood.cli.TestResources;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// Covers the row ↔ row group mapping the Data preview jumps through:
-/// [ParquetModel#firstRowOf] and [ParquetModel#rowGroupOf].
+/// Covers the row group to first row mapping the Data preview jumps through:
+/// [ParquetModel#firstRowOf].
 class RowGroupMappingTest {
 
     /// 3 row groups of 100 rows each: rows 0..99, 100..199, 200..299.
@@ -60,54 +60,5 @@ class RowGroupMappingTest {
         assertThatThrownBy(() -> model.firstRowOf(-1))
                 .isInstanceOf(IndexOutOfBoundsException.class)
                 .hasMessage("Row group -1 is out of range for " + FIXTURE + ", which has 3 row groups");
-    }
-
-    @Test
-    void rowGroupOfPlacesRowsOnBothSidesOfEveryBoundary() {
-        assertThat(model.rowGroupOf(0)).as("row group of row 0").isEqualTo(0);
-        assertThat(model.rowGroupOf(99)).as("row group of row 99").isEqualTo(0);
-        assertThat(model.rowGroupOf(100)).as("row group of row 100").isEqualTo(1);
-        assertThat(model.rowGroupOf(199)).as("row group of row 199").isEqualTo(1);
-        assertThat(model.rowGroupOf(200)).as("row group of row 200").isEqualTo(2);
-        assertThat(model.rowGroupOf(299)).as("row group of the last row").isEqualTo(2);
-    }
-
-    @Test
-    void rowGroupOfRejectsARowPastTheLast() {
-        assertThatThrownBy(() -> model.rowGroupOf(300))
-                .isInstanceOf(IndexOutOfBoundsException.class)
-                .hasMessage("Row 300 is out of range for " + FIXTURE + ", which has 300 rows");
-    }
-
-    @Test
-    void rowGroupOfRejectsANegativeRow() {
-        assertThatThrownBy(() -> model.rowGroupOf(-1))
-                .isInstanceOf(IndexOutOfBoundsException.class)
-                .hasMessage("Row -1 is out of range for " + FIXTURE + ", which has 300 rows");
-    }
-
-    /// An empty row group repeats its predecessor's cumulative count, so the
-    /// binary search can land on one. No row is inside it, and the mapping
-    /// must answer with the row group that actually holds the row.
-    @Test
-    void rowGroupOfSkipsEmptyRowGroups() {
-        // RG 0: rows 0..9, RG 1: empty, RG 2: empty, RG 3: rows 10..19.
-        long[] firstRows = {0, 10, 10, 10, 20};
-
-        assertThat(ParquetModel.rowGroupOf(firstRows, 0)).as("row group of row 0").isEqualTo(0);
-        assertThat(ParquetModel.rowGroupOf(firstRows, 9)).as("row group of row 9").isEqualTo(0);
-        assertThat(ParquetModel.rowGroupOf(firstRows, 10)).as("row group of row 10").isEqualTo(3);
-        assertThat(ParquetModel.rowGroupOf(firstRows, 19)).as("row group of row 19").isEqualTo(3);
-    }
-
-    /// A file whose first row groups are empty: the search lands on index 0
-    /// for row 0, and the walk has to move off it.
-    @Test
-    void rowGroupOfSkipsLeadingEmptyRowGroups() {
-        // RG 0: empty, RG 1: empty, RG 2: rows 0..4.
-        long[] firstRows = {0, 0, 0, 5};
-
-        assertThat(ParquetModel.rowGroupOf(firstRows, 0)).as("row group of row 0").isEqualTo(2);
-        assertThat(ParquetModel.rowGroupOf(firstRows, 4)).as("row group of row 4").isEqualTo(2);
     }
 }
