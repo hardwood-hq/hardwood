@@ -33,6 +33,7 @@ final class DoubleChunkValues extends ChunkValues {
     private int size;
     private int windowBase;
     private int windowLength;
+    private int pageMaxIndex;
 
     DoubleChunkValues(boolean buildDictionary, int startingCapacity) {
         this.plain = new double[startingCapacity];
@@ -199,18 +200,21 @@ final class DoubleChunkValues extends ChunkValues {
         return PageBounds.finish(statistics, page, valueCount, nullCount);
     }
 
-    /// Takes the bounds of a page whose values are the dictionary entries `indices` names. It has a
-    /// method of its own, apart from [#plainBounds], for the reason [ChunkValues#pageStatistics]
-    /// gives. `<` and `>` leave a `NaN` out by themselves, and a zero bound may carry either sign,
-    /// since it is normalized when it is encoded.
+    /// Takes the bounds of a page whose values are the dictionary entries `indices` names, and its
+    /// largest index in the same pass ([#pageMaxIndex]), so a dictionary page is read once whatever
+    /// its dictionary's size. It has a method of its own, apart from [#plainBounds], for the reason
+    /// [ChunkValues#pageStatistics] gives. `<` and `>` leave a `NaN` out by themselves, and a zero
+    /// bound may carry either sign, since it is normalized when it is encoded.
     private void dictionaryBounds(DoubleStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
         long[] entries = dictionary.values();
         int end = valueFrom + valueCount;
         double min = Double.POSITIVE_INFINITY;
         double max = Double.NEGATIVE_INFINITY;
         int nans = 0;
+        int maxIndex = 0;
         for (int i = valueFrom; i < end; i++) {
-            double value = Double.longBitsToDouble(entries[indices[i]]);
+            int index = indices[i];
+            double value = Double.longBitsToDouble(entries[index]);
             if (Double.isNaN(value)) {
                 nans++;
             }
@@ -220,7 +224,11 @@ final class DoubleChunkValues extends ChunkValues {
             if (value > max) {
                 max = value;
             }
+            if (index > maxIndex) {
+                maxIndex = index;
+            }
         }
+        pageMaxIndex = maxIndex;
         page.acceptPage(min, max, valueCount, nans);
     }
 
@@ -247,14 +255,13 @@ final class DoubleChunkValues extends ChunkValues {
     }
 
     @Override
-    PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
-                                        long nullCount) {
-        DoubleStatisticsCollector page = new DoubleStatisticsCollector();
-        long[] values = dictionary.values();
-        for (int k = 0; k < distinct; k++) {
-            page.accept(Double.longBitsToDouble(values[entries[k]]), occurrences[k]);
-        }
-        return PageBounds.finish(statistics, page, valueCount, nullCount);
+    boolean takesPageMaxIndex() {
+        return true;
+    }
+
+    @Override
+    int pageMaxIndex() {
+        return pageMaxIndex;
     }
 
     @Override

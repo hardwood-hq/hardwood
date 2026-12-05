@@ -31,6 +31,7 @@ final class IntChunkValues extends ChunkValues {
     private int size;
     private int windowBase;
     private int windowLength;
+    private int pageMaxIndex;
 
     IntChunkValues(boolean buildDictionary, boolean unsignedOrder, int startingCapacity) {
         this.unsignedOrder = unsignedOrder;
@@ -187,24 +188,31 @@ final class IntChunkValues extends ChunkValues {
         return PageBounds.finish(statistics, page, valueCount, nullCount);
     }
 
-    /// Takes the bounds of a page whose values are the dictionary entries `indices` names. It has a
-    /// method of its own, apart from [#plainBounds], for the reason [ChunkValues#pageStatistics]
-    /// gives.
+    /// Takes the bounds of a page whose values are the dictionary entries `indices` names, and its
+    /// largest index in the same pass ([#pageMaxIndex]), so a dictionary page is read once whatever
+    /// its dictionary's size. It has a method of its own, apart from [#plainBounds], for the reason
+    /// [ChunkValues#pageStatistics] gives.
     private void dictionaryBounds(IntStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
         int[] entries = dictionary.values();
         int end = valueFrom + valueCount;
         int flip = unsignedOrder ? Integer.MIN_VALUE : 0;
         int min = Integer.MAX_VALUE;
         int max = Integer.MIN_VALUE;
+        int maxIndex = 0;
         for (int i = valueFrom; i < end; i++) {
-            int value = entries[indices[i]] ^ flip;
+            int index = indices[i];
+            int value = entries[index] ^ flip;
             if (value < min) {
                 min = value;
             }
             if (value > max) {
                 max = value;
             }
+            if (index > maxIndex) {
+                maxIndex = index;
+            }
         }
+        pageMaxIndex = maxIndex;
         page.acceptPage(min ^ flip, max ^ flip, valueCount);
     }
 
@@ -228,14 +236,13 @@ final class IntChunkValues extends ChunkValues {
     }
 
     @Override
-    PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
-                                        long nullCount) {
-        IntStatisticsCollector page = new IntStatisticsCollector(unsignedOrder);
-        int[] values = dictionary.values();
-        for (int k = 0; k < distinct; k++) {
-            page.accept(values[entries[k]]);
-        }
-        return PageBounds.finish(statistics, page, valueCount, nullCount);
+    boolean takesPageMaxIndex() {
+        return true;
+    }
+
+    @Override
+    int pageMaxIndex() {
+        return pageMaxIndex;
     }
 
     @Override

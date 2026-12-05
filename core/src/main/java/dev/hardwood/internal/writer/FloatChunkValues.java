@@ -32,6 +32,7 @@ final class FloatChunkValues extends ChunkValues {
     private int size;
     private int windowBase;
     private int windowLength;
+    private int pageMaxIndex;
 
     FloatChunkValues(boolean buildDictionary, int startingCapacity) {
         this.plain = new float[startingCapacity];
@@ -198,18 +199,21 @@ final class FloatChunkValues extends ChunkValues {
         return PageBounds.finish(statistics, page, valueCount, nullCount);
     }
 
-    /// Takes the bounds of a page whose values are the dictionary entries `indices` names. It has a
-    /// method of its own, apart from [#plainBounds], for the reason [ChunkValues#pageStatistics]
-    /// gives. `<` and `>` leave a `NaN` out by themselves, and a zero bound may carry either sign,
-    /// since it is normalized when it is encoded.
+    /// Takes the bounds of a page whose values are the dictionary entries `indices` names, and its
+    /// largest index in the same pass ([#pageMaxIndex]), so a dictionary page is read once whatever
+    /// its dictionary's size. It has a method of its own, apart from [#plainBounds], for the reason
+    /// [ChunkValues#pageStatistics] gives. `<` and `>` leave a `NaN` out by themselves, and a zero
+    /// bound may carry either sign, since it is normalized when it is encoded.
     private void dictionaryBounds(FloatStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
         int[] entries = dictionary.values();
         int end = valueFrom + valueCount;
         float min = Float.POSITIVE_INFINITY;
         float max = Float.NEGATIVE_INFINITY;
         int nans = 0;
+        int maxIndex = 0;
         for (int i = valueFrom; i < end; i++) {
-            float value = Float.intBitsToFloat(entries[indices[i]]);
+            int index = indices[i];
+            float value = Float.intBitsToFloat(entries[index]);
             if (Float.isNaN(value)) {
                 nans++;
             }
@@ -219,7 +223,11 @@ final class FloatChunkValues extends ChunkValues {
             if (value > max) {
                 max = value;
             }
+            if (index > maxIndex) {
+                maxIndex = index;
+            }
         }
+        pageMaxIndex = maxIndex;
         page.acceptPage(min, max, valueCount, nans);
     }
 
@@ -246,14 +254,13 @@ final class FloatChunkValues extends ChunkValues {
     }
 
     @Override
-    PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
-                                        long nullCount) {
-        FloatStatisticsCollector page = new FloatStatisticsCollector();
-        int[] values = dictionary.values();
-        for (int k = 0; k < distinct; k++) {
-            page.accept(Float.intBitsToFloat(values[entries[k]]), occurrences[k]);
-        }
-        return PageBounds.finish(statistics, page, valueCount, nullCount);
+    boolean takesPageMaxIndex() {
+        return true;
+    }
+
+    @Override
+    int pageMaxIndex() {
+        return pageMaxIndex;
     }
 
     @Override
