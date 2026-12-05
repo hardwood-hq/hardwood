@@ -76,11 +76,11 @@ public final class FlatCell extends BatchCell<FlatColumnBatch> {
         this.pending = new AtomicInteger(1);
     }
 
-    /// Places the page's kept records `[recordStart, recordEnd)` into this cell after every
+    /// Places a page's kept records `[recordStart, recordEnd)` into this cell after every
     /// segment placed so far.
     ///
     /// @throws IllegalStateException if the batch cannot take them
-    public FlatSegment add(PageTask page, int recordStart, int recordEnd) {
+    public FlatSegment add(int recordStart, int recordEnd) {
         int count = recordEnd - recordStart;
         int records = records();
         if (count > capacity - records) {
@@ -88,7 +88,7 @@ public final class FlatCell extends BatchCell<FlatColumnBatch> {
                     + " rows cannot take " + count + " more after " + records);
         }
         FlatSegment segment = new FlatSegment(this, recordStart, recordEnd, records);
-        placed(page, count);
+        placed(count);
         segments.add(segment);
         pending.incrementAndGet();
         return segment;

@@ -142,8 +142,6 @@ final class CellWriter {
     /// per flat column, its filter fragment, which writes the matches of each of its batches as it completes;
     /// `null` for none
     private final ColumnBatchMatcher[] filters;
-    /// per column, the last page it placed, which a shortfall at the read's end is placed with
-    private final PageTask[] last;
     /// the placers below it have stopped, which a placer never undoes
     private int stoppedBelow;
     /// the columns below it have stopped or have no chunk left to place, which once every unit is
@@ -163,7 +161,6 @@ final class CellWriter {
         this.decompressors = decompressors;
         int n = columns.count();
         this.views = new BinaryBatchValues.ViewDemand[n];
-        this.last = new PageTask[n];
         for (int c = 0; c < n; c++) {
             String path = columns.schema(c).fieldPath().toString();
             placers.add(columns.repeated(c) ? new ColumnPlacer<>(new NestedSink(c), batchCapacity, path)
@@ -194,8 +191,7 @@ final class CellWriter {
         tracked.decoder(placement.decoder());
         if (!columns.repeated(column)) {
             Unit.Batched u = placement.unit();
-            tracked.ready(new PageTask(tracked.page(), tracked.placeholder(),
-                    columns.repeated(column), u.listing().rowGroup(), u.parts(),
+            tracked.ready(new PageTask(tracked.page(), tracked.placeholder(), u.listing().rowGroup(), u.parts(),
                     tracked.decoder()));
         }
         placement.add(tracked);
@@ -224,8 +220,7 @@ final class CellWriter {
         long keptBytes = page == null
                 ? workingSet.keptPage(tracked.placeholder(), 0, Encoding.PLAIN)
                 : workingSet.keptPage(page.numValues(), page.header().uncompressedPageSize(), page.encoding());
-        return new NestedPageTask(tracked.page(), tracked.placeholder(),
-                columns.repeated(tracked.column()), u.listing().rowGroup(), u.parts(),
+        return new NestedPageTask(tracked.page(), tracked.placeholder(), u.listing().rowGroup(), u.parts(),
                 tracked.decoder(), levels != null ? levels : new PageDecoder.LevelScratch(), keptBytes);
     }
 
@@ -260,12 +255,11 @@ final class CellWriter {
         PageTask task = tracked.task();
         try {
             if (task instanceof NestedPageTask n) {
-                placers.get(column).place(n, n.decoded(), columns.repeated(column));
+                placers.get(column).place(n, n.decoded());
             }
             else {
                 placers.get(column).place(task);
             }
-            last[column] = task;
         }
         catch (RuntimeException e) {
             // at the open cell, which is abandoned: the segments placed before it still fill theirs
@@ -284,7 +278,7 @@ final class CellWriter {
     /// plan in the row group before `u` fails ([#failShort]).
     private void pass(int column, Unit.Batched u) {
         try {
-            placers.get(column).pass(u.parts(), u.listing().rowGroup());
+            placers.get(column).pass(u.parts());
         }
         catch (RuntimeException e) {
             failShort(column, e);
@@ -295,10 +289,12 @@ final class CellWriter {
     /// at its open cell, which is abandoned, or where it has none at the row it falls short at, so
     /// that the failure reaches the batch it holds no cell of.
     private void failShort(int column, RuntimeException e) {
-        long shortAt = placers.get(column).nextSequence();
-        BatchCell<?> abandoned = placers.get(column).abandonOpenCell();
+        ColumnPlacer<? extends BatchCell<?>> placer = placers.get(column);
+        long shortAt = placer.nextSequence();
+        PageTask last = placer.lastEntered();
+        BatchCell<?> abandoned = placer.abandonOpenCell();
         readFailure.failAt(abandoned != null ? publisher.of(column, abandoned).sequence() : shortAt, column,
-                last[column] == null ? e : columns.withContext(column, e, last[column]));
+                last == null ? e : columns.withContext(column, e, last));
     }
 
     /// Ends every column's placement at the read's end, once each has placed every page it was
@@ -466,7 +462,7 @@ final class CellWriter {
 
         @Override
         public void add(FlatCell cell, PageTask page, int recordStart, int recordEnd, int valueStart, int valueEnd) {
-            page.segments().add(cell.add(page, recordStart, recordEnd));
+            page.segments().add(cell.add(recordStart, recordEnd));
         }
 
         @Override

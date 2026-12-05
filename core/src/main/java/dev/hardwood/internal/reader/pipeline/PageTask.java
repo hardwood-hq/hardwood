@@ -55,20 +55,27 @@ public class PageTask {
     final BatchPlan.RowGroupParts parts;
     /// The decoder of the page's column chunk.
     final PageDecoder decoder;
-    /// The segments the page was placed as, in page order.
-    final List<FlatSegment> segments = new ArrayList<>(2);
+    /// The segments a page of a column without repetition was placed as, in page order; none for
+    /// a column with repetition, whose cells hold the segments.
+    final List<FlatSegment> segments;
 
-    /// The task of `page`, which the column has planned or a scan found. Its records before decode
-    /// are those its mask keeps for a column without repetition, whose records are its values:
-    /// a null placeholder's rows, else the mask's kept records, else the page's row span; a column
-    /// with repetition counts them from its levels once decoded ([#UNKNOWN_RECORDS]).
+    /// The task of `page` of a column without repetition, which the column has planned or a scan
+    /// found. Its records before decode are those its mask keeps, as its records are its values:
+    /// a null placeholder's rows, else the mask's kept records, else the page's row span.
     ///
     /// @param placeholderNumValues the rows a null placeholder stands in for, the rows its mask
     ///        kept; `0` for a page read from its bytes
-    /// @param repeated whether the page's column has repetition
     /// @throws IllegalArgumentException if a null placeholder carries a mask other than [PageRowMask#ALL]
-    public PageTask(NeededPage page, int placeholderNumValues, boolean repeated, int rowGroup,
-                    BatchPlan.RowGroupParts parts, PageDecoder decoder) {
+    public PageTask(NeededPage page, int placeholderNumValues, int rowGroup, BatchPlan.RowGroupParts parts,
+                    PageDecoder decoder) {
+        this(page, placeholderNumValues, placeholderNumValues > 0 ? placeholderNumValues
+                : page.mask().isAll() ? page.rows()
+                : page.mask().totalRecords(), new ArrayList<>(2), rowGroup, parts, decoder);
+    }
+
+    /// The task of `page` with `records` records before decode, placed as `segments`.
+    PageTask(NeededPage page, int placeholderNumValues, int records, List<FlatSegment> segments, int rowGroup,
+             BatchPlan.RowGroupParts parts, PageDecoder decoder) {
         PageRowMask mask = page.mask();
         if (placeholderNumValues < 0) {
             throw new IllegalArgumentException("placeholder numValues must not be negative: " + placeholderNumValues);
@@ -77,10 +84,8 @@ public class PageTask {
             throw new IllegalArgumentException("a null placeholder keeps every record");
         }
         this.mask = mask;
-        this.records = repeated ? UNKNOWN_RECORDS
-                : placeholderNumValues > 0 ? placeholderNumValues
-                : mask.isAll() ? page.rows()
-                : mask.totalRecords();
+        this.records = records;
+        this.segments = segments;
         this.placeholderNumValues = placeholderNumValues;
         this.rowGroup = rowGroup;
         this.pageIndex = page.pageIndex();

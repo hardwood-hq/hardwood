@@ -192,7 +192,7 @@ class NestedFillMaskedPageTest {
     private static NestedPageTask page(PageDecoder.DecodedPage decoded, int[] mask,
                                        PageDecoder.LevelScratch scratch) {
         NestedPageTask page = new NestedPageTask(new NeededPage(new PageLocation(0, 0, 0), PageRowMask.ALL, 0, 0), 0,
-                true, 0, null, null, scratch, 0);
+                0, null, null, scratch, 0);
         page.decoded = mask == null ? decoded : PageTrimmer.trim(decoded, PageRowMask.of(mask), scratch, true);
         return page;
     }
