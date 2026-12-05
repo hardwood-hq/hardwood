@@ -234,27 +234,25 @@ public class RowGroupFilterEvaluator {
             // Signed and unsigned columns probe alike: both shortcuts test stored bits, and the
             // bits of a literal do not depend on how the column orders them.
             case ResolvedPredicate.IntPredicate p -> p.op() == FilterPredicate.Operator.EQ
-                    && (BloomFilterSupport.valueAbsent(bloom(bloomFilters, p.columnIndex()), p.value())
+                    && (BloomFilterSupport.valueAbsent(bloomFilters, p.columnIndex(), p.value())
                             || dictionaryAbsent(dictionaries, p.columnIndex(), d -> DictionaryFilterSupport.valueAbsent(d, p.value())));
             case ResolvedPredicate.UnsignedIntPredicate p -> p.op() == FilterPredicate.Operator.EQ
-                    && (BloomFilterSupport.valueAbsent(bloom(bloomFilters, p.columnIndex()), p.value())
+                    && (BloomFilterSupport.valueAbsent(bloomFilters, p.columnIndex(), p.value())
                             || dictionaryAbsent(dictionaries, p.columnIndex(), d -> DictionaryFilterSupport.valueAbsent(d, p.value())));
             case ResolvedPredicate.LongPredicate p -> p.op() == FilterPredicate.Operator.EQ
-                    && (BloomFilterSupport.valueAbsent(bloom(bloomFilters, p.columnIndex()), p.value())
+                    && (BloomFilterSupport.valueAbsent(bloomFilters, p.columnIndex(), p.value())
                             || dictionaryAbsent(dictionaries, p.columnIndex(), d -> DictionaryFilterSupport.valueAbsent(d, p.value())));
             case ResolvedPredicate.UnsignedLongPredicate p -> p.op() == FilterPredicate.Operator.EQ
-                    && (BloomFilterSupport.valueAbsent(bloom(bloomFilters, p.columnIndex()), p.value())
+                    && (BloomFilterSupport.valueAbsent(bloomFilters, p.columnIndex(), p.value())
                             || dictionaryAbsent(dictionaries, p.columnIndex(), d -> DictionaryFilterSupport.valueAbsent(d, p.value())));
-            // The NaN case is repeated from BloomFilterSupport so the filter is not read for a
-            // value it could not decide either way. The dictionary holds the chunk's exact values,
-            // so it decides a NaN probe and stays in play.
+            // BloomFilterSupport does not ask for the filter for a NaN literal, which it could not
+            // decide either way. The dictionary holds the chunk's exact values, so it decides a NaN
+            // probe and stays in play.
             case ResolvedPredicate.FloatPredicate p -> p.op() == FilterPredicate.Operator.EQ
-                    && ((!Float.isNaN(p.value())
-                            && BloomFilterSupport.valueAbsent(bloom(bloomFilters, p.columnIndex()), p.value()))
+                    && (BloomFilterSupport.valueAbsent(bloomFilters, p.columnIndex(), p.value())
                             || dictionaryAbsent(dictionaries, p.columnIndex(), d -> DictionaryFilterSupport.valueAbsent(d, p.value())));
             case ResolvedPredicate.DoublePredicate p -> p.op() == FilterPredicate.Operator.EQ
-                    && ((!Double.isNaN(p.value())
-                            && BloomFilterSupport.valueAbsent(bloom(bloomFilters, p.columnIndex()), p.value()))
+                    && (BloomFilterSupport.valueAbsent(bloomFilters, p.columnIndex(), p.value())
                             || dictionaryAbsent(dictionaries, p.columnIndex(), d -> DictionaryFilterSupport.valueAbsent(d, p.value())));
             // No bloom check: a bloom filter hashes the 2-byte stored form, so probing it would
             // mean narrowing the predicate to binary16 first — lossy, and a probe rounded to a
@@ -264,7 +262,7 @@ public class RowGroupFilterEvaluator {
                     && dictionaryAbsent(dictionaries, p.columnIndex(), d -> DictionaryFilterSupport.valueAbsentFloat16(d, p.value()));
             case ResolvedPredicate.BinaryPredicate p -> p.op() == FilterPredicate.Operator.EQ
                     && p.byteExact()
-                    && (BloomFilterSupport.valueAbsent(bloom(bloomFilters, p.columnIndex()), p.value())
+                    && (BloomFilterSupport.valueAbsent(bloomFilters, p.columnIndex(), p.value())
                             || dictionaryAbsent(dictionaries, p.columnIndex(), d -> DictionaryFilterSupport.valueAbsent(d, p.value())));
             // A membership test drops the row group only where every probe is absent.
             case ResolvedPredicate.IntInPredicate p ->

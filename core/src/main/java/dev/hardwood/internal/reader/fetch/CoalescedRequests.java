@@ -97,6 +97,11 @@ public final class CoalescedRequests {
         /// inside the tail is sliced from it, so only an extent that straddles the cut is
         /// requested across it.
         public CoalescedRequests build(long cut, int maxSpan) {
+            return build(cut, maxSpan, CoalescingPolicy.GAP_BYTES);
+        }
+
+        /// As [#build(long, int)], bridging gaps of at most `gap`.
+        public CoalescedRequests build(long cut, int maxSpan, long gap) {
             // Starts and ends sorted independently still give the union of the ranges: a sweep
             // that opens an extent at a start and closes it once as many ends as starts passed.
             // Touching ranges stay apart here, so the span limit can split between them.
@@ -127,7 +132,7 @@ public final class CoalescedRequests {
                 } while (open > 0);
                 long extentEnd = sortedEnds[e - 1];
                 if (requests > 0 && CoalescingPolicy.merges(requestStarts[requests - 1],
-                        requestEnds[requests - 1], extentStart, extentEnd, maxSpan)
+                        requestEnds[requests - 1], extentStart, extentEnd, maxSpan, gap)
                         && (requestStarts[requests - 1] >= cut || extentEnd <= cut)) {
                     requestEnds[requests - 1] = extentEnd;
                 }
