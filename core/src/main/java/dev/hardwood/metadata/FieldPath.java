@@ -8,6 +8,7 @@
 package dev.hardwood.metadata;
 
 import java.util.List;
+import java.util.Objects;
 
 /// Path from the root schema to a leaf column, represented as a list of field names.
 ///
@@ -58,6 +59,34 @@ public record FieldPath(List<String> elements) {
             position++;
         }
         return false;
+    }
+
+    /// Returns true if `other` is a [FieldPath] with the same elements in the same order.
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
+        if (!(other instanceof FieldPath that)) {
+            return false;
+        }
+        // An indexed loop: List.equals of the JDK's immutable lists allocates an iterator over
+        // the other list, and paths are compared in reader setup, where that is not optimized away
+        int size = elements.size();
+        if (size != that.elements.size()) {
+            return false;
+        }
+        for (int i = 0; i < size; i++) {
+            if (!Objects.equals(elements.get(i), that.elements.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public int hashCode() {
+        return elements.hashCode();
     }
 
     /// Returns the dot-separated string representation of this path.
