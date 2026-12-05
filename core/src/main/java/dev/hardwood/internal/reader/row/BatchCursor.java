@@ -348,7 +348,7 @@ public final class BatchCursor implements Closeable {
         }
         int[] positions = positionsOf(words, from, to, decodedCount);
         for (int i = 0; i < payloadCount; i++) {
-            compact(i, positions, keep);
+            compact(i, positions, keep, words);
         }
         return keep;
     }
@@ -378,14 +378,15 @@ public final class BatchCursor implements Closeable {
     }
 
     /// Compacts decoded column `column`'s column batch down to the `count` records whose
-    /// ascending indices occupy `kept[0..count)`.
-    private void compact(int column, int[] kept, int count) {
+    /// ascending indices occupy `kept[0..count)`, the set bits of `words` between the first and
+    /// the last of them (every index between them where `words` is `null`).
+    private void compact(int column, int[] kept, int count, long[] words) {
         NestedColumnBatch nested = batch.nestedBatch(column);
         if (nested != null) {
-            compaction.compact(nested, kept, count);
+            compaction.compact(nested, kept, count, words);
         }
         else {
-            compaction.compact(batch.flatBatch(column), kept, count);
+            compaction.compact(batch.flatBatch(column), kept, count, words);
         }
     }
 
