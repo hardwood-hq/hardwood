@@ -60,7 +60,8 @@ import dev.hardwood.writer.WriterConfig;
 /// ## The cases
 ///
 /// Each case names a policy and the columns it applies to, leaving every other column on
-/// [ColumnEncoding#AUTO]. A case rather than a bare [ColumnEncoding] because the legal
+/// [ColumnEncoding#AUTO]. All but two write the fixture's own values; `PLAIN_SHARED_PREFIX` and
+/// `PLAIN_INCREASING_KEYS` also replace the values of both string columns. A case rather than a bare [ColumnEncoding] because the legal
 /// (policy, physical type) pairs are not a rectangle: a file-wide `DELTA_BINARY_PACKED` over
 /// this schema is rejected at writer creation, the schema holding columns that cannot carry it.
 ///
@@ -70,15 +71,10 @@ import dev.hardwood.writer.WriterConfig;
 /// | `PLAIN_ON_DISTINCT` | `PLAIN` | `id`, `pickup_ts`, `fare` | what interning a column that discards its dictionary costs |
 /// | `PLAIN_STRINGS` | `PLAIN` | `payment_type`, `vendor` | what collecting binary bounds costs per value without a dictionary |
 /// | `DELTA_LENGTH_STRINGS` | `DELTA_LENGTH_BYTE_ARRAY` | `payment_type`, `vendor` | whether a string policy's page encoding hides or exposes that cost |
+/// | `PLAIN_SHARED_PREFIX` | `PLAIN` | `payment_type`, `vendor`, as unique URLs | per-value bounds where every value ties a bound on its first eight bytes |
+/// | `PLAIN_INCREASING_KEYS` | `PLAIN` | `payment_type`, `vendor`, as increasing keys | per-value bounds where nearly every value extends the maximum |
 /// | `DELTA_INTEGERS` | `DELTA_BINARY_PACKED` | `id`, `pickup_ts`, `passenger_count` | what delta buys on ascending integers, and what producing it costs |
 /// | `SPLIT_NUMERIC` | `BYTE_STREAM_SPLIT` | `fare`, `id`, `pickup_ts` | whether reordering bytes pays for itself once the codec runs |
-///
-/// The `data` axis changes the string columns themselves, independently of the encoding: `FLAT`
-/// is the low-cardinality fixture, `SHARED_PREFIX` replaces both string columns with unique URLs
-/// of the form `https://example.com/objects/0000000000`, and `INCREASING_KEYS` replaces them with
-/// unique ten-digit keys that increase with the row. The last two are the shapes per-value bounds
-/// are most expensive on - one ties the eight-byte prefix on every comparison, the other extends
-/// a bound on nearly every value.
 ///
 /// `PLAIN_ON_DISTINCT` is not an encoding recommendation, it is a measurement. A column under
 /// a named policy builds no dictionary at all, so applying `PLAIN` to exactly the columns the
@@ -86,10 +82,14 @@ import dev.hardwood.writer.WriterConfig;
 /// interning that produced them. **The gap between the two cases is what the writer's most
 /// expensive per-value decision costs.**
 ///
-/// The two string cases put the same named-policy treatment on the columns a dictionary usually
-/// keeps. Read them against each other for the cost of the page encoding, which every
-/// non-dictionary chunk pays whatever its statistics do; read either across the `data` axis for
-/// the cost of the bounds.
+/// The string cases put a named policy on the columns a dictionary usually keeps, so their
+/// statistics take a bound per value rather than per dictionary entry. `PLAIN_STRINGS` and
+/// `DELTA_LENGTH_STRINGS` pay the same bounds, so their difference is the page encoding.
+/// `PLAIN_SHARED_PREFIX` writes unique URLs of the form `https://example.com/objects/0000000000`
+/// and `PLAIN_INCREASING_KEYS` unique ten-digit keys in row order. Their values differ from the
+/// fixture's in length and count as well as in order, so neither is read against
+/// `PLAIN_STRINGS`: the cost of collecting the bounds shows in comparing a string case before and
+/// after a change to the collector.
 ///
 /// ## The codecs
 ///
@@ -125,7 +125,7 @@ import dev.hardwood.writer.WriterConfig;
 ///
 /// ```
 /// java -jar .../benchmarks.jar WriteEncodingBenchmark -f 1 -wi 2 -i 3 -r 5 -w 5 \
-///     -p encoding=AUTO -p data=FLAT -p codec=UNCOMPRESSED -prof perfnorm
+///     -p encoding=AUTO -p codec=UNCOMPRESSED -prof perfnorm
 /// ```
 ///
 /// Keep `-Dperf.rows` at its default for a probe. At fewer rows the fixture stops filling a row
@@ -168,10 +168,10 @@ public class WriteEncodingBenchmark {
     private static final int KEY_DIGITS = 10;
     private static final byte[] FIRST_INCREASING_KEY = "0000000000".getBytes(StandardCharsets.UTF_8);
 
-    /// The values the string columns carry, independently of the encoding under test.
-    enum Data {
-        FLAT,
-        SHARED_PREFIX,
+    /// The values a case writes into the string columns.
+    enum Strings {
+        FIXTURE,
+        SHARED_PREFIX_URLS,
         INCREASING_KEYS
     }
 
@@ -182,14 +182,22 @@ public class WriteEncodingBenchmark {
         PLAIN_ON_DISTINCT(policy(ColumnEncoding.PLAIN, ALL_DISTINCT)),
         PLAIN_STRINGS(policy(ColumnEncoding.PLAIN, STRINGS)),
         DELTA_LENGTH_STRINGS(policy(ColumnEncoding.DELTA_LENGTH_BYTE_ARRAY, STRINGS)),
+        PLAIN_SHARED_PREFIX(policy(ColumnEncoding.PLAIN, STRINGS), Strings.SHARED_PREFIX_URLS),
+        PLAIN_INCREASING_KEYS(policy(ColumnEncoding.PLAIN, STRINGS), Strings.INCREASING_KEYS),
         DELTA_INTEGERS(policy(ColumnEncoding.DELTA_BINARY_PACKED,
                 List.of("id", "pickup_ts", "passenger_count"))),
         SPLIT_NUMERIC(policy(ColumnEncoding.BYTE_STREAM_SPLIT, List.of("fare", "id", "pickup_ts")));
 
         private final Map<String, ColumnEncoding> columns;
+        private final Strings strings;
 
         Case(Map<String, ColumnEncoding> columns) {
+            this(columns, Strings.FIXTURE);
+        }
+
+        Case(Map<String, ColumnEncoding> columns, Strings strings) {
             this.columns = columns;
+            this.strings = strings;
         }
 
         private static Map<String, ColumnEncoding> policy(ColumnEncoding encoding, List<String> columns) {
@@ -204,14 +212,16 @@ public class WriteEncodingBenchmark {
         Map<String, ColumnEncoding> columns() {
             return columns;
         }
+
+        /// The values this case writes into the string columns.
+        Strings strings() {
+            return strings;
+        }
     }
 
     @Param({ "AUTO", "PLAIN_ON_DISTINCT", "PLAIN_STRINGS", "DELTA_LENGTH_STRINGS",
-            "DELTA_INTEGERS", "SPLIT_NUMERIC" })
+            "PLAIN_SHARED_PREFIX", "PLAIN_INCREASING_KEYS", "DELTA_INTEGERS", "SPLIT_NUMERIC" })
     private String encoding;
-
-    @Param({ "FLAT", "SHARED_PREFIX", "INCREASING_KEYS" })
-    private String data;
 
     @Param({ "ZSTD", "UNCOMPRESSED" })
     private String codec;
@@ -228,9 +238,9 @@ public class WriteEncodingBenchmark {
         schema = FlatWriteFixture.schema();
         encodingCase = Case.valueOf(encoding);
         config = configFor(encodingCase);
-        shapedStrings = switch (Data.valueOf(data)) {
-            case FLAT -> null;
-            case SHARED_PREFIX -> sharedPrefixUrls(fixture);
+        shapedStrings = switch (encodingCase.strings()) {
+            case FIXTURE -> null;
+            case SHARED_PREFIX_URLS -> sharedPrefixUrls(fixture);
             case INCREASING_KEYS -> increasingKeys(fixture);
         };
 
@@ -301,8 +311,8 @@ public class WriteEncodingBenchmark {
     }
 
     /// Hands each batch's column arrays to the writer as they are, exactly as
-    /// [FlatWriteBenchmark]'s columnar contender does, so the only thing this benchmark varies
-    /// is the configuration it writes under.
+    /// [FlatWriteBenchmark]'s columnar contender does, so a case varies the configuration it
+    /// writes under and, for the cases that replace them, the string values.
     private void write(InMemoryOutputFile out, WriterConfig writerConfig) throws IOException {
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, writerConfig)) {
             ColumnWriter columns = writer.columnWriter();
@@ -343,8 +353,8 @@ public class WriteEncodingBenchmark {
             }
             checkEncodings(reader, encodingCase);
             int rowGroups = reader.getFileMetaData().rowGroups().size();
-            System.out.printf("%nWriteEncodingBenchmark: %,d rows, encoding %s, data %s, codec %s%n",
-                    fixture.rows(), encoding, data, codec);
+            System.out.printf("%nWriteEncodingBenchmark: %,d rows, encoding %s, codec %s%n",
+                    fixture.rows(), encoding, codec);
             System.out.printf("  %,15d bytes, %d row groups%n", file.remaining(), rowGroups);
             if (encodingCase == Case.PLAIN_ON_DISTINCT) {
                 checkMatchesAuto(file.remaining(), rowGroups);
