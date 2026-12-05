@@ -46,7 +46,9 @@ pgrep -x java > /dev/null && refuse "a JVM runs on the box: $(ps -eo args= -q "$
 [ -f /run/profiling-setup.state ] && refuse "the clock is pinned by someone else"
 mkdir -p "$HOME/nightly"
 exec 9> "$HOME/nightly/lock"
-flock -n 9 || refuse "the nightly job holds its lock"
+# The lock is the box's measurement lease, which the nightly job, builds, bench-lease runs and
+# profiling-setup's calibrate and verify hold too: name whoever holds it.
+flock -n 9 || { exec 9>&-; refuse "the box's lease is held: $(bench-lease holder 2>/dev/null | cut -f2 | grep . || echo "by the nightly job")"; }
 
 # Hardwood at REF, installed as <version>-q<sha>-SNAPSHOT unless it is already.
 sha="$(git -C "$HW" rev-parse --short=7 "$REF^{commit}" 2>/dev/null)" || fail "no commit $REF in $HW"
