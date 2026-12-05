@@ -9,7 +9,6 @@ package dev.hardwood.internal.schema;
 
 import java.util.Arrays;
 
-import dev.hardwood.schema.FileSchema;
 
 /// The columns a read exposes and the columns it decodes.
 ///
@@ -50,17 +49,17 @@ public record ReadProjection(ProjectedSchema payload, ProjectedSchema decoded) {
     /// Resolves `requests` as the payload and appends the leaves of `predicateColumns` it does not
     /// already cover to form the decoded columns.
     ///
-    /// @param schema the file schema
+    /// @param paths the resolver of the file schema
     /// @param requests the columns to expose
     /// @param predicateColumns the predicate's leaf columns
-    /// @param containers as for [ProjectedSchema#create(FileSchema, ColumnRequests, ContainerGroups)]
-    public static ReadProjection withPredicateColumns(FileSchema schema, ColumnRequests requests,
+    /// @param containers as for [ProjectedSchema#create(SchemaPathResolver, ColumnRequests, ContainerGroups)]
+    public static ReadProjection withPredicateColumns(SchemaPathResolver paths, ColumnRequests requests,
             int[] predicateColumns, ContainerGroups containers) {
-        ProjectedSchema payload = ProjectedSchema.create(schema, requests, containers);
+        ProjectedSchema payload = ProjectedSchema.create(paths, requests, containers);
         if (requests.requestsAll() || projectsAll(payload, predicateColumns)) {
             return of(payload);
         }
-        ProjectedSchema all = ProjectedSchema.create(schema, requests.plusColumns(predicateColumns),
+        ProjectedSchema all = ProjectedSchema.create(paths, requests.plusColumns(predicateColumns),
                 containers);
         if (all.getProjectedColumnCount() == payload.getProjectedColumnCount()) {
             return of(payload);

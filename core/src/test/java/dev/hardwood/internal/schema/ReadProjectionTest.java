@@ -34,7 +34,7 @@ class ReadProjectionTest {
     void appendsPredicateColumnsBehindThePayload() throws Exception {
         FileSchema schema = schema();
         ReadProjection read = ReadProjection.withPredicateColumns(
-                schema, ColumnRequests.of(ColumnProjection.columns("status")), new int[] {0}, ContainerGroups.of(schema));
+                SchemaPathResolver.of(schema), ColumnRequests.of(ColumnProjection.columns("status")), new int[] {0}, ContainerGroups.of(schema));
 
         assertThat(columnNames(read.payload())).containsExactly("status");
         // 'status' leads the decoded columns, although 'id' precedes it in the file.
@@ -49,7 +49,7 @@ class ReadProjectionTest {
         FileSchema schema = schema();
         // 'id' is leaf 0, so it sorts ahead of both projected leaves in file order.
         ReadProjection read = ReadProjection.withPredicateColumns(
-                schema, ColumnRequests.of(ColumnProjection.columns("status", "meta.kind")), new int[] {0}, ContainerGroups.of(schema));
+                SchemaPathResolver.of(schema), ColumnRequests.of(ColumnProjection.columns("status", "meta.kind")), new int[] {0}, ContainerGroups.of(schema));
 
         assertThat(columnNames(read.payload())).containsExactly("status", "kind");
         assertThat(columnNames(read.decoded())).containsExactly("status", "kind", "id");
@@ -66,7 +66,7 @@ class ReadProjectionTest {
     void decodesThePayloadAloneWhenThePredicateAddsNoColumn() throws Exception {
         FileSchema schema = schema();
         ReadProjection read = ReadProjection.withPredicateColumns(
-                schema, ColumnRequests.of(ColumnProjection.columns("id", "status")), new int[] {1}, ContainerGroups.of(schema));
+                SchemaPathResolver.of(schema), ColumnRequests.of(ColumnProjection.columns("id", "status")), new int[] {1}, ContainerGroups.of(schema));
 
         assertThat(read.decoded()).isSameAs(read.payload());
         assertThat(read.payloadColumnCount()).isEqualTo(2);
@@ -76,7 +76,7 @@ class ReadProjectionTest {
     void decodesThePayloadAloneWhenEveryColumnIsProjected() throws Exception {
         FileSchema schema = schema();
         ReadProjection read = ReadProjection.withPredicateColumns(
-                schema, ColumnRequests.of(ColumnProjection.all()), new int[] {0}, ContainerGroups.of(schema));
+                SchemaPathResolver.of(schema), ColumnRequests.of(ColumnProjection.all()), new int[] {0}, ContainerGroups.of(schema));
 
         assertThat(read.decoded()).isSameAs(read.payload());
         assertThat(read.payloadColumnCount()).isEqualTo(schema.getColumnCount());
@@ -88,7 +88,7 @@ class ReadProjectionTest {
         // column without adding a field.
         FileSchema schema = schema();
         ReadProjection read = ReadProjection.withPredicateColumns(
-                schema, ColumnRequests.of(ColumnProjection.columns("labels.key_value.key")), new int[] {5}, ContainerGroups.of(schema));
+                SchemaPathResolver.of(schema), ColumnRequests.of(ColumnProjection.columns("labels.key_value.key")), new int[] {5}, ContainerGroups.of(schema));
 
         assertThat(read.payload().getProjectedFieldIndices()).hasSize(1);
         assertThat(read.decoded().getProjectedFieldIndices()).hasSize(1);

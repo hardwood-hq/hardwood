@@ -34,6 +34,7 @@ import dev.hardwood.internal.metadata.SortingColumnIndex;
 import dev.hardwood.internal.schema.AnnotationKind;
 import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.internal.schema.LogicalTypeValidator;
+import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.internal.thrift.BloomFilterHeaderWriter;
 import dev.hardwood.internal.thrift.ColumnIndexWriter;
 import dev.hardwood.internal.thrift.FileMetaDataWriter;
@@ -114,6 +115,9 @@ public final class ParquetFileWriter implements Closeable {
     private final RecordShredder shredder;
     /// The range each column's annotation declares, resolved once and handed to every batch.
     private final LogicalTypeValueRange[] ranges;
+    /// Resolves the group paths of every batch, indexing the schema on the first batch that
+    /// addresses a group rather than on each.
+    private final SchemaPathResolver paths;
     /// The length each column declares as the element of a `FINITE_VECTOR`, which every batch's
     /// values are checked against.
     private final int[] vectorLengths;
@@ -178,6 +182,7 @@ public final class ParquetFileWriter implements Closeable {
         this.appendsInParallel = schema.getColumnCount() > 1 && multiprocessor;
         this.handsOffPages = config.compression().codec() != CompressionCodec.UNCOMPRESSED && multiprocessor;
         this.ranges = LogicalTypeValueRange.forSchema(schema);
+        this.paths = SchemaPathResolver.of(schema);
         this.vectorLengths = FiniteVectors.declaredLengths(schema);
         // One buffer serves every row group: flushing it resets it in place, so the writer's
         // largest allocation is made once per file rather than once per row group.
@@ -606,7 +611,7 @@ public final class ParquetFileWriter implements Closeable {
     /// try-with-resources block never publishes the batches written before it.
     void writeStagedBatch(Consumer<ColumnBatch> filler) throws IOException {
         try {
-            ColumnBatch batch = new ColumnBatch(schema, ranges, vectorLengths);
+            ColumnBatch batch = new ColumnBatch(paths, ranges, vectorLengths);
             runFiller(filler, batch);
             ColumnSource[] sources = batch.completedSources();
             shredder.bind(sources, batch.validities(), batch.structValidities(),

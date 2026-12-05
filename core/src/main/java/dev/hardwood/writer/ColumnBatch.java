@@ -79,6 +79,9 @@ public final class ColumnBatch {
 
     private final FileSchema schema;
 
+    /// Resolves the group paths the batch's verbs address, indexed once per file by the writer.
+    private final SchemaPathResolver paths;
+
     /// The range each column's annotation declares, resolved once per file by the writer.
     private final LogicalTypeValueRange[] ranges;
 
@@ -95,8 +98,9 @@ public final class ColumnBatch {
     private int rowCount = -1;
     private boolean consumed;
 
-    ColumnBatch(FileSchema schema, LogicalTypeValueRange[] ranges, int[] vectorLengths) {
-        this.schema = schema;
+    ColumnBatch(SchemaPathResolver paths, LogicalTypeValueRange[] ranges, int[] vectorLengths) {
+        this.schema = paths.schema();
+        this.paths = paths;
         this.ranges = ranges;
         this.vectorLengths = vectorLengths;
         this.sources = new ColumnSource[schema.getColumnCount()];
@@ -135,7 +139,7 @@ public final class ColumnBatch {
     /// `LIST`/`MAP` group (set through their own verbs).
     private SchemaNode.GroupNode resolveStruct(String structPath) {
         // Throws for a path that names more than one field
-        SchemaNode node = SchemaPathResolver.resolve(schema, structPath).node();
+        SchemaNode node = paths.resolve(structPath).node();
         if (node == null) {
             throw new IllegalArgumentException("No struct at path " + structPath);
         }
@@ -264,7 +268,7 @@ public final class ColumnBatch {
             throw new IllegalStateException("Batch has already been written and cannot be modified");
         }
         // Throws for a path that names more than one field
-        SchemaNode node = SchemaPathResolver.resolve(schema, vectorPath).node();
+        SchemaNode node = paths.resolve(vectorPath).node();
         if (node == null) {
             throw new IllegalArgumentException("No vector at path " + vectorPath);
         }
@@ -312,7 +316,7 @@ public final class ColumnBatch {
     private SchemaNode.GroupNode resolveRepeated(String path, boolean expectMap) {
         String kind = expectMap ? "map" : "list";
         // Throws for a path that names more than one field
-        SchemaNode node = SchemaPathResolver.resolve(schema, path).node();
+        SchemaNode node = paths.resolve(path).node();
         if (node == null) {
             throw new IllegalArgumentException("No " + kind + " at path " + path);
         }

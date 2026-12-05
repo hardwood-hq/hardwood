@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import dev.hardwood.InputFile;
 import dev.hardwood.cli.TestResources;
 import dev.hardwood.internal.metadata.SchemaElements;
+import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnIndex;
 import dev.hardwood.metadata.ColumnMetaData;
@@ -85,12 +86,12 @@ class LevelSummaryTest {
     }
 
     private static LevelSummary summaryOf(FileSchema schema, String dottedName) throws Exception {
-        return LevelSummary.of(schema, column(schema, dottedName), chunkMetaData(dottedName));
+        return LevelSummary.of(SchemaPathResolver.of(schema), column(schema, dottedName), chunkMetaData(dottedName));
     }
 
     private static LevelSummary summaryOf(String resource, String dottedName) throws Exception {
         FileSchema schema = fixtureSchema(resource);
-        return LevelSummary.of(schema, column(schema, dottedName), chunkMetaData(resource, dottedName));
+        return LevelSummary.of(SchemaPathResolver.of(schema), column(schema, dottedName), chunkMetaData(resource, dottedName));
     }
 
     /// Restates a chunk's declared value count so the consistency check
@@ -147,7 +148,7 @@ class LevelSummaryTest {
         ColumnMetaData stripped = copyOf(chunkMetaData("websites.list.element"),
                 chunkMetaData("websites.list.element").numValues(), null, null);
 
-        assertThat(LevelSummary.of(schema, optional, stripped).nullCount(null)).isNegative();
+        assertThat(LevelSummary.of(SchemaPathResolver.of(schema), optional, stripped).nullCount(null)).isNegative();
     }
 
     /// Where the histogram is present the count it implies is exact, so it
@@ -168,7 +169,7 @@ class LevelSummaryTest {
         ColumnSchema websites = column(schema, "websites.list.element");
         ColumnMetaData declared = withNullCount(chunkMetaData("websites.list.element"), 7);
 
-        assertThat(LevelSummary.of(schema, websites, declared).nullCount(declared.statistics()))
+        assertThat(LevelSummary.of(SchemaPathResolver.of(schema), websites, declared).nullCount(declared.statistics()))
                 .isEqualTo(7);
     }
 
@@ -177,9 +178,9 @@ class LevelSummaryTest {
         FileSchema schema = fixtureSchema();
         ColumnSchema websites = column(schema, "websites.list.element");
 
-        assertThat(LevelSummary.definitionLabels(schema, websites))
+        assertThat(LevelSummary.definitionLabels(SchemaPathResolver.of(schema), websites))
                 .containsExactly("websites null", "websites empty", "element null", "element present");
-        assertThat(LevelSummary.repetitionLabels(schema, websites))
+        assertThat(LevelSummary.repetitionLabels(SchemaPathResolver.of(schema), websites))
                 .containsExactly("new record", "websites.list");
     }
 
@@ -188,9 +189,9 @@ class LevelSummaryTest {
         FileSchema schema = fixtureSchema();
         ColumnSchema value = column(schema, "names.common.key_value.value");
 
-        assertThat(LevelSummary.definitionLabels(schema, value))
+        assertThat(LevelSummary.definitionLabels(SchemaPathResolver.of(schema), value))
                 .containsExactly("names null", "common null", "common empty", "value null", "value present");
-        assertThat(LevelSummary.repetitionLabels(schema, value))
+        assertThat(LevelSummary.repetitionLabels(SchemaPathResolver.of(schema), value))
                 .containsExactly("new record", "names.common.key_value");
     }
 
@@ -199,8 +200,8 @@ class LevelSummaryTest {
         FileSchema schema = fixtureSchema();
         ColumnSchema id = column(schema, "id");
 
-        assertThat(LevelSummary.definitionLabels(schema, id)).containsExactly("id present");
-        assertThat(LevelSummary.repetitionLabels(schema, id)).containsExactly("new record");
+        assertThat(LevelSummary.definitionLabels(SchemaPathResolver.of(schema), id)).containsExactly("id present");
+        assertThat(LevelSummary.repetitionLabels(SchemaPathResolver.of(schema), id)).containsExactly("new record");
     }
 
     @Test
@@ -208,7 +209,7 @@ class LevelSummaryTest {
         FileSchema schema = fixtureSchema();
         ColumnSchema confidence = column(schema, "confidence");
 
-        assertThat(LevelSummary.definitionLabels(schema, confidence))
+        assertThat(LevelSummary.definitionLabels(SchemaPathResolver.of(schema), confidence))
                 .containsExactly("confidence null", "confidence present");
     }
 
@@ -219,7 +220,7 @@ class LevelSummaryTest {
         FileSchema schema = fixtureSchema();
         ColumnSchema xmin = column(schema, "bbox.xmin");
 
-        assertThat(LevelSummary.definitionLabels(schema, xmin))
+        assertThat(LevelSummary.definitionLabels(SchemaPathResolver.of(schema), xmin))
                 .containsExactly("bbox null", "xmin null", "xmin present");
     }
 
@@ -229,9 +230,9 @@ class LevelSummaryTest {
     void siblingColumnsOfOneNameAreLabelledFromTheirOwnNodes() throws Exception {
         FileSchema schema = fixtureSchema("/duplicate_struct_field_names.parquet");
 
-        assertThat(LevelSummary.definitionLabels(schema, schema.getColumn(0)))
+        assertThat(LevelSummary.definitionLabels(SchemaPathResolver.of(schema), schema.getColumn(0)))
                 .containsExactly("v present");
-        assertThat(LevelSummary.definitionLabels(schema, schema.getColumn(1)))
+        assertThat(LevelSummary.definitionLabels(SchemaPathResolver.of(schema), schema.getColumn(1)))
                 .containsExactly("v null", "v present");
     }
 
@@ -245,9 +246,9 @@ class LevelSummaryTest {
                 SchemaElements.primitive("tags", PhysicalType.INT32, RepetitionType.REPEATED)));
         ColumnSchema tags = column(schema, "tags");
 
-        assertThat(LevelSummary.definitionLabels(schema, tags))
+        assertThat(LevelSummary.definitionLabels(SchemaPathResolver.of(schema), tags))
                 .containsExactly("tags empty", "tags present");
-        assertThat(LevelSummary.repetitionLabels(schema, tags))
+        assertThat(LevelSummary.repetitionLabels(SchemaPathResolver.of(schema), tags))
                 .containsExactly("new record", "tags");
     }
 
@@ -418,7 +419,7 @@ class LevelSummaryTest {
         ColumnMetaData original = chunkMetaData("websites.list.element");
         ColumnMetaData tampered = withNumValues(original, 299L);
 
-        LevelSummary summary = LevelSummary.of(schema, websites, tampered);
+        LevelSummary summary = LevelSummary.of(SchemaPathResolver.of(schema), websites, tampered);
 
         assertThat(summary.mismatch()).contains("299").contains("300");
     }
@@ -432,7 +433,7 @@ class LevelSummaryTest {
         ColumnSchema websites = column(schema, "websites.list.element");
         ColumnMetaData tampered = withNullCount(chunkMetaData("websites.list.element"), 7L);
 
-        LevelSummary summary = LevelSummary.of(schema, websites, tampered);
+        LevelSummary summary = LevelSummary.of(SchemaPathResolver.of(schema), websites, tampered);
 
         assertThat(summary.mismatch()).contains("nulls 7").contains("implied by def 0");
     }
@@ -448,7 +449,7 @@ class LevelSummaryTest {
         ColumnMetaData tampered = withDefinitionHistogram(
                 chunkMetaData("websites.list.element"), 0L, 0L, 300L);
 
-        LevelSummary summary = LevelSummary.of(schema, websites, tampered);
+        LevelSummary summary = LevelSummary.of(SchemaPathResolver.of(schema), websites, tampered);
 
         assertThat(summary.hasDefinitionHistogram()).isFalse();
         assertThat(summary.mismatch()).isEqualTo("def histogram has 3 buckets, max def 3 needs 4");
@@ -465,7 +466,7 @@ class LevelSummaryTest {
         ColumnMetaData noHistograms = withDefinitionHistogram(
                 chunkMetaData("websites.list.element"), 0L, 0L, 300L);
 
-        LevelSummary summary = LevelSummary.of(schema, websites, noHistograms);
+        LevelSummary summary = LevelSummary.of(SchemaPathResolver.of(schema), websites, noHistograms);
 
         assertThat(summary.hasPresentValues()).isFalse();
         assertThatThrownBy(summary::presentValues)

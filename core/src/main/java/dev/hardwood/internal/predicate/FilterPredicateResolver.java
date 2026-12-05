@@ -116,17 +116,18 @@ public class FilterPredicateResolver {
     ///
     /// @throws IllegalArgumentException if two of the filter's columns lie under two sibling fields
     ///         of one name
-    public static void requireDistinctlyNamedPaths(ResolvedPredicate resolved, FileSchema schema) {
+    public static void requireDistinctlyNamedPaths(ResolvedPredicate resolved, SchemaPathResolver paths) {
+        FileSchema schema = paths.schema();
         BitSet columns = new BitSet(schema.getColumnCount());
         ResolvedPredicate.collectColumnIndices(resolved, columns);
         // Per parent node: the child each name reached, and the column that reached it
         Map<SchemaNode, Map<String, Integer>> reached = new IdentityHashMap<>();
         for (int column = columns.nextSetBit(0); column >= 0; column = columns.nextSetBit(column + 1)) {
             SchemaNode parent = schema.getRootNode();
-            for (SchemaNode node : SchemaPathResolver.nodesOnPath(schema, column)) {
+            for (SchemaNode node : paths.nodesOnPath(column)) {
                 Map<String, Integer> byName = reached.computeIfAbsent(parent, p -> new HashMap<>());
                 Integer other = byName.putIfAbsent(node.name(), column);
-                if (other != null && !SchemaPathResolver.nodesOnPath(schema, other).contains(node)) {
+                if (other != null && !paths.nodesOnPath(other).contains(node)) {
                     throw new IllegalArgumentException("Cannot filter on columns '"
                             + schema.getColumn(other).fieldPath() + "' and '" + schema.getColumn(column).fieldPath()
                             + "': they lie under two sibling fields named '" + node.name() + "'");
@@ -136,27 +137,34 @@ public class FilterPredicateResolver {
         }
     }
 
+    /// Resolves a [FilterPredicate] tree against `schema`, as
+    /// [#resolve(FilterPredicate, SchemaPathResolver)] does, for a caller that resolves no other
+    /// name against it.
+    public static ResolvedPredicate resolve(FilterPredicate predicate, FileSchema schema) {
+        return resolve(predicate, SchemaPathResolver.of(schema));
+    }
+
     /// Resolves a [FilterPredicate] tree into a [ResolvedPredicate] tree.
     ///
     /// @param predicate the user-facing predicate tree
-    /// @param schema the file schema for column resolution and type validation
+    /// @param paths the resolver of the file schema, for column resolution and type validation
     /// @return a fully resolved predicate tree ready for evaluation
-    public static ResolvedPredicate resolve(FilterPredicate predicate, FileSchema schema) {
+    public static ResolvedPredicate resolve(FilterPredicate predicate, SchemaPathResolver paths) {
         return switch (predicate) {
             case DateColumnPredicate p -> {
-                ColumnSchema cs = dateColumn(p.column(), leafColumn(p.column(), schema, p.op()));
+                ColumnSchema cs = dateColumn(p.column(), leafColumn(p.column(), paths, p.op()));
                 yield carried(p.column(), cs.columnIndex(), p.op(), epochDay(p.value()), EPOCH_DAY_HOLDS,
                         p.value().toString(),
                         (op, day) -> new ResolvedPredicate.IntPredicate(cs.columnIndex(), op, day.intValueExact()));
             }
             case FilterPredicate.DateInPredicate p -> {
-                ColumnSchema cs = dateColumn(p.column(), leafColumn(p.column(), schema));
+                ColumnSchema cs = dateColumn(p.column(), leafColumn(p.column(), paths));
                 yield new ResolvedPredicate.IntInPredicate(cs.columnIndex(), intsOf(
                         held(p.column(), p.values(), FilterPredicateResolver::epochDay, EPOCH_DAY_HOLDS,
                                 LocalDate::toString)));
             }
             case InstantColumnPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema, p.op());
+                ColumnSchema cs = leafColumn(p.column(), paths, p.op());
                 if (isLegacyInt96(cs)) {
                     yield int96Instant(p.column(), cs, p.op(), p.value());
                 }
@@ -164,7 +172,7 @@ public class FilterPredicateResolver {
                 yield timestamp(p.column(), cs, p.op(), unit, nanosSinceEpoch(p.value()), p.value().toString());
             }
             case FilterPredicate.InstantInPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema);
+                ColumnSchema cs = leafColumn(p.column(), paths);
                 if (isLegacyInt96(cs)) {
                     yield new ResolvedPredicate.BinaryInPredicate(cs.columnIndex(), bytesOf(
                             held(p.column(), p.values(), FilterPredicateResolver::int96Instant, INT96_HOLDS,
@@ -176,18 +184,18 @@ public class FilterPredicateResolver {
                         Instant::toString);
             }
             case LocalDateTimeColumnPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema, p.op());
+                ColumnSchema cs = leafColumn(p.column(), paths, p.op());
                 LogicalType.TimeUnit unit = timestampUnit(p.column(), cs, false);
                 yield timestamp(p.column(), cs, p.op(), unit, wallClockNanos(p.value()), p.value().toString());
             }
             case FilterPredicate.LocalDateTimeInPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema);
+                ColumnSchema cs = leafColumn(p.column(), paths);
                 LogicalType.TimeUnit unit = timestampUnit(p.column(), cs, false);
                 yield timestampIn(p.column(), cs, unit, p.values(), FilterPredicateResolver::wallClockNanos,
                         LocalDateTime::toString);
             }
             case TimeColumnPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema, p.op());
+                ColumnSchema cs = leafColumn(p.column(), paths, p.op());
                 LogicalType.TimeUnit unit = timeUnit(p.column(), cs);
                 CarriedLiteral literal = timeOfDay(p.value(), unit);
                 if (unit == LogicalType.TimeUnit.MILLIS) {
@@ -200,7 +208,7 @@ public class FilterPredicateResolver {
                                 value.longValueExact()));
             }
             case FilterPredicate.TimeInPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema);
+                ColumnSchema cs = leafColumn(p.column(), paths);
                 LogicalType.TimeUnit unit = timeUnit(p.column(), cs);
                 BigInteger[] probes = held(p.column(), p.values(), value -> timeOfDay(value, unit), timeHolds(unit),
                         LocalTime::toString);
@@ -209,11 +217,11 @@ public class FilterPredicateResolver {
                         : new ResolvedPredicate.LongInPredicate(cs.columnIndex(), longsOf(probes));
             }
             case FilterPredicate.DecimalInPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema);
+                ColumnSchema cs = leafColumn(p.column(), paths);
                 yield decimalIn(p.column(), cs, p.values());
             }
             case DecimalColumnPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema, p.op());
+                ColumnSchema cs = leafColumn(p.column(), paths, p.op());
                 LogicalType.DecimalType dt = getDecimalType(p.column(), cs);
                 BigInteger floor = unscaled(p.value(), dt, RoundingMode.FLOOR);
                 BigInteger ceiling = unscaled(p.value(), dt, RoundingMode.CEILING);
@@ -252,21 +260,21 @@ public class FilterPredicateResolver {
                 }
             }
             case IntColumnPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema, p.op());
+                ColumnSchema cs = leafColumn(p.column(), paths, p.op());
                 validateType(p.column(), PhysicalType.INT32, cs, "an int");
                 yield ordersUnsigned(cs)
                         ? new ResolvedPredicate.UnsignedIntPredicate(cs.columnIndex(), p.op(), p.value())
                         : new ResolvedPredicate.IntPredicate(cs.columnIndex(), p.op(), p.value());
             }
             case LongColumnPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema, p.op());
+                ColumnSchema cs = leafColumn(p.column(), paths, p.op());
                 validateType(p.column(), PhysicalType.INT64, cs, "a long");
                 yield ordersUnsigned(cs)
                         ? new ResolvedPredicate.UnsignedLongPredicate(cs.columnIndex(), p.op(), p.value())
                         : new ResolvedPredicate.LongPredicate(cs.columnIndex(), p.op(), p.value());
             }
             case FilterPredicate.FloatInPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema);
+                ColumnSchema cs = leafColumn(p.column(), paths);
                 if (cs.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY
                         && cs.logicalType() instanceof LogicalType.Float16Type) {
                     for (float value : p.values()) {
@@ -278,7 +286,7 @@ public class FilterPredicateResolver {
                 yield new ResolvedPredicate.FloatInPredicate(cs.columnIndex(), p.values());
             }
             case FloatColumnPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema, p.op());
+                ColumnSchema cs = leafColumn(p.column(), paths, p.op());
                 if (cs.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY
                         && cs.logicalType() instanceof LogicalType.Float16Type) {
                     rejectUnholdableHalf(p.column(), p.op(), p.value());
@@ -288,17 +296,17 @@ public class FilterPredicateResolver {
                 yield new ResolvedPredicate.FloatPredicate(cs.columnIndex(), p.op(), p.value());
             }
             case DoubleColumnPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema, p.op());
+                ColumnSchema cs = leafColumn(p.column(), paths, p.op());
                 validateType(p.column(), PhysicalType.DOUBLE, cs, "a double");
                 yield new ResolvedPredicate.DoublePredicate(cs.columnIndex(), p.op(), p.value());
             }
             case BooleanColumnPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema, p.op());
+                ColumnSchema cs = leafColumn(p.column(), paths, p.op());
                 validateType(p.column(), PhysicalType.BOOLEAN, cs, "a boolean");
                 yield booleanLeaf(cs.columnIndex(), p.op(), p.value());
             }
             case BinaryColumnPredicate p -> {
-                ColumnSchema cs = byteColumn(p.column(), leafColumn(p.column(), schema, p.op()));
+                ColumnSchema cs = byteColumn(p.column(), leafColumn(p.column(), paths, p.op()));
                 String orderingLiteral = orderingLiteral(cs);
                 if (orderingLiteral == null) {
                     rejectUnholdableWidth(p.column(), cs, p.op(), p.value());
@@ -312,14 +320,14 @@ public class FilterPredicateResolver {
                 yield p.op() == Operator.EQ ? equal : ResolvedPredicate.negate(equal);
             }
             case FilterPredicate.StringColumnPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema, p.op());
+                ColumnSchema cs = leafColumn(p.column(), paths, p.op());
                 validateType(p.column(), PhysicalType.BYTE_ARRAY, cs, "a String");
                 requireTextColumn(p.column(), cs);
                 yield new ResolvedPredicate.BinaryPredicate(cs.columnIndex(), p.op(),
                         p.value().getBytes(StandardCharsets.UTF_8), Comparison.BYTE_STRING);
             }
             case FilterPredicate.StringInPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema);
+                ColumnSchema cs = leafColumn(p.column(), paths);
                 validateType(p.column(), PhysicalType.BYTE_ARRAY, cs, "a String");
                 requireTextColumn(p.column(), cs);
                 String[] values = p.values();
@@ -332,13 +340,13 @@ public class FilterPredicateResolver {
             }
             case FilterPredicate.UUIDColumnPredicate p -> {
                 ColumnSchema cs = annotatedFixedWidth(p.column(), LogicalType.UuidType.class, "a UUID",
-                        leafColumn(p.column(), schema, p.op()));
+                        leafColumn(p.column(), paths, p.op()));
                 yield new ResolvedPredicate.BinaryPredicate(cs.columnIndex(), p.op(), p.value(),
                         Comparison.BYTE_STRING);
             }
             case FilterPredicate.UUIDInPredicate p -> {
                 ColumnSchema cs = annotatedFixedWidth(p.column(), LogicalType.UuidType.class, "a UUID",
-                        leafColumn(p.column(), schema));
+                        leafColumn(p.column(), paths));
                 byte[][] probes = new byte[p.values().size()][];
                 for (int i = 0; i < probes.length; i++) {
                     probes[i] = PhysicalValueConverter.uuidToBytes(p.values().get(i));
@@ -347,13 +355,13 @@ public class FilterPredicateResolver {
             }
             case IntervalColumnPredicate p -> {
                 ColumnSchema cs = annotatedFixedWidth(p.column(), LogicalType.IntervalType.class, "a PqInterval",
-                        leafColumn(p.column(), schema, p.op()));
+                        leafColumn(p.column(), paths, p.op()));
                 yield new ResolvedPredicate.BinaryPredicate(cs.columnIndex(), p.op(),
                         intervalBytes(p.column(), p.value()), Comparison.BYTE_STRING);
             }
             case FilterPredicate.IntervalInPredicate p -> {
                 ColumnSchema cs = annotatedFixedWidth(p.column(), LogicalType.IntervalType.class, "a PqInterval",
-                        leafColumn(p.column(), schema));
+                        leafColumn(p.column(), paths));
                 byte[][] probes = new byte[p.values().size()][];
                 for (int i = 0; i < probes.length; i++) {
                     probes[i] = intervalBytes(p.column(), p.values().get(i));
@@ -361,21 +369,21 @@ public class FilterPredicateResolver {
                 yield new ResolvedPredicate.BinaryInPredicate(cs.columnIndex(), probes, Comparison.BYTE_STRING);
             }
             case IntInPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema);
+                ColumnSchema cs = leafColumn(p.column(), paths);
                 validateType(p.column(), PhysicalType.INT32, cs, "an int");
                 yield ordersUnsigned(cs)
                         ? new ResolvedPredicate.UnsignedIntInPredicate(cs.columnIndex(), p.values())
                         : new ResolvedPredicate.IntInPredicate(cs.columnIndex(), p.values());
             }
             case LongInPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema);
+                ColumnSchema cs = leafColumn(p.column(), paths);
                 validateType(p.column(), PhysicalType.INT64, cs, "a long");
                 yield ordersUnsigned(cs)
                         ? new ResolvedPredicate.UnsignedLongInPredicate(cs.columnIndex(), p.values())
                         : new ResolvedPredicate.LongInPredicate(cs.columnIndex(), p.values());
             }
             case BinaryInPredicate p -> {
-                ColumnSchema cs = byteColumn(p.column(), leafColumn(p.column(), schema));
+                ColumnSchema cs = byteColumn(p.column(), leafColumn(p.column(), paths));
                 if (orderingLiteral(cs) == null) {
                     for (byte[] value : p.values()) {
                         rejectUnholdableWidth(p.column(), cs, Operator.EQ, value);
@@ -386,33 +394,33 @@ public class FilterPredicateResolver {
                 yield storedBytesMember(p.column(), cs, p.values());
             }
             case DoubleInPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema);
+                ColumnSchema cs = leafColumn(p.column(), paths);
                 validateType(p.column(), PhysicalType.DOUBLE, cs, "a double");
                 yield new ResolvedPredicate.DoubleInPredicate(cs.columnIndex(), p.values());
             }
             case FilterPredicate.IsNullPredicate p -> {
-                NullTarget target = resolveNullTarget(p.column(), schema);
+                NullTarget target = resolveNullTarget(p.column(), paths);
                 yield new ResolvedPredicate.IsNullPredicate(target.columnIndex(), target.definitionLevel(),
                         target.leafDefinitionLevel());
             }
             case FilterPredicate.IsNotNullPredicate p -> {
-                NullTarget target = resolveNullTarget(p.column(), schema);
+                NullTarget target = resolveNullTarget(p.column(), paths);
                 yield new ResolvedPredicate.IsNotNullPredicate(target.columnIndex(), target.definitionLevel(),
                         target.leafDefinitionLevel());
             }
             case And a -> new ResolvedPredicate.And(a.filters().stream()
-                    .map(f -> resolve(f, schema))
+                    .map(f -> resolve(f, paths))
                     .toList());
             case Or o -> new ResolvedPredicate.Or(o.filters().stream()
-                    .map(f -> resolve(f, schema))
+                    .map(f -> resolve(f, paths))
                     .toList());
             case Not n -> {
-                ResolvedPredicate resolvedDelegate = resolve(n.delegate(), schema);
+                ResolvedPredicate resolvedDelegate = resolve(n.delegate(), paths);
                 rejectNegatedIntersects(n.delegate());
                 yield ResolvedPredicate.negate(resolvedDelegate);
             }
             case IntersectsPredicate p -> {
-                ColumnSchema cs = leafColumn(p.column(), schema);
+                ColumnSchema cs = leafColumn(p.column(), paths);
                 if (!(cs.logicalType() instanceof LogicalType.GeometryType) &&
                         !(cs.logicalType() instanceof LogicalType.GeographyType)) {
                     throw new IllegalArgumentException("Column '" + p.column() + "' is "
@@ -432,8 +440,8 @@ public class FilterPredicateResolver {
     private record NullTarget(int columnIndex, int definitionLevel, int leafDefinitionLevel) {
     }
 
-    private static NullTarget resolveNullTarget(String columnName, FileSchema schema) {
-        SchemaPathResolver.Resolution resolution = resolvePath(columnName, schema);
+    private static NullTarget resolveNullTarget(String columnName, SchemaPathResolver paths) {
+        SchemaPathResolver.Resolution resolution = resolvePath(columnName, paths);
 
         if (resolution.node() instanceof SchemaNode.GroupNode group) {
             rejectRepeatedGroup(columnName, group);
@@ -455,18 +463,18 @@ public class FilterPredicateResolver {
                     leaf.maxDefinitionLevel());
         }
 
-        ColumnSchema cs = schema.getColumn(columnName);
+        ColumnSchema cs = paths.schema().getColumn(columnName);
         rejectRepeated(columnName, cs);
 
         return new NullTarget(cs.columnIndex(), cs.maxDefinitionLevel(), cs.maxDefinitionLevel());
     }
 
-    /// The walk of `columnName` over the schema, which answers what the name denotes directly, so
+    /// The resolution of `columnName` against the schema, which answers what the name denotes directly, so
     /// a caller branches on the node it gets back rather than on whether a leaf lookup threw.
     ///
     /// @throws IllegalArgumentException if the name reaches no node in the schema
-    private static SchemaPathResolver.Resolution resolvePath(String columnName, FileSchema schema) {
-        SchemaPathResolver.Resolution resolution = SchemaPathResolver.resolve(schema, columnName);
+    private static SchemaPathResolver.Resolution resolvePath(String columnName, SchemaPathResolver paths) {
+        SchemaPathResolver.Resolution resolution = paths.resolve(columnName);
 
         if (resolution.node() == null) {
             throw new IllegalArgumentException("Column '" + columnName + "' not found in schema");
@@ -530,8 +538,8 @@ public class FilterPredicateResolver {
     /// @return the resolved column schema
     /// @throws IllegalArgumentException if the column is not found, or is one no predicate of this
     ///         shape reaches
-    private static ColumnSchema leafColumn(String columnName, FileSchema schema) {
-        SchemaPathResolver.Resolution resolution = resolvePath(columnName, schema);
+    private static ColumnSchema leafColumn(String columnName, SchemaPathResolver paths) {
+        SchemaPathResolver.Resolution resolution = resolvePath(columnName, paths);
 
         if (resolution.node() instanceof SchemaNode.GroupNode group) {
             rejectRepeatedGroup(columnName, group);
@@ -545,7 +553,7 @@ public class FilterPredicateResolver {
                     + "it takes isNull and isNotNull predicates only");
         }
 
-        ColumnSchema columnSchema = schema.getColumn(columnName);
+        ColumnSchema columnSchema = paths.schema().getColumn(columnName);
         rejectRepeated(columnName, columnSchema);
 
         return columnSchema;
@@ -553,8 +561,8 @@ public class FilterPredicateResolver {
 
     /// The leaf column a predicate comparing with `op` names, refusing an ordered operator on a
     /// column whose type puts its values in no order.
-    private static ColumnSchema leafColumn(String columnName, FileSchema schema, Operator op) {
-        ColumnSchema columnSchema = leafColumn(columnName, schema);
+    private static ColumnSchema leafColumn(String columnName, SchemaPathResolver paths, Operator op) {
+        ColumnSchema columnSchema = leafColumn(columnName, paths);
         requireOrder(columnName, columnSchema, op);
         return columnSchema;
     }

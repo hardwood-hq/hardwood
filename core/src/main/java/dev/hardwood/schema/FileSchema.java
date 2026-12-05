@@ -22,6 +22,7 @@ import dev.hardwood.internal.schema.LeafAnnotation;
 import dev.hardwood.internal.schema.LogicalTypeAnnotations;
 import dev.hardwood.internal.schema.LogicalTypeValidator;
 import dev.hardwood.internal.schema.UnreadableAnnotations;
+import dev.hardwood.internal.util.Lazy;
 import dev.hardwood.internal.util.StringToIntMap;
 import dev.hardwood.metadata.ConvertedType;
 import dev.hardwood.metadata.FieldPath;
@@ -37,18 +38,23 @@ import dev.hardwood.metadata.SchemaElement;
 /// @see <a href="https://github.com/apache/parquet-format/blob/master/src/main/thrift/parquet.thrift">parquet.thrift</a>
 public class FileSchema {
 
-    /// Marks a dot-separated path in `columnPathToIndex` that more than one column joins to.
+    /// Marks a dot-separated path in `columnPathToIndex` that more than one column joins to, and a
+    /// name in `fieldIndexByName` that more than one top-level field has.
     private static final int AMBIGUOUS_PATH = -2;
 
     private final String name;
     private final List<ColumnSchema> columns;
     private final StringToIntMap columnPathToIndex;
     private final SchemaNode.GroupNode rootNode;
+    /// Top-level field name -> index among the root's children, [#AMBIGUOUS_PATH] for a name
+    /// more than one has; built on the first [#getField(String)]
+    private final Lazy<StringToIntMap> fieldIndexByName;
 
     private FileSchema(String name, List<ColumnSchema> columns, SchemaNode.GroupNode rootNode) {
         this.name = name;
         this.columns = columns;
         this.rootNode = rootNode;
+        this.fieldIndexByName = Lazy.of(() -> indexFieldNames(rootNode));
 
         // Pre-compute field path -> index mapping for O(1) lookup.
         // Uses the dot-separated field path (e.g. "address.zip") as key, which tells apart
@@ -169,20 +175,25 @@ public class FileSchema {
     ///
     /// @throws IllegalArgumentException if no top-level field has the name, or more than one has it
     public SchemaNode getField(String name) {
-        SchemaNode match = null;
-        for (SchemaNode child : rootNode.children()) {
-            if (child.name().equals(name)) {
-                if (match != null) {
-                    throw new IllegalArgumentException("Field name '" + name
-                            + "' is ambiguous: more than one top-level field has it");
-                }
-                match = child;
-            }
+        int index = fieldIndexByName.get().get(name);
+        if (index == AMBIGUOUS_PATH) {
+            throw new IllegalArgumentException("Field name '" + name
+                    + "' is ambiguous: more than one top-level field has it");
         }
-        if (match == null) {
+        if (index < 0) {
             throw new IllegalArgumentException("Field not found: " + name);
         }
-        return match;
+        return rootNode.children().get(index);
+    }
+
+    private static StringToIntMap indexFieldNames(SchemaNode.GroupNode rootNode) {
+        List<SchemaNode> children = rootNode.children();
+        StringToIntMap byName = new StringToIntMap(children.size());
+        for (int i = 0; i < children.size(); i++) {
+            String name = children.get(i).name();
+            byName.put(name, byName.containsKey(name) ? AMBIGUOUS_PATH : i);
+        }
+        return byName;
     }
 
     /// Returns true if this schema supports direct columnar access.

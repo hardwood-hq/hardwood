@@ -31,7 +31,7 @@ public final class RecordFilterCompiler {
     }
 
     public static RowMatcher compile(ResolvedPredicate predicate, FileSchema schema) {
-        return compile(predicate, schema, null, null);
+        return compile(predicate, SchemaPathResolver.of(schema), null, null);
     }
 
     /// Indexed-access overload: when the accessor the matcher is tested against
@@ -48,8 +48,9 @@ public final class RecordFilterCompiler {
     /// index as well. A null test on a group above such a leaf reads the group's
     /// nullness in the current record from `groups`, where `groups` reaches the
     /// leaf; `null` where the accessor walks to every group by name.
-    public static RowMatcher compile(ResolvedPredicate predicate, FileSchema schema,
+    public static RowMatcher compile(ResolvedPredicate predicate, SchemaPathResolver paths,
             IntUnaryOperator leafIndex, GroupNullness groups) {
+        FileSchema schema = paths.schema();
         return switch (predicate) {
             case ResolvedPredicate.IntPredicate p -> {
                 int idx = indexedLeaf(p.columnIndex(), leafIndex);
@@ -181,7 +182,7 @@ public final class RecordFilterCompiler {
                 if (groupIdx >= 0) {
                     yield groupIsNull(groups, groupIdx);
                 }
-                NullFieldTarget target = nullFieldTarget(schema, p.columnIndex(), p.definitionLevel());
+                NullFieldTarget target = nullFieldTarget(paths, p.columnIndex(), p.definitionLevel());
                 yield isNullLeaf(target.path(), target.name());
             }
             case ResolvedPredicate.IsNotNullPredicate p -> {
@@ -196,7 +197,7 @@ public final class RecordFilterCompiler {
                 if (groupIdx >= 0) {
                     yield groupIsNotNull(groups, groupIdx);
                 }
-                NullFieldTarget target = nullFieldTarget(schema, p.columnIndex(), p.definitionLevel());
+                NullFieldTarget target = nullFieldTarget(paths, p.columnIndex(), p.definitionLevel());
                 yield isNotNullLeaf(target.path(), target.name());
             }
             // Every non-null row of the leaf and no row at all: the same rows an IS NOT NULL
@@ -209,8 +210,8 @@ public final class RecordFilterCompiler {
                         : isNotNullLeaf(pathSegments(schema, p.columnIndex()), leafName(schema, p.columnIndex()));
             }
             case ResolvedPredicate.NoRowPredicate ignored -> row -> false;
-            case ResolvedPredicate.And and -> compileAnd(and.children(), schema, leafIndex, groups);
-            case ResolvedPredicate.Or or -> compileOr(or.children(), schema, leafIndex, groups);
+            case ResolvedPredicate.And and -> compileAnd(and.children(), paths, leafIndex, groups);
+            case ResolvedPredicate.Or or -> compileOr(or.children(), paths, leafIndex, groups);
             // Spatial intersects is bbox-only pushdown (row group level). Per-row WKB
             // decoding is left to the caller, so every surviving row passes here.
             case ResolvedPredicate.GeospatialPredicate p -> row -> true;
@@ -238,9 +239,9 @@ public final class RecordFilterCompiler {
 
     // ==================== Compounds ====================
 
-    private static RowMatcher compileAnd(List<ResolvedPredicate> children, FileSchema schema,
+    private static RowMatcher compileAnd(List<ResolvedPredicate> children, SchemaPathResolver paths,
             IntUnaryOperator leafIndex, GroupNullness groups) {
-        RowMatcher[] compiled = compileAll(children, schema, leafIndex, groups);
+        RowMatcher[] compiled = compileAll(children, paths, leafIndex, groups);
         return switch (compiled.length) {
             case 1 -> compiled[0];
             case 2 -> new And2Matcher(compiled[0], compiled[1]);
@@ -250,9 +251,9 @@ public final class RecordFilterCompiler {
         };
     }
 
-    private static RowMatcher compileOr(List<ResolvedPredicate> children, FileSchema schema,
+    private static RowMatcher compileOr(List<ResolvedPredicate> children, SchemaPathResolver paths,
             IntUnaryOperator leafIndex, GroupNullness groups) {
-        RowMatcher[] compiled = compileAll(children, schema, leafIndex, groups);
+        RowMatcher[] compiled = compileAll(children, paths, leafIndex, groups);
         return switch (compiled.length) {
             case 1 -> compiled[0];
             case 2 -> new Or2Matcher(compiled[0], compiled[1]);
@@ -392,11 +393,11 @@ public final class RecordFilterCompiler {
         }
     }
 
-    private static RowMatcher[] compileAll(List<ResolvedPredicate> children, FileSchema schema,
+    private static RowMatcher[] compileAll(List<ResolvedPredicate> children, SchemaPathResolver paths,
             IntUnaryOperator leafIndex, GroupNullness groups) {
         RowMatcher[] out = new RowMatcher[children.size()];
         for (int i = 0; i < out.length; i++) {
-            out[i] = compile(children.get(i), schema, leafIndex, groups);
+            out[i] = compile(children.get(i), paths, leafIndex, groups);
         }
         return out;
     }
@@ -743,10 +744,10 @@ public final class RecordFilterCompiler {
     /// exactly when its parent is, so all of them are null together and the first is the only one
     /// declared optional. Testing it asks about the field that can actually be null rather than
     /// about a required field below it, which is null only by way of the walk to it failing.
-    private static NullFieldTarget nullFieldTarget(FileSchema schema, int columnIndex, int definitionLevel) {
-        List<String> elements = schema.getColumn(columnIndex).fieldPath().elements();
+    private static NullFieldTarget nullFieldTarget(SchemaPathResolver paths, int columnIndex, int definitionLevel) {
+        List<String> elements = paths.schema().getColumn(columnIndex).fieldPath().elements();
         // By the column's index rather than its path's names: two siblings may share a name
-        List<SchemaNode> nodes = SchemaPathResolver.nodesOnPath(schema, columnIndex);
+        List<SchemaNode> nodes = paths.nodesOnPath(columnIndex);
         int targetIndex = -1;
 
         for (int i = 0; i < nodes.size() && targetIndex < 0; i++) {

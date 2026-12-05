@@ -151,7 +151,7 @@ public final class ColumnChunkDetailScreen {
         // Offered only when there is a histogram behind it. A chunk whose
         // levels degrade to the two `—` rows has nothing to collapse, so those
         // rows are shown outright and the key would toggle nothing.
-        LevelSummary summary = LevelSummary.of(model.schema(), col, cmd);
+        LevelSummary summary = LevelSummary.of(model.paths(), col, cmd);
         boolean hasLevels = hasHistogram(summary);
         // The scroll fragment is empty unless the facts pane overflows, so it
         // contributes nothing while the menu has focus or the content fits.
@@ -248,7 +248,7 @@ public final class ColumnChunkDetailScreen {
         ColumnSchema col = model.schema().getColumn(state.columnIndex());
         Statistics stats = cmd.statistics();
 
-        LevelSummary summary = LevelSummary.of(model.schema(), col, cmd);
+        LevelSummary summary = LevelSummary.of(model.paths(), col, cmd);
         Document.Builder lines = Document.builder();
 
         lines.decoration(group("Identity"));
