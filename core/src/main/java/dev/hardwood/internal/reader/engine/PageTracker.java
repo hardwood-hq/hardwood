@@ -40,8 +40,8 @@ import dev.hardwood.schema.ColumnSchema;
 /// dictionary's values have, and a flat page once it is placed. A decode job parses its page's
 /// header and sizes its charge from it ([#decodeJob]). Takes a unit's ranges and planned
 /// pages, and takes the pages a scan finds. A chunk's dictionary page decodes into its
-/// [ChunkDictionary], which the chunk's data pages wait for as for their ranges, and a flat page
-/// waits for its placement too. A page waits for the first of these it lacks and, woken, looks
+/// [ChunkDictionary], which the chunk's data pages wait for as for their ranges; a flat page starts
+/// waiting once it is placed. A page waits for the first of these it lacks and, woken, looks
 /// again. A range or dictionary that fails fails the read at each page waiting for it, which is
 /// then done with its ranges, and the lowest row wins. Used under the read's lock, except the
 /// jobs' work.
@@ -260,10 +260,12 @@ final class PageTracker {
     }
 
     /// Adds `tracked`, a data page of `chunk`, to its column's placement. A page decoded through
-    /// levels decodes before it is placed, a flat page once placed too ([#place]).
+    /// levels decodes before it is placed, a flat page once placed ([#place]).
     void add(CellWriter.ChunkPlacement placement, TrackedPage tracked) {
         cells.add(tracked.column(), placement, tracked);
-        decodeWhenReady(tracked);
+        if (columns.repeated(tracked.column())) {
+            decodeWhenReady(tracked);
+        }
     }
 
     /// Whether `tracked`, a page a header scan found or a planned chunk's dictionary page, is
@@ -298,8 +300,8 @@ final class PageTracker {
         }
     }
 
-    /// Places the pages `column` can place, ending each flat page's placement, which its decode waits
-    /// on; a page that fills no cell is done and never decodes.
+    /// Places the pages `column` can place; a flat page placed decodes once its bytes and dictionary
+    /// are there, one that fills no cell is done and never decodes.
     void place(int column) {
         for (TrackedPage tracked : cells.place(column)) {
             if (columns.repeated(column)) {
@@ -309,7 +311,7 @@ final class PageTracker {
                 done(tracked);
             }
             else {
-                tracked.placement().arrived(null);
+                decodeWhenReady(tracked);
             }
         }
     }
@@ -332,8 +334,8 @@ final class PageTracker {
         }
     }
 
-    /// Decodes `tracked` once its bytes, a data page's dictionary and a flat page's placement are
-    /// there: it waits for the first it lacks and, woken, looks again. A range or dictionary that
+    /// Decodes `tracked` once its bytes and a data page's dictionary are there: it waits for the
+    /// first it lacks and, woken, looks again. A range or dictionary that
     /// failed fails the read at the page, which then never decodes.
     private void decodeWhenReady(TrackedPage tracked) {
         RangeFetch missing = RangeFetch.firstMissing(tracked.ranges());
@@ -342,9 +344,6 @@ final class PageTracker {
         }
         else if (!dictionaryThere(tracked)) {
             awaitOrFail(tracked, tracked.dictionary().output());
-        }
-        else if (tracked.data() && !columns.repeated(tracked.column()) && !tracked.placement().ended()) {
-            awaitOrFail(tracked, tracked.placement());
         }
         else {
             addDecode(tracked);

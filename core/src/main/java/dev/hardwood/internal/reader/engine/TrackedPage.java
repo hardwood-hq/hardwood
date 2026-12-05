@@ -38,8 +38,6 @@ final class TrackedPage {
     private PageDecoder decoder;
     private PageTask task;
     private boolean ready;
-    /// ended once its column has placed it, which a flat page decodes after
-    private final Output<Void> placement = new Output<>();
     /// whether it is done with its ranges
     private boolean done;
 
@@ -127,11 +125,6 @@ final class TrackedPage {
     void ready(PageTask task) {
         this.task = task;
         this.ready = true;
-    }
-
-    /// Its placement, which ends once its column has placed it, filling a cell.
-    Output<Void> placement() {
-        return placement;
     }
 
     /// The page's bytes, from its ranges: `null` where one has not arrived.
