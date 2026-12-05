@@ -51,6 +51,7 @@ class VariantLogicalTypeTest {
             Paths.get("src/test/resources/variant_negative_dict_size.parquet");
     private static final Path FILE_BAD_METADATA_NESTED =
             Paths.get("src/test/resources/variant_negative_dict_size_nested.parquet");
+    private static final Path FILE_NULL_VARIANT = Paths.get("src/test/resources/convert_variant_null_test.parquet");
     private static final Path FILE_SHREDDED_IN_STRUCT =
             Paths.get("src/test/resources/variant_shredded_in_struct_test.parquet");
 
@@ -270,6 +271,34 @@ class VariantLogicalTypeTest {
             assertThat(rowReader.getStruct("s").getVariant("v")).isNull();
 
             assertThat(rowReader.hasNext()).isFalse();
+        }
+    }
+
+    /// A top-level Variant no column of which repeats reads its nullness from its layer's
+    /// validity, as a struct does, the same for `isNull`, `getVariant`, `getValue` and
+    /// `getRawValue`.
+    @Test
+    void aTopLevelVariantReadsItsNullnessFromItsLayer() throws IOException {
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(FILE_NULL_VARIANT));
+                RowReader rows = reader.rowReader()) {
+            List<Boolean> nulls = new ArrayList<>();
+            List<Object> values = new ArrayList<>();
+            List<Object> raw = new ArrayList<>();
+            List<PqVariant> variants = new ArrayList<>();
+            while (rows.hasNext()) {
+                rows.next();
+                nulls.add(rows.isNull("var"));
+                values.add(rows.getValue("var"));
+                raw.add(rows.getRawValue("var"));
+                variants.add(rows.getVariant("var"));
+            }
+            assertThat(nulls).containsExactly(false, true, false);
+            assertThat(values.get(1)).isNull();
+            assertThat(raw.get(1)).isNull();
+            assertThat(variants.get(1)).isNull();
+            assertThat(variants.get(0).asInt()).isEqualTo(42);
+            assertThat(variants.get(2).isNull()).isTrue();
+            assertThat(values.get(0)).isInstanceOf(PqVariant.class);
         }
     }
 }

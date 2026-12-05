@@ -13,8 +13,6 @@ import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.plan.BatchSizing;
 import dev.hardwood.internal.schema.ProjectedSchema;
-import dev.hardwood.internal.variant.PqVariantImpl;
-import dev.hardwood.internal.variant.VariantMetadata;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqList;
 import dev.hardwood.row.PqMap;
@@ -23,11 +21,15 @@ import dev.hardwood.row.PqVariant;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 
-/// The top-level fields of a row read that are read through flyweights, and the nested predicate
-/// columns of a per-record filter, over the column batches of the current batch: maps a field to
-/// its descriptor ([TopLevelFieldMap]) and the current row to its position, and hands out
-/// flyweights over the batch's [NestedBatchIndex], which it rebuilds for each batch.
-final class NestedBatchDataView {
+/// The top-level fields of a row read that are read through flyweights (every field but a
+/// primitive that does not repeat), and the repeated predicate columns of a per-record filter,
+/// over the column batches of the current batch: maps a field to its descriptor
+/// ([TopLevelFieldMap]) and the current row to its position, gives a field's nullness over the
+/// batch ([#validity]), and resolves a field at a row to a flyweight over the batch's
+/// [NestedBatchIndex], which it rebuilds for each batch. The flyweights read the columns below
+/// the field, primitive leaves at any depth included, such as a struct's `address.city`; this
+/// class resolves top-level fields alone.
+final class FlyweightFields {
 
     private final ProjectedSchema projectedSchema;
     private final TopLevelFieldMap fieldMap;
@@ -38,38 +40,23 @@ final class NestedBatchDataView {
     // File name from the current batch — used to enrich exception messages
     private String currentFileName;
 
-    // Per projected field, built once in the constructor; the validity is refreshed per batch
-    private final TopLevelFieldMap.FieldDesc[] fieldDescs;     // projFieldIdx → FieldDesc
-    private final int[] fieldToProjCol;                        // projFieldIdx → projectedColumnIdx (-1 for non-primitives)
-    /// Per projected field index → leaf validity bitmap (set bit = present), for [#isNull(int)]
-    /// on a primitive field. `null` means every leaf for that field in the current batch is
-    /// present.
-    private long[][] fieldElementValidity;
+    /// Each projected field's descriptor, by projected field index.
+    private final TopLevelFieldMap.FieldDesc[] fieldDescs;
 
     /// The layers of each projected column.
     private final NestedLevelComputer.Layers[] columnLayers;
 
     /// @param layers the layers of every column of `schema`, by column index
-    NestedBatchDataView(FileSchema schema, NestedLevelComputer.Layers[] layers,
+    FlyweightFields(FileSchema schema, NestedLevelComputer.Layers[] layers,
                                ProjectedSchema projectedSchema) {
         this.projectedSchema = projectedSchema;
         this.fieldMap = TopLevelFieldMap.build(schema, layers, projectedSchema);
         this.columnLayers = NestedBatchIndex.layersOf(layers, projectedSchema);
 
-        // Build direct-access mappings from projected field index
         int[] projectedFieldToOriginal = projectedSchema.getProjectedFieldIndices();
-        int fieldCount = projectedFieldToOriginal.length;
-        this.fieldDescs = new TopLevelFieldMap.FieldDesc[fieldCount];
-        this.fieldToProjCol = new int[fieldCount];
-        this.fieldElementValidity = new long[fieldCount][];
-        for (int f = 0; f < fieldCount; f++) {
-            TopLevelFieldMap.FieldDesc desc = fieldMap.getByOriginalIndex(projectedFieldToOriginal[f]);
-            fieldDescs[f] = desc;
-            if (desc instanceof TopLevelFieldMap.FieldDesc.Primitive p) {
-                fieldToProjCol[f] = p.projectedCol();
-            } else {
-                fieldToProjCol[f] = -1;
-            }
+        this.fieldDescs = new TopLevelFieldMap.FieldDesc[projectedFieldToOriginal.length];
+        for (int f = 0; f < fieldDescs.length; f++) {
+            fieldDescs[f] = fieldMap.getByOriginalIndex(projectedFieldToOriginal[f]);
         }
     }
 
@@ -80,7 +67,12 @@ final class NestedBatchDataView {
         this.batchIndex = NestedBatchIndex.buildFromBatches(batches, columnSchemas, columnLayers, projectedSchema,
                 fieldMap.siblingChecks());
         this.currentFileName = fileName;
-        cacheFieldArrays();
+    }
+
+    /// The current batch's columns as the flyweights read them, for a reader that builds a
+    /// flyweight itself.
+    NestedBatchIndex columns() {
+        return batchIndex;
     }
 
     /// Whether a flyweight reads a layer's validity from projected column `column`, which a flat
@@ -121,13 +113,8 @@ final class NestedBatchDataView {
 
     // ==================== Index Lookup ====================
 
+    /// Whether the group field at `projectedIndex` is null in the current row.
     boolean isNull(int projectedIndex) {
-        int projCol = fieldToProjCol[projectedIndex];
-        if (projCol >= 0) {
-            int valueIdx = rowIndex;
-            long[] validity = fieldElementValidity[projectedIndex];
-            return validity != null && (validity[valueIdx >>> 6] & (1L << valueIdx)) == 0L;
-        }
         return isFieldNull(fieldDescs[projectedIndex]);
     }
 
@@ -150,14 +137,6 @@ final class NestedBatchDataView {
     }
 
     // ==================== Nested Type Accessors (by index) ====================
-
-    PqStruct getStruct(int projectedIndex) {
-        TopLevelFieldMap.FieldDesc.Struct structDesc = (TopLevelFieldMap.FieldDesc.Struct) fieldDescs[projectedIndex];
-        if (isStructNull(structDesc)) {
-            return null;
-        }
-        return new PqStructImpl(batchIndex, structDesc, rowIndex);
-    }
 
     PqList getList(int projectedIndex) {
         return createList((TopLevelFieldMap.FieldDesc.ListOf) fieldDescs[projectedIndex]);
@@ -198,17 +177,6 @@ final class NestedBatchDataView {
 
     // ==================== Internal Helpers ====================
 
-    /// Takes each primitive field's leaf validity from the current batch, for [#isNull(int)].
-    /// Called once per [#setBatchData].
-    private void cacheFieldArrays() {
-        for (int f = 0; f < fieldToProjCol.length; f++) {
-            int projCol = fieldToProjCol[f];
-            if (projCol >= 0) {
-                fieldElementValidity[f] = batchIndex.elementValidity[projCol];
-            }
-        }
-    }
-
     private PqList createList(TopLevelFieldMap.FieldDesc.ListOf listDesc) {
         return PqListImpl.createGenericList(batchIndex, listDesc, rowIndex);
     }
@@ -219,15 +187,8 @@ final class NestedBatchDataView {
 
     private Object readValueImpl(TopLevelFieldMap.FieldDesc desc, boolean decode) {
         return switch (desc) {
-            case TopLevelFieldMap.FieldDesc.Primitive p -> {
-                int valueIdx = rowIndex;
-                if (batchIndex.isElementNull(p.projectedCol(), valueIdx)) {
-                    yield null;
-                }
-                yield decode
-                        ? batchIndex.decodeLeaf(p.projectedCol(), valueIdx, p.schema())
-                        : batchIndex.getValue(p.projectedCol(), valueIdx);
-            }
+            case TopLevelFieldMap.FieldDesc.Primitive p ->
+                    throw new IllegalStateException("Field '" + p.name() + "' is a primitive, not a group");
             case TopLevelFieldMap.FieldDesc.Struct s -> {
                 if (isStructNull(s)) {
                     yield null;
@@ -276,28 +237,7 @@ final class NestedBatchDataView {
     }
 
     private PqVariant createVariantInternal(TopLevelFieldMap.FieldDesc.Variant desc) {
-        if (isVariantNull(desc)) {
-            return null;
-        }
-        int metaIdx = rowIndex;
-        byte[] metadataBytes = batchIndex.getBinary(desc.metadataCol(), metaIdx);
-
-        // Shredded when the top-level ShredLevel has a typed_value component.
-        boolean shredded = desc.root().typed() != null;
-        int valueCol = desc.valueCol();
-        try {
-            if (shredded) {
-                VariantMetadata meta = new VariantMetadata(metadataBytes);
-                variantReassembler.setCurrentMetadata(meta);
-                byte[] value = variantReassembler.reassemble(desc.root(), batchIndex, rowIndex);
-                return new PqVariantImpl(meta, value, 0);
-            }
-            // Unshredded: the raw value bytes ARE the canonical value bytes.
-            byte[] value = batchIndex.getBinary(valueCol, rowIndex);
-            return new PqVariantImpl(metadataBytes, value);
-        }
-        catch (RuntimeException e) {
-            throw desc.decodeFailure(currentFileName, e);
-        }
+        return isVariantNull(desc) ? null
+                : VariantValues.read(desc, batchIndex, rowIndex, variantReassembler, currentFileName);
     }
 }

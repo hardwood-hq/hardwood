@@ -16,8 +16,6 @@ import java.util.UUID;
 
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
-import dev.hardwood.internal.variant.PqVariantImpl;
-import dev.hardwood.internal.variant.VariantMetadata;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
@@ -517,38 +515,19 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     }
 
     private PqVariant readVariant(TopLevelFieldMap.FieldDesc.Variant variantDesc) {
-        int metaIdx = position;
-        if (batch.isElementNull(variantDesc.metadataCol(), metaIdx)) {
+        if (batch.isElementNull(variantDesc.metadataCol(), position)) {
             return null;
         }
-        byte[] metadataBytes = batch.getBinary(variantDesc.metadataCol(), metaIdx);
-
-        boolean shredded = variantDesc.root().typed() != null;
-        if (shredded) {
-            // The reassembler reads a variant at any position, but no fixture exercises a
-            // shredded variant below a list or map yet (hardwood#467), so such a read is refused
-            // rather than returned untested.
-            if (variantDesc.schema().maxRepetitionLevel() > 0) {
-                throw new UnsupportedOperationException(
-                        "Shredded Variant inside a repeated context (list/map element) "
-                                + "is not yet supported; field '" + variantDesc.name() + "'");
-            }
+        // The reassembler reads a variant at any position, but no fixture exercises a shredded
+        // variant below a list or map yet (hardwood#467), so such a read is refused rather than
+        // returned untested.
+        if (variantDesc.root().typed() != null && variantDesc.schema().maxRepetitionLevel() > 0) {
+            throw new UnsupportedOperationException(
+                    "Shredded Variant inside a repeated context (list/map element) "
+                            + "is not yet supported; field '" + variantDesc.name() + "'");
         }
-        int valueCol = variantDesc.valueCol();
-        try {
-            if (shredded) {
-                VariantMetadata meta = new VariantMetadata(metadataBytes);
-                VariantShredReassembler reassembler = new VariantShredReassembler();
-                reassembler.setCurrentMetadata(meta);
-                byte[] value = reassembler.reassemble(variantDesc.root(), batch, position);
-                return new PqVariantImpl(meta, value, 0);
-            }
-            byte[] value = batch.getBinary(valueCol, position);
-            return new PqVariantImpl(metadataBytes, value);
-        }
-        catch (RuntimeException e) {
-            throw variantDesc.decodeFailure(batch.fileName, e);
-        }
+        VariantShredReassembler reassembler = variantDesc.root().typed() != null ? new VariantShredReassembler() : null;
+        return VariantValues.read(variantDesc, batch, position, reassembler, batch.fileName);
     }
 
     // ==================== Child Resolution ====================
