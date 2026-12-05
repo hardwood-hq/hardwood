@@ -126,8 +126,8 @@ final class NestedFill {
         NestedColumnBatch batch = (NestedColumnBatch) exchange.newBatch();
         batch.values = out;
         batch.recordCount = records;
-        batch.fileName = cell.fileName;
-        batch.filterAlwaysMatches = cell.alwaysMatches;
+        batch.fileName = cell.fileName();
+        batch.filterAlwaysMatches = cell.alwaysMatches();
         batch.realView = realView;
         if (viewLevels != null) {
             // A cell of very long lists holds more values than a batch has rows
