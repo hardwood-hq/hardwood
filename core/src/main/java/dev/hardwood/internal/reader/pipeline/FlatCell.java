@@ -42,9 +42,6 @@ import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 /// of their own ([BinaryFill]), so no fill waits for another.
 public final class FlatCell extends BatchCell<FlatColumnBatch> {
 
-    /// [#plannedRecords] of a cell whose batch the plan leaves open past the row group it opens in.
-    static final int UNKNOWN_RECORDS = -1;
-
     private static final VarHandle VALIDITY;
 
     static {
@@ -56,11 +53,8 @@ public final class FlatCell extends BatchCell<FlatColumnBatch> {
         }
     }
 
-    /// The records the plan puts in the batch when the plan closes it in the row group it opens
-    /// in, [#UNKNOWN_RECORDS] otherwise.
-    final int plannedRecords;
-    /// The records the arrays of the column's batch take: [#plannedRecords], or the batch capacity when the plan
-    /// leaves the batch open.
+    /// The records the arrays of the column's batch take: the records the plan puts in the batch
+    /// when the plan closes it in the row group it opens in, the batch capacity otherwise.
     final int capacity;
 
     /// Set once [#columnBatch()] holds its arrays.
@@ -76,9 +70,8 @@ public final class FlatCell extends BatchCell<FlatColumnBatch> {
     @SuppressWarnings("unused")
     private volatile long[] validity;
 
-    public FlatCell(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow) {
+    public FlatCell(String fileName, boolean alwaysMatches, int capacity, long firstRow) {
         super(fileName, alwaysMatches, firstRow);
-        this.plannedRecords = plannedRecords;
         this.capacity = capacity;
         this.pending = new AtomicInteger(1);
     }

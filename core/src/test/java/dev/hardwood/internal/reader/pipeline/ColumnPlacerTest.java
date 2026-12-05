@@ -71,7 +71,21 @@ class ColumnPlacerTest {
                 "cell 0: records [0, 3) values [0, 3)",
                 "cell 0: records [0, 1) values [0, 1)",
                 "cell 1: records [1, 3) values [1, 3)");
-        assertThat(sink.opened).containsExactly("cell 0: planned 4, from row 0", "cell 1: planned unknown, from row 4");
+        assertThat(sink.opened).containsExactly("cell 0: capacity 4, from row 0", "cell 1: capacity 4, from row 4");
+    }
+
+    @Test
+    void aCellTakesTheRowsOfABatchThePlanClosesAndAFullBatchOtherwise() {
+        RecordingSink closed = new RecordingSink();
+        ColumnPlacer<TestCell> closing = new ColumnPlacer<>(closed, 4, "c");
+        closing.place(flatPage(new BatchPlan(4, true, false, 0).plan(0, 0, FILE_A, false, 6, 0), 6));
+
+        RecordingSink open = new RecordingSink();
+        ColumnPlacer<TestCell> leaving = new ColumnPlacer<>(open, 4, "c");
+        leaving.place(flatPage(new BatchPlan(4, false, false, 0).plan(0, 0, FILE_A, false, 6, 0), 6));
+
+        assertThat(closed.opened).containsExactly("cell 0: capacity 4, from row 0", "cell 1: capacity 2, from row 4");
+        assertThat(open.opened).containsExactly("cell 0: capacity 4, from row 0", "cell 1: capacity 4, from row 4");
     }
 
     @Test
@@ -86,8 +100,8 @@ class ColumnPlacerTest {
         assertThat(placer.nextRow()).isEqualTo(4);
         placer.place(flatPage(second, 6));
 
-        assertThat(sink.opened).containsExactly("cell 0: planned 4, from row 0", "cell 1: planned 4, from row 4",
-                "cell 2: planned unknown, from row 8");
+        assertThat(sink.opened).containsExactly("cell 0: capacity 4, from row 0", "cell 1: capacity 4, from row 4",
+                "cell 2: capacity 4, from row 8");
         assertThat(placer.nextRow()).isEqualTo(10);
     }
 
@@ -296,7 +310,7 @@ class ColumnPlacerTest {
 
         placer.place(flatPage(last, 2));
         placer.end();
-        assertThat(sink.opened).containsExactly("cell 0: planned unknown, from row 0", "cell 1: planned unknown, from row 6");
+        assertThat(sink.opened).containsExactly("cell 0: capacity 4, from row 0", "cell 1: capacity 4, from row 6");
         assertThat(sink.sealed).containsExactly("cell 0: 3 records, 3 values", "cell 1: 2 records, 2 values");
     }
 
@@ -444,12 +458,10 @@ class ColumnPlacerTest {
         final List<String> sealed = new ArrayList<>();
 
         @Override
-        public TestCell open(String fileName, boolean alwaysMatches, int plannedRecords, int capacity, long firstRow) {
+        public TestCell open(String fileName, boolean alwaysMatches, int capacity, long firstRow) {
             TestCell cell = new TestCell("cell " + cells.size(), fileName);
             cells.add(cell);
-            opened.add(cell.name + ": planned "
-                    + (plannedRecords == FlatCell.UNKNOWN_RECORDS ? "unknown" : plannedRecords)
-                    + ", from row " + firstRow);
+            opened.add(cell.name + ": capacity " + capacity + ", from row " + firstRow);
             return cell;
         }
 
