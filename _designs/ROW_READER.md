@@ -14,7 +14,7 @@ Related documents:
 
 ## One reader
 
-`ParquetFileReader.createRowReader` builds a `RowReaderImpl` for every read, from the decoded projection resolved against the reference schema (the first file's, in a multi-file read). The decoded projection is the columns the read exposes plus any column the predicate references and the projection does not. Each column is decoded as its own repetition asks (`ColumnCursor.isNested`): a column with `maxRepetitionLevel == 0` holds one value per row however many groups its leaf sits under, so it decodes flat and the row index addresses it; a column that repeats decodes through levels into batches that carry their real view ([NESTED_DECODE.md](NESTED_DECODE.md#real-view)), as a column read's do. Neither the rest of the projection nor the filter changes a column's path.
+`ParquetFileReader.createRowReader` builds a `RowReaderImpl` for every read, from the decoded projection resolved against the reference schema (the first file's, in a multi-file read). The decoded projection is the columns the read exposes plus any column the predicate references and the projection does not. Each column is decoded as its own repetition asks (`ColumnCursor.repeats`): a column with `maxRepetitionLevel == 0` holds one value per row however many groups its leaf sits under, so it decodes flat and the row index addresses it; a column that repeats decodes through levels into batches that carry their real view ([NESTED_DECODE.md](NESTED_DECODE.md#real-view)), as a column read's do. Neither the rest of the projection nor the filter changes a column's path.
 
 Each top-level field is read one of three ways, fixed when the reader is built:
 
