@@ -15,6 +15,7 @@ import java.util.List;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.HardwoodContextImpl;
+import dev.hardwood.internal.predicate.BloomFilterProbes;
 import dev.hardwood.internal.predicate.BloomFilterPruningPlan;
 import dev.hardwood.internal.predicate.DictionaryPruningPlan;
 import dev.hardwood.internal.predicate.FilterDecision;
@@ -118,11 +119,12 @@ public final class RowGroupPruning {
     public void read(UnitListing unit, ByteSource bytes, Inputs inputs) throws IOException {
         if (inputs.columns == null) {
             inputs.columns = dictionaryColumns(unit);
-            inputs.bloomFilters = new RowGroupBloomFilterSource(unit.file(), bytes, unit.metaData());
+            inputs.bloomFilters = new RowGroupBloomFilterSource(unit.file(), bytes, unit.metaData(),
+                    unit.bloomFilters());
             inputs.dictionaries = new RowGroupDictionaryFilterSource(unit.file(), bytes, unit.metaData(),
                     unit.fileSchema(), context);
         }
-        for (int c = unit.bloomFilterColumns().nextSetBit(0); c >= 0; c = unit.bloomFilterColumns().nextSetBit(c + 1)) {
+        for (int c = unit.bloomFilters().nextColumn(0); c >= 0; c = unit.bloomFilters().nextColumn(c + 1)) {
             inputs.bloomFilters.forColumn(c);
         }
         for (int c = inputs.columns.nextSetBit(0); c >= 0; c = inputs.columns.nextSetBit(c + 1)) {
@@ -151,7 +153,7 @@ public final class RowGroupPruning {
     /// dictionaries for the leaves they leave open, decoding each a leaf consults.
     public Arrival evaluate(UnitListing unit, Inputs inputs) throws IOException {
         RowGroupFilterEvaluator.LeafDecisions leafDecisions = unit.leafDecisions();
-        if (!unit.bloomFilterColumns().isEmpty()) {
+        if (!unit.bloomFilters().isEmpty()) {
             RowGroupFilterEvaluator.LeafDecisions refined = new RowGroupFilterEvaluator.LeafDecisions();
             if (RowGroupFilterEvaluator.refineWithBloomFilters(unit.columnOrdinals().filter(), unit.metaData(),
                     unit.leafDecisions(), inputs.bloomFilters, refined) == FilterDecision.CANNOT_MATCH) {
@@ -232,7 +234,7 @@ public final class RowGroupPruning {
     /// the file's: the fetch log, the JFR events, the row group a failure names.
     public record FilteredRowGroup(RowGroup rowGroup, boolean alwaysMatches,
             int fileRowGroupIndex, RowGroupFilterEvaluator.LeafDecisions leafDecisions,
-            BitSet bloomFilterColumns) {}
+            BloomFilterProbes bloomFilters) {}
 
     /// The row groups of a file that pruning by statistics keeps, and the [RowGroupFilterEvent]
     /// reporting it, for the read to commit once it reaches the file; `null` when the read does not
@@ -249,7 +251,7 @@ public final class RowGroupPruning {
             List<FilteredRowGroup> unpruned = new ArrayList<>(rowGroups.size());
             for (int rgIndex = 0; rgIndex < rowGroups.size(); rgIndex++) {
                 unpruned.add(new FilteredRowGroup(rowGroups.get(rgIndex), false, rgIndex, null,
-                        new BitSet()));
+                        BloomFilterProbes.NONE));
             }
             return new FilteredRowGroups(unpruned, null);
         }
@@ -259,12 +261,12 @@ public final class RowGroupPruning {
             RowGroup rg = rowGroups.get(rgIndex);
             FilterDecision decision;
             RowGroupFilterEvaluator.LeafDecisions leafDecisions = new RowGroupFilterEvaluator.LeafDecisions();
-            // Planning reads nothing: it decides on statistics and records the columns whose
-            // bloom filter a leaf would consult. Bloom filters and dictionaries are read once the
-            // read reaches the row group ([#read]).
-            BloomFilterPruningPlan bloomFilterColumns = new BloomFilterPruningPlan(rg);
+            // Planning reads nothing: it decides on statistics and records the bloom filter probes
+            // a leaf would make. Bloom filters and dictionaries are read once the read reaches the
+            // row group ([#read]).
+            BloomFilterPruningPlan bloomFilters = new BloomFilterPruningPlan(rg);
             decision = RowGroupFilterEvaluator.planRowGroup(columnOrdinals.filter(), rg,
-                    bloomFilterColumns, new LogContext(inputFile.name(), rgIndex),
+                    bloomFilters, new LogContext(inputFile.name(), rgIndex),
                     columnOrdinals.boundsReadability(), leafDecisions);
             if (decision == FilterDecision.CANNOT_MATCH) {
                 continue;
@@ -276,7 +278,7 @@ public final class RowGroupPruning {
             // A row group statistics proved to match in full is not pruned on entry, so it
             // fetches no bloom filter, although an open leaf before the deciding one asked for one.
             filtered.add(new FilteredRowGroup(rg, alwaysMatches, rgIndex, leafDecisions,
-                    alwaysMatches ? new BitSet() : bloomFilterColumns.columns()));
+                    alwaysMatches ? BloomFilterProbes.NONE : bloomFilters.probes()));
         }
 
         RowGroupFilterEvent event = new RowGroupFilterEvent();

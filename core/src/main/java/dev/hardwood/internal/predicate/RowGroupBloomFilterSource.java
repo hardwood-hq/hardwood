@@ -9,17 +9,21 @@ package dev.hardwood.internal.predicate;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.bloomfilter.BloomFilter;
 import dev.hardwood.internal.bloomfilter.BloomFilterHeader;
+import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilter;
 import dev.hardwood.internal.io.ReadRanges;
 import dev.hardwood.internal.reader.step.ByteSource;
 import dev.hardwood.internal.reader.step.Parsed;
 import dev.hardwood.internal.thrift.BloomFilterHeaderReader;
 import dev.hardwood.internal.thrift.BloomFilterReader;
 import dev.hardwood.internal.thrift.ThriftCompactReader;
+import dev.hardwood.internal.thrift.ThriftTruncatedException;
 import dev.hardwood.internal.util.Lazy;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnMetaData;
@@ -43,10 +47,19 @@ public final class RowGroupBloomFilterSource implements BloomFilterSource {
     /// Thrift struct (an i32 plus three single-variant unions), comfortably under this bound.
     private static final int HEADER_PROBE_BYTES = 64;
 
+    /// The bytes of a header as the writers lay it out, besides the varint of `numBytes`: the
+    /// field header of `numBytes`, four bytes for each of the three unions (field header, variant
+    /// header, the variant's empty struct's stop, the union's stop) and the struct's stop.
+    private static final int HEADER_FIXED_BYTES = 1 + 3 * 4 + 1;
+
+
     private final InputFile inputFile;
     /// Where the filters are read from.
     private final ByteSource bytes;
     private final RowGroup rowGroup;
+    /// The probes the read makes, whose hashes select the blocks it reads of a filter only
+    /// equalities probe; `null` to read every filter whole.
+    private final BloomFilterProbes probes;
     /// Per-column filter cache indexed by column position; `null` entries mean either "not read yet"
     /// or "read, no filter" — `read[i]` disambiguates so absence is cached, not re-fetched.
     private final BloomFilter[] filters;
@@ -62,6 +75,16 @@ public final class RowGroupBloomFilterSource implements BloomFilterSource {
 
     /// A source reading the filters from `bytes`.
     public RowGroupBloomFilterSource(InputFile inputFile, ByteSource bytes, RowGroup rowGroup) {
+        this(inputFile, bytes, rowGroup, null);
+    }
+
+    /// A source reading from `bytes` the header and the blocks `probes` select of each filter only
+    /// equalities probe, where its footer entry gives its extent ([#blockReadHeaderLength]), and
+    /// the other filters whole. A probe of a block not read fails
+    /// ([BloomFilter#mightContain]), so `probes` holds every hash the evaluation probes with.
+    public RowGroupBloomFilterSource(InputFile inputFile, ByteSource bytes, RowGroup rowGroup,
+            BloomFilterProbes probes) {
+        this.probes = probes;
         int columnCount = rowGroup.columns().size();
         this.inputFile = inputFile;
         this.bytes = bytes;
@@ -129,7 +152,7 @@ public final class RowGroupBloomFilterSource implements BloomFilterSource {
             return Parsed.of(null);
         }
         try {
-            return readFilter(metaData);
+            return readFilter(metaData, probes == null ? null : probes.hashes(columnIndex));
         }
         catch (UnsupportedOperationException e) {
             // The header names an algorithm, hash or compression this version of Hardwood does
@@ -160,11 +183,14 @@ public final class RowGroupBloomFilterSource implements BloomFilterSource {
     /// otherwise the header is probed first to derive the total length.
     ///
     /// @throws ParquetReadException if the filter lies outside the file
-    private Parsed<BloomFilter> readFilter(ColumnMetaData metaData) throws IOException {
+    private Parsed<BloomFilter> readFilter(ColumnMetaData metaData, long[] hashes) throws IOException {
         long offset = metaData.bloomFilterOffset();
         Integer length = metaData.bloomFilterLength();
         if (length != null) {
-            return parse(metaData, offset, length);
+            int headerLength = blockReadHeaderLength(metaData, hashes);
+            return headerLength > 0
+                    ? parseBlocks(metaData, offset, length, headerLength, hashes)
+                    : parse(metaData, offset, length);
         }
         if (offset >= fileLength()) {
             throw new ParquetReadException(columnPrefix(metaData) + "The bloom filter at offset " + offset
@@ -200,6 +226,91 @@ public final class RowGroupBloomFilterSource implements BloomFilterSource {
         return buffer == null
                 ? Parsed.need(offset, length)
                 : Parsed.of(BloomFilterReader.read(new ThriftCompactReader(buffer)));
+    }
+
+    /// Parses the header of the filter of `length` bytes at `offset` and the blocks `hashes`
+    /// select, or returns the first range the source does not hold. A header other than the
+    /// layout [#headerLength] derives places the blocks elsewhere, so the filter is read whole:
+    /// one that ends elsewhere or names another `numBytes`, and one longer than the derived
+    /// length, which runs past the bytes read for it.
+    private Parsed<BloomFilter> parseBlocks(ColumnMetaData metaData, long offset, int length, int headerLength,
+            long[] hashes) throws IOException {
+        ReadRanges.requireInFile(inputFile.name(), ExceptionContext.UNKNOWN_ROW_GROUP,
+                metaData.pathInSchema().toString(), "bloom filter", offset, offset + length, fileLength());
+        ByteBuffer headerBytes = bytes.read(offset, headerLength);
+        if (headerBytes == null) {
+            return Parsed.need(offset, headerLength);
+        }
+        ThriftCompactReader headerReader = new ThriftCompactReader(headerBytes);
+        BloomFilterHeader header;
+        try {
+            header = BloomFilterHeaderReader.read(headerReader);
+        }
+        catch (ThriftTruncatedException e) {
+            return parse(metaData, offset, length);
+        }
+        if (headerReader.getBytesRead() != headerLength || header.numBytes() != length - headerLength) {
+            return parse(metaData, offset, length);
+        }
+        int[] blocks = blocks(header.numBytes() / SplitBlockBloomFilter.BYTES_PER_BLOCK, hashes);
+        ByteBuffer bitset = ByteBuffer.allocate(blocks.length * SplitBlockBloomFilter.BYTES_PER_BLOCK).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < blocks.length; i++) {
+            long blockOffset = offset + headerLength + (long) blocks[i] * SplitBlockBloomFilter.BYTES_PER_BLOCK;
+            ByteBuffer block = bytes.read(blockOffset, SplitBlockBloomFilter.BYTES_PER_BLOCK);
+            if (block == null) {
+                return Parsed.need(blockOffset, SplitBlockBloomFilter.BYTES_PER_BLOCK);
+            }
+            bitset.put(i * SplitBlockBloomFilter.BYTES_PER_BLOCK, block, block.position(), SplitBlockBloomFilter.BYTES_PER_BLOCK);
+        }
+        return Parsed.of(new BloomFilter(header, bitset.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN), blocks));
+    }
+
+    /// The length of the header of the filter `metaData` names where the read fetches only the
+    /// blocks `hashes` select, or `-1` where it reads the filter whole: when `hashes` is `null` or
+    /// empty, the footer gives no extent, or the extent fits no header [#headerLength] derives.
+    public static int blockReadHeaderLength(ColumnMetaData metaData, long[] hashes) {
+        if (hashes == null || hashes.length == 0 || !hasKnownExtent(metaData)) {
+            return -1;
+        }
+        return headerLength(metaData.bloomFilterLength());
+    }
+
+    /// The length of the header of a filter of `length` bytes in all, header included, as the
+    /// writers lay it out: [#HEADER_FIXED_BYTES] and the varint of `numBytes`, whose width is the one
+    /// thing that varies. `-1` when no width gives a `numBytes` that is a positive multiple of 32.
+    static int headerLength(int length) {
+        for (int width = 1; width <= 5; width++) {
+            long numBytes = (long) length - HEADER_FIXED_BYTES - width;
+            if (numBytes > 0 && numBytes % SplitBlockBloomFilter.BYTES_PER_BLOCK == 0 && varintWidth(numBytes << 1) == width) {
+                return HEADER_FIXED_BYTES + width;
+            }
+        }
+        return -1;
+    }
+
+    /// The bytes of the unsigned varint of `value`.
+    private static int varintWidth(long value) {
+        int width = 1;
+        while ((value >>>= 7) != 0) {
+            width++;
+        }
+        return width;
+    }
+
+    /// The distinct blocks, ascending, that `hashes` select in a filter of `numBlocks` blocks.
+    public static int[] blocks(int numBlocks, long[] hashes) {
+        int[] blocks = new int[hashes.length];
+        for (int i = 0; i < hashes.length; i++) {
+            blocks[i] = SplitBlockBloomFilter.targetBlock(numBlocks, hashes[i]);
+        }
+        Arrays.sort(blocks);
+        int distinct = 0;
+        for (int i = 0; i < blocks.length; i++) {
+            if (distinct == 0 || blocks[i] != blocks[distinct - 1]) {
+                blocks[distinct++] = blocks[i];
+            }
+        }
+        return Arrays.copyOf(blocks, distinct);
     }
 
     /// File length, fetched at most once, and only once a filter is read.

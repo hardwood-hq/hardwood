@@ -16,6 +16,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 
 import org.apache.parquet.column.values.bloomfilter.BlockSplitBloomFilter;
@@ -31,12 +33,19 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.bloomfilter.BloomFilter;
+import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilter;
+import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilterBuilder;
 import dev.hardwood.internal.bloomfilter.XxHash64;
 import dev.hardwood.internal.io.CountingInputFile;
+import dev.hardwood.internal.reader.step.ByteSource;
+import dev.hardwood.internal.thrift.BloomFilterHeaderWriter;
+import dev.hardwood.internal.thrift.ThriftCompactWriter;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.RowGroup;
@@ -46,6 +55,7 @@ import dev.hardwood.schema.FileSchema;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /// Bloom-filter row-group pruning against `bloom_filter_test.parquet` (one row group, 64 rows;
 /// bloom filters on `id` INT64 `0..63`, `code` INT32 `0,3,…,189`, `name` STRING `""`…`"x"*63`,
@@ -68,6 +78,7 @@ class BloomFilterPushDownTest {
     // Column order in the schema / row group: id(0), value(1), name(2), code(3).
     private static final int VALUE_COLUMN = 1;
     private static final int NAME_COLUMN = 2;
+    private static final int CODE_COLUMN = 3;
 
     private static ParquetFileReader reader;
     private static InputFile inputFile;
@@ -369,6 +380,192 @@ class BloomFilterPushDownTest {
         assertThat(source.forColumn(rowGroup.columns().size())).isNull();
     }
 
+    /// Reads of only the header and the blocks the equalities probing a filter select, where the
+    /// footer gives the filter's extent.
+    @Nested
+    class BlockReads {
+
+        private static final int OFFSET = 4;
+        private static final int NUM_BYTES = 4096;
+
+        @ParameterizedTest
+        @ValueSource(ints = { 32, 4064, 4096, 8192, 1 << 20, 1 << 27 })
+        void derivesTheHeaderLengthBothWritersLayOut(int numBytes) throws Exception {
+            int parquetJava = parquetJavaHeader(numBytes).length;
+            ThriftCompactWriter hardwood = new ThriftCompactWriter();
+            BloomFilterHeaderWriter.write(hardwood, numBytes);
+
+            assertThat(hardwood.toByteArray()).hasSize(parquetJava);
+            assertThat(RowGroupBloomFilterSource.headerLength(parquetJava + numBytes)).isEqualTo(parquetJava);
+        }
+
+        @Test
+        void readsTheHeaderAndTheBlocksTheHashesSelect() throws Exception {
+            byte[] filter = filter(NUM_BYTES);
+            int headerLength = filter.length - NUM_BYTES;
+            CountingInputFile file = file(filter, 0);
+            long present = XxHash64.hash(7);
+            long absent = XxHash64.hash(1_000_000);
+            int first = Math.min(block(present), block(absent));
+            int second = Math.max(block(present), block(absent));
+            assertThat(first).as("the probes select different blocks").isLessThan(second);
+
+            BloomFilter blocks = source(file, filter.length, present, absent).forColumn(0);
+
+            assertThat(file.reads()).extracting(CountingInputFile.Read::offset, CountingInputFile.Read::length)
+                    .containsExactly(
+                            tuple((long) OFFSET, headerLength),
+                            tuple(OFFSET + headerLength + (long) first * 32, 32),
+                            tuple(OFFSET + headerLength + (long) second * 32, 32));
+            assertThat(blocks.blocks()).containsExactly(first, second);
+            BloomFilter whole = new RowGroupBloomFilterSource(file, singleColumnRowGroup(OFFSET, filter.length, ""))
+                    .forColumn(0);
+            assertThat(blocks.mightContain(present)).isTrue();
+            assertThat(blocks.mightContain(absent)).isEqualTo(whole.mightContain(absent)).isFalse();
+        }
+
+        @Test
+        void aProbeOfABlockNotReadFails() throws Exception {
+            byte[] filter = filter(NUM_BYTES);
+            long present = XxHash64.hash(7);
+            long other = XxHash64.hash(1_000_000);
+
+            BloomFilter blocks = source(file(filter, 0), filter.length, present).forColumn(0);
+
+            assertThatThrownBy(() -> blocks.mightContain(other))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Bloom filter block " + block(other) + " was not read; the read holds blocks ["
+                            + block(present) + "]");
+        }
+
+        @Test
+        void aFilterShorterThanItsFooterLengthIsReadWhole() throws Exception {
+            // The footer's length is a block longer than the filter, so the header the read derives
+            // from it names fewer bytes than the length leaves for them: the blocks are not where
+            // the length places them, and the filter is read whole.
+            byte[] filter = filter(NUM_BYTES);
+            int headerLength = filter.length - NUM_BYTES;
+            int length = filter.length + 32;
+            CountingInputFile file = file(filter, 32);
+            long present = XxHash64.hash(7);
+
+            BloomFilter read = source(file, length, present).forColumn(0);
+
+            assertThat(file.reads()).extracting(CountingInputFile.Read::offset, CountingInputFile.Read::length)
+                    .containsExactly(tuple((long) OFFSET, headerLength), tuple((long) OFFSET, length));
+            assertThat(read.blocks()).isNull();
+            assertThat(read.mightContain(present)).isTrue();
+        }
+
+        @Test
+        void aHeaderLongerThanItsDerivedLengthIsReadWhole() throws Exception {
+            // A field the reader skips, 32 bytes in all, before the header's stop: the footer's
+            // length then fits the header the writers lay out, a block longer than this one, so
+            // the header runs past the bytes read for it, and the filter is read whole.
+            byte[] canonical = filter(NUM_BYTES);
+            int canonicalHeader = canonical.length - NUM_BYTES;
+            byte[] field = new byte[32];
+            field[0] = (byte) 0xB8; // field 15 (delta 11 from field 4), binary
+            field[1] = 30; // its length
+            byte[] filter = new byte[canonical.length + field.length];
+            System.arraycopy(canonical, 0, filter, 0, canonicalHeader - 1);
+            System.arraycopy(field, 0, filter, canonicalHeader - 1, field.length);
+            System.arraycopy(canonical, canonicalHeader - 1, filter, canonicalHeader - 1 + field.length,
+                    NUM_BYTES + 1);
+            CountingInputFile file = file(filter, 0);
+            long present = XxHash64.hash(7);
+
+            BloomFilter read = source(file, filter.length, present).forColumn(0);
+
+            assertThat(file.reads()).extracting(CountingInputFile.Read::offset, CountingInputFile.Read::length)
+                    .containsExactly(tuple((long) OFFSET, canonicalHeader), tuple((long) OFFSET, filter.length));
+            assertThat(read.blocks()).isNull();
+            assertThat(read.header().numBytes()).isEqualTo(NUM_BYTES);
+            assertThat(read.mightContain(present)).isTrue();
+        }
+
+        @Test
+        void aFooterLengthNoHeaderLayoutFitsIsReadWhole() throws Exception {
+            byte[] filter = filter(NUM_BYTES);
+            int length = filter.length + 1;
+            CountingInputFile file = file(filter, 1);
+            long present = XxHash64.hash(7);
+
+            BloomFilter read = source(file, length, present).forColumn(0);
+
+            assertThat(file.reads()).extracting(CountingInputFile.Read::offset, CountingInputFile.Read::length)
+                    .containsExactly(tuple((long) OFFSET, length));
+            assertThat(read.blocks()).isNull();
+            assertThat(read.mightContain(present)).isTrue();
+        }
+
+        @Test
+        void thePlanRecordsTheHashesEqualitiesProbeAndMembershipTestsWhole() throws IOException {
+            // Every literal lies within its column's statistics, so each leaf asks for a filter.
+            // `name` is probed by a membership test too, so its filter is needed whole.
+            ResolvedPredicate filter = FilterPredicateResolver.resolve(FilterPredicate.or(
+                    FilterPredicate.eq("code", 1), FilterPredicate.eq("code", 4),
+                    FilterPredicate.eq("name", "x"), FilterPredicate.in("name", "w", "v")), schema);
+            BloomFilterPruningPlan plan = new BloomFilterPruningPlan(rowGroup);
+
+            RowGroupFilterEvaluator.planRowGroup(filter, rowGroup, plan, UNNAMED, BoundsReadability.ALL,
+                    new RowGroupFilterEvaluator.LeafDecisions());
+
+            BloomFilterProbes probes = plan.probes();
+            assertThat(probes.columns().stream().toArray()).containsExactly(NAME_COLUMN, CODE_COLUMN);
+            assertThat(probes.hashes(CODE_COLUMN)).containsExactly(XxHash64.hash(1), XxHash64.hash(4));
+            assertThat(probes.hashes(NAME_COLUMN)).isNull();
+        }
+
+        /// A source over the single-column row group whose filter of `length` bytes lies at
+        /// [#OFFSET], probed by equalities with `hashes` alone.
+        private static RowGroupBloomFilterSource source(InputFile file, int length, long... hashes) {
+            BitSet columns = new BitSet();
+            columns.set(0);
+            return new RowGroupBloomFilterSource(file, ByteSource.of(file), singleColumnRowGroup(OFFSET, length, ""),
+                    new BloomFilterProbes(columns, new long[][] { hashes }));
+        }
+
+        /// The block of a filter of [#NUM_BYTES] that `hash` selects.
+        private static int block(long hash) {
+            return SplitBlockBloomFilter.targetBlock(NUM_BYTES / SplitBlockBloomFilter.BYTES_PER_BLOCK, hash);
+        }
+
+        /// A filter of `numBytes`, sized for 3,000 values, holding the values 0 to 99, its header as
+        /// parquet-java writes it.
+        private static byte[] filter(int numBytes) throws Exception {
+            SplitBlockBloomFilterBuilder builder = SplitBlockBloomFilterBuilder.forDistinctValues(3_000, 0.01);
+            for (int value = 0; value < 100; value++) {
+                builder.insert(XxHash64.hash(value));
+            }
+            byte[] bitset = builder.toBytes();
+            assertThat(bitset).as("a filter of " + numBytes + " bytes").hasSize(numBytes);
+            byte[] header = parquetJavaHeader(numBytes);
+            byte[] filter = Arrays.copyOf(header, header.length + numBytes);
+            System.arraycopy(bitset, 0, filter, header.length, numBytes);
+            return filter;
+        }
+
+        /// A file holding `filter` at [#OFFSET], followed by `trailing` zero bytes.
+        private static CountingInputFile file(byte[] filter, int trailing) {
+            byte[] bytes = new byte[OFFSET + filter.length + trailing];
+            System.arraycopy(filter, 0, bytes, OFFSET, filter.length);
+            return new CountingInputFile(InputFile.of(ByteBuffer.wrap(bytes)));
+        }
+    }
+
+    /// A `BloomFilterHeader` naming `numBytes` of split-block, XXH64, uncompressed bitset, as
+    /// parquet-java writes it.
+    private static byte[] parquetJavaHeader(int numBytes) throws IOException {
+        BloomFilterHeader header = new BloomFilterHeader(numBytes,
+                BloomFilterAlgorithm.BLOCK(new SplitBlockAlgorithm()),
+                BloomFilterHash.XXHASH(new XxHash()),
+                BloomFilterCompression.UNCOMPRESSED(new Uncompressed()));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Util.writeBloomFilterHeader(header, out);
+        return out.toByteArray();
+    }
+
     /// Bloom-filter pruning for FLOAT and DOUBLE columns containing only `-0.0`, against
     /// `bloom_filter_signed_zero_test.parquet`.
     ///
@@ -483,12 +680,8 @@ class BloomFilterPushDownTest {
         ByteArrayOutputStream bitset = new ByteArrayOutputStream();
         reference.writeTo(bitset); // bitset only — the header is written separately below
 
-        BloomFilterHeader header = new BloomFilterHeader(bitset.size(),
-                BloomFilterAlgorithm.BLOCK(new SplitBlockAlgorithm()),
-                BloomFilterHash.XXHASH(new XxHash()),
-                BloomFilterCompression.UNCOMPRESSED(new Uncompressed()));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Util.writeBloomFilterHeader(header, out);
+        out.write(parquetJavaHeader(bitset.size()));
         bitset.writeTo(out);
         return out.toByteArray();
     }
@@ -501,13 +694,19 @@ class BloomFilterPushDownTest {
     }
 
     private static RowGroup singleColumnRowGroup(long bloomOffset, String filePath) {
+        return singleColumnRowGroup(bloomOffset, null, filePath);
+    }
+
+    /// A single-column row group whose only column carries a bloom filter at `bloomOffset` of
+    /// `bloomLength` bytes, `null` where the footer gives no length.
+    private static RowGroup singleColumnRowGroup(long bloomOffset, Integer bloomLength, String filePath) {
         ColumnChunk template = rowGroup.columns().getFirst();
         ColumnMetaData md = template.metaData();
         ColumnMetaData withBloom = new ColumnMetaData(
                 md.type(), md.encodings(), md.pathInSchema(), md.codec(),
                 md.numValues(), md.totalUncompressedSize(), md.totalCompressedSize(),
                 md.keyValueMetadata(), md.dataPageOffset(), md.dictionaryPageOffset(),
-                md.statistics(), md.geospatialStatistics(), bloomOffset, null, md.encodingStats(), md.sizeStatistics());
+                md.statistics(), md.geospatialStatistics(), bloomOffset, bloomLength, md.encodingStats(), md.sizeStatistics());
         ColumnChunk chunk = new ColumnChunk(withBloom, template.offsetIndexOffset(),
                 template.offsetIndexLength(), template.columnIndexOffset(),
                 template.columnIndexLength(), filePath);

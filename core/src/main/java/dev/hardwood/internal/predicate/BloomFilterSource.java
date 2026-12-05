@@ -20,4 +20,11 @@ public interface BloomFilterSource {
     /// Returns the bloom filter for the given original column index, or `null` if the column chunk
     /// carries none. Implementations may read lazily and cache the result (including absence).
     BloomFilter forColumn(int columnIndex) throws IOException;
+
+    /// As [#forColumn], for a probe of `hash` alone: the filter returned need hold only the block
+    /// `hash` selects. An equality asks through this with the hash it then probes, a membership
+    /// test through [#forColumn].
+    default BloomFilter forHash(int columnIndex, long hash) throws IOException {
+        return forColumn(columnIndex);
+    }
 }

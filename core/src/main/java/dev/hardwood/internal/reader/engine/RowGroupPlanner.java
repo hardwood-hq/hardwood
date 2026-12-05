@@ -19,6 +19,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.io.HeldBytes;
+import dev.hardwood.internal.predicate.BloomFilterProbes;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.fetch.FileRange;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
@@ -181,7 +182,7 @@ final class RowGroupPlanner {
                 chunks[c] = rg.columns().get(ordinals.fileOrdinal(schemas[c].columnIndex()));
             }
             UnitListing u = new UnitListing(file, fileIndex, fileSchema, ordinals, rg, kept.fileRowGroupIndex(),
-                    from + listings.size(), sequence, kept.alwaysMatches(), kept.leafDecisions(), kept.bloomFilterColumns(),
+                    from + listings.size(), sequence, kept.alwaysMatches(), kept.leafDecisions(), kept.bloomFilters(),
                     chunks, first == 0 && end == rg.numRows() ? RowRanges.ALL : RowRanges.range(first, end));
             budget -= end - leading;
             sequence += rg.numRows();
@@ -211,7 +212,7 @@ final class RowGroupPlanner {
     private IndexWindow.Member member(UnitListing u, RowGroupPruning.FilteredRowGroup kept) {
         RowGroup rg = kept.rowGroup();
         if (!u.storedInThisFile()) {
-            return new IndexWindow.Member(rg, kept.fileRowGroupIndex(), new BitSet(), new BitSet(), new BitSet());
+            return new IndexWindow.Member(rg, kept.fileRowGroupIndex(), new BitSet(), new BitSet(), BloomFilterProbes.NONE);
         }
         BitSet columnIndexes = RowGroupPruning.columnIndexColumns(u, pruning.pageFiltering(u));
         BitSet offsetIndexes = (BitSet) columnIndexes.clone();
@@ -225,7 +226,7 @@ final class RowGroupPlanner {
                 offsetIndexes.clear(o);
             }
         }
-        return new IndexWindow.Member(rg, kept.fileRowGroupIndex(), offsetIndexes, columnIndexes, u.bloomFilterColumns());
+        return new IndexWindow.Member(rg, kept.fileRowGroupIndex(), offsetIndexes, columnIndexes, u.bloomFilters());
     }
 
     /// Adds the units of `listings`, the first at `from`, a window at a time: fetches the
