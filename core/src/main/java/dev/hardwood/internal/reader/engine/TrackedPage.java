@@ -137,11 +137,6 @@ final class TrackedPage {
         this.header = header;
     }
 
-    /// Its header, `null` until parsed and where it did not parse.
-    PageFormatProbe.HeaderAt header() {
-        return header;
-    }
-
     /// The page, on its decode's job: from its header as parsed before, or parsed here where it
     /// was not parsed before or did not parse, which fails with what the header's defect is, in the words every
     /// reader of a header uses ([PageFormatProbe#readHeader]).

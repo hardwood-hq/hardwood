@@ -17,7 +17,6 @@ package dev.hardwood.internal.reader.pipeline;
 public final class FlatSegment {
 
     final FlatCell cell;
-    final PageTask page;
     /// The page's kept records `[recordStart, recordEnd)`.
     final int recordStart;
     final int recordEnd;
@@ -32,9 +31,8 @@ public final class FlatSegment {
     /// segment's values as having none.
     boolean wroteIds;
 
-    FlatSegment(FlatCell cell, PageTask page, int recordStart, int recordEnd, int cellOffset) {
+    FlatSegment(FlatCell cell, int recordStart, int recordEnd, int cellOffset) {
         this.cell = cell;
-        this.page = page;
         this.recordStart = recordStart;
         this.recordEnd = recordEnd;
         this.cellOffset = cellOffset;

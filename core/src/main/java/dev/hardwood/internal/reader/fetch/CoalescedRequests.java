@@ -82,10 +82,6 @@ public final class CoalescedRequests {
             return this;
         }
 
-        boolean isEmpty() {
-            return size == 0;
-        }
-
         /// Plans the requests: joins overlapping ranges into extents, then merges consecutive
         /// extents under [CoalescingPolicy].
         public CoalescedRequests build() {

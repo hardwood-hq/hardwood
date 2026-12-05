@@ -110,10 +110,6 @@ final class TopLevelFieldMap {
                 }
                 return null;
             }
-
-            FieldDesc getChild(int ordinal) {
-                return children[ordinal];
-            }
         }
 
         /// @param field            the field the list reads: `schema` itself, or the bare

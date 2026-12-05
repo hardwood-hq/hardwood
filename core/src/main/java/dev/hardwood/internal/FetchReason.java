@@ -51,26 +51,6 @@ public final class FetchReason {
         return new Scope(previous);
     }
 
-    /// Captures the calling thread's current reason and returns a wrapped
-    /// `Runnable` that re-establishes it on its executing thread. Use at
-    /// any thread-handoff site (e.g. `CompletableFuture.runAsync`) where the
-    /// calling thread's reason should follow the work item to the worker
-    /// thread.
-    ///
-    /// If no reason is currently set, returns the original runnable unchanged
-    /// — the worker thread keeps whatever reason (if any) it already has.
-    public static Runnable bind(Runnable runnable) {
-        String captured = CURRENT.get();
-        if (captured == null) {
-            return runnable;
-        }
-        return () -> {
-            try (Scope ignored = set(captured)) {
-                runnable.run();
-            }
-        };
-    }
-
     public static final class Scope implements AutoCloseable {
 
         private final String previous;

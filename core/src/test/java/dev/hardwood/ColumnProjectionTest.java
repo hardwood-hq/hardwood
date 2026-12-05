@@ -83,7 +83,6 @@ public class ColumnProjectionTest {
             FileSchema schema = reader.getFileSchema();
             ProjectedSchema projected = ProjectedSchema.create(schema, ColumnProjection.all());
 
-            assertThat(projected.projectsAll()).isTrue();
             assertThat(projected.getProjectedColumnCount()).isEqualTo(2);
             assertThat(projected.toOriginalIndex(0)).isEqualTo(0);
             assertThat(projected.toOriginalIndex(1)).isEqualTo(1);
@@ -101,7 +100,6 @@ public class ColumnProjectionTest {
             // Select only id and name from the schema
             ProjectedSchema projected = ProjectedSchema.create(schema, ColumnProjection.columns("id", "name"));
 
-            assertThat(projected.projectsAll()).isFalse();
             assertThat(projected.getProjectedColumnCount()).isEqualTo(2);
             assertThat(projected.getProjectedColumn(0).name()).isEqualTo("id");
             assertThat(projected.getProjectedColumn(1).name()).isEqualTo("name");

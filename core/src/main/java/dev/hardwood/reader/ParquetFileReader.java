@@ -633,11 +633,6 @@ public class ParquetFileReader implements Closeable {
     // Internal builder bridges
     // ============================================================
 
-    RowReader buildRowReader(ColumnProjection projection, FilterPredicate filter, long maxRows)
-            throws IOException {
-        return buildRowReader(projection, filter, null, maxRows, 0L);
-    }
-
     RowReader buildRowReader(ColumnProjection projection, FilterPredicate filter,
                              RowGroupPredicate rowGroupFilter, long maxRows, long skip) throws IOException {
         return buildChild(() -> buildRowReaderUnderLock(projection, filter, rowGroupFilter, maxRows, skip));
@@ -766,10 +761,6 @@ public class ParquetFileReader implements Closeable {
         return trackedChild(read, reader);
     }
 
-    ColumnReader buildColumnReader(String columnName, FilterPredicate filter) throws IOException {
-        return buildColumnReader(columnName, filter, null, AUTO_BATCH_SIZE, 0, 0);
-    }
-
     ColumnReader buildColumnReader(
             String columnName, FilterPredicate filter, RowGroupPredicate rowGroupFilter, int batchSize,
             long head, long skip) throws IOException {
@@ -779,10 +770,6 @@ public class ParquetFileReader implements Closeable {
         schema.getColumn(columnName);
         return buildSingleColumnReader(ColumnRequests.of(ColumnProjection.columns(columnName)), filter,
                 rowGroupFilter, batchSize, head, skip);
-    }
-
-    ColumnReader buildColumnReader(int columnIndex, FilterPredicate filter) throws IOException {
-        return buildColumnReader(columnIndex, filter, null, AUTO_BATCH_SIZE, 0, 0);
     }
 
     ColumnReader buildColumnReader(
@@ -801,10 +788,6 @@ public class ParquetFileReader implements Closeable {
         int payloadIndex = read.payload().requestedColumn(0);
         ColumnSchema column = schema.getColumn(read.payload().toOriginalIndex(payloadIndex));
         return new ColumnReader(read.cursor(), payloadIndex, read.layers()[column.columnIndex()], column, false);
-    }
-
-    ColumnReaders buildColumnReaders(ColumnProjection projection, FilterPredicate filter) throws IOException {
-        return buildColumnReaders(projection, filter, null, AUTO_BATCH_SIZE, 0, 0);
     }
 
     ColumnReaders buildColumnReaders(
