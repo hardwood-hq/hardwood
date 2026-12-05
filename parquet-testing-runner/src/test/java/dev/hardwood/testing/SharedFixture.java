@@ -67,7 +67,11 @@ final class SharedFixture {
             }
 
             try {
-                produceAndPublish(target, parent, producer);
+                // The fork that held the claim before may have published the fixture and
+                // released its claim between this fork's check above and its claim
+                if (!Files.exists(target)) {
+                    produceAndPublish(target, parent, producer);
+                }
             }
             finally {
                 Files.deleteIfExists(claim);
