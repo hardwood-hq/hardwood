@@ -239,6 +239,7 @@ gh pr view <N> --json headRepositoryOwner,headRepository,headRefName,isCrossRepo
 ## 3. Message rules (apply to every commit you create)
 
 - First line begins with the issue key: `#853 Separate the S3 network fetcher from range-cache dispatch`.
+  A small fix without an issue begins with `[build]`, `[docs]`, `[infra]` or `[release]` instead (CLAUDE.md, Contributions).
 - Body explains **why**, not what. A short paragraph, not a bullet list. Drop ephemeral detail —
   slips fixed within the branch, interim states, how the change was developed.
 - Always pass multi-paragraph messages via `-F -` and a heredoc. `-m` mangles blank lines:
