@@ -144,6 +144,8 @@ end, and the buffers its task holds while it runs.
 - **Free-holder races.** A decode that takes a free holder another decode's claim counted on makes that one draw past its claim until the first settles: the ledger overstates by at most a holder for that window.
 - **Nested columns' unfound pages.** Only flat columns have a frontier entry for the pages the read has not found yet, so a decode ahead can take room a nested column's next page needs.
 - **Not charged yet.** Decode tasks within `DecodeBuffers.RETAINED_BYTES` and the buffer sets each thread keeps; the first window of a dictionary batch, which its consumer builds lazily; per-object overheads (headers, pointer arrays, the per-page objects of a read). Memory the consumer owns (detached batches, returned strings and arrays) is outside the quota by definition.
+- **A masked page's kept levels.** A masked page decoded through levels keeps copies of its levels and record starts for its kept values, an `int` per kept value each, on pages at the edges of a filter's ranges; nothing charges them. Charging them needs the mask where the page is charged, before decode, or a second charge point in the trim. Either changes when a filtered read reaches its limit.
+- **Two charges of one dictionary.** `WorkingSet.dictionary(int, int)`, charged as a dictionary page is parsed, charges a binary dictionary about four bytes per entry more than `dictionary(Dictionary)`, charged for one pruning parsed. Aligning them changes when a read reaches its limit.
 
 - **Pages decoded through levels.** A nested page's batches depend on its records, which its
   header does not give; the reserve and charge take an upper bound from its value count.
