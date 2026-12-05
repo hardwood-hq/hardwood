@@ -111,6 +111,6 @@ rules are the `n300-profiling` skill's, and hold for `ryzen-9950x` too; follow t
 |---|---|---|
 | `REFUSED: inside the nightly job's window` | 02:30–06:30 box time | Offer to run after 06:30. |
 | `REFUSED: a JVM runs on the box` / `the clock is pinned by someone else` | another session measures | Report what runs; don't touch it. |
-| `REFUSED: the nightly job holds its lock` | a night or backfill is running | Report it; `ssh … 'tail -3 ~/nightly/backfill.out'` shows a backfill's progress. |
+| `REFUSED: the box's lease is held: <holder>` | a night, backfill, build or other session's measurement is running | Report the holder; for a night or backfill, `ssh … 'tail -3 ~/nightly/backfill.out'` shows a backfill's progress. |
 | `FAILED: the build of <sha> failed` | the commit does not build | Show the tail of the build log it names. |
 | `FAILED: the benchmarks … have no charts/against-history.py` | hardwood-benchmarks' `main` predates the comparison script | Rerun with `BENCH_REF=origin/<branch>` in the `bash -lc` environment. |
