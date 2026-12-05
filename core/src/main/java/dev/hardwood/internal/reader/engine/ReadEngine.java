@@ -45,8 +45,8 @@ import dev.hardwood.schema.FileSchema;
 /// - [RangeFetcher] fetches each range the read requests ([RangeFetch]) and releases it once its
 ///   last reader is done.
 /// - [HeaderScanner] scans each column chunk without an OffsetIndex header by header.
-/// - [PageTracker] tracks each page of a batched unit ([TrackedPage]) until its bytes, its dictionary and
-///   its placement are there, and starts its decode then.
+/// - [PageTracker] tracks each page of a batched unit ([TrackedPage]) until its bytes and its dictionary
+///   are there, a flat page from its placement on, and starts its decode then.
 /// - [CellWriter] writes each column's pages into the cells of the batch plan: places them in page
 ///   order, decodes and fills them, and completes the cells into batches.
 /// - [ColumnContext] gives every part each decoded column's schema, working set and failure context.
