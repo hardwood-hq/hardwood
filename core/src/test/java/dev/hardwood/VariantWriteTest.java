@@ -157,8 +157,8 @@ public class VariantWriteTest {
     void setStructOnAVariantMapValueFails() throws IOException {
         assertWriteFails(row -> row.setInt("id", 0)
                         .setMap("renditions", map -> map
-                                .addEntry(entry -> entry.setString("key", "a").setStruct("value", v -> { }))),
-                "Field renditions.key_value.value is a VARIANT group; setStruct applies to a struct group");
+                                .addStringKey("a").setStructValue(v -> { })),
+                "Field renditions.key_value.value is a VARIANT group; setStructValue applies to a struct group");
     }
 
     @Test
@@ -166,14 +166,14 @@ public class VariantWriteTest {
         PqVariant variant = new PqVariantImpl(EMPTY_METADATA, TRUE_VALUE);
 
         FileSchema schema = FileSchema.builder("schema")
-                .map("renditions", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("renditions", RepetitionType.OPTIONAL,
+                        key -> key.primitive(LogicalType.string()),
                         value -> value.variant(RepetitionType.OPTIONAL))
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
             writer.rowWriter().writeRow(row -> row.setMap("renditions", map -> map
-                    .addEntry(e -> e.setString("key", "a").setVariant("value", variant))));
+                    .addStringKey("a").setVariantValue(variant)));
         }
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()));
@@ -381,12 +381,11 @@ public class VariantWriteTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .struct("meta", RepetitionType.OPTIONAL, meta -> meta
-                        .primitive("note", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL,
-                                col -> col.logicalType(LogicalType.string())))
+                        .primitive("note", LogicalType.string(), RepetitionType.OPTIONAL))
                 .variant("payload", RepetitionType.OPTIONAL)
                 .list("attachments", RepetitionType.OPTIONAL, element -> element.variant(RepetitionType.OPTIONAL))
-                .map("renditions", RepetitionType.OPTIONAL, PhysicalType.BYTE_ARRAY,
-                        key -> key.logicalType(LogicalType.string()),
+                .map("renditions", RepetitionType.OPTIONAL,
+                        key -> key.primitive(LogicalType.string()),
                         value -> value.variant(RepetitionType.OPTIONAL))
                 .build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema)) {
