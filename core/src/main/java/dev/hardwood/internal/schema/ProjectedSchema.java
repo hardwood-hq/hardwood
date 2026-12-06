@@ -43,7 +43,7 @@ import dev.hardwood.schema.SchemaNode;
 /// Either way, the columns a single request selects follow schema order among themselves.
 public final class ProjectedSchema {
 
-    private final FileSchema originalSchema;
+    private final SchemaPathResolver paths;
     private final int[] projectedToOriginal;   // projected index -> original index
     private final int[] originalToProjected;   // original index -> projected index (-1 if not projected)
     private final List<ColumnSchema> projectedColumns;
@@ -52,16 +52,16 @@ public final class ProjectedSchema {
     private final int[] requestedOriginals;    // requested position -> original index, repeats included
     private final int[] requestedToProjected;  // requested position -> projected index
 
-    private ProjectedSchema(FileSchema originalSchema, int[] projectedToOriginal, int[] projectedFieldIndices,
+    private ProjectedSchema(SchemaPathResolver paths, int[] projectedToOriginal, int[] projectedFieldIndices,
                             int[] requestByOriginal, int[] requestedOriginals) {
-        this.originalSchema = originalSchema;
+        this.paths = paths;
         this.projectedToOriginal = projectedToOriginal;
         this.projectedFieldIndices = projectedFieldIndices;
         this.requestByOriginal = requestByOriginal;
         this.requestedOriginals = requestedOriginals;
 
         int projectedCount = projectedToOriginal.length;
-        List<ColumnSchema> originalColumns = originalSchema.getColumns();
+        List<ColumnSchema> originalColumns = paths.schema().getColumns();
         this.originalToProjected = new int[originalColumns.size()];
         Arrays.fill(originalToProjected, -1);
         this.projectedColumns = new ArrayList<>(projectedCount);
@@ -113,31 +113,33 @@ public final class ProjectedSchema {
     /// @return the resolved projection
     /// @throws IllegalArgumentException if a requested name is not found in the schema
     public static ProjectedSchema create(FileSchema schema, ColumnRequests requests, boolean completeContainers) {
-        if (requests.requestsAll()) {
-            return createAllColumnsProjection(schema);
-        }
-        return resolve(schema, requests, completeContainers ? ContainerGroups.of(schema) : ContainerGroups.NONE);
+        return create(SchemaPathResolver.of(schema), requests,
+                completeContainers ? ContainerGroups.of(schema) : ContainerGroups.NONE);
     }
 
-    /// Resolves `requests` against `schema`, completing the groups `containers` lists: a reader
-    /// resolving many projections against one schema finds its container groups once.
+    /// Resolves `requests` against the schema `paths` indexes, completing the groups `containers`
+    /// lists: a reader resolving many projections against one schema indexes it and finds its
+    /// container groups once.
     ///
-    /// @param schema the file schema
+    /// @param paths the resolver of the file schema
     /// @param requests the requested names and leaf columns
-    /// @param containers the container groups of `schema` to complete, or [ContainerGroups#NONE]
+    /// @param containers the container groups of the schema to complete, or [ContainerGroups#NONE]
     ///        to keep the projection literal
     /// @return the resolved projection
     /// @throws IllegalArgumentException if a requested name is not found in the schema
-    public static ProjectedSchema create(FileSchema schema, ColumnRequests requests, ContainerGroups containers) {
+    public static ProjectedSchema create(SchemaPathResolver paths, ColumnRequests requests,
+            ContainerGroups containers) {
         if (requests.requestsAll()) {
-            return createAllColumnsProjection(schema);
+            return createAllColumnsProjection(paths);
         }
-        return resolve(schema, requests, containers);
+        return resolve(paths, requests, containers);
     }
 
     /// Requests may repeat or overlap: a column selected by several of them is projected once,
     /// and its field takes its position from the first.
-    private static ProjectedSchema resolve(FileSchema schema, ColumnRequests requests, ContainerGroups containers) {
+    private static ProjectedSchema resolve(SchemaPathResolver paths, ColumnRequests requests,
+            ContainerGroups containers) {
+        FileSchema schema = paths.schema();
         int originalCount = schema.getColumnCount();
         int fieldCount = schema.getRootNode().children().size();
         int[] requestByOriginal = new int[originalCount];
@@ -152,8 +154,8 @@ public final class ProjectedSchema {
         for (int request = 0; request < names.size() + columns.length; request++) {
             leaves.clear();
             int[] fields = request < names.size()
-                    ? resolveColumn(schema, names.get(request), leaves)
-                    : new int[] { resolveLeaf(schema, columns[request - names.size()], leaves) };
+                    ? resolveColumn(paths, names.get(request), leaves)
+                    : new int[] { resolveLeaf(paths, columns[request - names.size()], leaves) };
             for (int field : fields) {
                 if (requestByField[field] < 0) {
                     requestByField[field] = request;
@@ -199,7 +201,7 @@ public final class ProjectedSchema {
             }
         }
 
-        return new ProjectedSchema(schema, projectedToOriginal, sortedByRequest(fieldKeys), requestByOriginal,
+        return new ProjectedSchema(paths, projectedToOriginal, sortedByRequest(fieldKeys), requestByOriginal,
                 requested.stream().mapToInt(Integer::intValue).toArray());
     }
 
@@ -228,13 +230,17 @@ public final class ProjectedSchema {
                 original -> leading.toProjectedIndex(original) >= 0);
         int[] leadingFields = leading.projectedFieldIndices;
         int[] fieldIndices = Arrays.copyOf(leadingFields, all.projectedFieldIndices.length);
+        boolean[] leads = new boolean[all.paths.schema().getRootNode().children().size()];
+        for (int field : leadingFields) {
+            leads[field] = true;
+        }
         int next = leadingFields.length;
         for (int field : all.projectedFieldIndices) {
-            if (!contains(leadingFields, field)) {
+            if (!leads[field]) {
                 fieldIndices[next++] = field;
             }
         }
-        return new ProjectedSchema(all.originalSchema, projectedToOriginal, fieldIndices, all.requestByOriginal,
+        return new ProjectedSchema(all.paths, projectedToOriginal, fieldIndices, all.requestByOriginal,
                 all.requestedOriginals);
     }
 
@@ -256,17 +262,9 @@ public final class ProjectedSchema {
         return partitioned;
     }
 
-    private static boolean contains(int[] values, int value) {
-        for (int candidate : values) {
-            if (candidate == value) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /// Creates a projection that includes all columns.
-    private static ProjectedSchema createAllColumnsProjection(FileSchema schema) {
+    private static ProjectedSchema createAllColumnsProjection(SchemaPathResolver paths) {
+        FileSchema schema = paths.schema();
         int columnCount = schema.getColumnCount();
         int[] projectedToOriginal = new int[columnCount];
         for (int i = 0; i < columnCount; i++) {
@@ -280,7 +278,7 @@ public final class ProjectedSchema {
         }
 
         // A single request selects every column.
-        return new ProjectedSchema(schema, projectedToOriginal, projectedFieldIndices, new int[columnCount],
+        return new ProjectedSchema(paths, projectedToOriginal, projectedFieldIndices, new int[columnCount],
                 projectedToOriginal);
     }
 
@@ -290,10 +288,10 @@ public final class ProjectedSchema {
     /// field it names, in schema order.
     ///
     /// @return the indices of the top-level fields the name selects from
-    private static int[] resolveColumn(FileSchema schema, String name, List<Integer> leaves) {
-        List<SchemaPathResolver.Resolution> resolutions = SchemaPathResolver.resolveAll(schema, name);
+    private static int[] resolveColumn(SchemaPathResolver paths, String name, List<Integer> leaves) {
+        List<SchemaPathResolver.Resolution> resolutions = paths.resolveAll(name);
         if (resolutions.isEmpty()) {
-            if (SchemaPathResolver.resolve(schema, name).blockedByPrimitive()) {
+            if (paths.resolve(name).blockedByPrimitive()) {
                 throw new IllegalArgumentException("Cannot navigate into primitive column: " + name);
             }
             throw new IllegalArgumentException("Column not found: " + name);
@@ -309,32 +307,10 @@ public final class ProjectedSchema {
     /// Adds the leaf column at `column` to `leaves`.
     ///
     /// @return the index of the top-level field holding the column
-    private static int resolveLeaf(FileSchema schema, int column, List<Integer> leaves) {
-        Objects.checkIndex(column, schema.getColumnCount());
+    private static int resolveLeaf(SchemaPathResolver paths, int column, List<Integer> leaves) {
+        Objects.checkIndex(column, paths.schema().getColumnCount());
         leaves.add(column);
-        List<SchemaNode> children = schema.getRootNode().children();
-        int firstColumn = 0;
-        for (int i = 0; i < children.size(); i++) {
-            firstColumn += leafCount(children.get(i));
-            if (column < firstColumn) {
-                return i;
-            }
-        }
-        throw new IllegalStateException("No top-level field holds column " + column);
-    }
-
-    /// The number of leaf columns under `node`.
-    private static int leafCount(SchemaNode node) {
-        return switch (node) {
-            case SchemaNode.PrimitiveNode prim -> 1;
-            case SchemaNode.GroupNode group -> {
-                int count = 0;
-                for (SchemaNode child : group.children()) {
-                    count += leafCount(child);
-                }
-                yield count;
-            }
-        };
+        return paths.topLevelField(column);
     }
 
     /// Recursively collects all column indices under a schema node.
@@ -368,7 +344,13 @@ public final class ProjectedSchema {
 
     /// Returns the original file schema.
     public FileSchema getOriginalSchema() {
-        return originalSchema;
+        return paths.schema();
+    }
+
+    /// Returns the resolver of the original file schema, which resolves names and column paths
+    /// against it.
+    public SchemaPathResolver paths() {
+        return paths;
     }
 
     /// Returns the number of projected columns.

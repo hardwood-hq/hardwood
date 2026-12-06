@@ -33,6 +33,7 @@ import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryBatchValuesFixtures;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.schema.ProjectedSchema;
+import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.SchemaElement;
@@ -673,7 +674,7 @@ class BatchMatcherOracleTest {
     }
 
     private static BitSet compiledSurvivors(ResolvedPredicate predicate, Workload w) {
-        RowMatcher matcher = RecordFilterCompiler.compile(predicate, w.schema,
+        RowMatcher matcher = RecordFilterCompiler.compile(predicate, SchemaPathResolver.of(w.schema),
                 w.projection::toProjectedIndex, null);
         BitSet out = new BitSet(N);
         for (int i = 0; i < N; i++) {

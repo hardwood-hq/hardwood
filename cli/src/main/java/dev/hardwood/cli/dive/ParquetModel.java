@@ -30,6 +30,7 @@ import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.DictionaryParser;
 import dev.hardwood.internal.reader.plan.ColumnIndexBuffers;
 import dev.hardwood.internal.reader.plan.RowGroupIndexBuffers;
+import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.internal.thrift.ColumnIndexReader;
 import dev.hardwood.internal.thrift.OffsetIndexReader;
 import dev.hardwood.internal.thrift.ThriftCompactReader;
@@ -59,6 +60,8 @@ public final class ParquetModel implements AutoCloseable {
     private final ParquetFileReader reader;
     private final FileMetaData metadata;
     private final FileSchema schema;
+    /// Resolves the column paths the screens label levels by, indexing the schema once
+    private final SchemaPathResolver paths;
     private final Facts facts;
     /// Cumulative row counts, one entry longer than the row-group list:
     /// `rowGroupFirstRows[i]` is the absolute index of row group `i`'s first
@@ -114,6 +117,7 @@ public final class ParquetModel implements AutoCloseable {
         this.reader = reader;
         this.metadata = reader.getFileMetaData();
         this.schema = reader.getFileSchema();
+        this.paths = SchemaPathResolver.of(this.schema);
         this.facts = computeFacts();
         this.rowGroupFirstRows = computeRowGroupFirstRows();
     }
@@ -155,6 +159,10 @@ public final class ParquetModel implements AutoCloseable {
 
     public FileSchema schema() {
         return schema;
+    }
+
+    public SchemaPathResolver paths() {
+        return paths;
     }
 
     /// Set of every group node's dotted path in the schema. Cached on first

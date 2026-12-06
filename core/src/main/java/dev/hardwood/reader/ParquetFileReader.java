@@ -50,6 +50,7 @@ import dev.hardwood.internal.schema.ColumnRequests;
 import dev.hardwood.internal.schema.ContainerGroups;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.ReadProjection;
+import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.internal.util.Lazy;
 import dev.hardwood.jfr.FileOpenedEvent;
 import dev.hardwood.jfr.RowGroupByteRangeFilterEvent;
@@ -132,6 +133,9 @@ public class ParquetFileReader implements Closeable {
     /// The MAP, VARIANT and FILE groups of [#schema] a row read completes, found on the first
     /// row read rather than by each.
     private final Lazy<ContainerGroups> containerGroups;
+    /// Resolves the names and column paths of every read against [#schema], indexing it on the
+    /// first lookup rather than once per read.
+    private final SchemaPathResolver paths;
     private final HardwoodContextImpl context;
     private final boolean fixedListFastPathEnabled;
     private final boolean metadataFilteringEnabled;
@@ -175,6 +179,7 @@ public class ParquetFileReader implements Closeable {
         this.schema = firstFileFooter.schema();
         this.layers = Lazy.of(() -> NestedLevelComputer.computeLayers(schema));
         this.containerGroups = Lazy.of(() -> ContainerGroups.of(schema));
+        this.paths = SchemaPathResolver.of(schema);
         this.context = context;
         this.fixedListFastPathEnabled = fixedListFastPathEnabled;
         this.metadataFilteringEnabled = metadataFilteringEnabled;
@@ -653,9 +658,9 @@ public class ParquetFileReader implements Closeable {
         // filter reaches a column the read does not expose. See
         // `_designs/RECORD_FILTERING.md`.
         ReadProjection readProjection = resolved == null
-                ? ReadProjection.of(ProjectedSchema.create(schema, ColumnRequests.of(projection),
+                ? ReadProjection.of(ProjectedSchema.create(paths, ColumnRequests.of(projection),
                         containerGroups.get()))
-                : ReadProjection.withPredicateColumns(schema, ColumnRequests.of(projection),
+                : ReadProjection.withPredicateColumns(paths, ColumnRequests.of(projection),
                         PredicateView.predicateColumns(resolved), containerGroups.get());
 
         PreparedRead read = prepare(filteredRowGroups, readProjection, resolved, metadataFilteringEnabled,
@@ -706,7 +711,7 @@ public class ParquetFileReader implements Closeable {
         }
         long skip = Math.max(0, rowsInSubset - tailRows);
 
-        ProjectedSchema projectedSchema = ProjectedSchema.create(schema, ColumnRequests.of(projection),
+        ProjectedSchema projectedSchema = ProjectedSchema.create(paths, ColumnRequests.of(projection),
                 containerGroups.get());
         PreparedRead read = prepare(subset, ReadProjection.of(projectedSchema), null, true, 0, skip);
         return createRowReader(read, schema, ReadProjection.of(projectedSchema), null, read.leadingRows(),
@@ -726,8 +731,8 @@ public class ParquetFileReader implements Closeable {
             return null;
         }
         try {
-            ResolvedPredicate resolved = FilterPredicateResolver.resolve(filter, schema);
-            FilterPredicateResolver.requireDistinctlyNamedPaths(resolved, schema);
+            ResolvedPredicate resolved = FilterPredicateResolver.resolve(filter, paths);
+            FilterPredicateResolver.requireDistinctlyNamedPaths(resolved, paths);
             return resolved;
         }
         catch (ParquetReadException e) {
@@ -829,7 +834,7 @@ public class ParquetFileReader implements Closeable {
         RowBounds bounds = RowBounds.of(head, skip, resolved != null);
 
         if (resolved == null) {
-            return openRead(ReadProjection.of(ProjectedSchema.create(schema, requests, false)), null,
+            return openRead(ReadProjection.of(ProjectedSchema.create(paths, requests, ContainerGroups.NONE)), null,
                     rowGroups, batchSize, bounds);
         }
 
@@ -838,7 +843,7 @@ public class ParquetFileReader implements Closeable {
         // row-aligned regardless of per-column page-skip capability), then
         // compact each exposed column to the matching records per batch.
         // The columnar paths read individual leaves, so the projection stays literal.
-        ReadProjection readProjection = ReadProjection.withPredicateColumns(schema, requests,
+        ReadProjection readProjection = ReadProjection.withPredicateColumns(paths, requests,
                 PredicateView.predicateColumns(resolved), ContainerGroups.NONE);
         return openRead(readProjection, resolved, rowGroups, batchSize, bounds);
     }

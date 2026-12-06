@@ -30,6 +30,7 @@ import dev.hardwood.cli.internal.Sizes;
 import dev.hardwood.cli.internal.Strings;
 import dev.hardwood.cli.internal.table.RowTable;
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.internal.thrift.OffsetIndexReader;
 import dev.hardwood.internal.thrift.ThriftCompactReader;
 import dev.hardwood.metadata.ColumnChunk;
@@ -113,6 +114,7 @@ public class InspectColumnsCommand implements Command<CommandInvocation> {
     private CommandResult printColumnDetail(FileMetaData metadata, FileSchema schema, InputFile inputFile)
             throws IOException {
         List<ColumnSchema> matches = findColumns(schema);
+        SchemaPathResolver paths = SchemaPathResolver.of(schema);
         if (matches.isEmpty()) {
             System.err.println("No such column: " + column);
             return CommandResult.FAILURE;
@@ -143,7 +145,7 @@ public class InspectColumnsCommand implements Command<CommandInvocation> {
             if (chunk == null) {
                 continue;
             }
-            LevelSummary summary = LevelSummary.of(schema, columnSchema, chunk.metaData());
+            LevelSummary summary = LevelSummary.of(paths, columnSchema, chunk.metaData());
             rows.add(detailRow(rg, chunk, summary, inputFile));
             if (summary.mismatch() != null) {
                 mismatches.add(Fmt.fmt("RG #%d  declared vs actual: %s", rg, summary.mismatch()));
@@ -306,6 +308,7 @@ public class InspectColumnsCommand implements Command<CommandInvocation> {
         // Keyed by column index, the chunk's position in its row group: two sibling columns may
         // share a path
         ColumnSize[] byColumn = new ColumnSize[schema.getColumnCount()];
+        SchemaPathResolver paths = SchemaPathResolver.of(schema);
 
         for (int rg = 0; rg < metadata.rowGroups().size(); rg++) {
             List<ColumnChunk> chunks = metadata.rowGroups().get(rg).columns();
@@ -319,7 +322,7 @@ public class InspectColumnsCommand implements Command<CommandInvocation> {
                 // dictionary's denominator. A column is reported as a whole
                 // only if every one of its chunks yields a figure: a partial
                 // sum reads as a real total and understates it.
-                LevelSummary summary = LevelSummary.of(schema, columnSchema, cmd);
+                LevelSummary summary = LevelSummary.of(paths, columnSchema, cmd);
                 long unencoded = summary.hasUnencoded() ? summary.unencodedBytes() : -1;
                 long entries = dictionaryEntries(cc, inputFile, rg);
                 long denominator = dictionaryDenominator(summary, cmd);

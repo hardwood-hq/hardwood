@@ -40,27 +40,31 @@ final class FilterConverter {
     /// @return the equivalent Hardwood predicate
     /// @throws UnsupportedOperationException if the predicate type is not supported
     static dev.hardwood.reader.FilterPredicate convert(FilterPredicate predicate, FileSchema schema) {
+        return convert(predicate, SchemaPathResolver.of(schema));
+    }
+
+    private static dev.hardwood.reader.FilterPredicate convert(FilterPredicate predicate, SchemaPathResolver paths) {
         return switch (predicate) {
             case Operators.Eq<?> p -> convertComparison(p.getColumn(), p.getValue(),
-                    dev.hardwood.reader.FilterPredicate.Operator.EQ, schema);
+                    dev.hardwood.reader.FilterPredicate.Operator.EQ, paths);
             case Operators.NotEq<?> p -> convertComparison(p.getColumn(), p.getValue(),
-                    dev.hardwood.reader.FilterPredicate.Operator.NOT_EQ, schema);
+                    dev.hardwood.reader.FilterPredicate.Operator.NOT_EQ, paths);
             case Operators.Lt<?> p -> convertComparison(p.getColumn(), p.getValue(),
-                    dev.hardwood.reader.FilterPredicate.Operator.LT, schema);
+                    dev.hardwood.reader.FilterPredicate.Operator.LT, paths);
             case Operators.LtEq<?> p -> convertComparison(p.getColumn(), p.getValue(),
-                    dev.hardwood.reader.FilterPredicate.Operator.LT_EQ, schema);
+                    dev.hardwood.reader.FilterPredicate.Operator.LT_EQ, paths);
             case Operators.Gt<?> p -> convertComparison(p.getColumn(), p.getValue(),
-                    dev.hardwood.reader.FilterPredicate.Operator.GT, schema);
+                    dev.hardwood.reader.FilterPredicate.Operator.GT, paths);
             case Operators.GtEq<?> p -> convertComparison(p.getColumn(), p.getValue(),
-                    dev.hardwood.reader.FilterPredicate.Operator.GT_EQ, schema);
-            case Operators.In<?> p -> convertIn(p, schema);
-            case Operators.NotIn<?> p -> dev.hardwood.reader.FilterPredicate.not(convertIn(p, schema));
+                    dev.hardwood.reader.FilterPredicate.Operator.GT_EQ, paths);
+            case Operators.In<?> p -> convertIn(p, paths);
+            case Operators.NotIn<?> p -> dev.hardwood.reader.FilterPredicate.not(convertIn(p, paths));
             case Operators.And p -> dev.hardwood.reader.FilterPredicate.and(
-                    convert(p.getLeft(), schema), convert(p.getRight(), schema));
+                    convert(p.getLeft(), paths), convert(p.getRight(), paths));
             case Operators.Or p -> dev.hardwood.reader.FilterPredicate.or(
-                    convert(p.getLeft(), schema), convert(p.getRight(), schema));
+                    convert(p.getLeft(), paths), convert(p.getRight(), paths));
             case Operators.Not p -> dev.hardwood.reader.FilterPredicate.not(
-                    convert(p.getPredicate(), schema));
+                    convert(p.getPredicate(), paths));
             default -> throw new UnsupportedOperationException(
                     "Unsupported filter predicate type: " + predicate.getClass().getName());
         };
@@ -68,10 +72,10 @@ final class FilterConverter {
 
     private static dev.hardwood.reader.FilterPredicate convertComparison(
             Operators.Column<?> column, Object value,
-            dev.hardwood.reader.FilterPredicate.Operator op, FileSchema schema) {
+            dev.hardwood.reader.FilterPredicate.Operator op, SchemaPathResolver paths) {
         String columnName = column.getColumnPath().toDotString();
 
-        return switch (literal(columnName, value, schema)) {
+        return switch (literal(columnName, value, paths)) {
             case Integer v -> new dev.hardwood.reader.FilterPredicate.IntColumnPredicate(columnName, op, v);
             case Long v -> new dev.hardwood.reader.FilterPredicate.LongColumnPredicate(columnName, op, v);
             case Float v -> new dev.hardwood.reader.FilterPredicate.FloatColumnPredicate(columnName, op, v);
@@ -89,11 +93,11 @@ final class FilterConverter {
     /// reader refuses its `byte[]` part, as it refuses such a comparison literal. Hardwood has no
     /// boolean `in`, so boolean values are a disjunction of equalities.
     private static dev.hardwood.reader.FilterPredicate convertIn(
-            Operators.SetColumnFilterPredicate<?> predicate, FileSchema schema) {
+            Operators.SetColumnFilterPredicate<?> predicate, SchemaPathResolver paths) {
         String columnName = predicate.getColumn().getColumnPath().toDotString();
         Map<Class<?>, List<Object>> literalsByType = new LinkedHashMap<>();
         for (Object value : predicate.getValues()) {
-            Object literal = literal(columnName, value, schema);
+            Object literal = literal(columnName, value, paths);
             literalsByType.computeIfAbsent(literal.getClass(), type -> new ArrayList<>()).add(literal);
         }
         List<dev.hardwood.reader.FilterPredicate> parts = new ArrayList<>();
@@ -140,14 +144,14 @@ final class FilterConverter {
 
     /// The Hardwood literal for a parquet-java filter value: an `Integer`, `Long`, `Float`,
     /// `Double` or `Boolean` as it is, and a `Binary` as [#binaryLiteral] converts it.
-    private static Object literal(String columnName, Object value, FileSchema schema) {
+    private static Object literal(String columnName, Object value, SchemaPathResolver paths) {
         return switch (value) {
             case Integer v -> v;
             case Long v -> v;
             case Float v -> v;
             case Double v -> v;
             case Boolean v -> v;
-            case Binary v -> binaryLiteral(columnName, v.getBytesUnsafe(), schema);
+            case Binary v -> binaryLiteral(columnName, v.getBytesUnsafe(), paths);
             case null -> throw new IllegalArgumentException(
                     "Null filter values are not supported for column: " + columnName);
             default -> throw unsupportedValue(columnName, value);
@@ -163,8 +167,8 @@ final class FilterConverter {
     /// number on a binary `DECIMAL`, as the half on a `FLOAT16`, and as the bytes elsewhere.
     /// Hardwood's `byte[]` literal is the stored bytes on every column, so the first two convert
     /// to the `BigDecimal` and the `float` that compare as the value.
-    private static Object binaryLiteral(String columnName, byte[] bytes, FileSchema schema) {
-        SchemaNode.PrimitiveNode column = leaf(columnName, schema);
+    private static Object binaryLiteral(String columnName, byte[] bytes, SchemaPathResolver paths) {
+        SchemaNode.PrimitiveNode column = leaf(columnName, paths);
         LogicalType logicalType = column == null ? null : column.logicalType();
         if (logicalType instanceof LogicalType.DecimalType decimal && (column.type() == PhysicalType.BYTE_ARRAY
                 || column.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY)) {
@@ -180,8 +184,8 @@ final class FilterConverter {
 
     /// The leaf column at the dotted path, or `null` where there is none, which the reader reports
     /// when it resolves the converted predicate.
-    private static SchemaNode.PrimitiveNode leaf(String columnName, FileSchema schema) {
-        return SchemaPathResolver.resolve(schema, columnName).node() instanceof SchemaNode.PrimitiveNode leaf
+    private static SchemaNode.PrimitiveNode leaf(String columnName, SchemaPathResolver paths) {
+        return paths.resolve(columnName).node() instanceof SchemaNode.PrimitiveNode leaf
                 ? leaf
                 : null;
     }

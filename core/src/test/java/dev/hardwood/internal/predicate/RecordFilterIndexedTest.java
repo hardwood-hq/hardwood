@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.internal.schema.ProjectedSchema;
+import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.SchemaElement;
@@ -155,7 +156,7 @@ class RecordFilterIndexedTest {
     private static void assertEquivalent(ResolvedPredicate predicate, RowReader row, FileSchema schema,
             ProjectedSchema projection, boolean expected) {
         boolean compiledName = RecordFilterCompiler.compile(predicate, schema).test(row);
-        boolean compiledIndexed = RecordFilterCompiler.compile(predicate, schema, projection::toProjectedIndex, null).test(row);
+        boolean compiledIndexed = RecordFilterCompiler.compile(predicate, SchemaPathResolver.of(schema), projection::toProjectedIndex, null).test(row);
         assertThat(compiledName).as("compiled-name disagreed with expected for %s", predicate).isEqualTo(expected);
         assertThat(compiledIndexed).as("compiled-indexed disagreed with expected for %s", predicate).isEqualTo(expected);
     }

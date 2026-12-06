@@ -106,13 +106,13 @@ final class SelectionEngine {
                                   ResolvedPredicate resolved, CompiledBatchFilter compiled,
                                   IntPredicate nestedAt, int batchSize) {
         int columnCount = decoded.getProjectedColumnCount();
-        PredicateView.requireSupportedShredding(schema, decoded, resolved, nestedAt);
+        PredicateView.requireSupportedShredding(decoded, resolved, nestedAt);
         if (compiled != null) {
             BatchMatchMerger merger = new BatchMatchMerger(compiled.mergePlan(), columnCount, (batchSize + 63) >>> 6);
             return new SelectionEngine(merger, columnCount, null, null, batchSize);
         }
         PredicateView view = PredicateView.create(schema, layers, decoded, resolved, nestedAt);
-        RowMatcher matcher = RecordFilterCompiler.compile(resolved, schema, view::indexOf, view);
+        RowMatcher matcher = RecordFilterCompiler.compile(resolved, decoded.paths(), view::indexOf, view);
         return new SelectionEngine(null, columnCount, matcher, view, batchSize);
     }
 

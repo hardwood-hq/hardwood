@@ -20,7 +20,6 @@ import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.SizeStatistics;
 import dev.hardwood.metadata.Statistics;
 import dev.hardwood.schema.ColumnSchema;
-import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
 
 /// Derived view of a column chunk's size statistics: the repetition- and
@@ -98,16 +97,16 @@ public record LevelSummary(
     /// structure entirely for a required, non-repeated, fixed-width column,
     /// which would otherwise be the case least able to spare the figure.
     /// [#hasSizeStatistics()] reports whether the file recorded one.
-    public static LevelSummary of(FileSchema schema, ColumnSchema column, ColumnMetaData metaData) {
+    public static LevelSummary of(SchemaPathResolver paths, ColumnSchema column, ColumnMetaData metaData) {
         SizeStatistics statistics = metaData.sizeStatistics();
         int maxDefinitionLevel = column.maxDefinitionLevel();
         int maxRepetitionLevel = column.maxRepetitionLevel();
         List<LevelRow> definitionLevels = rows(
                 statistics != null ? statistics.definitionLevelHistogram() : null,
-                definitionLabels(schema, column), maxDefinitionLevel);
+                definitionLabels(paths, column), maxDefinitionLevel);
         List<LevelRow> repetitionLevels = rows(
                 statistics != null ? statistics.repetitionLevelHistogram() : null,
-                repetitionLabels(schema, column), maxRepetitionLevel);
+                repetitionLabels(paths, column), maxRepetitionLevel);
         // The format records an unencoded size only for BYTE_ARRAY, because for
         // every other type it is arithmetic rather than information: a fixed
         // width times the values that are actually stored. Computing it makes
@@ -123,7 +122,7 @@ public record LevelSummary(
                 column.type(),
                 maxDefinitionLevel,
                 maxRepetitionLevel,
-                firstRepeatedLevel(schema, column),
+                firstRepeatedLevel(paths, column),
                 definitionLevels,
                 repetitionLevels,
                 mismatch(metaData, statistics, definitionLevels, repetitionLevels,
@@ -467,8 +466,8 @@ public record LevelSummary(
 
     /// Definition level of the column's outermost repeated node, or 0 when it
     /// has none. Definition levels below it count records that hold no element.
-    private static int firstRepeatedLevel(FileSchema schema, ColumnSchema column) {
-        List<LevelNode> nodes = levelNodes(schema, column);
+    private static int firstRepeatedLevel(SchemaPathResolver paths, ColumnSchema column) {
+        List<LevelNode> nodes = levelNodes(paths, column);
         for (int index = 0; index < nodes.size(); index++) {
             if (nodes.get(index).repetitionType() == RepetitionType.REPEATED) {
                 return index + 1;
@@ -480,9 +479,9 @@ public record LevelSummary(
     /// Names each definition level `0..maxDefinitionLevel` by the node a
     /// value at that level failed to reach, so `websites empty` and
     /// `element null` replace bucket indices.
-    static String[] definitionLabels(FileSchema schema, ColumnSchema column) {
+    static String[] definitionLabels(SchemaPathResolver paths, ColumnSchema column) {
         int maxDefinitionLevel = column.maxDefinitionLevel();
-        List<LevelNode> nodes = levelNodes(schema, column);
+        List<LevelNode> nodes = levelNodes(paths, column);
         String[] labels = new String[maxDefinitionLevel + 1];
         for (int level = 0; level < maxDefinitionLevel; level++) {
             LevelNode node = nodes.get(level);
@@ -496,11 +495,11 @@ public record LevelSummary(
 
     /// Names each repetition level `0..maxRepetitionLevel`. Level 0 always
     /// starts a new record; level `i` continues the `i`-th repeated node.
-    static String[] repetitionLabels(FileSchema schema, ColumnSchema column) {
+    static String[] repetitionLabels(SchemaPathResolver paths, ColumnSchema column) {
         String[] labels = new String[column.maxRepetitionLevel() + 1];
         labels[0] = "new record";
         int level = 1;
-        for (LevelNode node : levelNodes(schema, column)) {
+        for (LevelNode node : levelNodes(paths, column)) {
             if (node.repetitionType() == RepetitionType.REPEATED && level < labels.length) {
                 labels[level] = node.dottedPath();
                 level++;
@@ -523,12 +522,12 @@ public record LevelSummary(
     /// exactly `maxDefinitionLevel` of them; a shorter list means the
     /// schema and the column's computed level disagree, which surfaces as
     /// an out-of-bounds read rather than a silently mislabelled histogram.
-    private static List<LevelNode> levelNodes(FileSchema schema, ColumnSchema column) {
+    private static List<LevelNode> levelNodes(SchemaPathResolver paths, ColumnSchema column) {
         List<LevelNode> nodes = new ArrayList<>();
         StringBuilder dotted = new StringBuilder();
         String parentName = null;
         // By the column's index rather than its path's names: two siblings may share a name
-        for (SchemaNode node : SchemaPathResolver.nodesOnPath(schema, column.columnIndex())) {
+        for (SchemaNode node : paths.nodesOnPath(column.columnIndex())) {
             String element = node.name();
             if (!dotted.isEmpty()) {
                 dotted.append('.');

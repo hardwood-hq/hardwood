@@ -29,6 +29,7 @@ import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ColumnRequests;
+import dev.hardwood.internal.schema.ContainerGroups;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.internal.variant.ShredLevel;
@@ -161,8 +162,9 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
                     null, new int[0], new ColumnSchema[0], indexByColumn,
                     flatCount, new int[0]);
         }
-        ProjectedSchema nestedProjection = ProjectedSchema.create(schema,
-                ColumnRequests.ofColumns(nestedColumns.stream().mapToInt(Integer::intValue).toArray()), false);
+        ProjectedSchema nestedProjection = ProjectedSchema.create(decoded.paths(),
+                ColumnRequests.ofColumns(nestedColumns.stream().mapToInt(Integer::intValue).toArray()),
+                ContainerGroups.NONE);
         int q = nestedProjection.getProjectedColumnCount();
         int[] nestedProjected = new int[q];
         ColumnSchema[] nestedSchemas = new ColumnSchema[q];
@@ -179,7 +181,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
             if (topLevel[columnIndex] >= 0) {
                 indexByColumn[columnIndex] = flatCount + topLevel[columnIndex];
             }
-            else if (isBelowVariant(schema, columnIndex)) {
+            else if (enclosingVariant(decoded.paths(), columnIndex) != null) {
                 indexByColumn[columnIndex] = variantLeafBase + variantLeafCount;
                 variantLeafCols[variantLeafCount++] = nestedProjection.toProjectedIndex(columnIndex);
             }
@@ -190,13 +192,9 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
                 variantLeafBase, Arrays.copyOf(variantLeafCols, variantLeafCount));
     }
 
-    private static boolean isBelowVariant(FileSchema schema, int columnIndex) {
-        return enclosingVariant(schema, columnIndex) != null;
-    }
-
     /// The outermost `VARIANT` group on `columnIndex`'s path, or `null` where there is none.
-    private static SchemaNode.GroupNode enclosingVariant(FileSchema schema, int columnIndex) {
-        for (SchemaNode node : SchemaPathResolver.nodesOnPath(schema, columnIndex)) {
+    private static SchemaNode.GroupNode enclosingVariant(SchemaPathResolver paths, int columnIndex) {
+        for (SchemaNode node : paths.nodesOnPath(columnIndex)) {
             if (node instanceof SchemaNode.GroupNode group && group.isVariant()) {
                 return group;
             }
@@ -211,14 +209,13 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
     /// checked as the repeated fields are built.
     ///
     /// @throws ParquetReadException if a `typed_value`'s type is not one the specification lists
-    static void requireSupportedShredding(FileSchema schema, ProjectedSchema decoded, ResolvedPredicate resolved,
-                                          IntPredicate nestedAt) {
+    static void requireSupportedShredding(ProjectedSchema decoded, ResolvedPredicate resolved, IntPredicate nestedAt) {
         Set<SchemaNode.GroupNode> checked = Collections.newSetFromMap(new IdentityHashMap<>());
         for (int columnIndex : predicateColumns(resolved)) {
             if (nestedAt.test(decoded.toProjectedIndex(columnIndex))) {
                 continue;
             }
-            SchemaNode.GroupNode variant = enclosingVariant(schema, columnIndex);
+            SchemaNode.GroupNode variant = enclosingVariant(decoded.paths(), columnIndex);
             if (variant != null && checked.add(variant)) {
                 ShredLevel.build(variant, decoded);
             }

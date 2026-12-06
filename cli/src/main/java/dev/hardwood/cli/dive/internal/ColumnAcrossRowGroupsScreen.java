@@ -132,7 +132,7 @@ public final class ColumnAcrossRowGroupsScreen {
             // one row per row group for one column. The unencoded size belongs
             // here for the same reason it belongs there — it is what says
             // whether a chunk is large because of its values or its encoding.
-            LevelSummary summary = LevelSummary.of(model.schema(), col, cmd);
+            LevelSummary summary = LevelSummary.of(model.paths(), col, cmd);
             long nullCount = summary.nullCount(stats);
             String nulls = nullCount >= 0 ? Fmt.fmt("%,d", nullCount) : Strings.ABSENT_VALUE;
             // Page count from OffsetIndex if present; without OI we'd need
