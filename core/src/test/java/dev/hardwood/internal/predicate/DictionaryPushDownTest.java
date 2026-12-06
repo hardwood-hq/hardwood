@@ -222,7 +222,7 @@ class DictionaryPushDownTest {
             assertThat(RowGroupFilterEvaluator.planRowGroup(or, rowGroup(), plan, UNNAMED,
                     BoundsReadability.ALL, new RowGroupFilterEvaluator.LeafDecisions()))
                     .isEqualTo(FilterDecision.MIGHT_MATCH);
-            assertThat(plan.columns().stream().toArray()).containsExactly(CATEGORY_COLUMN);
+            assertThat(plan.probes().columns().stream().toArray()).containsExactly(CATEGORY_COLUMN);
         }
 
         @Test

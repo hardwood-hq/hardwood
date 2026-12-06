@@ -67,7 +67,19 @@ public final class CoalescingPolicy {
     /// @param nextStart first byte of the range to add, at or after `end`
     /// @param nextEnd end of the range to add, exclusive
     public static boolean merges(long start, long end, long nextStart, long nextEnd, long maxSpan) {
-        return nextStart - end <= GAP_BYTES && nextEnd - start <= maxSpan;
+        return merges(start, end, nextStart, nextEnd, maxSpan, GAP_BYTES);
+    }
+
+    /// As [#merges(long, long, long, long, long)], bridging gaps of at most `gap`.
+    public static boolean merges(long start, long end, long nextStart, long nextEnd, long maxSpan, long gap) {
+        return nextStart - end <= gap && nextEnd - start <= maxSpan;
+    }
+
+    /// The largest gap bridged between Bloom-filter blocks, which a window requests in one round,
+    /// so that requests run concurrently rather than in turn.
+    public static int bloomBlockGapBytes() {
+        return InternalProperty.intValue("hardwood.internal.bloomBlockGapBytes", 64 * 1024, 0,
+                "a non-negative byte count");
     }
 
     /// Bytes `[start, end)` of the file one decoded column needs, before they are coalesced into
