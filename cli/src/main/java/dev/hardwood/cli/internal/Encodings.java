@@ -8,7 +8,12 @@
 package dev.hardwood.cli.internal;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -26,6 +31,17 @@ import dev.hardwood.metadata.PageType;
 /// the same chunk reads the same on both.
 public final class Encodings {
 
+    private static final Comparator<EncodingBreakdown> MIX_ORDER = Comparator
+            .comparingLong(EncodingBreakdown::compressedBytes).reversed()
+            .thenComparing(Comparator.comparingInt(EncodingBreakdown::pages).reversed())
+            .thenComparing(EncodingBreakdown::encoding);
+
+    /// Per-encoding count and compressed byte total across a column chunk's data
+    /// pages. `compressedBytes` is `-1` when derived from footer `encoding_stats`,
+    /// which records page counts without byte totals.
+    public record EncodingBreakdown(Encoding encoding, int pages, long compressedBytes) {
+    }
+
     private Encodings() {
     }
 
@@ -38,8 +54,7 @@ public final class Encodings {
     public static Set<Encoding> dataPages(ColumnMetaData metaData) {
         Set<Encoding> encodings = new TreeSet<>();
         for (PageEncodingStats stat : metaData.encodingStats()) {
-            if (stat.count() > 0
-                    && (stat.pageType() == PageType.DATA_PAGE || stat.pageType() == PageType.DATA_PAGE_V2)) {
+            if (stat.count() > 0 && isDataPage(stat.pageType())) {
                 encodings.add(stat.encoding());
             }
         }
@@ -51,6 +66,105 @@ public final class Encodings {
             encodings.remove(Encoding.BIT_PACKED);
         }
         return encodings;
+    }
+
+    /// Per-encoding page counts for the chunk's data pages from footer
+    /// `encoding_stats`, ordered by page count descending and then by enum order.
+    /// Returns an empty list when `encoding_stats` is absent or lists no data pages.
+    public static List<EncodingBreakdown> pageMix(ColumnMetaData metaData) {
+        Map<Encoding, Integer> counts = new EnumMap<>(Encoding.class);
+        for (PageEncodingStats stat : metaData.encodingStats()) {
+            if (stat.count() > 0 && isDataPage(stat.pageType())) {
+                counts.merge(stat.encoding(), stat.count(), Integer::sum);
+            }
+        }
+        if (counts.isEmpty()) {
+            return List.of();
+        }
+        List<EncodingBreakdown> mix = new ArrayList<>(counts.size());
+        for (Map.Entry<Encoding, Integer> entry : counts.entrySet()) {
+            mix.add(new EncodingBreakdown(entry.getKey(), entry.getValue(), -1L));
+        }
+        mix.sort(MIX_ORDER);
+        return List.copyOf(mix);
+    }
+
+    /// Per-encoding page counts and compressed byte totals across the data pages
+    /// in `headers` (ignoring dictionary and index pages), ordered by compressed
+    /// bytes descending so fallback bloat surfaces first.
+    public static List<EncodingBreakdown> pageMix(List<PageHeader> headers) {
+        Map<Encoding, MixAccumulator> byEncoding = new EnumMap<>(Encoding.class);
+        for (PageHeader header : headers) {
+            Encoding encoding = dataPageEncoding(header);
+            if (encoding == null) {
+                continue;
+            }
+            MixAccumulator acc = byEncoding.computeIfAbsent(encoding, ignored -> new MixAccumulator());
+            acc.pages++;
+            acc.compressedBytes += header.compressedPageSize();
+        }
+        if (byEncoding.isEmpty()) {
+            return List.of();
+        }
+        List<EncodingBreakdown> mix = new ArrayList<>(byEncoding.size());
+        for (Map.Entry<Encoding, MixAccumulator> entry : byEncoding.entrySet()) {
+            MixAccumulator acc = entry.getValue();
+            mix.add(new EncodingBreakdown(entry.getKey(), acc.pages, acc.compressedBytes));
+        }
+        mix.sort(MIX_ORDER);
+        return List.copyOf(mix);
+    }
+
+    /// Formats a page-encoding distribution as a comma-separated summary showing
+    /// page counts, shares, and (when read from page headers) compressed bytes.
+    public static String formatMix(List<EncodingBreakdown> mix) {
+        if (mix.isEmpty()) {
+            return Strings.ABSENT_VALUE;
+        }
+        long totalPages = 0;
+        boolean hasBytes = true;
+        for (EncodingBreakdown entry : mix) {
+            totalPages += entry.pages();
+            if (entry.compressedBytes() < 0) {
+                hasBytes = false;
+            }
+        }
+        StringBuilder out = new StringBuilder();
+        for (EncodingBreakdown entry : mix) {
+            if (!out.isEmpty()) {
+                out.append(", ");
+            }
+            out.append(entry.encoding().name())
+                    .append(' ')
+                    .append(entry.pages())
+                    .append(entry.pages() == 1 ? " page" : " pages")
+                    .append(" (")
+                    .append(percentage(entry.pages(), totalPages));
+            if (hasBytes) {
+                out.append(", ").append(Sizes.format(entry.compressedBytes()));
+            }
+            out.append(')');
+        }
+        return out.toString();
+    }
+
+    private static boolean isDataPage(PageType pageType) {
+        return pageType == PageType.DATA_PAGE || pageType == PageType.DATA_PAGE_V2;
+    }
+
+    private static Encoding dataPageEncoding(PageHeader header) {
+        if (header.type() == PageType.DATA_PAGE && header.dataPageHeader() != null) {
+            return header.dataPageHeader().encoding();
+        }
+        if (header.type() == PageType.DATA_PAGE_V2 && header.dataPageHeaderV2() != null) {
+            return header.dataPageHeaderV2().encoding();
+        }
+        return null;
+    }
+
+    private static final class MixAccumulator {
+        private int pages;
+        private long compressedBytes;
     }
 
     /// Whether the chunk records `encoding_stats`, and so whether

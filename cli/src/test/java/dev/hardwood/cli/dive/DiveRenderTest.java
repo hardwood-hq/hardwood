@@ -979,6 +979,7 @@ class DiveRenderTest {
         // column — the one thing `DICT` on its own cannot say.
         assertThat(frame.contains("DICT 100%")).isTrue();
         assertThat(frame.contains("150 entries for 150 values")).isTrue();
+        assertThat(frame.contains("Encoding mix")).isTrue();
         assertThat(frame.contains("Chunk encodings")).isTrue();
     }
 
@@ -993,7 +994,34 @@ class DiveRenderTest {
                             ScreenState.ColumnChunkDetail.Pane.FACTS, 0, true, false), plainModel);
 
             assertThat(frame.contains("Encoding")).isTrue();
+            assertThat(frame.contains("Encoding mix")).isFalse();
             assertThat(frame.contains("Chunk encodings")).isFalse();
+        }
+    }
+
+    /// A chunk that fell back from dictionary to plain surfaces both encodings
+    /// with page shares on Column chunk detail and compressed byte totals on Pages.
+    @Test
+    void dictionaryFallbackShowsEncodingMixOnDetailAndPagesScreens() throws Exception {
+        Path path = TestResources.path("/dict_plain_fallback.parquet");
+        try (ParquetModel fallbackModel = ParquetModel.open(InputFile.of(path), path.toString())) {
+            int labelCol = columnIndexOf(fallbackModel, "label");
+            RenderHarness.RenderedFrame detailFrame = RenderHarness.render(new Rect(0, 0, 140, 40),
+                    new ScreenState.ColumnChunkDetail(0, labelCol,
+                            ScreenState.ColumnChunkDetail.Pane.FACTS, 0, true, false), fallbackModel);
+
+            assertThat(detailFrame.text())
+                    .contains("Encoding mix")
+                    .contains("RLE_DICTIONARY")
+                    .contains("PLAIN");
+
+            RenderHarness.RenderedFrame pagesFrame = RenderHarness.render(new Rect(0, 0, 140, 24),
+                    new ScreenState.Pages(0, labelCol, 0, false, true), fallbackModel);
+
+            assertThat(pagesFrame.lines().getLast().stripTrailing())
+                    .contains("Encoding mix")
+                    .contains("RLE_DICTIONARY")
+                    .contains("PLAIN");
         }
     }
 
