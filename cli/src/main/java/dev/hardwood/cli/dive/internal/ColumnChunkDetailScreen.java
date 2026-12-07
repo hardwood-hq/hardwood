@@ -275,6 +275,10 @@ public final class ColumnChunkDetailScreen {
         lines.row(fact("Encoding",
                 Encodings.label(Encodings.dataPages(cmd), dictionaryEntries, dictionaryValues)
                         + dictionaryQualifier(dictionaryEntries, dictionaryValues)));
+        List<Encodings.EncodingBreakdown> encodingMix = Encodings.pageMix(cmd);
+        if (!encodingMix.isEmpty()) {
+            lines.row(fact("Encoding mix", Encodings.formatMix(encodingMix)));
+        }
         if (Encodings.hasEncodingStats(cmd)) {
             lines.row(fact("Chunk encodings", cmd.encodings().stream()
                     .map(Enum::name)

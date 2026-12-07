@@ -13,6 +13,10 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.internal.metadata.DataPageHeader;
+import dev.hardwood.internal.metadata.DataPageHeaderV2;
+import dev.hardwood.internal.metadata.DictionaryPageHeader;
+import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
@@ -141,6 +145,75 @@ class EncodingsTest {
                 .isEqualTo("PLAIN+DICT");
         assertThat(Encodings.label(List.of(Encoding.PLAIN, Encoding.RLE_DICTIONARY)))
                 .isEqualTo("PLAIN+DICT");
+    }
+
+    @Test
+    void pageMixFromEncodingStatsAggregatesOnlyDataPages() {
+        ColumnMetaData chunk = chunkEncodedAs(
+                stat(PageType.DICTIONARY_PAGE, Encoding.PLAIN, 1),
+                stat(PageType.DATA_PAGE, Encoding.RLE_DICTIONARY, 4),
+                stat(PageType.DATA_PAGE, Encoding.PLAIN, 6),
+                stat(PageType.DATA_PAGE_V2, Encoding.PLAIN, 2),
+                stat(PageType.DATA_PAGE, Encoding.DELTA_BINARY_PACKED, 0));
+
+        List<Encodings.EncodingBreakdown> mix = Encodings.pageMix(chunk);
+
+        assertThat(mix).containsExactly(
+                new Encodings.EncodingBreakdown(Encoding.PLAIN, 8, -1L),
+                new Encodings.EncodingBreakdown(Encoding.RLE_DICTIONARY, 4, -1L));
+        assertThat(Encodings.formatMix(mix))
+                .isEqualTo("PLAIN 8 pages (67%), RLE_DICTIONARY 4 pages (33%)");
+    }
+
+    @Test
+    void pageMixFromPageHeadersSumsBytesAndOrdersFallbackBloatFirst() {
+        List<PageHeader> headers = List.of(
+                dictPageHeader(Encoding.PLAIN, 512),
+                dataPageHeader(Encoding.RLE_DICTIONARY, 1024),
+                dataPageHeader(Encoding.RLE_DICTIONARY, 1024),
+                dataPageV2Header(Encoding.PLAIN, 4096));
+
+        List<Encodings.EncodingBreakdown> mix = Encodings.pageMix(headers);
+
+        assertThat(mix).containsExactly(
+                new Encodings.EncodingBreakdown(Encoding.PLAIN, 1, 4096L),
+                new Encodings.EncodingBreakdown(Encoding.RLE_DICTIONARY, 2, 2048L));
+        assertThat(Encodings.formatMix(mix))
+                .isEqualTo("PLAIN 1 page (33%, 4.0 KiB), RLE_DICTIONARY 2 pages (67%, 2.0 KiB)");
+    }
+
+    @Test
+    void pageMixFormatsTinyShareAsLessThanOnePercent() {
+        List<Encodings.EncodingBreakdown> mix = Encodings.pageMix(chunkEncodedAs(
+                stat(PageType.DATA_PAGE, Encoding.RLE_DICTIONARY, 999),
+                stat(PageType.DATA_PAGE, Encoding.PLAIN, 1)));
+
+        assertThat(Encodings.formatMix(mix))
+                .isEqualTo("RLE_DICTIONARY 999 pages (100%), PLAIN 1 page (<1%)");
+    }
+
+    @Test
+    void emptyPageMixRendersAsSharedPlaceholder() {
+        assertThat(Encodings.pageMix(chunkDeclaring(List.of(Encoding.RLE, Encoding.PLAIN)))).isEmpty();
+        assertThat(Encodings.pageMix(List.of(dictPageHeader(Encoding.PLAIN, 256)))).isEmpty();
+        assertThat(Encodings.formatMix(List.of())).isEqualTo("—");
+    }
+
+    private static PageHeader dictPageHeader(Encoding encoding, int compressedSize) {
+        return new PageHeader(PageType.DICTIONARY_PAGE, compressedSize, compressedSize,
+                null, null, new DictionaryPageHeader(10, encoding), null);
+    }
+
+    private static PageHeader dataPageHeader(Encoding encoding, int compressedSize) {
+        return new PageHeader(PageType.DATA_PAGE, compressedSize, compressedSize,
+                new DataPageHeader(100, encoding, 0, Encoding.RLE, 0, Encoding.RLE, 0, null),
+                null, null, null);
+    }
+
+    private static PageHeader dataPageV2Header(Encoding encoding, int compressedSize) {
+        return new PageHeader(PageType.DATA_PAGE_V2, compressedSize, compressedSize,
+                null, new DataPageHeaderV2(100, 0, 100, encoding, 0, 0, 0, false, null),
+                null, null);
     }
 
     private static String label(ColumnMetaData chunk) {
