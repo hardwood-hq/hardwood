@@ -12,6 +12,7 @@ import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -88,7 +89,7 @@ public class MappedInputFile implements InputFile, HeldBytes {
         // content the path held before, which no later open finds again, so a footer recorded
         // against it is never taken for the content that was mapped.
         BasicFileAttributes attributes = resolveIdentity ? readAttributes() : null;
-        FileChannel ch = FileChannel.open(path, StandardOpenOption.READ);
+        FileChannel ch = openChannel();
         boolean keepOpen = false;
         try {
             long fileSize = ch.size();
@@ -192,7 +193,30 @@ public class MappedInputFile implements InputFile, HeldBytes {
     }
 
     private BasicFileAttributes readAttributes() throws IOException {
-        return Files.readAttributes(path, BasicFileAttributes.class);
+        try {
+            return Files.readAttributes(path, BasicFileAttributes.class);
+        }
+        catch (NoSuchFileException e) {
+            throw fileMissing(e);
+        }
+    }
+
+    private FileChannel openChannel() throws IOException {
+        try {
+            return FileChannel.open(path, StandardOpenOption.READ);
+        }
+        catch (NoSuchFileException e) {
+            throw fileMissing(e);
+        }
+    }
+
+    /// Restates a missing file so its message says what went wrong, not only the path that was
+    /// tried: the platform's message is the path alone, which a caller that already prints the
+    /// path reads as a file that will not parse rather than one that is not there.
+    private NoSuchFileException fileMissing(NoSuchFileException cause) {
+        NoSuchFileException described = new NoSuchFileException(path.toString(), null, "File not found");
+        described.initCause(cause);
+        return described;
     }
 
     private boolean isOpen() {
