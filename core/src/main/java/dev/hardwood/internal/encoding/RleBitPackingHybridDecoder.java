@@ -261,6 +261,49 @@ public class RleBitPackingHybridDecoder {
         return room < 0 ? 0 : Math.min(groups, room / width + 1);
     }
 
+    /// Extracts up to `groups` groups of eight `width`-bit values, starting at byte `pos`, into `out`
+    /// from `o`, through the extractor for that width. Stops early where the extractor's reads would
+    /// pass `dataEnd`, and returns the number of groups extracted.
+    ///
+    /// @param width the bit width, from 1 to 32
+    static int unpackGroups(int width, byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        return switch (width) {
+            case 1 -> unpack1(data, pos, dataEnd, out, o, groups);
+            case 2 -> unpack2(data, pos, dataEnd, out, o, groups);
+            case 3 -> unpack3(data, pos, dataEnd, out, o, groups);
+            case 4 -> unpack4(data, pos, dataEnd, out, o, groups);
+            case 5 -> unpack5(data, pos, dataEnd, out, o, groups);
+            case 6 -> unpack6(data, pos, dataEnd, out, o, groups);
+            case 7 -> unpack7(data, pos, dataEnd, out, o, groups);
+            case 8 -> unpack8(data, pos, dataEnd, out, o, groups);
+            case 9 -> unpack9(data, pos, dataEnd, out, o, groups);
+            case 10 -> unpack10(data, pos, dataEnd, out, o, groups);
+            case 11 -> unpack11(data, pos, dataEnd, out, o, groups);
+            case 12 -> unpack12(data, pos, dataEnd, out, o, groups);
+            case 13 -> unpack13(data, pos, dataEnd, out, o, groups);
+            case 14 -> unpack14(data, pos, dataEnd, out, o, groups);
+            case 15 -> unpack15(data, pos, dataEnd, out, o, groups);
+            case 16 -> unpack16(data, pos, dataEnd, out, o, groups);
+            case 17 -> unpack17(data, pos, dataEnd, out, o, groups);
+            case 18 -> unpack18(data, pos, dataEnd, out, o, groups);
+            case 19 -> unpack19(data, pos, dataEnd, out, o, groups);
+            case 20 -> unpack20(data, pos, dataEnd, out, o, groups);
+            case 21 -> unpack21(data, pos, dataEnd, out, o, groups);
+            case 22 -> unpack22(data, pos, dataEnd, out, o, groups);
+            case 23 -> unpack23(data, pos, dataEnd, out, o, groups);
+            case 24 -> unpack24(data, pos, dataEnd, out, o, groups);
+            case 25 -> unpack25(data, pos, dataEnd, out, o, groups);
+            case 26 -> unpack26(data, pos, dataEnd, out, o, groups);
+            case 27 -> unpack27(data, pos, dataEnd, out, o, groups);
+            case 28 -> unpack28(data, pos, dataEnd, out, o, groups);
+            case 29 -> unpack29(data, pos, dataEnd, out, o, groups);
+            case 30 -> unpack30(data, pos, dataEnd, out, o, groups);
+            case 31 -> unpack31(data, pos, dataEnd, out, o, groups);
+            case 32 -> unpack32(data, pos, dataEnd, out, o, groups);
+            default -> throw new IllegalArgumentException("Bit width " + width + " is outside 1 to 32");
+        };
+    }
+
     /// Extracts up to `groups` groups of eight 1-bit values, starting at byte `pos`, into `out` from
     /// `o`, reading one byte per group. Stops early where the data ends, and returns the number of
     /// groups extracted.
