@@ -8,6 +8,7 @@
 package dev.hardwood.internal.encoding;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Random;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -255,13 +256,58 @@ class DeltaBinaryPackedDecoderWidthSweepTest {
     }
 
     /// Miniblocks of 16 through 128 values, at counts that stop inside the first miniblock, inside a
-    /// later one, and past the end of the first block.
+    /// later one, and past the end of the first block. A miniblock of 32 bits or narrower is read
+    /// into a `long[]` 64 values at a time, a block whose miniblocks share a width as one run, so
+    /// blocks of 128 and 1024 values and miniblocks of 128 take several batches each, and 200
+    /// values leave a partial last batch; widths 3, 21 and 32 go that way, 33 and 64 do not.
     static Stream<Arguments> layouts() {
         return Stream.of(new int[] { 128, 8 }, new int[] { 128, 4 }, new int[] { 128, 1 },
                 new int[] { 256, 4 }, new int[] { 1024, 8 })
                 .flatMap(layout -> Stream.of(10, 200, 1500)
-                        .flatMap(count -> Stream.of(3, 33, 64)
+                        .flatMap(count -> Stream.of(3, 21, 32, 33, 64)
                                 .map(w -> Arguments.of(layout[0], layout[1], count, w))));
+    }
+
+    /// A miniblock's width decides how it is read into a `long[]`: through 32-bit residuals up to
+    /// 32 bits, in one pass that unpacks and sums together past that. Each case puts the width that
+    /// changes the decision in a different one of the four miniblocks.
+    @ParameterizedTest(name = "widths {0}")
+    @MethodSource("mixedWidths")
+    void decodesABlockWhoseMiniblocksDifferInWidth(int[] widths) throws IOException {
+        long[] values = valuesOfWidths(widths);
+        byte[] encoded = encode(values);
+        assertThat(declaredBitWidths(encoded)).as("declared widths").containsExactly(widths);
+
+        DeltaBinaryPackedDecoder decoder = new DeltaBinaryPackedDecoder(encoded, 0, encoded.length);
+        long[] decoded = new long[values.length];
+        decoder.readLongs(decoded, 0, decoded.length);
+
+        assertThat(decoded).containsExactly(values);
+    }
+
+    static Stream<int[]> mixedWidths() {
+        return Stream.of(new int[] { 33, 32, 32, 32 }, new int[] { 32, 33, 32, 32 },
+                new int[] { 32, 32, 33, 32 }, new int[] { 32, 32, 32, 33 },
+                new int[] { 63, 1, 1, 1 }, new int[] { 1, 1, 1, 63 },
+                new int[] { 32, 32, 32, 32 }, new int[] { 5, 5, 5, 5 },
+                new int[] { 6, 5, 5, 5 }, new int[] { 5, 6, 5, 5 },
+                new int[] { 5, 5, 6, 5 }, new int[] { 5, 5, 5, 6 });
+    }
+
+    /// One block's worth of values, 1 + 128, whose deltas in miniblock `m` need exactly
+    /// `widths[m]` bits: each miniblock holds a delta of all ones at its width, and the first
+    /// holds a zero delta, so the block's minimum delta is zero.
+    private static long[] valuesOfWidths(int[] widths) {
+        int perMiniblock = BLOCK_SIZE / MINIBLOCK_COUNT;
+        long[] values = new long[BLOCK_SIZE + 1];
+        Random random = new Random(Arrays.hashCode(widths));
+        for (int i = 1; i < values.length; i++) {
+            int w = widths[(i - 1) / perMiniblock];
+            int inMiniblock = (i - 1) % perMiniblock;
+            long delta = inMiniblock == 0 ? (1L << w) - 1 : random.nextLong() >>> (64 - w);
+            values[i] = values[i - 1] + (i == 2 ? 0 : delta);
+        }
+        return values;
     }
 
     @Test

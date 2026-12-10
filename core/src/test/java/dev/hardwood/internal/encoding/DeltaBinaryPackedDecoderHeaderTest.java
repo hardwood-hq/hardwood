@@ -12,6 +12,8 @@ import java.io.IOException;
 import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.hardwood.reader.ParquetReadException;
 
@@ -142,6 +144,20 @@ class DeltaBinaryPackedDecoderHeaderTest {
         assertThatThrownBy(() -> decode(page, 5))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("Invalid bit width: 200");
+    }
+
+    /// Four widths are checked together, so a width over 64 has to be caught, and named, in each
+    /// of the four places it can sit.
+    @ParameterizedTest(name = "width 65 in miniblock {0}")
+    @ValueSource(ints = { 0, 1, 2, 3 })
+    void refusesABitWidthWiderThanALongInAnyOfFourMiniblocks(int miniblock) {
+        byte[] widths = { 1, 1, 1, 1 };
+        widths[miniblock] = 65;
+        byte[] page = concat(concat(header(128, 4, 5, 100), zigzag(3)), widths);
+
+        assertThatThrownBy(() -> decode(page, 5))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Invalid bit width: 65");
     }
 
     @Test
