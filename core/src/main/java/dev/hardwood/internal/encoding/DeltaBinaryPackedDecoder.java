@@ -36,6 +36,11 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// [RleBitPackingHybridDecoder] loads the same layout the same way.
     private static final VarHandle LONG_LE =
             MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle INT_LE =
+            MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+
+    /// The top bit of each byte of an `int`, for checking four bit widths at once.
+    private static final int TOP_BITS = 0x80808080;
 
     /// The widest residual [#unpack(long[],int,int,long,int)] reads with one eight-byte read: a value starting 7 bits into
     /// its first byte still ends inside the 64 bits read from there.
@@ -123,9 +128,9 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// before widening them; made on first use, a block long.
     private int[] residuals;
 
-    /// The current block's widest miniblock bit width, and the width all its miniblocks share, `0`
-    /// where they differ; both set by [#readBitWidths].
-    private int blockWidest;
+    /// Whether no miniblock of the current block is wider than 32 bits, and the width all its
+    /// miniblocks share, `0` where they differ; both set by [#readBitWidths].
+    private boolean blockNarrow;
     private int blockShared;
 
     /// Reads the stream header at construction. It is what the buffer's size and every bound come
@@ -257,7 +262,7 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
         long minDelta = readZigzagUleb128();
         int widths = readBitWidths();
         int first = destOffset + produced;
-        if (blockWidest <= Integer.SIZE) {
+        if (blockNarrow) {
             // Residuals of 32 bits or fewer are unpacked as ints, and widened in the loop that sums them
             if (residuals == null) {
                 residuals = new int[header.blockSize()];
@@ -372,12 +377,28 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// The widths stay where they are in `data` rather than being copied out: once checked here,
     /// [#fillInto(long[],int)] reads miniblock `m`'s width from the returned position plus `m`.
     ///
-    /// The same pass records the block's widest width and whether every width is the same, for
-    /// [#fillInto(long[],int)] and [#sharedBitWidth] to choose how to decode the block.
+    /// The same pass records whether any width is over 32 bits and whether every width is the same,
+    /// for [#fillInto(long[],int)] and [#sharedBitWidth] to choose how to decode the block. Four
+    /// widths, the usual count, are read as one `int` and checked a byte at a time in parallel.
     ///
     /// @return the position of the first width
     private int readBitWidths() {
         int widths = pos;
+        if (header.miniblockCount() == Integer.BYTES && limit - pos >= Integer.BYTES) {
+            int packed = (int) INT_LE.get(data, pos);
+            // A byte's top bit is set here exactly when that byte is over 64; masking the top
+            // bit off before adding keeps a carry from reaching the next byte
+            if (((packed | ((packed & ~TOP_BITS) + 0x3F3F3F3F)) & TOP_BITS) == 0) {
+                pos += Integer.BYTES;
+                // Every byte is at most 64 now, so adding 95 sets its top bit, without carrying
+                // out of it, exactly when it is over 32
+                blockNarrow = ((packed + 0x5F5F5F5F) & TOP_BITS) == 0;
+                int first = packed & 0xFF;
+                blockShared = packed == first * 0x01010101 ? first : 0;
+                return widths;
+            }
+            // A width over 64: the loop below reports which
+        }
         int widest = 0;
         int differing = 0;
         int first = pos < limit ? data[pos] & 0xFF : 0;
@@ -392,7 +413,7 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
             widest = Math.max(widest, bw);
             differing |= bw ^ first;
         }
-        blockWidest = widest;
+        blockNarrow = widest <= Integer.SIZE;
         blockShared = differing == 0 ? first : 0;
         return widths;
     }
