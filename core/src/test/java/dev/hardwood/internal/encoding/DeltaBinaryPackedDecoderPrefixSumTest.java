@@ -112,7 +112,7 @@ class DeltaBinaryPackedDecoderPrefixSumTest {
     @ParameterizedTest(name = "{0} residuals, {1} of them, min delta {2}, from {3}")
     @MethodSource("sums")
     void widensResidualsAsItSumsIntoLongs(Residuals kind, int count, long minDelta, long start) {
-        // The residuals sit at the start of a block-sized scratch array, which holds more after them
+        // The residuals sit at the start of a batch-sized scratch array, which holds more after them
         int[] residuals = Arrays.copyOf(kind.of(count), count + OFFSET);
         Arrays.fill(residuals, count, residuals.length, SENTINEL);
         long[] expected = sumValueByValue(Arrays.copyOf(residuals, count), minDelta, start);

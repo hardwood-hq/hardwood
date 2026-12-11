@@ -256,18 +256,21 @@ class DeltaBinaryPackedDecoderWidthSweepTest {
     }
 
     /// Miniblocks of 16 through 128 values, at counts that stop inside the first miniblock, inside a
-    /// later one, and past the end of the first block.
+    /// later one, and past the end of the first block. A miniblock of 32 bits or narrower is read
+    /// into a `long[]` 64 values at a time, a block whose miniblocks share a width as one run, so
+    /// blocks of 128 and 1024 values and miniblocks of 128 take several batches each, and 200
+    /// values leave a partial last batch; widths 3, 21 and 32 go that way, 33 and 64 do not.
     static Stream<Arguments> layouts() {
         return Stream.of(new int[] { 128, 8 }, new int[] { 128, 4 }, new int[] { 128, 1 },
                 new int[] { 256, 4 }, new int[] { 1024, 8 })
                 .flatMap(layout -> Stream.of(10, 200, 1500)
-                        .flatMap(count -> Stream.of(3, 33, 64)
+                        .flatMap(count -> Stream.of(3, 21, 32, 33, 64)
                                 .map(w -> Arguments.of(layout[0], layout[1], count, w))));
     }
 
-    /// A block's widths decide how the whole block is decoded: as a single run when all four
-    /// match, and through 32-bit residuals only when none is over 32. Each case puts the width
-    /// that changes the decision in a different one of the four miniblocks.
+    /// A miniblock's width decides how it is read into a `long[]`: through 32-bit residuals up to
+    /// 32 bits, in one pass that unpacks and sums together past that. Each case puts the width that
+    /// changes the decision in a different one of the four miniblocks.
     @ParameterizedTest(name = "widths {0}")
     @MethodSource("mixedWidths")
     void decodesABlockWhoseMiniblocksDifferInWidth(int[] widths) throws IOException {

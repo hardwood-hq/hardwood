@@ -52,6 +52,11 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// Values the prefix sums take per step of their running value.
     private static final int PREFIX_STEP = 4;
 
+    /// Residuals [#decodeInBatches] unpacks before summing them, the length of [#residuals]: whole
+    /// groups, so that every batch but a run's last starts on a byte. Eight groups are enough for
+    /// one call of the extractor to outweigh what it costs to make; four are not.
+    private static final int BATCH = 8 * GROUP;
+
     /// The stream header, which every bound in this class comes from.
     ///
     /// [#of] is where the header is checked, so a `Header` that exists is one the rest of the
@@ -124,13 +129,12 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     // Padded copy of a miniblock that ends too close to the end of the page to read wide from
     private byte[] tailBytes;
 
-    /// Where [#fillInto(long[],int)] unpacks a block's residuals when none is wider than 32 bits,
-    /// before widening them; made on first use, a block long.
+    /// Where [#decodeInBatches] unpacks a batch of residuals before widening them as it sums them;
+    /// made on first use, [#BATCH] long whatever the block size.
     private int[] residuals;
 
-    /// Whether no miniblock of the current block is wider than 32 bits, and the width all its
-    /// miniblocks share, `0` where they differ; both set by [#readBitWidths].
-    private boolean blockNarrow;
+    /// The width all the current block's miniblocks share, `0` where they differ; set by
+    /// [#readBitWidths].
     private int blockShared;
 
     /// Reads the stream header at construction. It is what the buffer's size and every bound come
@@ -261,33 +265,22 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
         }
         long minDelta = readZigzagUleb128();
         int widths = readBitWidths();
-        int first = destOffset + produced;
-        if (blockNarrow) {
-            // Residuals of 32 bits or fewer are unpacked as ints, and widened in the loop that sums them
-            if (residuals == null) {
-                residuals = new int[header.blockSize()];
-            }
-            int unpacked = 0;
-            int shared = sharedBitWidth();
-            if (shared > 0 && unpackBlock(shared, residuals, 0)) {
-                unpacked = header.blockSize();
-                valuesProduced += unpacked;
-            }
-            else {
-                for (int miniblock = 0; miniblock < header.miniblockCount() && valuesProduced < header.totalValueCount(); miniblock++) {
-                    int count = Math.min(header.valuesPerMiniblock(), header.totalValueCount() - valuesProduced);
-                    unpackResiduals(data[widths + miniblock] & 0xFF, residuals, unpacked, count);
-                    unpacked += count;
-                    valuesProduced += count;
-                }
-            }
-            lastValue = prefixSum(residuals, unpacked, dest, first, minDelta, lastValue);
-            return produced + unpacked;
+        int shared = sharedBitWidth();
+        if (shared > 0) {
+            // Every miniblock of the same width, whole bytes long: the block is one run of residuals
+            decodeInBatches(shared, header.blockSize(), minDelta, dest, destOffset + produced, header.blockSize());
+            valuesProduced += header.blockSize();
+            return produced + header.blockSize();
         }
-        // A miniblock wider than 32 bits: each value is read and summed in one pass
         for (int miniblock = 0; miniblock < header.miniblockCount() && valuesProduced < header.totalValueCount(); miniblock++) {
             int count = Math.min(header.valuesPerMiniblock(), header.totalValueCount() - valuesProduced);
-            decodeMiniblock(data[widths + miniblock] & 0xFF, minDelta, dest, destOffset + produced, count);
+            int bitWidth = data[widths + miniblock] & 0xFF;
+            if (bitWidth == 0 || bitWidth > Integer.SIZE) {
+                decodeMiniblock(bitWidth, minDelta, dest, destOffset + produced, count);
+            }
+            else {
+                decodeInBatches(bitWidth, header.valuesPerMiniblock(), minDelta, dest, destOffset + produced, count);
+            }
             produced += count;
             valuesProduced += count;
         }
@@ -377,9 +370,9 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// The widths stay where they are in `data` rather than being copied out: once checked here,
     /// [#fillInto(long[],int)] reads miniblock `m`'s width from the returned position plus `m`.
     ///
-    /// The same pass records whether any width is over 32 bits and whether every width is the same,
-    /// for [#fillInto(long[],int)] and [#sharedBitWidth] to choose how to decode the block. Four
-    /// widths, the usual count, are read as one `int` and checked a byte at a time in parallel.
+    /// The same pass records whether every width is the same, for [#sharedBitWidth] to choose how
+    /// the block is decoded. Four widths, the usual count, are read as one `int`
+    /// and checked a byte at a time in parallel.
     ///
     /// @return the position of the first width
     private int readBitWidths() {
@@ -390,16 +383,12 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
             // bit off before adding keeps a carry from reaching the next byte
             if (((packed | ((packed & ~TOP_BITS) + 0x3F3F3F3F)) & TOP_BITS) == 0) {
                 pos += Integer.BYTES;
-                // Every byte is at most 64 now, so adding 95 sets its top bit, without carrying
-                // out of it, exactly when it is over 32
-                blockNarrow = ((packed + 0x5F5F5F5F) & TOP_BITS) == 0;
                 int first = packed & 0xFF;
                 blockShared = packed == first * 0x01010101 ? first : 0;
                 return widths;
             }
             // A width over 64: the loop below reports which
         }
-        int widest = 0;
         int differing = 0;
         int first = pos < limit ? data[pos] & 0xFF : 0;
         for (int i = 0; i < header.miniblockCount(); i++) {
@@ -410,10 +399,8 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
             if (bw > 64) {
                 throw new ParquetReadException("Invalid bit width: " + bw);
             }
-            widest = Math.max(widest, bw);
             differing |= bw ^ first;
         }
-        blockNarrow = widest <= Integer.SIZE;
         blockShared = differing == 0 ? first : 0;
         return widths;
     }
@@ -423,7 +410,13 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// Taken as a long because a file-controlled block size overflows the product, and a negative
     /// byte count would pass the bounds check rather than fail it.
     private int miniblockBytes(int bitWidth) {
-        long bytes = ((long) header.valuesPerMiniblock() * bitWidth + 7) / 8;
+        return packedBytes(header.valuesPerMiniblock(), bitWidth);
+    }
+
+    /// The bytes `values` packed values of `bitWidth` bits occupy, checked against what is left of
+    /// the page; see [#miniblockBytes].
+    private int packedBytes(int values, int bitWidth) {
+        long bytes = ((long) values * bitWidth + 7) / 8;
         if (bytes > limit - pos) {
             throw new ParquetReadException("Unexpected EOF reading miniblock data: expected " + bytes
                     + " bytes, got " + (limit - pos));
@@ -431,8 +424,8 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
         return (int) bytes;
     }
 
-    /// Decode one miniblock onto the end of the buffer, for a block of [#fillInto(long[],int)] with a
-    /// miniblock wider than 32 bits.
+    /// Decode one miniblock onto the end of the buffer, for [#fillInto(long[],int)] where the
+    /// miniblock's width is 0 or over 32 bits: each value is read and summed in one pass.
     ///
     /// `pos` advances by the bytes the miniblock occupies in full, which is not the same as the
     /// bytes `count` values need: the encoder pads a partly-filled miniblock and those bytes are
@@ -452,6 +445,38 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
         pos += bytes;
     }
 
+    /// Decode a run of residuals of 1 to 32 bits onto the end of the buffer, for
+    /// [#fillInto(long[],int)]: one miniblock, or a whole block whose miniblocks share a width (see
+    /// [#sharedBitWidth]), of which `count` values are read and `runValues` occupy the page. It goes
+    /// [#BATCH] values at a time: a batch's residuals are unpacked as ints into [#residuals], then
+    /// widened as [#prefixSum(int[],int,long[],int,long,long)] sums them into `dest`. Keeping the two
+    /// passes apart is what lets the unpacking go through the extractors of whole groups; keeping the
+    /// batch short is what keeps the scratch between them small, whatever the block size.
+    ///
+    /// A batch starts [#BATCH] values after the one before, a whole number of groups of eight, so
+    /// on a byte. `pos` advances once, by the bytes the run occupies in full.
+    private void decodeInBatches(int bitWidth, int runValues, long minDelta, long[] dest, int destOffset,
+            int count) {
+        int bytes = packedBytes(runValues, bitWidth);
+        if (residuals == null) {
+            residuals = new int[BATCH];
+        }
+        long value = lastValue;
+        for (int done = 0; done < count; done += BATCH) {
+            int batch = Math.min(BATCH, count - done);
+            int from = pos + done / GROUP * bitWidth;
+            // A whole batch goes straight to the extractor; a short one, or one the page ends too
+            // close to for the extractor's reads, goes the way that handles either
+            if (batch < BATCH || RleBitPackingHybridDecoder.unpackGroups(bitWidth, data, from, limit, residuals, 0,
+                    BATCH / GROUP) < BATCH / GROUP) {
+                extractResiduals(bitWidth, from, residuals, 0, batch);
+            }
+            value = prefixSum(residuals, batch, dest, destOffset + done, minDelta, value);
+        }
+        lastValue = value;
+        pos += bytes;
+    }
+
     /// Unpack `count` residuals and run the prefix sum through them.
     ///
     /// Value `i` starts at bit `i * bitWidth`, at most 7 bits into its first byte. Up to
@@ -462,7 +487,7 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// shifts the byte out entirely. The width is fixed per miniblock, so the choice between the
     /// two loops is made once per miniblock rather than per value.
     private void unpack(long[] dest, int destOffset, int bitWidth, long minDelta, int count) {
-        byte[] src = sourceFor(bitWidth, count);
+        byte[] src = sourceFor(pos, bitWidth, count);
         int base = src == data ? pos : 0;
         long mask = bitWidth == Long.SIZE ? -1L : (1L << bitWidth) - 1;
         // Carried in a local across the loop and written back once. As a field it is stored on
@@ -499,6 +524,19 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// `pos` advances by the bytes the miniblock occupies in full, which is not the same as the
     /// bytes `count` values need: the encoder pads a partly-filled miniblock and those bytes are
     /// still there to step over.
+    private void unpackResiduals(int bitWidth, int[] dest, int destOffset, int count) {
+        if (bitWidth == 0) {
+            Arrays.fill(dest, destOffset, destOffset + count, 0);
+            return;
+        }
+        int bytes = miniblockBytes(bitWidth);
+        extractResiduals(bitWidth, pos, dest, destOffset, count);
+        pos += bytes;
+    }
+
+    /// Unpacks `count` residuals of `bitWidth` bits, the first starting at byte `from` of the page,
+    /// into `dest` from `destOffset`. It leaves `pos` where it is, and the caller has checked that
+    /// the bytes are there.
     ///
     /// Up to 32 bits, whole groups of eight go through the extractor for the width, whose reads advance by a constant and so carry
     /// no bounds check per value; what is left goes a value at a time. Wider, a residual keeps only
@@ -506,14 +544,9 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// depend on its operands' high ones. For the same reason one read per value suffices at every
     /// width: the bits an eight-byte read can miss are those past its 64th, which a value starting
     /// at most 7 bits into its first byte has from bit 57 up.
-    private void unpackResiduals(int bitWidth, int[] dest, int destOffset, int count) {
-        if (bitWidth == 0) {
-            Arrays.fill(dest, destOffset, destOffset + count, 0);
-            return;
-        }
-        int bytes = miniblockBytes(bitWidth);
-        byte[] src = sourceFor(bitWidth, count);
-        int base = src == data ? pos : 0;
+    private void extractResiduals(int bitWidth, int from, int[] dest, int destOffset, int count) {
+        byte[] src = sourceFor(from, bitWidth, count);
+        int base = src == data ? from : 0;
         int grouped = bitWidth <= Integer.SIZE
                 ? GROUP * RleBitPackingHybridDecoder.unpackGroups(bitWidth, src, base, end(src), dest, destOffset,
                         count / GROUP)
@@ -525,7 +558,6 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
             dest[destOffset + i] = (int) ((word >>> (bitPos & 7)) & mask);
             bitPos += bitWidth;
         }
-        pos += bytes;
     }
 
     /// Replaces the residuals in `dest` from `from` to `to` by the values they decode to: each adds
@@ -566,7 +598,7 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
 
     /// The `long[]` form of [#prefixSum(int[],int,int,long,long)], over residuals of 32 bits or
     /// fewer: the `count` residuals in `residuals` from 0 are widened as they are summed into
-    /// `dest` from `destOffset`.
+    /// `dest` from `destOffset`. [#decodeInBatches] calls it once per batch.
     static long prefixSum(int[] residuals, int count, long[] dest, int destOffset, long minDelta,
             long value) {
         for (int i = 0; i < count; i++) {
@@ -610,23 +642,24 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
         return src == data ? limit : src.length;
     }
 
-    /// The bytes to unpack from: the page itself, or a padded copy of the miniblock where the page
-    /// ends inside the nine-byte window the last value's reads span.
+    /// The bytes to unpack `count` values from, starting at byte `from` of the page: the page
+    /// itself, or a padded copy of those bytes where the page ends inside the nine-byte window the
+    /// last value's reads span.
     ///
     /// A page always ends that way on its final miniblock, so this is the ordinary case once per
     /// page rather than an error path — and paying one copy there keeps the unpack loop free of the
     /// bounds test that would otherwise run per value.
-    private byte[] sourceFor(int bitWidth, int count) {
+    private byte[] sourceFor(int from, int bitWidth, int count) {
         long bytes = ((long) (count - 1) * bitWidth) / 8 + Long.BYTES + 1;
-        if (pos + bytes <= limit) {
+        if (from + bytes <= limit) {
             return data;
         }
         int needed = Math.toIntExact(bytes);
-        int available = Math.min(limit - pos, needed);
+        int available = Math.min(limit - from, needed);
         if (tailBytes == null || tailBytes.length < needed) {
             tailBytes = new byte[needed];
         }
-        System.arraycopy(data, pos, tailBytes, 0, available);
+        System.arraycopy(data, from, tailBytes, 0, available);
         Arrays.fill(tailBytes, available, tailBytes.length, (byte) 0);
         return tailBytes;
     }
