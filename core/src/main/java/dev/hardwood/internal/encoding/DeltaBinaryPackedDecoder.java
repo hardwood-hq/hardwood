@@ -540,7 +540,7 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// Four values at a time, their sums within the four are taken first, apart from the running
     /// value and as a tree, three additions deep; the running value then advances once per four. A sum value by value makes every
     /// value wait for the one before, and the loop runs no faster than that chain of additions.
-    private static long prefixSum(int[] dest, int from, int to, long minDelta, long value) {
+    static long prefixSum(int[] dest, int from, int to, long minDelta, long value) {
         int v = (int) value;
         int delta = (int) minDelta;
         int i = from;
@@ -567,7 +567,7 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// The `long[]` form of [#prefixSum(int[],int,int,long,long)], over residuals of 32 bits or
     /// fewer: the `count` residuals in `residuals` from 0 are widened as they are summed into
     /// `dest` from `destOffset`.
-    private static long prefixSum(int[] residuals, int count, long[] dest, int destOffset, long minDelta,
+    static long prefixSum(int[] residuals, int count, long[] dest, int destOffset, long minDelta,
             long value) {
         for (int i = 0; i < count; i++) {
             value += minDelta + (residuals[i] & 0xFFFFFFFFL);
