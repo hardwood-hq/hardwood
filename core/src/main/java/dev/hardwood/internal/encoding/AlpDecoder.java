@@ -70,6 +70,8 @@ public class AlpDecoder implements ValueDecoder {
     private int exceptionsStart;
 
     private byte[] tailBytes;
+    /// The deltas of the vector being decoded, where they are at most 32 bits wide.
+    private int[] deltaBuffer;
 
     /// The values read or passed over so far, the vector in the vector buffer, and the buffer,
     /// made on the first read: only the array of the decoder's type is ever made.
@@ -300,22 +302,35 @@ public class AlpDecoder implements ValueDecoder {
         return expectedOffset + size;
     }
 
-    /// Unpacks the vector's deltas and decodes them in one pass.
-    ///
-    /// Value `i` starts at bit `i * bitWidth`, at most 7 bits into a byte. Up to a width of 57 it
-    /// therefore ends inside one eight-byte read. A wider value reaches at most bit 71: two
-    /// overlapping reads cover it, the doubled shift on the second one shifting the byte out
-    /// entirely at a bit offset of zero. The same technique as `DeltaBinaryPackedDecoder`, which
-    /// fuses a prefix sum in place of the decimal decode. The one-read loop is kept separate
-    /// because the second read, needed only past 57 bits, roughly doubles the work per value.
+    /// Decodes the vector's values onto `output` from `first`. Deltas of up to 32 bits are
+    /// unpacked first, then converted in a loop of their own ([#unpackDeltas]); wider ones are
+    /// decoded by [#decodeWideDoubles].
     private void decodeDoubles(double[] output, int first, int count) {
         double scale = AlpFormat.DOUBLE_POW10[factor];
         double unscale = AlpFormat.DOUBLE_NEG_POW10[exponent];
         long frame = frameOfReference;
         if (bitWidth == 0) {
             Arrays.fill(output, first, first + count, (double) frame * scale * unscale);
-            return;
         }
+        else if (bitWidth <= Integer.SIZE) {
+            int[] deltas = unpackDeltas(count);
+            for (int i = 0; i < count; i++) {
+                // Wrapping addition: the encoder computes the delta in unsigned arithmetic
+                output[first + i] = (double) (frame + Integer.toUnsignedLong(deltas[i])) * scale * unscale;
+            }
+        }
+        else {
+            decodeWideDoubles(output, first, count, frame, scale, unscale);
+        }
+    }
+
+    /// Decodes deltas wider than 32 bits, unpacking and converting them in one pass: value `i`
+    /// starts at bit `i * bitWidth`, at most 7 bits into a byte, so up to a width of 57 it ends
+    /// inside one eight-byte read. A wider value reaches at most bit 71: two overlapping reads cover
+    /// it, the doubled shift on the second one shifting the byte out entirely at a bit offset of
+    /// zero. The one-read loop is kept separate because the second read roughly doubles the work
+    /// per value. A method of its own, so that its loops compile apart from the narrower widths'.
+    private void decodeWideDoubles(double[] output, int first, int count, long frame, double scale, double unscale) {
         byte[] src = packedSource(count);
         int base = src == data ? packedStart : 0;
         long mask = bitWidth == Long.SIZE ? -1L : (1L << bitWidth) - 1;
@@ -340,8 +355,8 @@ public class AlpDecoder implements ValueDecoder {
         }
     }
 
-    /// The FLOAT form of [#decodeDoubles], in binary32 throughout. A delta is at most 32 bits, so
-    /// starting at most 7 bits into a byte it fits one eight-byte read.
+    /// The FLOAT form of [#decodeDoubles], in binary32 throughout. A FLOAT delta is at most 32
+    /// bits, so it is always unpacked first.
     private void decodeFloats(float[] output, int first, int count) {
         float scale = AlpFormat.FLOAT_POW10[factor];
         float unscale = AlpFormat.FLOAT_NEG_POW10[exponent];
@@ -350,17 +365,42 @@ public class AlpDecoder implements ValueDecoder {
             Arrays.fill(output, first, first + count, (float) frame * scale * unscale);
             return;
         }
-        byte[] src = packedSource(count);
-        int base = src == data ? packedStart : 0;
-        long mask = (1L << bitWidth) - 1;
-        int bitPos = 0;
+        int[] deltas = unpackDeltas(count);
         for (int i = 0; i < count; i++) {
-            int byteOffset = base + (bitPos >>> 3);
-            int shift = bitPos & 7;
-            int delta = (int) (((long) LONG_LE.get(src, byteOffset) >>> shift) & mask);
-            output[first + i] = (float) (frame + delta) * scale * unscale;
-            bitPos += bitWidth;
+            output[first + i] = (float) (frame + deltas[i]) * scale * unscale;
         }
+    }
+
+    /// Unpacks the vector's `count` deltas, 1 to 32 bits wide, into the delta buffer, which it
+    /// returns, through the RLE decoder's extractors.
+    ///
+    /// An extractor's reads advance by a constant per group of eight values, so the bounds check
+    /// on them is made once per call rather than once per read, and unpacking runs apart from the
+    /// conversion, which keeps both loops short. The reads of the last group run past the packed
+    /// bytes into the exceptions or the next vector, whose bits are unpacked as deltas past
+    /// `count` and never converted. The groups whose reads would pass the end of the page are
+    /// unpacked from a zero-padded copy of what remains.
+    private int[] unpackDeltas(int count) {
+        if (deltaBuffer == null) {
+            // A vector holds a power of two values, at least 8, so whole groups fill it
+            deltaBuffer = new int[vectorSize];
+        }
+        int width = bitWidth;
+        int groups = (count + 7) >>> 3;
+        int done = RleBitPackingHybridDecoder.unpackGroups(width, data, packedStart, limit, deltaBuffer, 0, groups);
+        if (done < groups) {
+            int from = packedStart + done * width;
+            int bytes = (groups - done) * width;
+            // The widest read of a group ends at most 8 bytes past its own bytes
+            byte[] tail = paddedTail(from, bytes, bytes + Long.BYTES);
+            int rest = RleBitPackingHybridDecoder.unpackGroups(width, tail, 0, tail.length, deltaBuffer, done * 8,
+                    groups - done);
+            if (rest != groups - done) {
+                throw new IllegalStateException("Unpacked " + rest + " of the last " + (groups - done)
+                        + " groups of an ALP vector from its padded tail");
+            }
+        }
+        return deltaBuffer;
     }
 
     /// The array the vector's packed deltas are read from: the page itself where the last read
@@ -371,11 +411,17 @@ public class AlpDecoder implements ValueDecoder {
         if (packedStart + bytes <= limit) {
             return data;
         }
-        int available = Math.min(limit - packedStart, bytes);
-        if (tailBytes == null || tailBytes.length < bytes) {
-            tailBytes = new byte[bytes];
+        return paddedTail(packedStart, bytes, bytes);
+    }
+
+    /// The `bytes` bytes of the page from `from`, in a reused array of at least `size` bytes, the
+    /// bytes past the page's end zero.
+    private byte[] paddedTail(int from, int bytes, int size) {
+        int available = Math.min(limit - from, bytes);
+        if (tailBytes == null || tailBytes.length < size) {
+            tailBytes = new byte[size];
         }
-        System.arraycopy(data, packedStart, tailBytes, 0, available);
+        System.arraycopy(data, from, tailBytes, 0, available);
         Arrays.fill(tailBytes, available, tailBytes.length, (byte) 0);
         return tailBytes;
     }
