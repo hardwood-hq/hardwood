@@ -20,7 +20,6 @@ import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
-import dev.hardwood.schema.SchemaNode;
 
 /// One batch of a row read as the flyweights navigate it: each column's values at its real leaf
 /// positions and its real view ([NestedLevelComputer.RealView]), taken from the batch's column
@@ -52,6 +51,8 @@ final class HeldBatch {
     /// without a check for a missing bitmap.
     final long[][] leafPresence;
     final ColumnSchema[] columnSchemas; // [projectedCol] -> column schema
+    /// `[projectedCol]`: the [LeafKind] of the column, which [#decodeLeaf] decodes its values by.
+    private final LeafKind[] kinds;
     /// `[projectedCol][layer]`: the sentinel-suffixed offsets of each `REPEATED` layer, `null`
     /// for a `STRUCT` layer; `null` for a column without repetition.
     private final int[][][] layerOffsets;
@@ -68,7 +69,7 @@ final class HeldBatch {
     /// straddle files.
     final String fileName;
 
-    private HeldBatch(Object[] values, ColumnSchema[] columnSchemas, int[][][] layerOffsets,
+    private HeldBatch(Object[] values, ColumnSchema[] columnSchemas, LeafKind[] kinds, int[][][] layerOffsets,
                       long[][][] layerValidity, long[][] leafValidity,
                       NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema,
                       String fileName) {
@@ -91,6 +92,7 @@ final class HeldBatch {
             leafPresence[col] = leafValidity[col] != null ? leafValidity[col] : RowReaderImpl.ALL_PRESENT;
         }
         this.columnSchemas = columnSchemas;
+        this.kinds = kinds;
         this.layerOffsets = layerOffsets;
         this.layerValidity = layerValidity;
         this.leafValidity = leafValidity;
@@ -103,11 +105,12 @@ final class HeldBatch {
     /// the cell's fill built, or a [FlatColumnBatch] of a column without repetition, which holds
     /// one value per record and the validity of the `STRUCT` layers a flyweight reads from it.
     ///
+    /// @param kinds the [LeafKind] of each column, by projected column, classified once per read
     /// @param layers the layers of each column, by projected column
     /// @param siblingChecks the pairs of columns whose structure at a shared layer must agree
     /// @throws ParquetReadException if two columns disagree on the structure of a list or map both
     ///         lie below
-    static HeldBatch of(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas,
+    static HeldBatch of(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas, LeafKind[] kinds,
                         NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema,
                         TopLevelFieldMap.SiblingCheck[] siblingChecks) {
         int colCount = batches.length;
@@ -146,7 +149,7 @@ final class HeldBatch {
                         + check.group() + "'"));
             }
         }
-        HeldBatch batch = new HeldBatch(values, columnSchemas, layerOffsets, layerValidity,
+        HeldBatch batch = new HeldBatch(values, columnSchemas, kinds, layerOffsets, layerValidity,
                 leafValidity, layers, projectedSchema, fileName);
         for (int col = 0; col < colCount; col++) {
             // a nested column can hold more leaves than a batch has rows, past the sentinel
@@ -189,29 +192,28 @@ final class HeldBatch {
         return ((BinaryBatchValues) values[projectedCol]).stringAt(valueIndex);
     }
 
-    /// Decode value `valueIndex` of `projectedCol` to its boxed Java value: an
-    /// interned `String` for a `UTF8` / `ENUM` / `JSON` leaf, otherwise the converted raw
-    /// value. The element must be known non-null.
-    Object decodeLeaf(int projectedCol, int valueIndex, SchemaNode schema) {
-        return switch (LeafKind.of(schema)) {
+    /// Decode value `valueIndex` of `projectedCol` to the value a generic accessor hands back, by
+    /// the column's [LeafKind]: an interned `String` for a `UTF8` / `ENUM` / `JSON` leaf, the
+    /// stored value of an unannotated one, otherwise the value the typed accessor the kind names
+    /// returns. The element must be known non-null. A stored value its annotation does not admit
+    /// fails naming the file and the column it was read from.
+    Object decodeLeaf(int projectedCol, int valueIndex) {
+        LeafKind kind = kinds[projectedCol];
+        return switch (kind) {
             case STRING -> getString(projectedCol, valueIndex);
-            case INT96_TIMESTAMP -> LeafDecoder.int96TimestampAt(values[projectedCol], valueIndex);
-            case CONVERT -> convertLeaf(projectedCol, valueIndex, schema);
-            case GROUP, RAW -> getValue(projectedCol, valueIndex);
+            case RAW -> getValue(projectedCol, valueIndex);
+            case INT96_TIMESTAMP, DATE, TIME, INSTANT, LOCAL_TIMESTAMP, DECIMAL, UUID, INTERVAL, FLOAT16,
+                 NARROW_INT, UNKNOWN, GROUP -> decoded(kind, projectedCol, valueIndex);
         };
     }
 
-    /// The decoded value of an annotated leaf. A stored value its annotation does not admit
-    /// fails naming the file and the column it was read from.
-    private Object convertLeaf(int projectedCol, int valueIndex, SchemaNode schema) {
+    private Object decoded(LeafKind kind, int projectedCol, int valueIndex) {
         try {
-            // only a leaf is classified CONVERT
-            return LeafDecoder.convertAt(values[projectedCol], valueIndex,
-                    ((SchemaNode.PrimitiveNode) schema).column());
+            return LeafDecoder.decode(kind, values[projectedCol], valueIndex, columnSchemas[projectedCol]);
         }
         catch (RuntimeException e) {
-            String column = columnSchemas != null ? columnSchemas[projectedCol].fieldPath().toString() : null;
-            throw ExceptionContext.addReadContext(fileName, ExceptionContext.UNKNOWN_ROW_GROUP, column, e);
+            throw ExceptionContext.addReadContext(fileName, ExceptionContext.UNKNOWN_ROW_GROUP,
+                    columnSchemas[projectedCol].fieldPath().toString(), e);
         }
     }
 

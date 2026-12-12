@@ -18,7 +18,6 @@ import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
-import dev.hardwood.schema.SchemaNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -33,8 +32,8 @@ class HeldBatchDecodeTest {
     void leafInsideItsAnnotationIsNarrowed() {
         HeldBatch batch = int8Batch(-128, 127);
 
-        assertThat(batch.decodeLeaf(0, 0, leaf())).isEqualTo((byte) -128);
-        assertThat(batch.decodeLeaf(0, 1, leaf())).isEqualTo((byte) 127);
+        assertThat(batch.decodeLeaf(0, 0)).isEqualTo((byte) -128);
+        assertThat(batch.decodeLeaf(0, 1)).isEqualTo((byte) 127);
     }
 
     /// A value past its annotation fails naming the file and the column it was read from.
@@ -42,7 +41,7 @@ class HeldBatchDecodeTest {
     void leafPastItsAnnotationIsRefusedWithItsColumn() {
         HeldBatch batch = int8Batch(300);
 
-        assertThatThrownBy(() -> batch.decodeLeaf(0, 0, leaf()))
+        assertThatThrownBy(() -> batch.decodeLeaf(0, 0))
                 .isExactlyInstanceOf(ParquetReadException.class)
                 .hasMessage("[nested.parquet: column 's.i8'] The INT_8 value 300 lies outside its range, "
                         + "which holds -128 to 127");
@@ -62,18 +61,13 @@ class HeldBatchDecodeTest {
         ColumnSchema schema = new ColumnSchema(FieldPath.of("l", "list", "element"), PhysicalType.INT32,
                 RepetitionType.REQUIRED, null, 0, 1, 1, null, null);
         HeldBatch batch = HeldBatch.of(new NestedColumnBatch[]{ col },
-                new ColumnSchema[]{ schema }, new NestedLevelComputer.Layers[]{
+                new ColumnSchema[]{ schema }, new LeafKind[]{ LeafKind.of(schema) }, new NestedLevelComputer.Layers[]{
                         NestedLevelComputer.Layers.of(new LayerKind[]{ LayerKind.REPEATED }, new int[]{ 0 }) },
                 null, new TopLevelFieldMap.SiblingCheck[0]);
 
         int last = leaves - 1;
         assertThat(batch.leafPresence[0][last >>> 6] & (1L << last)).isNotZero();
         assertThat(batch.isLeafNull(0, last)).isFalse();
-    }
-
-    private static SchemaNode.PrimitiveNode leaf() {
-        return new SchemaNode.PrimitiveNode(new ColumnSchema(FieldPath.of("i8"), PhysicalType.INT32,
-                RepetitionType.REQUIRED, null, 0, 0, 0, INT_8, null));
     }
 
     private static HeldBatch int8Batch(int... values) {
@@ -87,6 +81,6 @@ class HeldBatchDecodeTest {
         ColumnSchema schema = new ColumnSchema(FieldPath.of("s", "i8"), PhysicalType.INT32,
                 RepetitionType.REQUIRED, null, 0, 0, 0, INT_8, null);
         return HeldBatch.of(new NestedColumnBatch[] { col }, new ColumnSchema[] { schema },
-                new NestedLevelComputer.Layers[] { layers }, null, new TopLevelFieldMap.SiblingCheck[0]);
+                new LeafKind[] { LeafKind.of(schema) }, new NestedLevelComputer.Layers[] { layers }, null, new TopLevelFieldMap.SiblingCheck[0]);
     }
 }

@@ -606,7 +606,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
                     yield null;
                 }
                 yield decode
-                        ? batch.decodeLeaf(p.projectedCol(), idx, p.schema())
+                        ? batch.decodeLeaf(p.projectedCol(), idx)
                         : batch.getValue(p.projectedCol(), idx);
             }
             case TopLevelFieldMap.FieldDesc.Struct s -> {

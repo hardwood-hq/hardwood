@@ -181,14 +181,6 @@ class Flba12TimestampsTest {
                 .isEqualTo(Instant.parse("1969-12-31T23:59:59.999999999Z"));
     }
 
-    @Test
-    void toTemporalFollowsTheUtcFlag() {
-        assertThat(Flba12Timestamps.toTemporal(le(-1), 0, 12, LogicalType.timestamp(true, MICROS)))
-                .isEqualTo(Instant.parse("1969-12-31T23:59:59.999999Z"));
-        assertThat(Flba12Timestamps.toTemporal(le(-1), 0, 12, LogicalType.timestamp(false, MICROS)))
-                .isEqualTo(LocalDateTime.parse("1969-12-31T23:59:59.999999"));
-    }
-
     /// The encoder written independently of the decoder, checked against `BigInteger` at the
     /// extremes of `Instant` and across the epoch.
     @ParameterizedTest

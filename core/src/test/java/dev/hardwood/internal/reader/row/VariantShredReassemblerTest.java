@@ -405,7 +405,11 @@ class VariantShredReassemblerTest {
                     column.maxDefLevel(), maxRep, null, null);
             layers[c] = column.layers();
         }
-        return HeldBatch.of(batches, schemas, layers, null, new TopLevelFieldMap.SiblingCheck[0]);
+        LeafKind[] kinds = new LeafKind[schemas.length];
+        for (int c = 0; c < schemas.length; c++) {
+            kinds[c] = LeafKind.of(schemas[c]);
+        }
+        return HeldBatch.of(batches, schemas, kinds, layers, null, new TopLevelFieldMap.SiblingCheck[0]);
     }
 
     /// The view of a record of `column`, whose layers are all `STRUCT` layers: an item of each
