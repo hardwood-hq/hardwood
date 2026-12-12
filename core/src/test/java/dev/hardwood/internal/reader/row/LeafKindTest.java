@@ -8,54 +8,58 @@
 package dev.hardwood.internal.reader.row;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
-import dev.hardwood.metadata.FieldPath;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
-import dev.hardwood.metadata.RepetitionType;
-import dev.hardwood.schema.ColumnSchema;
-import dev.hardwood.schema.SchemaNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// The classification both read paths share. `RowReaderImpl` asks it once per column
-/// and the nested flyweights per leaf, so a rule that moves here has to move for both.
+/// The classification both read paths decode by, once per column.
 class LeafKindTest {
 
-    /// `ENUM` and `JSON` decode to `String` exactly as `UTF8` does, so all three sit
-    /// on the interned-`String` path rather than decoding per value.
-    @Test
-    void utf8EnumAndJsonOverByteArrayAreStrings() {
-        assertThat(LeafKind.of(PhysicalType.BYTE_ARRAY, LogicalType.string()))
-                .isEqualTo(LeafKind.STRING);
-        assertThat(LeafKind.of(PhysicalType.BYTE_ARRAY, LogicalType.enumType()))
-                .isEqualTo(LeafKind.STRING);
-        assertThat(LeafKind.of(PhysicalType.BYTE_ARRAY, LogicalType.json()))
-                .isEqualTo(LeafKind.STRING);
+    static Stream<Arguments> annotatedLeaves() {
+        return Stream.of(
+                Arguments.of(PhysicalType.BYTE_ARRAY, LogicalType.string(), LeafKind.STRING),
+                Arguments.of(PhysicalType.BYTE_ARRAY, LogicalType.enumType(), LeafKind.STRING),
+                Arguments.of(PhysicalType.BYTE_ARRAY, LogicalType.json(), LeafKind.STRING),
+                Arguments.of(PhysicalType.INT32, LogicalType.date(), LeafKind.DATE),
+                Arguments.of(PhysicalType.INT32, LogicalType.time(true, LogicalType.TimeUnit.MILLIS), LeafKind.TIME),
+                Arguments.of(PhysicalType.INT64, LogicalType.time(true, LogicalType.TimeUnit.MICROS), LeafKind.TIME),
+                Arguments.of(PhysicalType.INT64, LogicalType.timestamp(true, LogicalType.TimeUnit.MICROS),
+                        LeafKind.INSTANT),
+                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.timestamp(true, LogicalType.TimeUnit.NANOS),
+                        LeafKind.INSTANT),
+                Arguments.of(PhysicalType.INT64, LogicalType.timestamp(false, LogicalType.TimeUnit.MICROS),
+                        LeafKind.LOCAL_TIMESTAMP),
+                Arguments.of(PhysicalType.INT32, LogicalType.decimal(9, 2), LeafKind.DECIMAL),
+                Arguments.of(PhysicalType.BYTE_ARRAY, LogicalType.decimal(30, 2), LeafKind.DECIMAL),
+                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.uuid(), LeafKind.UUID),
+                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.interval(), LeafKind.INTERVAL),
+                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.float16(), LeafKind.FLOAT16),
+                Arguments.of(PhysicalType.INT32, LogicalType.intType(8, true), LeafKind.NARROW_INT),
+                Arguments.of(PhysicalType.INT32, LogicalType.intType(16, false), LeafKind.NARROW_INT),
+                Arguments.of(PhysicalType.INT32, LogicalType.intType(32, true), LeafKind.RAW),
+                Arguments.of(PhysicalType.INT64, LogicalType.intType(64, false), LeafKind.RAW),
+                Arguments.of(PhysicalType.INT32, LogicalType.unknown(), LeafKind.UNKNOWN),
+                Arguments.of(PhysicalType.BYTE_ARRAY, LogicalType.bson(), LeafKind.RAW));
     }
 
-    /// The annotation alone does not make a string leaf: the interning path reads a
-    /// `BinaryBatchValues`, which only a `BYTE_ARRAY` column is stored as.
-    @Test
-    void aStringAnnotationOverAnotherPhysicalTypeIsNotAStringLeaf() {
-        assertThat(LeafKind.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.string()))
-                .isEqualTo(LeafKind.CONVERT);
+    @ParameterizedTest(name = "{1} over {0}")
+    @MethodSource("annotatedLeaves")
+    void anAnnotatedLeafDecodesAsItsTypedAccessor(PhysicalType type, LogicalType logicalType, LeafKind expected) {
+        assertThat(LeafKind.of(type, logicalType)).isEqualTo(expected);
     }
 
     @Test
     void unannotatedInt96IsTheConventionalTimestamp() {
         assertThat(LeafKind.of(PhysicalType.INT96, null)).isEqualTo(LeafKind.INT96_TIMESTAMP);
-    }
-
-    /// An annotation that survives into the schema is one no physical type is imposed
-    /// on, `FileSchema` having dropped any that `INT96` cannot carry, so it decides the
-    /// decode as it would on any other column.
-    @Test
-    void anAnnotatedInt96DecodesThroughItsAnnotation() {
-        assertThat(LeafKind.of(PhysicalType.INT96, LogicalType.string()))
-                .isEqualTo(LeafKind.CONVERT);
     }
 
     @Test
@@ -67,36 +71,19 @@ class LeafKindTest {
         }
     }
 
+    /// `FileSchema` drops a text annotation off anything but a `BYTE_ARRAY`, so one that reaches
+    /// the classification fails there rather than at a value.
     @Test
-    void anAnnotatedLeafConverts() {
-        assertThat(LeafKind.of(PhysicalType.INT32, LogicalType.date()))
-                .isEqualTo(LeafKind.CONVERT);
+    void aStringAnnotationOverAnotherPhysicalTypeIsRefused() {
+        assertThatThrownBy(() -> LeafKind.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.string()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("STRING annotation on a FIXED_LEN_BYTE_ARRAY leaf reached value decoding");
     }
 
     @Test
-    void aGroupCarriesNoLeafDecode() {
-        SchemaNode group = new SchemaNode.GroupNode(
-                "s", RepetitionType.REQUIRED, null, null, List.of(), 0, 0, null);
-
-        assertThat(LeafKind.of(group)).isEqualTo(LeafKind.GROUP);
-    }
-
-    /// The physical-type overload classifies a column, which is a leaf by
-    /// construction — only the `SchemaNode` overload can answer [LeafKind#GROUP].
-    @Test
-    void classifyingATypeAndAnnotationNeverAnswersGroup() {
-        for (PhysicalType type : PhysicalType.values()) {
-            assertThat(LeafKind.of(type, null)).as("%s", type).isNotEqualTo(LeafKind.GROUP);
-            assertThat(LeafKind.of(type, LogicalType.date())).as("%s", type)
-                    .isNotEqualTo(LeafKind.GROUP);
-        }
-    }
-
-    @Test
-    void aLeafNodeClassifiesAsItsTypeAndAnnotationDo() {
-        SchemaNode leaf = new SchemaNode.PrimitiveNode(new ColumnSchema(FieldPath.of("d"), PhysicalType.INT32,
-                RepetitionType.REQUIRED, null, 0, 0, 0, LogicalType.date(), null));
-
-        assertThat(LeafKind.of(leaf)).isEqualTo(LeafKind.CONVERT);
+    void aStructuralAnnotationOnALeafIsRefused() {
+        assertThatThrownBy(() -> LeafKind.of(PhysicalType.BYTE_ARRAY, LogicalType.list()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("LIST annotation on a BYTE_ARRAY leaf reached value decoding");
     }
 }

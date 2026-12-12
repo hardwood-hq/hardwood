@@ -106,7 +106,7 @@ final class PqListImpl implements PqList {
             return new NestedList<>(this::get);
         }
         int projCol = listDesc.firstLeafProjCol();
-        return new LeafList<>(pos -> batch.decodeLeaf(projCol, pos, elementSchema));
+        return new LeafList<>(pos -> batch.decodeLeaf(projCol, pos));
     }
 
     @Override
@@ -314,7 +314,7 @@ final class PqListImpl implements PqList {
         if (batch.isLeafNull(projCol, valueIdx)) {
             return null;
         }
-        return batch.decodeLeaf(projCol, valueIdx, elementSchema);
+        return batch.decodeLeaf(projCol, valueIdx);
     }
 
     /// The element flyweight for a group element, chosen as [TopLevelFieldMap] chose the

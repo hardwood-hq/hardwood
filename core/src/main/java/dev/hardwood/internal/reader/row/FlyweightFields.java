@@ -46,12 +46,16 @@ final class FlyweightFields {
     /// The layers of each projected column.
     private final NestedLevelComputer.Layers[] columnLayers;
 
+    /// The [LeafKind] of each projected column, classified once for the read.
+    private final LeafKind[] columnKinds;
+
     /// @param layers the layers of every column of `schema`, by column index
     FlyweightFields(FileSchema schema, NestedLevelComputer.Layers[] layers,
                                ProjectedSchema projectedSchema) {
         this.projectedSchema = projectedSchema;
         this.fieldMap = TopLevelFieldMap.build(schema, layers, projectedSchema);
         this.columnLayers = layersOf(layers, projectedSchema);
+        this.columnKinds = kindsOf(schema, projectedSchema);
 
         int[] projectedFieldToOriginal = projectedSchema.getProjectedFieldIndices();
         this.fieldDescs = new TopLevelFieldMap.FieldDesc[projectedFieldToOriginal.length];
@@ -64,7 +68,8 @@ final class FlyweightFields {
     /// the cell's fill built before publish, and flat batches of columns without repetition, read
     /// at the row.
     void setBatchData(DecodedColumnBatch[] batches, ColumnSchema[] columnSchemas, String fileName) {
-        this.batch = HeldBatch.of(batches, columnSchemas, columnLayers, projectedSchema, fieldMap.siblingChecks());
+        this.batch = HeldBatch.of(batches, columnSchemas, columnKinds, columnLayers, projectedSchema,
+                fieldMap.siblingChecks());
         this.currentFileName = fileName;
     }
 
@@ -108,6 +113,15 @@ final class FlyweightFields {
 
     void setRowIndex(int rowIndex) {
         this.rowIndex = rowIndex;
+    }
+
+    /// The [LeafKind] of each column of `projection`, by projected index.
+    private static LeafKind[] kindsOf(FileSchema schema, ProjectedSchema projection) {
+        LeafKind[] result = new LeafKind[projection.getProjectedColumnCount()];
+        for (int c = 0; c < result.length; c++) {
+            result[c] = LeafKind.of(schema.getColumn(projection.toOriginalIndex(c)));
+        }
+        return result;
     }
 
     /// The layers of each column of `projection`, by projected index, from `schemaLayers`, those

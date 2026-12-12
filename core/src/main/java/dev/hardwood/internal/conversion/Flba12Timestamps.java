@@ -14,7 +14,6 @@ import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.time.temporal.Temporal;
 import java.util.HexFormat;
 
 import dev.hardwood.metadata.LogicalType;
@@ -97,17 +96,6 @@ public final class Flba12Timestamps {
         catch (DateTimeException e) {
             throw outOfRange(bytes, offset, "LocalDateTime");
         }
-    }
-
-    /// The value a column annotated `type` stores in the `length` bytes at `offset`: an [Instant]
-    /// where the annotation is UTC-adjusted, a [LocalDateTime] where it is local.
-    ///
-    /// @throws IllegalArgumentException if `length` is not [FixedWidths#FLBA12_TIMESTAMP]
-    /// @throws DateTimeException if the value lies outside the range of the Java type
-    public static Temporal toTemporal(byte[] bytes, int offset, int length, LogicalType.TimestampType type) {
-        return type.isAdjustedToUTC()
-                ? toInstant(bytes, offset, length, type.unit())
-                : toLocalDateTime(bytes, offset, length, type.unit());
     }
 
     /// The value a UTC-adjusted or local column stores for `epochSecond` and `unitOfSecond`, the

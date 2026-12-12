@@ -22,6 +22,7 @@ import dev.hardwood.internal.conversion.IntOutOfRangeException;
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.predicate.StatisticsDecoder;
 import dev.hardwood.internal.reader.row.FieldSchemaAccessor;
+import dev.hardwood.internal.reader.row.LeafDecoder;
 import dev.hardwood.internal.schema.AnnotationKind;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
@@ -55,7 +56,7 @@ import dev.hardwood.schema.SchemaNode;
 ///
 /// Core decodes every value: a field is read through `getValue`, and the
 /// dictionary and statistics sources decode their stored value through
-/// [LogicalTypeConverter#convert]. One leaf renderer spells the decoded Java
+/// [LeafDecoder#decodeStored], which decodes as `getValue` does. One leaf renderer spells the decoded Java
 /// value, so the annotation decides text or bytes in core alone. Nested values
 /// render through one walker; [Style] picks the layout, whether control characters are
 /// sanitised, and whether nested values are written as JSON. Statistics and
@@ -643,9 +644,7 @@ public final class ValueFormatter {
             return BinaryValues.toHex(bytes, budget);
         }
         try {
-            Object value = int96
-                    ? LogicalTypeConverter.int96ToInstant((byte[]) stored)
-                    : LogicalTypeConverter.convert(stored, col.type(), lt);
+            Object value = LeafDecoder.decodeStored(stored, col);
             return leaf(value, lt, Style.COMPACT, budget);
         }
         catch (DateTimeException | ParquetReadException e) {

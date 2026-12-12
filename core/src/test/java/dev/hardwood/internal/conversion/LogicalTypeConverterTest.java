@@ -10,7 +10,6 @@ package dev.hardwood.internal.conversion;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -24,7 +23,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.metadata.LogicalType;
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.reader.ParquetReadException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -84,7 +82,7 @@ class LogicalTypeConverterTest {
     @ParameterizedTest
     @MethodSource("intsInsideTheirAnnotation")
     void intInsideItsAnnotationIsRead(LogicalType.IntType type, int stored, Object expected) {
-        assertThat(LogicalTypeConverter.convert(stored, PhysicalType.INT32, type)).isEqualTo(expected);
+        assertThat(LogicalTypeConverter.narrowInt(stored, type)).isEqualTo(expected);
     }
 
     static Stream<Arguments> intsPastTheirAnnotation() {
@@ -109,7 +107,7 @@ class LogicalTypeConverterTest {
     @ParameterizedTest
     @MethodSource("intsPastTheirAnnotation")
     void intPastItsAnnotationIsRefused(LogicalType.IntType type, int stored, String message) {
-        assertThatThrownBy(() -> LogicalTypeConverter.convert(stored, PhysicalType.INT32, type))
+        assertThatThrownBy(() -> LogicalTypeConverter.narrowInt(stored, type))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage(message);
     }
@@ -188,22 +186,6 @@ class LogicalTypeConverterTest {
     }
 
     @Test
-    void nullTypeRejectsNonNullValuesButPassesNullThrough() {
-        assertThatThrownBy(() -> LogicalTypeConverter.convert(7, PhysicalType.INT32, LogicalType.unknown()))
-                .isInstanceOf(ParquetReadException.class)
-                .hasMessage("Non-null physical value on UNKNOWN-typed column: 7");
-        assertThat(LogicalTypeConverter.convert(null, PhysicalType.INT32, LogicalType.unknown())).isNull();
-    }
-
-    @Test
-    void structuralLogicalTypeStillCannotReachPrimitiveConversion() {
-        assertThatThrownBy(() -> LogicalTypeConverter.convert(
-                new byte[0], PhysicalType.BYTE_ARRAY, LogicalType.list()))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Structural logical type ListType reached primitive-value conversion");
-    }
-
-    @Test
     void int96ToInstantRejectsWrongLength() {
         assertThatThrownBy(() -> LogicalTypeConverter.int96ToInstant(new byte[11]))
                 .isInstanceOf(ParquetReadException.class)
@@ -211,31 +193,6 @@ class LogicalTypeConverterTest {
         assertThatThrownBy(() -> LogicalTypeConverter.int96ToInstant(new byte[20], 2, 11))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("INT96 requires exactly 12 bytes, got 11");
-    }
-
-    static Stream<Arguments> bsonPayloads() {
-        return Stream.of(
-                // Minimal empty BSON document: 4-byte little-endian length + terminator.
-                Arguments.of("empty document", new byte[] {0x05, 0x00, 0x00, 0x00, 0x00}),
-                // Not valid UTF-8; a string decoder would replace these with U+FFFD.
-                Arguments.of("non-utf8 bytes", new byte[] {(byte) 0xC3, (byte) 0x28, (byte) 0xA0, (byte) 0xA1}));
-    }
-
-    @ParameterizedTest(name = "BSON {0} passes through as raw bytes")
-    @MethodSource("bsonPayloads")
-    void bsonReturnsRawBytes(String name, byte[] payload) {
-        Object result = LogicalTypeConverter.convert(payload, PhysicalType.BYTE_ARRAY, LogicalType.bson());
-
-        assertThat(result).isInstanceOf(byte[].class).isEqualTo(payload);
-    }
-
-    @Test
-    void jsonDispatchesToString() {
-        byte[] jsonBytes = "{\"k\":1}".getBytes(StandardCharsets.UTF_8);
-
-        Object result = LogicalTypeConverter.convert(jsonBytes, PhysicalType.BYTE_ARRAY, LogicalType.json());
-
-        assertThat(result).isInstanceOf(String.class).isEqualTo("{\"k\":1}");
     }
 
     /// Build a 12-byte INT96 payload from nanos-of-day and Julian day, little-endian.

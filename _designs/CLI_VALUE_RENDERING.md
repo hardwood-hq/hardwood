@@ -54,7 +54,7 @@ Two questions decide how a value renders: who reads the output, and whether its 
 
 Two predicates are shared with `convert`. `isJsonScalar(PrimitiveNode)` holds for a `BOOLEAN`, `INT32`, `INT64`, `FLOAT` or `DOUBLE` with no annotation or an `INT` one, for top-level fields and nested leaves alike. `isNested(SchemaNode)` holds for groups and repeated primitives.
 
-No entry point decodes an annotation itself. `formatField` renders what the field's `getValue` returns (`getRawValue` with the physical toggle off); `formatDictionary` and `formatBytes` decode their stored value through `LogicalTypeConverter.convert`, the switch the reader decodes with, which is exhaustive over the sealed hierarchy. One leaf renderer spells the decoded Java value, a `String` as text and a `byte[]` through `BinaryValues`, so whether an annotation is text or bytes is decided in core alone.
+No entry point decodes an annotation itself. `formatField` renders what the field's `getValue` returns (`getRawValue` with the physical toggle off); `formatDictionary` and `formatBytes` decode their stored value through `LeafDecoder.decodeStored`, which classifies the column and decodes the value as `getValue` does. One leaf renderer spells the decoded Java value, a `String` as text and a `byte[]` through `BinaryValues`, so whether an annotation is text or bytes is decided in core alone.
 
 ### Styles
 

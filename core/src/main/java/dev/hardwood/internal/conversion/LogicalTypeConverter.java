@@ -12,14 +12,12 @@ import java.lang.invoke.VarHandle;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
-import java.time.temporal.Temporal;
 import java.util.List;
 import java.util.UUID;
 
@@ -129,73 +127,11 @@ public final class LogicalTypeConverter {
         return annotation + " annotates a group, but the column is a primitive";
     }
 
-    /// Convert a physical value to its logical type representation.
-    /// Returns the original value if no conversion is needed.
-    ///
-    /// Exhaustive over the sealed [LogicalType] hierarchy: a new subtype
-    /// will fail to compile here until an explicit case is added, blocking
-    /// the silent fall-through that masked the missing `JsonType` arm in
-    /// earlier revisions.
-    public static Object convert(Object physicalValue, PhysicalType physicalType, LogicalType logicalType) {
-        if (physicalValue == null || logicalType == null) {
-            return physicalValue;
-        }
-
-        return switch (logicalType) {
-            case LogicalType.StringType t -> bytesToString((byte[]) physicalValue);
-            case LogicalType.DateType t -> intToDate((Integer) physicalValue);
-            case LogicalType.TimestampType tt -> physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY
-                    ? Flba12Timestamps.toTemporal((byte[]) physicalValue, 0, ((byte[]) physicalValue).length, tt)
-                    : longToTemporal((Long) physicalValue, tt);
-            // TIMESTAMP, TIME, DECIMAL and INT are the arms whose unboxing depends on the
-            // physical type. TIMESTAMP branches inline between its two carriers, the other
-            // three keep a helper that takes the type; the rest decode from one
-            // representation and go straight to the primitive entry point.
-            case LogicalType.TimeType tt -> convertToTime(physicalValue, physicalType, tt);
-            case LogicalType.DecimalType dt -> convertToDecimal(physicalValue, physicalType, dt);
-            case LogicalType.IntType it -> convertToInt(physicalValue, physicalType, it);
-            case LogicalType.UuidType t -> bytesToUuid((byte[]) physicalValue);
-            case LogicalType.JsonType t -> bytesToString((byte[]) physicalValue);
-            // BSON is a binary format; expose the raw bytes rather than attempting a
-            // UTF-8 decode.
-            case LogicalType.BsonType t -> physicalValue;
-            case LogicalType.IntervalType t -> bytesToInterval((byte[]) physicalValue);
-            case LogicalType.Float16Type t -> bytesToFloat16((byte[]) physicalValue);
-            // Enum stores a UTF-8 payload and the spec tells readers without a
-            // native enum type to interpret it as a string, so it decodes like UTF8.
-            case LogicalType.EnumType e -> bytesToString((byte[]) physicalValue);
-            // Geometry / Geography carry opaque WKB / WKT binary payloads with no
-            // decoder yet — pass each through unchanged.
-            case LogicalType.GeometryType g -> physicalValue;
-            case LogicalType.GeographyType g -> physicalValue;
-            // NullType columns must have all-null values; the null short-circuit
-            // at the top of this method means this arm is unreachable for a
-            // well-formed file.
-            case LogicalType.NullType n -> throw new ParquetReadException(
-                    "Non-null physical value on UNKNOWN-typed column: " + physicalValue);
-            // Structural / self-describing logical types are carried on group
-            // nodes (handled by RecordAssembler / variant flyweights) and
-            // must never reach a primitive-typed conversion.
-            case LogicalType.ListType l -> throw structuralReached(logicalType);
-            case LogicalType.MapType m -> throw structuralReached(logicalType);
-            case LogicalType.VariantType v -> throw structuralReached(logicalType);
-            case LogicalType.FileType f -> throw structuralReached(logicalType);
-            case LogicalType.FiniteVectorType v -> throw structuralReached(logicalType);
-        };
-    }
-
-    private static IllegalStateException structuralReached(LogicalType logicalType) {
-        return new IllegalStateException(
-                "Structural logical type " + logicalType.getClass().getSimpleName()
-                        + " reached primitive-value conversion");
-    }
-
     // ==================== Primitive entry points ====================
     //
-    // A caller that has already resolved the column's physical type reads its value
-    // straight out of the storage array and decodes it here, with no box and no second
-    // dispatch on a type it knows. `convert` above is the one path that starts from an
-    // `Object` and has to dispatch.
+    // One decode per stored form and annotation. A caller reads the stored value straight out
+    // of its storage array and decodes it here, with no box and no dispatch on a type it knows;
+    // which entry point a generic read reaches is decided once per column, by `LeafKind`.
 
     /// The [LocalDate] a `DATE` column's day count stands for.
     public static LocalDate intToDate(int daysSinceEpoch) {
@@ -234,21 +170,6 @@ public final class LogicalTypeConverter {
             case MICROS -> Instant.ofEpochSecond(rawValue / 1_000_000, (rawValue % 1_000_000) * 1000);
             case NANOS -> Instant.ofEpochSecond(rawValue / 1_000_000_000, rawValue % 1_000_000_000);
         };
-    }
-
-    /// The value a `TIMESTAMP` column's offset stands for, as the annotation's own
-    /// `isAdjustedToUTC` flag decides it: an [Instant] for a UTC-adjusted column, a
-    /// [LocalDateTime] for a local one.
-    ///
-    /// The one statement of that routing, for a caller decoding whatever the column holds
-    /// rather than asking for one kind. A caller that has asked — a typed accessor — names
-    /// the kind it wants in its return type and calls [#longToTimestamp] or
-    /// [#longToLocalTimestamp] directly, having checked the column is that kind through
-    /// `TimestampAccessorKind`.
-    public static Temporal longToTemporal(long rawValue, LogicalType.TimestampType type) {
-        return type.isAdjustedToUTC()
-                ? longToTimestamp(rawValue, type.unit())
-                : longToLocalTimestamp(rawValue, type.unit());
     }
 
     /// The wall-clock date and time a local `TIMESTAMP` column's offset in `unit` stands
@@ -292,11 +213,6 @@ public final class LogicalTypeConverter {
     public static BigDecimal bytesToDecimal(byte[] bytes, int offset, int length, int scale) {
         BigInteger unscaled = length == 0 ? BigInteger.ZERO : new BigInteger(bytes, offset, length);
         return new BigDecimal(unscaled, scale);
-    }
-
-    /// The UTF-8 text of a `STRING`, `ENUM` or `JSON` payload.
-    public static String bytesToString(byte[] bytes) {
-        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     /// The [UUID] a 16-byte `UUID` payload stands for, most significant half first.
@@ -403,47 +319,20 @@ public final class LogicalTypeConverter {
         return Instant.ofEpochSecond(epochSecond, nanoAdjustment);
     }
 
-    // ==================== Boxed unboxing helpers ====================
-    //
-    // The three arms of `convert` whose unboxing genuinely depends on the physical type,
-    // because the same annotation is stored over more than one of them. Every other arm
-    // decodes from a single representation and calls its primitive entry point directly.
-
-    private static LocalTime convertToTime(Object value, PhysicalType physicalType,
-                                           LogicalType.TimeType timeType) {
-        long rawValue = physicalType == PhysicalType.INT32 ? (Integer) value : (Long) value;
-        return longToTime(rawValue, timeType.unit());
-    }
-
-    private static BigDecimal convertToDecimal(Object value, PhysicalType physicalType,
-                                               LogicalType.DecimalType decimalType) {
-        return switch (physicalType) {
-            case INT32 -> longToDecimal((Integer) value, decimalType.scale());
-            case INT64 -> longToDecimal((Long) value, decimalType.scale());
-            case BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY -> bytesToDecimal((byte[]) value, decimalType.scale());
-            // FileSchema drops a DECIMAL annotation on any other physical type
-            default -> throw new IllegalStateException(
-                    "DECIMAL annotation on " + physicalType + " reached value conversion");
-        };
-    }
-
-    /// Narrows a signed `INT(8)` or `INT(16)` value to the box its bit width states, once
-    /// [#intWithinBitWidth] has found it inside that width. Java has no native unsigned types,
-    /// so an unsigned annotation passes its checked value through as the stored `Integer`.
-    /// `INT(32)` and `INT(64)` hold every value of their physical type and pass through as well.
-    private static Object convertToInt(Object value, PhysicalType physicalType,
-                                       LogicalType.IntType intType) {
-        if (physicalType != PhysicalType.INT32 || intType.bitWidth() >= Integer.SIZE) {
-            return value;
-        }
-        int stored = intWithinBitWidth((Integer) value, intType);
-        if (AnnotationKind.ordersUnsigned(intType)) {
+    /// The value of an `INT(8)` or `INT(16)` column's `INT32` value, once [#intWithinBitWidth] has
+    /// found it inside that width: a signed one narrowed to the `Byte` or `Short` its width states,
+    /// an unsigned one as the `Integer` it is, Java having no unsigned types.
+    ///
+    /// @throws IntOutOfRangeException if `stored` lies outside the annotation's range
+    public static Object narrowInt(int stored, LogicalType.IntType intType) {
+        int value = intWithinBitWidth(stored, intType);
+        if (intType.bitWidth() >= Integer.SIZE || AnnotationKind.ordersUnsigned(intType)) {
             return value;
         }
         if (intType.bitWidth() == Byte.SIZE) {
-            return (byte) stored;
+            return (byte) value;
         }
-        return (short) stored;
+        return (short) value;
     }
 
     /// The `INT32` value of an `INT(8)` or `INT(16)` column, checked to lie inside the range its

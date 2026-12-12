@@ -99,10 +99,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// The form each primitive field's values take in the read's batches, `null` for a struct
     /// field: which typed slot holds them.
     private final BatchValueForm[] forms;
-    /// Per-field decode strategy for [#getValue(int)], precomputed once from each
-    /// column's fixed `(physicalType, logicalType)` so the hot path is a single
-    /// table lookup instead of re-deriving the branch on every value. [LeafKind#GROUP]
-    /// for a struct field.
+    /// The [LeafKind] of each field, classified once from its column's physical type and
+    /// annotation, which [#getValue(int)] decodes by; [LeafKind#GROUP] for a group field.
     private final LeafKind[] kinds;
     /// Whether [#getString(int)] reads each field, precomputed on the same terms as
     /// [#kinds]: the answer is the column's alone, and [TextColumns] derives it from a
@@ -211,7 +209,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
                 fieldOfColumn[payload.toProjectedIndex(primitive.columnIndex())] = field;
                 columnSchemas[field] = col;
                 forms[field] = BatchValueForm.of(col, true);
-                kinds[field] = LeafKind.of(col.type(), col.logicalType());
+                kinds[field] = LeafKind.of(col);
                 textColumns[field] = TextColumns.holdsText(col.type(), col.logicalType());
             }
             else {
@@ -688,18 +686,19 @@ public final class RowReaderImpl implements FileAwareRowReader {
         return switch (kinds[fieldIndex]) {
             // Dictionary-encoded UTF8/ENUM/JSON: return the interned String (one per chunk).
             case STRING -> binaryValues[fieldIndex].stringAt(rowIndex);
-            case INT96_TIMESTAMP -> binaryValues[fieldIndex].int96InstantAt(rowIndex);
             case RAW -> rawValueUnchecked(fieldIndex);
-            case CONVERT -> convertedValue(fieldIndex);
             case GROUP -> groupAt(fieldIndex, true);
+            case INT96_TIMESTAMP, DATE, TIME, INSTANT, LOCAL_TIMESTAMP, DECIMAL, UUID, INTERVAL, FLOAT16,
+                 NARROW_INT, UNKNOWN -> decodedValue(fieldIndex);
         };
     }
 
-    /// The decoded value of an annotated leaf. A stored value its annotation does not admit
-    /// fails naming the file and the column it was read from.
-    private Object convertedValue(int fieldIndex) {
+    /// The decoded value of a leaf. A stored value its annotation does not admit fails naming the
+    /// file and the column it was read from.
+    private Object decodedValue(int fieldIndex) {
         try {
-            return LeafDecoder.convertAt(fieldValues[fieldIndex], rowIndex, columnSchemas[fieldIndex]);
+            return LeafDecoder.decode(kinds[fieldIndex], fieldValues[fieldIndex], rowIndex,
+                    columnSchemas[fieldIndex]);
         }
         catch (RuntimeException e) {
             throw ExceptionContext.addReadContext(currentFileName, ExceptionContext.UNKNOWN_ROW_GROUP,

@@ -261,7 +261,7 @@ final class PqMapImpl implements PqMap {
         if (isValueNullAt(valueIdx)) {
             return null;
         }
-        return batch.decodeLeaf(mapDesc.valueProjCol(), valueIdx, valueSchema);
+        return batch.decodeLeaf(mapDesc.valueProjCol(), valueIdx);
     }
 
     private Object rawValueAt(int valueIdx) {
@@ -593,7 +593,7 @@ final class PqMapImpl implements PqMap {
             if (batch.isLeafNull(keyProjCol, valueIdx)) {
                 return null;
             }
-            return batch.decodeLeaf(keyProjCol, valueIdx, keySchema);
+            return batch.decodeLeaf(keyProjCol, valueIdx);
         }
 
         @Override
