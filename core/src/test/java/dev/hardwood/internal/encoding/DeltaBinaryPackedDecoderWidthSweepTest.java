@@ -310,6 +310,62 @@ class DeltaBinaryPackedDecoderWidthSweepTest {
         return values;
     }
 
+    /// A full block whose miniblocks share a width of 32 bits or fewer is unpacked as one run,
+    /// which the 50-value sweeps above never reach: their only block is partial. 129 values are one
+    /// full block ending at the end of the page, where the run's reads may not fit and the block
+    /// goes a miniblock at a time; 1000 put full blocks ahead of a partial last one; 1025 end on
+    /// the eighth full block. Each is read in bulk as INT32 and as INT64, and with slack after the
+    /// page, so the run is read in place as well as through the fallback.
+    @ParameterizedTest(name = "width {0}, {1} values")
+    @MethodSource("fullBlocks")
+    void decodesFullBlocksOfOneWidth(int w, int count) throws IOException {
+        long[] values = valuesFillingEachMiniblock(count, w);
+        int[] ints = new int[count];
+        for (int i = 0; i < count; i++) {
+            ints[i] = (int) values[i];
+        }
+        byte[] encodedInts = encode(ints);
+        byte[] encodedLongs = encode(values);
+        assertThat(declaredBitWidths(encodedInts)).as("INT32 width %d: widths the encoder chose", w)
+                .containsExactly(w, w, w, w);
+        assertThat(declaredBitWidths(encodedLongs)).as("INT64 width %d: widths the encoder chose", w)
+                .containsExactly(w, w, w, w);
+
+        for (byte[] page : new byte[][]{ encodedInts, withTrailingSlack(encodedInts) }) {
+            int[] decoded = new int[count];
+            new DeltaBinaryPackedDecoder(page, 0, page.length).readInts(decoded, 0, count);
+            assertThat(decoded).as("INT32 width %d, %d values, page of %d bytes", w, count, page.length)
+                    .containsExactly(ints);
+        }
+        for (byte[] page : new byte[][]{ encodedLongs, withTrailingSlack(encodedLongs) }) {
+            long[] decoded = new long[count];
+            new DeltaBinaryPackedDecoder(page, 0, page.length).readLongs(decoded, 0, count);
+            assertThat(decoded).as("INT64 width %d, %d values, page of %d bytes", w, count, page.length)
+                    .containsExactly(values);
+        }
+    }
+
+    static Stream<Arguments> fullBlocks() {
+        return IntStream.rangeClosed(1, Integer.SIZE).boxed()
+                .flatMap(w -> Stream.of(129, 1000, 1025).map(count -> Arguments.of(w, count)));
+    }
+
+    /// `count` values whose deltas need exactly `w` bits in every miniblock, as INT32 and as INT64:
+    /// the deltas lie in the `w`-bit range centred on zero, which stays inside the `int` range at
+    /// 32 bits, and each miniblock's first two deltas are that range's top and bottom.
+    private static long[] valuesFillingEachMiniblock(int count, int w) {
+        int perMiniblock = BLOCK_SIZE / MINIBLOCK_COUNT;
+        long bottom = -(1L << (w - 1));
+        long[] values = new long[count];
+        Random random = new Random(w * 31L + count);
+        for (int i = 1; i < count; i++) {
+            int inMiniblock = (i - 1) % perMiniblock;
+            long residual = inMiniblock == 0 ? (1L << w) - 1 : inMiniblock == 1 ? 0 : random.nextLong() >>> (64 - w);
+            values[i] = values[i - 1] + bottom + residual;
+        }
+        return values;
+    }
+
     @Test
     void refusesToReadPastTheDeclaredValueCount() throws IOException {
         byte[] encoded = encode(valuesOfWidth(VALUE_COUNT, 11));
