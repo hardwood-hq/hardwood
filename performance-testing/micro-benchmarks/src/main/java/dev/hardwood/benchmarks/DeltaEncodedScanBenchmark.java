@@ -29,6 +29,7 @@ import org.openjdk.jmh.annotations.Fork;
 import org.openjdk.jmh.annotations.Measurement;
 import org.openjdk.jmh.annotations.Mode;
 import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Param;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
@@ -41,8 +42,14 @@ import dev.hardwood.InputFile;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ParquetFileReader;
 
-/// End-to-end scan of a delta-encoded file, to show what the decoder's share of a real read
-/// actually is. The decoder micro-benchmarks isolate it; this one does not.
+/// End-to-end scan of a delta-encoded file. The decoder micro-benchmarks isolate the decoder;
+/// this one times a whole read, in one of two forms ([Decode]):
+///
+/// - `CALLER`: a context of zero threads, so the read decodes on the thread calling it and an
+///   operation's time is the CPU time of the whole read path, the decoder's share included.
+/// - `POOL`: the default context, whose pool decodes the pages in parallel; an operation's time
+///   is the latency of one scan on an otherwise idle machine, which the decoder's cost barely
+///   enters once it is spread over the pool.
 ///
 /// The file is written by parquet-java at writer version 2.0, which encodes integer columns as
 /// DELTA_BINARY_PACKED and string columns as DELTA_BYTE_ARRAY. It is generated into a temporary
@@ -78,6 +85,17 @@ public class DeltaEncodedScanBenchmark {
             }
             """;
 
+    /// Where the pages are decoded.
+    public enum Decode {
+        /// On the thread calling the read: a context of zero threads
+        CALLER,
+        /// On the default context's pool
+        POOL
+    }
+
+    @Param
+    private Decode decode;
+
     private Path directory;
     private Path file;
     private HardwoodContext context;
@@ -86,7 +104,7 @@ public class DeltaEncodedScanBenchmark {
     public void setUp() throws IOException {
         directory = Files.createTempDirectory("hardwood-delta-scan");
         file = directory.resolve("delta_encoded.parquet");
-        context = HardwoodContext.create();
+        context = decode == Decode.CALLER ? HardwoodContext.create(0) : HardwoodContext.create();
 
         Schema schema = new Schema.Parser().parse(SCHEMA);
         Random random = new Random(42);
