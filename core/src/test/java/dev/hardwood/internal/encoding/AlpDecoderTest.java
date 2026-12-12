@@ -207,6 +207,60 @@ class AlpDecoderTest {
         }
     }
 
+    /// Three vectors at every width deltas are unpacked ahead of the conversion at: two full ones,
+    /// the reads of whose last group run on into an exception and into the next vector, then a
+    /// short one ending the page, whose last groups are unpacked from the padded copy.
+    @ParameterizedTest
+    @MethodSource("unpackedBitWidths")
+    void decodesDoubleVectorsBackToBackAtBitWidth(int bitWidth) {
+        Random random = new Random(bitWidth);
+        long frame = -123_456_789L;
+        long[][] deltas = { randomDeltas(random, 64, bitWidth), randomDeltas(random, 64, bitWidth),
+                randomDeltas(random, 13, bitWidth) };
+        long infinity = Double.doubleToRawLongBits(Double.POSITIVE_INFINITY);
+        byte[] page = page(6, 141,
+                doubleVector(0, 0, frame, bitWidth, deltas[0], new int[]{ 63 }, new long[]{ infinity }),
+                doubleVector(0, 0, frame, bitWidth, deltas[1], NO_POSITIONS, new long[0]),
+                doubleVector(0, 0, frame, bitWidth, deltas[2], NO_POSITIONS, new long[0]));
+
+        double[] values = decodeDoubles(page, 141);
+
+        for (int v = 0; v < deltas.length; v++) {
+            for (int i = 0; i < deltas[v].length; i++) {
+                double expected = v == 0 && i == 63 ? Double.POSITIVE_INFINITY : (double) (frame + deltas[v][i]);
+                assertThat(values[v * 64 + i]).as("vector %d, value %d", v, i).isEqualTo(expected);
+            }
+        }
+    }
+
+    /// The FLOAT form of [#decodeDoubleVectorsBackToBackAtBitWidth].
+    @ParameterizedTest
+    @MethodSource("unpackedBitWidths")
+    void decodesFloatVectorsBackToBackAtBitWidth(int bitWidth) {
+        Random random = new Random(bitWidth);
+        int frame = -1_000_000;
+        long[][] deltas = { randomDeltas(random, 64, bitWidth), randomDeltas(random, 64, bitWidth),
+                randomDeltas(random, 13, bitWidth) };
+        int infinity = Float.floatToRawIntBits(Float.POSITIVE_INFINITY);
+        byte[] page = page(6, 141,
+                floatVector(0, 0, frame, bitWidth, deltas[0], new int[]{ 63 }, new int[]{ infinity }),
+                floatVector(0, 0, frame, bitWidth, deltas[1], NO_POSITIONS, new int[0]),
+                floatVector(0, 0, frame, bitWidth, deltas[2], NO_POSITIONS, new int[0]));
+
+        float[] values = decodeFloats(page, 141);
+
+        for (int v = 0; v < deltas.length; v++) {
+            for (int i = 0; i < deltas[v].length; i++) {
+                float expected = v == 0 && i == 63 ? Float.POSITIVE_INFINITY : (float) (frame + (int) deltas[v][i]);
+                assertThat(values[v * 64 + i]).as("vector %d, value %d", v, i).isEqualTo(expected);
+            }
+        }
+    }
+
+    static IntStream unpackedBitWidths() {
+        return IntStream.rangeClosed(1, Integer.SIZE);
+    }
+
     @Test
     void refusesAPageShorterThanItsHeader() {
         assertThatThrownBy(() -> decodeDoubles(new byte[]{ 0, 0, 10, 1 }, 1))
