@@ -36,6 +36,7 @@ import org.openjdk.jmh.annotations.TearDown;
 import org.openjdk.jmh.annotations.Warmup;
 import org.openjdk.jmh.infra.Blackhole;
 
+import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ParquetFileReader;
@@ -46,6 +47,9 @@ import dev.hardwood.reader.ParquetFileReader;
 /// The file is written by parquet-java at writer version 2.0, which encodes integer columns as
 /// DELTA_BINARY_PACKED and string columns as DELTA_BYTE_ARRAY. It is generated into a temporary
 /// directory during setup, so the benchmark carries no corpus dependency.
+///
+/// Every read shares one [HardwoodContext], created in setup, so an operation times the scan
+/// rather than the start and shutdown of the decode pool a dedicated context would bring.
 ///
 /// Run with:
 /// ```shell
@@ -76,11 +80,13 @@ public class DeltaEncodedScanBenchmark {
 
     private Path directory;
     private Path file;
+    private HardwoodContext context;
 
     @Setup
     public void setUp() throws IOException {
         directory = Files.createTempDirectory("hardwood-delta-scan");
         file = directory.resolve("delta_encoded.parquet");
+        context = HardwoodContext.create();
 
         Schema schema = new Schema.Parser().parse(SCHEMA);
         Random random = new Random(42);
@@ -109,6 +115,7 @@ public class DeltaEncodedScanBenchmark {
 
     @TearDown
     public void tearDown() throws IOException {
+        context.close();
         try (Stream<Path> entries = Files.walk(directory)) {
             entries.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
         }
@@ -116,7 +123,7 @@ public class DeltaEncodedScanBenchmark {
 
     @Benchmark
     public void scanTimestamps(Blackhole blackhole) throws IOException {
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
                 ColumnReader column = reader.columnReader("timestamp")) {
             while (column.nextBatch()) {
                 blackhole.consume(column.getLongs());
@@ -126,7 +133,7 @@ public class DeltaEncodedScanBenchmark {
 
     @Benchmark
     public void scanUserIds(Blackhole blackhole) throws IOException {
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
                 ColumnReader column = reader.columnReader("user_id")) {
             while (column.nextBatch()) {
                 blackhole.consume(column.getInts());
@@ -136,7 +143,7 @@ public class DeltaEncodedScanBenchmark {
 
     @Benchmark
     public void scanPaths(Blackhole blackhole) throws IOException {
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
                 ColumnReader column = reader.columnReader("path")) {
             while (column.nextBatch()) {
                 blackhole.consume(column.getStrings());
