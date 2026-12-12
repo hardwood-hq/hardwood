@@ -1,6 +1,6 @@
 # Build infrastructure
 
-Covers the quality and packaging infrastructure of Hardwood's Maven build: the `qa` profile and the checks it runs, the project-local Error Prone checks in `error-prone-checks/`, how the CI jobs resolve and cache what they build against, what the build trusts and how each input is pinned, the permissions of the workflow tokens, the integrity data published with the CLI, the JVM arguments every test runs with, the build metadata stamped into every JAR, and the rule that keeps plugin versions in the parent POM.
+Covers the quality and packaging infrastructure of Hardwood's Maven build: the `qa` profile and the checks it runs, the project-local Error Prone checks in `error-prone-checks/`, how the CI jobs resolve and cache what they build against, what the build trusts and how each input is pinned, the permissions of the workflow tokens, the release jobs, including the rebuild that checks the reproducibility of the Maven Central artifacts, the integrity data published with each release, the JVM arguments every test runs with, the build metadata stamped into every JAR, and the rule that keeps plugin versions in the parent POM.
 
 Related documents:
 
@@ -8,6 +8,7 @@ Related documents:
 - [PERFORMANCE.md](../PERFORMANCE.md): the in-tree benchmarks and where benchmark results are published
 - [NATIVE_BUILD.md](../NATIVE_BUILD.md): the GraalVM native CLI build
 - [DOCUMENTATION.md](DOCUMENTATION.md): the documentation site, the prose check and the API change reports
+- [Verify a Release](../docs/content/how-to/verify-a-release.md): how users check the signatures, checksums and attestations of a release and rebuild the Maven Central artifacts
 
 ## Module layout
 
@@ -56,7 +57,7 @@ The license check runs once for the whole tree (`aggregate`) from the root, with
 | Local `./mvnw verify` | Yes |
 | PR and main CI: the step that builds a job's own modules | Yes |
 | PR and main CI: the dependency step of each job | No (`-Dquick`) |
-| Release (`build` job of `release.yml`) | No: it builds with `-Dquick` |
+| Release (`build` and `rebuild` jobs of `release.yml`) | No: they build with `-Dquick` |
 | Native CLI packaging (`cli-early-access.yml`, `release-cli.yml`) | Yes |
 
 Each module is verified under `qa` by exactly one CI job, the one that owns it (see [CI dependency closure](#ci-dependency-closure)). A release builds the tagged commit without `qa`; that commit's checks ran in CI when it reached `main`.
@@ -162,6 +163,7 @@ The project's Maven build loads plugins, annotation processors and test dependen
 | Job | Runs | Holds |
 |---|---|---|
 | `build` | Checks the tag, the POM version and the release notes; `./mvnw -Dquick -Pdeployment clean deploy` into a staging directory | no secrets |
+| `rebuild` | Rebuilds the tag on another runner and compares it with the staged files of `build` (see [Reproducibility](#reproducibility)); runs alongside `stage`, `resolve` and `smoke-test`, and a failure fails the run, which `tools/release/await.sh` reports before the maintainer publishes | no secrets |
 | `stage` | `jreleaser deploy` (`tools/release/jreleaser.yml`) from JReleaser's standalone JAR, pinned by SHA-256: signs the staged files and uploads them to the Central Portal for publishing by hand | signing key, Central token |
 | `resolve` | `tools/release/smoke-test/resolve.sh`: Maven resolves the staged release from the Portal in a user's project that imports `hardwood-bom` and depends on `hardwood-core`, `hardwood-s3` and `snappy-java`, asking the Portal for `dev.hardwood` only (`repository-filter/`); a job of its own, so that it can be re-run without uploading again | Central token |
 | `smoke-test` | `tools/release/smoke-test/SmokeTest.java` on those JARs: checks the version, writes and reads a file, and sets up an S3 file without network access | no secrets |
@@ -170,17 +172,17 @@ Next to the secrets run only JReleaser and, in `resolve`, Maven with the depende
 
 `release-cli.yml`, run by hand on the tag after publishing and apart from `release.yml`, so that nothing that run uploaded reaches it, builds the native CLI on each platform without write access and runs each archive against `tools/release/smoke-test/smoke.parquet` (`cli-smoke-test.sh`); builds and runs each architecture's image, pushed by digest only; then tags the image, attests archives and image, creates the GitHub release with the version's release notes (`release-notes.sh`, which pins the site links to the version) and closes the milestone.
 
-No job of either workflow restores a cache; the jobs that run Maven retry the wrapper's download of it instead, which checks it against its pinned SHA-256. Not protected: the artifacts themselves, since a compromised build can stage what it likes and `stage` signs it; the CLI, whose packaging runs its own Maven build; and `hardwood-avro` and `hardwood-aws-auth`, which the release neither resolves nor runs. Untested: `stage` and the publishing jobs of `release-cli.yml` run only in a release.
+No job of either workflow restores a cache; the jobs that run Maven retry the wrapper's download of it instead, which checks it against its pinned SHA-256. Not protected: the artifacts themselves against a compromise of what both `build` and `rebuild` run, such as a dependency or a plugin, since `stage` signs what `build` staged; the CLI, whose packaging runs its own Maven build; and `hardwood-avro` and `hardwood-aws-auth`, which the release neither resolves nor runs. Untested: `rebuild`, `stage` and the publishing jobs of `release-cli.yml` run only in a release.
 
 ### Release outputs
 
 | Output | Integrity data |
 |---|---|
-| Maven Central artifacts | PGP signatures, from JReleaser in the `stage` job of `release.yml` |
+| Maven Central artifacts | PGP signatures, from JReleaser in the `stage` job of `release.yml`; the JARs, sources JARs and POMs reproduce from the release tag (see [Reproducibility](#reproducibility)) |
 | CLI archives | `checksums_sha256.txt` on the GitHub release, and a build provenance attestation for every archive it lists |
 | CLI image | A build provenance attestation for the multi-arch index digest, so it holds under every tag pointing at that digest |
 
-The attestations are created by `actions/attest-build-provenance`, kept by GitHub, and checked with `gh attestation verify`. The signing identity is the workflow file that runs the attest step: `release-cli.yml` for a release, and `cli-early-access.yml` for an early-access build. The getting-started guide tells users to check that identity with `--signer-workflow`, so moving the attest step to another workflow file breaks that command. No SBOM is published.
+The attestations are created by `actions/attest-build-provenance`, kept by GitHub, and checked with `gh attestation verify`. The signing identity is the workflow file that runs the attest step: `release-cli.yml` for a release, and `cli-early-access.yml` for an early-access build. The how-to guide [Verify a Release](../docs/content/how-to/verify-a-release.md) tells users to check that identity with `--signer-workflow`, so moving the attest step to another workflow file breaks that command. No SBOM is published.
 
 The dev container carries `actionlint`, which checks the workflows' syntax, expressions and `run:` scripts, and `zizmor`, which checks them for template injection, cache poisoning, persisted credentials, unpinned actions and excessive permissions; CI runs neither. Untested: no check enforces that an action is pinned by SHA, that a runner label is versioned, or that a job's grant is minimal.
 
@@ -204,7 +206,7 @@ Two `maven-antrun-plugin` executions bound to `initialize` run `git` in the repo
 
 | Execution | Runs in | Command | Property | Value |
 |---|---|---|---|---|
-| `capture-git-info` | Every module (parent's `<build><plugins>`) | `git rev-parse --short=7 HEAD` | `revision` | The short SHA; `unknown` when `git` is missing, fails, or prints nothing (a build outside a checkout, such as an unpacked source archive) |
+| `capture-git-info` | Every module (parent's `<build><plugins>`) | `git rev-parse HEAD`, cut to 7 characters | `revision` | The short SHA; `unknown` when `git` is missing, fails, or prints nothing (a build outside a checkout, such as an unpacked source archive) |
 | `capture-git-dirty` | `hardwood-core` only | `git status --porcelain` | `revisionDirty` | `true` when `git status --porcelain` lists any tracked or untracked change, otherwise `false` (also `false` when `git` fails) |
 
 Each module that packages a JAR needs `revision` in its own build, since Maven properties do not cross module boundaries. `revisionDirty` has a single consumer, `hardwood-core`'s `build-info.properties`, and `git status` costs far more than `git rev-parse` on a large working tree, so only core runs it; a module that needs the flag adds the same execution. Both invocations are best effort: a missing `git` never fails the build.
@@ -226,10 +228,14 @@ Tests: `BuildInfoTest`, `WriterFooterMetadataTest`, `HardwoodCommandTest` (cli).
 `project.build.outputTimestamp` in the parent POM fixes the timestamps of JAR entries; `tools/release/release.sh` sets it in each release commit. `check-buildplan` (in `qa`) rejects plugin versions known to break reproducible output. The manifest metadata is compatible with a byte-identical rebuild:
 
 - `Implementation-Title` and `Implementation-Version` derive from the POM.
-- The commit SHA is a function of the commit being built. No build timestamp or host name is added; `Build-Jdk-Spec` records only the JDK's major version, so a rebuild must use the same major JDK.
+- The commit SHA is a function of the commit being built: always its first 7 characters. `git rev-parse --short=7` would lengthen the abbreviation while it is ambiguous among the clone's objects, so a full clone could stamp more characters than the release's shallow checkout. No build timestamp or host name is added; `Build-Jdk-Spec` records only the JDK's major version, so a rebuild must use the same major JDK.
 - `revisionDirty` is `false` for a clean checkout of a release tag, and the manifest does not carry it.
 
-A rebuild from a source archive without `.git` resolves `revision` to `unknown` and does not reproduce a released JAR; reproduction is from a checkout of the release tag, with the release build's command, `./mvnw -Dquick -Pdeployment clean deploy`. No CI job rebuilds and compares artifacts: reproducibility rests on the fixed timestamp, `check-buildplan` and the deterministic manifest. Untested.
+A rebuild from a source archive without `.git` resolves `revision` to `unknown` and does not reproduce a released JAR; reproduction is from a checkout of the release tag, on a Unix host (each JAR's `pom.properties` records the host's line separator).
+
+The `rebuild` job of `release.yml` checks every release before it is published: it runs `./mvnw -T 1 -Dquick -Pdeployment clean verify artifact:compare` with the staged files of `build` as the reference repository. `artifact:compare` compares every file a module deploys, skips modules that skip deploying, and fails the build on any difference. It runs single-threaded because in a parallel reactor the comparison of the last module can run before other modules are packaged. Users run the same command against Maven Central ([Verify a Release](../docs/content/how-to/verify-a-release.md)).
+
+The javadoc JARs are not reproducible across hosts and are left out of the comparison, the plugin's default. UMLDoclet renders the class diagrams with PlantUML, which lays out text with the build host's font metrics, so the SVGs differ between hosts with different fonts, while the HTML is identical. No `.buildinfo` file is published: `maven-artifact-plugin` deprecates it as an internal format, and `artifact:compare` takes the reference files themselves.
 
 ## Test JVM arguments
 
@@ -243,5 +249,5 @@ Build extensions cannot be managed through `<pluginManagement>`. Their versions 
 
 ## Boundaries
 
-- The Maven JARs are reproducible; the native CLI distribution archives are not (#320).
+- The JARs, sources JARs and POMs on Maven Central are reproducible; the javadoc JARs are not, since their class diagrams depend on the build host's fonts, and neither are the native CLI archives (#320), since `native-image` output differs between two builds of the same sources.
 - Only `var` and legacy JavaDoc are checked mechanically. Other rules in [CLAUDE.md](../CLAUDE.md) that a check could enforce (no fully qualified class names in code, GitHub Actions referenced by SHA) rely on review.

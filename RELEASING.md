@@ -1,6 +1,6 @@
 # Creating a Release
 
-A release is a tag on a commit that carries the release version. Pushing the tag builds the release, stages it on the Maven Central portal and smoke-tests it; a maintainer then publishes it in the portal and releases the CLI. [BUILD_INFRASTRUCTURE.md](_designs/BUILD_INFRASTRUCTURE.md#release-jobs) describes the jobs and what each may do.
+A release is a tag on a commit that carries the release version. Pushing the tag builds the release, rebuilds it to check that it is reproducible, stages it on the Maven Central portal and smoke-tests it; a maintainer then publishes it in the portal and releases the CLI. [BUILD_INFRASTRUCTURE.md](_designs/BUILD_INFRASTRUCTURE.md#release-jobs) describes the jobs and what each may do.
 
 ## One-time setup
 
