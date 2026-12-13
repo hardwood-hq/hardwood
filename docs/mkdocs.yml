@@ -29,6 +29,7 @@ nav:
   - How-to Guides:
     - Overview: how-to/index.md
     - Read Row by Row: how-to/row-reader.md
+    - Map Rows to Your Own Types: how-to/map-rows.md
     - Read Column by Column: how-to/column-reader.md
     - Filter, Project, Limit, and Split: how-to/query-controls.md
     - Read Multiple Files as One Dataset: how-to/multi-file.md
