@@ -9,7 +9,6 @@ package dev.hardwood.internal.schema;
 
 import java.util.Arrays;
 
-
 /// The columns a read exposes and the columns it decodes.
 ///
 /// A filtered read decodes the columns its predicate references whether or not the caller
