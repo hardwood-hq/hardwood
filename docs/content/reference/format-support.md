@@ -104,6 +104,7 @@ Parquet Modular Encryption is not supported. Reading an encrypted file fails wit
 | Local files | Yes | Yes |
 | In memory | Yes | Yes |
 | Amazon S3 and S3-compatible stores | Yes | Yes |
+| HTTP(S) URLs | Yes | No |
 | Other stores | Through an `InputFile` implementation | Through an `AbstractOutputFile` subclass |
 
 ## Modules

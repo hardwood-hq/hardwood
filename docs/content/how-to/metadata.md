@@ -141,7 +141,7 @@ try (HardwoodContext context = HardwoodContext.builder()
 
 The source serves every file of `openAll` as well, each when the reader first needs its footer.
 
-Key the cache on the file's name and its identity. `InputFile.identity()` differs for different content, so a rewritten or replaced file is a cache miss: a local file's identity is its size, modification time and file key (its absolute path on a file system without file keys), and an S3 object's is its `ETag`. Together with the name, which for an S3 object is its full URI, the key tells apart both different files and different versions of one file. A file without an identity, such as an in-memory file, is read on every open.
+Key the cache on the file's name and its identity. `InputFile.identity()` differs for different content, so a rewritten or replaced file is a cache miss: a local file's identity is its size, modification time and file key (its absolute path on a file system without file keys), an S3 object's is its `ETag`, and that of a file read over HTTP is its URL and strong `ETag` (see [Identity](../reference/http.md#identity)). Together with the name, which for an S3 object is its full URI, the key tells apart both different files and different versions of one file. A file without an identity, such as an in-memory file, is read on every open.
 
 The reader calls the source from several threads at once, one per file whose footer it needs, so the cache must be thread-safe. Each call holds up the read that made it; keep footers stored remotely behind an in-process cache.
 

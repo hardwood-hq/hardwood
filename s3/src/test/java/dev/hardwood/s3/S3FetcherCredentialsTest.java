@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.hardwood.internal.http.HttpFetcher;
 import dev.hardwood.internal.reader.fetch.TailedInputFile;
 import dev.hardwood.s3.internal.S3Api;
 
@@ -49,7 +50,7 @@ class S3FetcherCredentialsTest {
     private HttpServer server;
     private HttpClient httpClient;
     private S3Api api;
-    private S3Fetcher fetcher;
+    private HttpFetcher fetcher;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -71,7 +72,7 @@ class S3FetcherCredentialsTest {
             return returnNull ? null : credentials;
         };
         api = new S3Api(httpClient, provider, "us-east-1", endpoint, true, Duration.ofSeconds(10), 1);
-        fetcher = new S3Fetcher(api, "bucket", "object.parquet");
+        fetcher = S3Fetcher.create(api, "bucket", "object.parquet");
     }
 
     @AfterEach

@@ -24,6 +24,8 @@ import dev.hardwood.cli.internal.OffsetIndexCheck;
 import dev.hardwood.cli.internal.PageHeaderWalk;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.HardwoodContextImpl;
+import dev.hardwood.internal.http.HttpFetcher;
+import dev.hardwood.internal.io.RangeBackedInputFile;
 import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.internal.reader.batch.Dictionary;
@@ -444,11 +446,16 @@ public final class ParquetModel implements AutoCloseable {
     }
 
     /// Network usage of the underlying [InputFile] for this session.
-    /// Returns `null` for local files; for [S3InputFile] returns a live
-    /// snapshot of request count and bytes fetched since `open()`.
+    /// Returns `null` for local files; for [S3InputFile] and a file read over
+    /// HTTP(S) ([HttpFetcher], behind the range cache) returns a live snapshot
+    /// of request count and bytes fetched since `open()`.
     public NetStats netStats() {
         if (inputFile instanceof S3InputFile s3) {
             return new NetStats(s3.networkRequestCount(), s3.networkBytesFetched());
+        }
+        InputFile fetched = inputFile instanceof RangeBackedInputFile cached ? cached.delegate() : inputFile;
+        if (fetched instanceof HttpFetcher http) {
+            return new NetStats(http.networkRequestCount(), http.networkBytesFetched());
         }
         return null;
     }

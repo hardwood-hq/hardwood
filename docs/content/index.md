@@ -85,7 +85,7 @@ Alternatively, [install the Hardwood CLI](getting-started.md#command-line-tool) 
 The row-oriented APIs, `RowReader` and `RowWriter`, are stable and suitable for production use.
 The column-oriented APIs, `ColumnReader` and `ColumnWriter`, and a few newer extension points are [`@Experimental`](reference/compatibility.md#experimental-api): their shape may still change.
 
-Files are read from and written to local disk, memory and S3.
+Files are read from and written to local disk, memory and S3, and read from HTTP(S) URLs.
 Reads have no file-size ceiling, though some setups have a 2 GB cap; see [Limits](reference/reader.md#limits).
 
 ## Roadmap

@@ -25,13 +25,17 @@ output, and how to chain a few commands into a diagnosis.
    ```
 
 2. **Every command takes `-f`/`--file`.** This is the only required flag for the
-   read-only commands. It accepts a local path **or** an `s3://` URI (no extra
-   config beyond the standard AWS environment variables `AWS_REGION`,
-   `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, etc.):
+   read-only commands. It accepts a local path, an `http(s)://` URL (presigned URLs
+   included) **or** an `s3://` URI (no extra config beyond the standard AWS
+   environment variables `AWS_REGION`, `AWS_ACCESS_KEY_ID`,
+   `AWS_SECRET_ACCESS_KEY`, etc.):
 
    ```shell
    hardwood schema -f s3://my-bucket/path/to/data.parquet
    ```
+
+   For an HTTP(S) server that expects a bearer token, set
+   `HARDWOOD_HTTP_BEARER_TOKEN` for the command.
 
 3. **`-h`/`--help` on any command lists its real options** — run it when a flag
    below does not match what you see, e.g. `hardwood inspect pages --help`.
@@ -332,11 +336,11 @@ Notes and edge cases:
   non-zero — check the exit code, not just stdout.
 - `-n` rejects `0`; use `ALL` to mean "no limit". Positive = head, negative =
   tail. `tail` works correctly across multiple row groups.
-- All commands work over `s3://` URIs; `dive` additionally caches fetched byte
-  ranges locally so repeat navigation over S3 stays fast.
+- All commands work over `s3://` URIs and `http(s)://` URLs; `dive` additionally
+  caches fetched byte ranges locally so repeat navigation stays fast.
 - Every command accepts `--log-file PATH`, which writes Hardwood's debug records
-  (one line per S3 byte-range fetch, among others) and other libraries'
-  warnings to `PATH`. Use it to see what a slow S3 read actually fetched;
+  (one line per remote byte-range fetch, among others) and other libraries'
+  warnings to `PATH`. Use it to see what a slow remote read actually fetched;
   stdout and stderr are unchanged.
 - When you only need to confirm one column, always pass `-c` to `inspect pages`
   — it keeps the output small for files with hundreds of columns.
