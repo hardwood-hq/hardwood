@@ -208,9 +208,14 @@ public sealed interface Dictionary {
         /// Whether the entries are held in one chunk, where resolving an entry needs no search.
         private final boolean oneChunk;
 
-        /// Interned `String` per entry and chunk, decoded once per column chunk and reused. Lazily
-        /// allocated; populated only for columns read as text, via [#internedString(int)].
-        private String[][] interned;
+        /// Interned `String` per entry, indexed by entry, decoded once per column chunk and reused,
+        /// for a dictionary of at most [#MAX_CHUNK_ENTRIES] entries, whose array stays within the
+        /// bound as a chunk's offsets do. Lazily allocated; populated only for columns read as text,
+        /// via [#internedString(int)].
+        private String[] interned;
+
+        /// As [#interned], per chunk, for a dictionary of more entries.
+        private String[][] internedPerChunk;
 
         /// The per-entry outcome tables of the matchers deciding entries of this dictionary, as
         /// `owner, table` pairs; replaced whole when a matcher adds its table.
@@ -481,28 +486,70 @@ public sealed interface Dictionary {
         /// `ColumnReader.getStrings()` reach this only via
         /// [BinaryBatchValues#stringAt] for a non-null dictionary value, so a wiring
         /// bug surfaces immediately as an out-of-bounds access here.
+        ///
+        /// An entry already decoded in a dictionary of at most [#MAX_CHUNK_ENTRIES] entries, which
+        /// is nearly every dictionary, is one load from [#interned]: the call stays small enough to
+        /// inline into every reader of a string value.
         public String internedString(int index) {
-            String[][] cache = interned;
-            if (cache == null) {
-                cache = new String[chunkBytes.length][];
-                interned = cache;
+            String[] strings = interned;
+            if (strings != null) {
+                String s = strings[index];
+                if (s != null) {
+                    return s;
+                }
+            }
+            return decodeString(index);
+        }
+
+        /// Decodes entry `index` into the cache, or returns the `String` already there.
+        private String decodeString(int index) {
+            if (size() <= MAX_CHUNK_ENTRIES) {
+                String[] strings = interned;
+                if (strings == null) {
+                    strings = new String[size()];
+                    interned = strings;
+                }
+                // the array has an element per entry, so that an index outside the dictionary fails here
+                String s = strings[index];
+                if (s == null) {
+                    s = decode(locate(index));
+                    strings[index] = s;
+                }
+                return s;
             }
             long at = locate(index);
-            int chunk = (int) (at >>> 32);
-            int[] offsets = chunkOffsets[chunk];
-            String[] strings = cache[chunk];
-            if (strings == null) {
-                strings = new String[offsets.length - 1];
-                cache[chunk] = strings;
-            }
+            String[] strings = chunkCache((int) (at >>> 32));
             int k = (int) at;
             String s = strings[k];
             if (s == null) {
-                int from = offsets[k];
-                s = new String(chunkBytes[chunk], from, offsets[k + 1] - from, StandardCharsets.UTF_8);
+                s = decode(at);
                 strings[k] = s;
             }
             return s;
+        }
+
+        /// The entry at `at`, as [#locate(int)] gives it, decoded from UTF-8.
+        private String decode(long at) {
+            int chunk = (int) (at >>> 32);
+            int k = (int) at;
+            int[] offsets = chunkOffsets[chunk];
+            int from = offsets[k];
+            return new String(chunkBytes[chunk], from, offsets[k + 1] - from, StandardCharsets.UTF_8);
+        }
+
+        /// The interned `String`s of chunk `chunk`, allocated on first use.
+        private String[] chunkCache(int chunk) {
+            String[][] perChunk = internedPerChunk;
+            if (perChunk == null) {
+                perChunk = new String[chunkBytes.length][];
+                internedPerChunk = perChunk;
+            }
+            String[] strings = perChunk[chunk];
+            if (strings == null) {
+                strings = new String[chunkOffsets[chunk].length - 1];
+                perChunk[chunk] = strings;
+            }
+            return strings;
         }
 
         /// The table `owner` keeps an outcome per entry of this dictionary in, one byte per entry,
