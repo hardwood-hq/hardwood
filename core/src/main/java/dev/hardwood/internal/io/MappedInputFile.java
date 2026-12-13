@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -88,7 +90,7 @@ public class MappedInputFile implements InputFile, HeldBytes {
         // content the path held before, which no later open finds again, so a footer recorded
         // against it is never taken for the content that was mapped.
         BasicFileAttributes attributes = resolveIdentity ? readAttributes() : null;
-        FileChannel ch = FileChannel.open(path, StandardOpenOption.READ);
+        FileChannel ch = openChannel();
         boolean keepOpen = false;
         try {
             long fileSize = ch.size();
@@ -192,7 +194,40 @@ public class MappedInputFile implements InputFile, HeldBytes {
     }
 
     private BasicFileAttributes readAttributes() throws IOException {
-        return Files.readAttributes(path, BasicFileAttributes.class);
+        try {
+            return Files.readAttributes(path, BasicFileAttributes.class);
+        }
+        catch (IOException e) {
+            throw openFailure(e);
+        }
+    }
+
+    private FileChannel openChannel() throws IOException {
+        try {
+            return FileChannel.open(path, StandardOpenOption.READ);
+        }
+        catch (IOException e) {
+            throw openFailure(e);
+        }
+    }
+
+    /// Restates a missing file or a denied access so its message says what went wrong, keeping the
+    /// original as the cause: the platform's message for both is the path alone, which a caller
+    /// that already prints the path reads as a file that will not parse. Any other failure is
+    /// returned as it is.
+    private IOException openFailure(IOException failure) {
+        IOException restated;
+        if (failure instanceof NoSuchFileException) {
+            restated = new NoSuchFileException(path.toString(), null, "File not found");
+        }
+        else if (failure instanceof AccessDeniedException) {
+            restated = new AccessDeniedException(path.toString(), null, "Permission denied");
+        }
+        else {
+            return failure;
+        }
+        restated.initCause(failure);
+        return restated;
     }
 
     private boolean isOpen() {
