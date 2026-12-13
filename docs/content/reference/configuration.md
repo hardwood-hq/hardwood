@@ -57,13 +57,13 @@ When libdeflate is installed and available on the library path, Hardwood will au
 
 ## SIMD Acceleration with Vector API (Java 22+)
 
-Hardwood can use the Java Vector API (SIMD) to accelerate counting the non-null values of a page. SIMD requires **Java 22 or newer** and the Vector API incubator module, which is added with this JVM argument:
+Hardwood can use the Java Vector API (SIMD) to accelerate counting the non-null values of a page and unpacking bit-packed values: definition and repetition levels, dictionary ids, and the values of `DELTA_BINARY_PACKED` and `ALP` pages. SIMD requires **Java 22 or newer** and the Vector API incubator module, which is added with this JVM argument:
 
 ```bash
 --add-modules jdk.incubator.vector
 ```
 
-With the module added, Hardwood uses SIMD when the CPU's preferred vector width holds at least four 32-bit values (128 bits). It uses the preferred width of the CPU: 128-bit for SSE/NEON, 256-bit for AVX2, 512-bit for AVX-512. On Java 21, without the module, or on a CPU with narrower vectors, Hardwood uses scalar implementations that produce the same results.
+With the module added, Hardwood uses SIMD when the CPU's preferred vector width holds at least four 32-bit values (128 bits). It uses the preferred width of the CPU: 128-bit for SSE/NEON, 256-bit for AVX2, 512-bit for AVX-512. Bit unpacking uses SIMD only on x86 CPUs with AVX2 or wider and on aarch64. On Java 21, without the module, or on a CPU with narrower vectors, Hardwood uses scalar implementations that produce the same results.
 
 To run the scalar implementations (for debugging or comparison), omit the `--add-modules jdk.incubator.vector` argument.
 
