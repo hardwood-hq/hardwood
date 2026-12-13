@@ -10,6 +10,7 @@ package dev.hardwood;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
 
@@ -91,6 +92,31 @@ class AlwaysMatchingRowGroupTest {
             }
             assertThat(count).isEqualTo(300);
             assertThat(sum).isEqualTo(300L * 301 / 2);
+        }
+    }
+
+    @Test
+    void inListCoveringARowGroupKeepsExactlyItsValues() throws Exception {
+        // 1 to 150 holds every id of RG1 (1-100), half of RG2 (101-200) and none of RG3 (201-300).
+        assertInMatchesExactly(LongStream.rangeClosed(1, 150).toArray());
+        // One id short of covering RG1, which therefore still has to be evaluated.
+        assertInMatchesExactly(LongStream.rangeClosed(1, 150).filter(id -> id != 50).toArray());
+    }
+
+    /// Reads under `id IN ids` and asserts it yields `ids`, which are ascending and all stored.
+    private static void assertInMatchesExactly(long[] ids) throws Exception {
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(FIXTURE));
+             RowReader rows = reader.buildRowReader()
+                     .filter(FilterPredicate.in("id", ids))
+                     .build()) {
+            LongStream.Builder read = LongStream.builder();
+            while (rows.hasNext()) {
+                rows.next();
+                long id = rows.getLong("id");
+                assertThat(rows.getLong("value")).isEqualTo(id);
+                read.add(id);
+            }
+            assertThat(read.build().toArray()).isEqualTo(ids);
         }
     }
 

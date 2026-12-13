@@ -204,9 +204,9 @@ public sealed interface ResolvedPredicate {
     }
 
     /// Membership against an `INT32` column. `membership` is the [MembershipIndex] over `values`
-    /// that the dictionary check probes: the constructor taking only the values builds it, and
-    /// `remapColumns` reuses it. The index may hold `values` itself, which therefore must not be
-    /// mutated.
+    /// that the dictionary and statistics checks probe: the constructor taking only the values
+    /// builds it, and `remapColumns` reuses it. The index may hold `values` itself, which therefore
+    /// must not be mutated.
     record IntInPredicate(int columnIndex, int[] values, MembershipIndex.Ints membership) implements ResolvedPredicate {
 
         public IntInPredicate {

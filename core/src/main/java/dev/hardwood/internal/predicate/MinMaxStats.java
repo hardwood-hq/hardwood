@@ -343,7 +343,7 @@ sealed interface MinMaxStats {
                 case ResolvedPredicate.IntPredicate p ->
                         StatisticsFilterSupport.alwaysMatches(p.op(), p.value(), min, max);
                 case ResolvedPredicate.IntInPredicate p ->
-                        StatisticsFilterSupport.alwaysMatchesIntIn(p.values(), min, max);
+                        StatisticsFilterSupport.alwaysMatchesIntIn(p.values(), p.membership(), min, max);
                 default -> throw wrongWidth("INT32", leaf);
             };
         }
@@ -373,7 +373,7 @@ sealed interface MinMaxStats {
                 case ResolvedPredicate.LongPredicate p ->
                         StatisticsFilterSupport.alwaysMatches(p.op(), p.value(), min, max);
                 case ResolvedPredicate.LongInPredicate p ->
-                        StatisticsFilterSupport.alwaysMatchesLongIn(p.values(), min, max);
+                        StatisticsFilterSupport.alwaysMatchesLongIn(p.values(), p.membership(), min, max);
                 default -> throw wrongWidth("INT64", leaf);
             };
         }
@@ -419,10 +419,10 @@ sealed interface MinMaxStats {
             return switch (leaf) {
                 case ResolvedPredicate.UnsignedIntPredicate p -> StatisticsFilterSupport.alwaysMatches(
                         p.op(), bias(p.value()), bias(min), bias(max));
-                // A single-point bound and membership in it are both bit equality, which reads
-                // the same in either order, so the signed helper answers unchanged.
+                // Which values the bounds span is counted up from the minimum, which reads the
+                // same in either order, so the bounds go in unbiased.
                 case ResolvedPredicate.UnsignedIntInPredicate p ->
-                        StatisticsFilterSupport.alwaysMatchesIntIn(p.values(), min, max);
+                        StatisticsFilterSupport.alwaysMatchesIntIn(p.values(), p.membership(), min, max);
                 default -> throw wrongWidth("INT32", leaf);
             };
         }
@@ -458,7 +458,7 @@ sealed interface MinMaxStats {
                 case ResolvedPredicate.UnsignedLongPredicate p -> StatisticsFilterSupport.alwaysMatches(
                         p.op(), bias(p.value()), bias(min), bias(max));
                 case ResolvedPredicate.UnsignedLongInPredicate p ->
-                        StatisticsFilterSupport.alwaysMatchesLongIn(p.values(), min, max);
+                        StatisticsFilterSupport.alwaysMatchesLongIn(p.values(), p.membership(), min, max);
                 default -> throw wrongWidth("INT64", leaf);
             };
         }

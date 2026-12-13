@@ -9,6 +9,7 @@ package dev.hardwood.internal.predicate;
 
 import java.util.Comparator;
 
+import dev.hardwood.internal.predicate.dictionary.MembershipIndex;
 import dev.hardwood.reader.FilterPredicate;
 
 /// What each [dev.hardwood.reader.FilterPredicate.Operator] proves over an interval, as pure
@@ -283,31 +284,43 @@ final class StatisticsFilterSupport {
     }
 
     // ==================== IN predicate always-match checks ====================
-    // An IN predicate matches every row only in the single-point case: min == max
-    // and that one value is a member of the set.
+    // An IN predicate matches every row where the set holds each value the bounds allow. Integers
+    // are discrete, so a set can hold a whole range of them. For the other types only the
+    // single-point case is proven: min == max and that one value is a member of the set.
 
-    static boolean alwaysMatchesIntIn(int[] values, int min, int max) {
-        if (min != max) {
+    /// Whether the list holds every integer from `min` up to `max`, looked up in `membership`, the
+    /// index over `values`, one integer after the other until one is missing. A long list is not
+    /// passed over, since this runs per row group.
+    ///
+    /// Answers for a signed and an unsigned column alike, given bounds that are not inverted in
+    /// the column's order: `max - min`, taken as unsigned, is then how many steps lead from `min`
+    /// to `max` in either order, and does not overflow.
+    static boolean alwaysMatchesIntIn(int[] values, MembershipIndex.Ints membership, int min, int max) {
+        int span = max - min;
+        if (Integer.compareUnsigned(span, values.length) >= 0) {
+            // Fewer values than the span + 1 integers within the bounds
             return false;
         }
-        for (int value : values) {
-            if (value == min) {
-                return true;
+        for (int i = 0; i <= span; i++) {
+            if (!membership.contains(min + i)) {
+                return false;
             }
         }
-        return false;
+        return true;
     }
 
-    static boolean alwaysMatchesLongIn(long[] values, long min, long max) {
-        if (min != max) {
+    /// [#alwaysMatchesIntIn] for an `INT64` column.
+    static boolean alwaysMatchesLongIn(long[] values, MembershipIndex.Longs membership, long min, long max) {
+        long span = max - min;
+        if (Long.compareUnsigned(span, values.length) >= 0) {
             return false;
         }
-        for (long value : values) {
-            if (value == min) {
-                return true;
+        for (long i = 0; i <= span; i++) {
+            if (!membership.contains(min + i)) {
+                return false;
             }
         }
-        return false;
+        return true;
     }
 
     /// The single-point case for a floating-point column, where a `NaN` row is accounted for by

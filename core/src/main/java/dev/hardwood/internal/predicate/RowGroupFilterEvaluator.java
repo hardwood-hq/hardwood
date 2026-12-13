@@ -26,7 +26,7 @@ import dev.hardwood.reader.FilterPredicate;
 /// determine whether a row group can be skipped — or read without per-row filtering.
 ///
 /// A leaf is decided in two steps. Its column chunk's statistics answer first, through
-/// [UnitStats#decide], which is the same decision [PageFilterEvaluator] asks of a page.
+/// [UnitStats#decide], whose drop half, [UnitStats#canDrop], [PageFilterEvaluator] asks of a page.
 /// Bloom-filter and dictionary pruning follow: a bloom filter or the chunk's dictionary can prove
 /// the leaf's literal absent from every row, which drops a row group whose bounds could not.
 /// Neither proves the dual, so neither ever raises a decision to [FilterDecision#ALWAYS_MATCHES].

@@ -33,9 +33,8 @@ import dev.hardwood.reader.ParquetReadException;
 /// decides whether an entire row group can be skipped, this class determines which
 /// pages within a surviving row group can be skipped.
 ///
-/// Each leaf is decided page by page through [UnitStats#decide], the same decision
-/// [RowGroupFilterEvaluator] asks of a column chunk, and a page is kept unless it is
-/// [FilterDecision#CANNOT_MATCH].
+/// Each leaf is decided page by page through [UnitStats#canDrop], the drop half of the decision
+/// [RowGroupFilterEvaluator] asks of a column chunk, and a page it does not drop is kept.
 ///
 /// When the `ColumnIndex` is absent, this evaluator returns `RowRanges.ALL`: a page can then be
 /// decided only by its inline header statistics ([PageDropPredicates]).
@@ -163,7 +162,7 @@ public class PageFilterEvaluator {
         PageRange candidates = orderedCandidates(columnIdx, leaf, readability);
         for (int i = candidates.first(); i < candidates.end(); i++) {
             UnitStats page = UnitStats.IndexPageStats.of(columnIdx, pages, i, rowCount, readability);
-            keep[i] = page.decide(leaf, columnContext) != FilterDecision.CANNOT_MATCH;
+            keep[i] = !page.canDrop(leaf, columnContext);
         }
 
         return RowRanges.fromPages(pages, keep, rowCount);
@@ -171,7 +170,7 @@ public class PageFilterEvaluator {
 
     /// The contiguous page span an ordered Column Index says may match `leaf`, or the full page
     /// range when the index or predicate does not support a sound binary search. The returned span
-    /// is only a candidate: pages inside it still take the ordinary [UnitStats#decide] path above.
+    /// is only a candidate: pages inside it still take the ordinary [UnitStats#canDrop] path above.
     private static PageRange orderedCandidates(ColumnIndex columnIndex, ResolvedPredicate leaf,
             BoundsReadability readability) {
         int pageCount = columnIndex.getPageCount();

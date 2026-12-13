@@ -161,8 +161,32 @@ class UnsignedIntegerFilterTest {
         assertThat(stats.canDrop(resolved)).isFalse();
     }
 
-    /// The same for a membership test, whose single-point bound is bit equality and so reads the
-    /// same in either order.
+    /// A list holding every value between the bounds matches every row, counted in the column's
+    /// order: `[2^31 - 1, 2^31 + 1]` is a range of three values, though it is inverted read signed.
+    @Test
+    void membershipCoveringARangeAcrossTheSignedBoundaryMatchesEveryRow() {
+        int below = Integer.MAX_VALUE;
+        int at = (int) (1L << 31);
+        int above = (int) ((1L << 31) + 1);
+
+        assertThat(membershipAlwaysMatches(below, above, below, at, above)).isTrue();
+        assertThat(membershipAlwaysMatches(below, above, below, above, SEVEN)).isFalse();
+        // The full unsigned range, `[0, -1]` read signed, of which the list holds both ends
+        assertThat(membershipAlwaysMatches(ZERO, -1, ZERO, -1)).isFalse();
+    }
+
+    /// The same across 2^63 for an `INT64` column.
+    @Test
+    void longMembershipCoveringARangeAcrossTheSignedBoundaryMatchesEveryRow() {
+        long below = Long.MAX_VALUE;
+        long at = Long.MIN_VALUE;
+
+        assertThat(longMembershipAlwaysMatches(below, at, below, at)).isTrue();
+        assertThat(longMembershipAlwaysMatches(below, at, below, SMALL_LONG)).isFalse();
+        assertThat(longMembershipAlwaysMatches(0L, HUGE_LONG, 0L, HUGE_LONG)).isFalse();
+    }
+
+    /// The same for a membership test over a single value.
     @Test
     void membershipStatisticsProveEveryRowMatches() {
         ResolvedPredicate resolved = FilterPredicateResolver.resolve(
@@ -286,6 +310,18 @@ class UnsignedIntegerFilterTest {
         return FileSchema.builder("schema")
                 .primitive("v", new LogicalType.IntType(32, false), RepetitionType.REQUIRED)
                 .build();
+    }
+
+    private static boolean membershipAlwaysMatches(int min, int max, int... values) {
+        ResolvedPredicate resolved = FilterPredicateResolver.resolve(FilterPredicate.in("v", values), schema());
+        return MinMaxStats.of(new Statistics(encode(min), encode(max), 0L, null, false), resolved,
+                BoundsReadability.ALL).alwaysMatches(resolved);
+    }
+
+    private static boolean longMembershipAlwaysMatches(long min, long max, long... values) {
+        ResolvedPredicate resolved = FilterPredicateResolver.resolve(FilterPredicate.in("v", values), longSchema());
+        return MinMaxStats.of(new Statistics(encodeLong(min), encodeLong(max), 0L, null, false), resolved,
+                BoundsReadability.ALL).alwaysMatches(resolved);
     }
 
     private static FileSchema longSchema() {

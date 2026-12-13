@@ -13,7 +13,9 @@ import dev.hardwood.internal.predicate.NaNLiterals;
 
 /// An `IN` list's literals, kept as they are or indexed, prepared once for the dictionary check that
 /// [DictionaryFilterSupport] runs per row group: the kernel for the list is chosen here, and the
-/// index it probes, if any, is built here, so a read shares one across all of its row groups.
+/// index it probes, if any, is built here, so a read shares one across all of its row groups. An
+/// integer list is also asked for single values ([Ints#contains], [Longs#contains]), by the
+/// statistics check that it holds every value within a pair of bounds.
 ///
 /// A short list is kept as it is and decided by one pass over the dictionary per literal; every
 /// branch of such a pass goes the same way until a match, so the passes stay cheap. A longer list
@@ -74,6 +76,22 @@ public final class MembershipIndex {
             }
             return new Ints(null, null, new LongSet(keys));
         }
+
+        /// Whether the list holds `value`.
+        public boolean contains(int value) {
+            if (bitmask != null) {
+                return bitmask.contains(value);
+            }
+            if (set != null) {
+                return set.contains(value);
+            }
+            for (int literal : passes) {
+                if (literal == value) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /// An `INT64` list: its literals for passes, or a [RangeBitmask] or [LongSet] over them.
@@ -101,6 +119,22 @@ public final class MembershipIndex {
                 return new Longs(values, null, null);
             }
             return new Longs(null, null, new LongSet(values));
+        }
+
+        /// Whether the list holds `value`.
+        public boolean contains(long value) {
+            if (bitmask != null) {
+                return bitmask.contains(value);
+            }
+            if (set != null) {
+                return set.contains(value);
+            }
+            for (long literal : passes) {
+                if (literal == value) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

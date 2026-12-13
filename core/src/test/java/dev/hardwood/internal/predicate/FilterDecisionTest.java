@@ -8,11 +8,14 @@
 package dev.hardwood.internal.predicate;
 
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.Random;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.predicate.ResolvedPredicate.BinaryPredicate.Comparison;
+import dev.hardwood.internal.predicate.dictionary.MembershipIndex;
 import dev.hardwood.reader.FilterPredicate;
 
 import static dev.hardwood.internal.predicate.FilterDecision.ALWAYS_MATCHES;
@@ -321,15 +324,15 @@ class FilterDecisionTest {
 
     @Test
     void alwaysMatchesInPredicates() {
-        // alwaysMatchesIntIn
-        assertThat(StatisticsFilterSupport.alwaysMatchesIntIn(new int[]{ 5, 10 }, 10, 10)).isTrue();
-        assertThat(StatisticsFilterSupport.alwaysMatchesIntIn(new int[]{ 5, 10 }, 8, 8)).isFalse();
-        assertThat(StatisticsFilterSupport.alwaysMatchesIntIn(new int[]{ 5, 10 }, 5, 10)).isFalse();
+        // INT32
+        assertThat(decideIntIn(10, 10, 5, 10)).isEqualTo(ALWAYS_MATCHES);
+        assertThat(decideIntIn(8, 8, 5, 10)).isNotEqualTo(ALWAYS_MATCHES);
+        assertThat(decideIntIn(5, 10, 5, 10)).isNotEqualTo(ALWAYS_MATCHES);
 
-        // alwaysMatchesLongIn
-        assertThat(StatisticsFilterSupport.alwaysMatchesLongIn(new long[]{ 5L, 10L }, 10L, 10L)).isTrue();
-        assertThat(StatisticsFilterSupport.alwaysMatchesLongIn(new long[]{ 5L, 10L }, 8L, 8L)).isFalse();
-        assertThat(StatisticsFilterSupport.alwaysMatchesLongIn(new long[]{ 5L, 10L }, 5L, 10L)).isFalse();
+        // INT64
+        assertThat(decideLongIn(10L, 10L, 5L, 10L)).isEqualTo(ALWAYS_MATCHES);
+        assertThat(decideLongIn(8L, 8L, 5L, 10L)).isNotEqualTo(ALWAYS_MATCHES);
+        assertThat(decideLongIn(5L, 10L, 5L, 10L)).isNotEqualTo(ALWAYS_MATCHES);
 
         // alwaysMatchesBinaryIn
         byte[] a = "a".getBytes(StandardCharsets.UTF_8);
@@ -338,6 +341,86 @@ class FilterDecisionTest {
         assertThat(StatisticsFilterSupport.alwaysMatchesBinaryIn(new byte[][]{ a, b }, b, b, Comparison.BYTE_STRING)).isTrue();
         assertThat(StatisticsFilterSupport.alwaysMatchesBinaryIn(new byte[][]{ a, b }, c, c, Comparison.BYTE_STRING)).isFalse();
         assertThat(StatisticsFilterSupport.alwaysMatchesBinaryIn(new byte[][]{ a, b }, a, b, Comparison.BYTE_STRING)).isFalse();
+    }
+
+    /// Integers are discrete, so a list holding each one from the minimum to the maximum matches
+    /// every row between them.
+    @Test
+    void integerInCoveringTheRangeAlwaysMatches() {
+        assertThat(decideIntIn(1, 3, 1, 2, 3)).isEqualTo(ALWAYS_MATCHES);
+        assertThat(decideIntIn(1, 3, 3, 1, 2)).isEqualTo(ALWAYS_MATCHES);
+        assertThat(decideIntIn(1, 3, 7, 2, 0, 3, 2, 1)).isEqualTo(ALWAYS_MATCHES);
+        assertThat(decideIntIn(-1, 1, -1, 0, 1)).isEqualTo(ALWAYS_MATCHES);
+
+        assertThat(decideLongIn(1L, 3L, 1L, 2L, 3L)).isEqualTo(ALWAYS_MATCHES);
+        assertThat(decideLongIn(1L, 3L, 7L, 2L, 0L, 3L, 2L, 1L)).isEqualTo(ALWAYS_MATCHES);
+        assertThat(decideLongIn(Long.MAX_VALUE - 1, Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE - 1))
+                .isEqualTo(ALWAYS_MATCHES);
+    }
+
+    @Test
+    void integerInLeavingAGapMightMatch() {
+        assertThat(decideIntIn(1, 3, 1, 3)).isEqualTo(MIGHT_MATCH);
+        // As many values as the range holds, but not each of them
+        assertThat(decideIntIn(1, 3, 1, 3, 4)).isEqualTo(MIGHT_MATCH);
+        assertThat(decideIntIn(1, 3, 1, 1, 1)).isEqualTo(MIGHT_MATCH);
+
+        assertThat(decideLongIn(1L, 3L, 1L, 3L, 4L)).isEqualTo(MIGHT_MATCH);
+        assertThat(decideLongIn(1L, 3L, 1L, 1L, 1L)).isEqualTo(MIGHT_MATCH);
+    }
+
+    /// `max - min` overflows the signed type for all but the last of these ranges, whose width
+    /// narrowed to an `int` would read as `1`.
+    @Test
+    void integerInOverARangeWiderThanTheTypeMightMatch() {
+        assertThat(decideIntIn(Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE))
+                .isEqualTo(MIGHT_MATCH);
+        assertThat(decideIntIn(-2, Integer.MAX_VALUE, -2, -1, 0)).isEqualTo(MIGHT_MATCH);
+        assertThat(decideLongIn(Long.MIN_VALUE, Long.MAX_VALUE, Long.MIN_VALUE, Long.MAX_VALUE))
+                .isEqualTo(MIGHT_MATCH);
+        assertThat(decideLongIn(0L, (1L << 32) + 1, 0L, 1L, (1L << 32) + 1)).isEqualTo(MIGHT_MATCH);
+    }
+
+    /// The list is proven to match every row exactly where it holds each integer of the range,
+    /// counted up from the minimum: past the largest signed value too, as an unsigned column's
+    /// range may run. Far-off values on some lists spread them out, so that every form of
+    /// [MembershipIndex] is asked.
+    @Test
+    void integerInDecisionAgreesWithCountingTheRange() {
+        Random random = new Random(1748);
+        long[] starts = { 0, -4, Integer.MAX_VALUE - 3L, Integer.MIN_VALUE, Long.MAX_VALUE - 3, Long.MIN_VALUE };
+        int covered = 0;
+
+        for (int round = 0; round < 20_000; round++) {
+            long min = starts[random.nextInt(starts.length)];
+            int span = random.nextInt(7);
+            long[] values = new long[random.nextInt(32)];
+            boolean spread = random.nextBoolean();
+            int[] narrowed = new int[values.length];
+            Set<Long> members = new HashSet<>();
+            for (int i = 0; i < values.length; i++) {
+                values[i] = spread && i % 2 == 0
+                        ? min + (1L << 24) * (i + 1)
+                        : min - 1 + random.nextInt(span + 3);
+                narrowed[i] = (int) values[i];
+                members.add(values[i]);
+            }
+            boolean expected = true;
+            for (int offset = 0; offset <= span; offset++) {
+                expected &= members.contains(min + offset);
+            }
+            covered += expected ? 1 : 0;
+
+            assertThat(StatisticsFilterSupport.alwaysMatchesLongIn(values, MembershipIndex.Longs.of(values),
+                    min, min + span))
+                    .as("long IN %s over [%s, +%s]", members, min, span)
+                    .isEqualTo(expected);
+            assertThat(StatisticsFilterSupport.alwaysMatchesIntIn(narrowed, MembershipIndex.Ints.of(narrowed),
+                    (int) min, (int) (min + span)))
+                    .as("int IN %s over [%s, +%s]", members, min, span)
+                    .isEqualTo(expected);
+        }
+        assertThat(covered).isBetween(1_000, 19_000);
     }
 
     @Test
@@ -379,6 +462,14 @@ class FilterDecisionTest {
     private static FilterDecision decideInt(FilterPredicate.Operator op, int value, int min, int max) {
         ResolvedPredicate leaf = new ResolvedPredicate.IntPredicate(0, op, value);
         return intStats(min, max).decideLeaf(leaf, true);
+    }
+
+    private static FilterDecision decideIntIn(int min, int max, int... values) {
+        return intStats(min, max).decideLeaf(new ResolvedPredicate.IntInPredicate(0, values), true);
+    }
+
+    private static FilterDecision decideLongIn(long min, long max, long... values) {
+        return longStats(min, max).decideLeaf(new ResolvedPredicate.LongInPredicate(0, values), true);
     }
 
     private static FilterDecision decideBinary(FilterPredicate.Operator op, String value,

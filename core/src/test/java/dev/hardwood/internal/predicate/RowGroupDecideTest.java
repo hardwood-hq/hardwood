@@ -57,6 +57,16 @@ class RowGroupDecideTest {
     }
 
     @Test
+    void integerInCoveringTheRowGroup() throws IOException {
+        ResolvedPredicate in = new ResolvedPredicate.IntInPredicate(COL, new int[]{ 1, 2, 3 });
+        assertThat(decide(in, intRowGroup(1, 3, 0L))).isEqualTo(ALWAYS_MATCHES);
+        assertThat(decide(in, intRowGroup(1, 4, 0L))).isEqualTo(MIGHT_MATCH);
+        // A null is in no list, and an unknown null count leaves room for one.
+        assertThat(decide(in, intRowGroup(1, 3, 1L))).isEqualTo(MIGHT_MATCH);
+        assertThat(decide(in, intRowGroup(1, 3, null))).isEqualTo(MIGHT_MATCH);
+    }
+
+    @Test
     void missingStatisticsYieldMightMatch() throws IOException {
         RowGroup rg = rowGroup(PhysicalType.INT32, null, 100);
         assertThat(decide(intGt(5), rg)).isEqualTo(MIGHT_MATCH);
