@@ -26,6 +26,12 @@ public final class VectorOperations implements SimdOperations {
 
     private static final int INT_VECTOR_LENGTH = INT_SPECIES.length();
 
+    /// Whether [#unpackGroups] unpacks: where the kernel's per-lane variable shift has a native
+    /// instruction, x86 from AVX2 (whose `int` vectors are 256 bits or wider) and aarch64. Elsewhere
+    /// the Vector API would run it through its Java fallback, far slower than the scalar extractors.
+    private static final boolean UNPACK = isX86() && INT_SPECIES.vectorBitSize() >= 256
+            || "aarch64".equals(System.getProperty("os.arch"));
+
     // Minimum batch size to use SIMD (amortize loop overhead)
     private static final int MIN_BATCH_SIZE = INT_VECTOR_LENGTH * 2;
 
@@ -51,6 +57,21 @@ public final class VectorOperations implements SimdOperations {
 
         // Scalar tail
         return count + countNonNullsScalar(defLevels, i, to, maxDef);
+    }
+
+    private static boolean isX86() {
+        String arch = System.getProperty("os.arch");
+        return "amd64".equals(arch) || "x86_64".equals(arch);
+    }
+
+    /// Unpacks through [BitUnpackKernels] the widths it handles, where [#UNPACK] holds; the rest is
+    /// left to the caller.
+    @Override
+    public int unpackGroups(int width, byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        if (!UNPACK || width < BitUnpackKernels.MIN_WIDTH || width > BitUnpackKernels.MAX_WIDTH) {
+            return 0;
+        }
+        return BitUnpackKernels.unpack(data, pos, dataEnd, width, out, o, groups);
     }
 
     /// Counts as `ScalarOperations` does, without a branch per level: `((level ^ maxDef) - 1) >>> 31`

@@ -23,4 +23,13 @@ public interface SimdOperations {
     /// @param maxDef maximum definition level (indicates non-null)
     /// @return count of non-null values
     int countNonNulls(int[] defLevels, int from, int to, int maxDef);
+
+    /// Unpacks leading groups of eight little-endian bit-packed `width`-bit values, starting at
+    /// byte `pos`, into `out` from `o`: up to `groups` of them, as far as this implementation
+    /// handles the width and its reads stay below `dataEnd`. The caller unpacks the groups it
+    /// leaves.
+    ///
+    /// @param width the bit width, from 1 to 32
+    /// @return the number of groups unpacked, from `0` to `groups`
+    int unpackGroups(int width, byte[] data, int pos, int dataEnd, int[] out, int o, int groups);
 }
