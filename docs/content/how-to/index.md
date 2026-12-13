@@ -12,6 +12,7 @@
 # How-to Guides
 
 - [**Read Row by Row**](row-reader.md): `RowReader`, typed accessors, nested structs / lists / maps.
+- [**Map Rows to Your Own Types**](map-rows.md): read rows into objects of your own, with typed accessors chosen at compile time or once from the schema, or with `getValue`.
 - [**Read Column by Column**](column-reader.md): `ColumnReader` and `ColumnReaders`, the layer model, hot-loop patterns.
 - [**Filter, Project, Limit, and Split**](query-controls.md): predicate pushdown, column projection, row limits, split-aware reading. Apply to both reader types.
 - [**Read Multiple Files as One Dataset**](multi-file.md): `Hardwood.openAll(...)` with cross-file prefetching and a shared thread pool.

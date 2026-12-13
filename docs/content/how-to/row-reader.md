@@ -186,7 +186,7 @@ The columns each physical accessor reads are listed under [Physical accessors](.
 
 #### Decoded generic access
 
-When the column type is not known ahead of time, `getValue` returns the value decoded to its logical-type representation and `getRawValue` the boxed physical value; see [Generic accessors](../reference/accessors.md#generic-accessors). In hot loops, prefer the typed accessors.
+When the column type is not known ahead of time, `getValue` returns the value decoded to its logical-type representation and `getRawValue` the boxed physical value; see [Generic accessors](../reference/accessors.md#generic-accessors). In hot loops, prefer the typed accessors; [Map Rows to Your Own Types](map-rows.md) shows how to choose them from a schema known only at runtime.
 
 ### Keeping values past the current row
 
