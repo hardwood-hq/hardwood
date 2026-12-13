@@ -66,7 +66,7 @@ public final class RowGroupBuffer {
     /// Reusable pools shared across row groups of this writer to eliminate per-page humongous
     /// buffer churn during multi-threaded page compression and buffered chunk encoding.
     private final PageCompression.BufferPool pageBuffers = new PageCompression.BufferPool();
-    private final ChunkSink.SlabPool chunkSlabs = new ChunkSink.SlabPool();
+    private final ChunkSink.SlabPool chunkSlabs;
     private long peakRetainedBytes;
 
     /// Writes out and resets the buffered row group, which [RowGroupBuffer#append] calls to cut
@@ -115,6 +115,7 @@ public final class RowGroupBuffer {
         this.sliceRecords = recordsPerSlice(columns.length);
         this.targetBytes = rowGroupBufferTargetBytes;
         this.targetRows = (int) Math.min(rowGroupTargetRows, maxRows(storeCapacity));
+        this.chunkSlabs = ChunkSink.SlabPool.forRowGroupTarget(rowGroupBufferTargetBytes);
         // An equal share each, so the whole schema's buffers start at one row group's worth
         // however many columns it has.
         long budgetBytesPerColumn = rowGroupBufferTargetBytes / columns.length;

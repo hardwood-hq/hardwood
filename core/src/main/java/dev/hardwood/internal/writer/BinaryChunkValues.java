@@ -32,7 +32,6 @@ final class BinaryChunkValues extends ChunkValues {
     private static final int[] EMPTY_OFFSETS = new int[1];
 
     private final int startingCapacity;
-    private final int maxWindowCapacity;
     private final ByteArrayBuilder plainData = new ByteArrayBuilder();
     private int[] plainOffsets = EMPTY_OFFSETS;
     private int plainCount;
@@ -40,7 +39,7 @@ final class BinaryChunkValues extends ChunkValues {
     /// rather than recomputed: a variable-width value's size is the one the schema cannot state.
     private long plainValueBits;
 
-    private byte[][] window;
+    private final byte[][] window;
     private final BinaryDictionary dictionary; // null when dictionary encoding is disabled
     private final Supplier<BinaryStatistics> statisticsFactory;
     private BinaryStatistics statistics;
@@ -54,7 +53,7 @@ final class BinaryChunkValues extends ChunkValues {
     BinaryChunkValues(boolean buildDictionary, Integer typeLength, int startingCapacity,
                       Supplier<BinaryStatistics> statisticsFactory) {
         this.startingCapacity = startingCapacity;
-        this.maxWindowCapacity = windowCapacity(startingCapacity);
+        this.window = new byte[windowCapacity(startingCapacity)][];
         this.dictionary = buildDictionary ? BinaryDictionary.forTypeLength(typeLength) : null;
         // FIXED_LEN_BYTE_ARRAY bounds are written whole and always exact — a fixed width already
         // bounds them — so only BYTE_ARRAY truncates. Integer.MAX_VALUE disables truncation, since
@@ -78,12 +77,8 @@ final class BinaryChunkValues extends ChunkValues {
 
     private byte[] valueAt(int index) {
         if (index >= windowBase + windowLength) {
-            int remaining = size - index;
-            if (window == null || (window.length < maxWindowCapacity && remaining > window.length)) {
-                window = new byte[Math.min(maxWindowCapacity, Math.max(SMALL_INITIAL_CAPACITY, remaining))][];
-            }
             windowBase = index;
-            windowLength = Math.min(window.length, remaining);
+            windowLength = Math.min(window.length, size - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];

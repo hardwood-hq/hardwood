@@ -39,13 +39,35 @@ interface ChunkSink {
 
         /// 256 KiB: strictly below half of G1's 1 MiB region size (`512 KiB`) under `-Xmx2g`.
         static final int SLAB_BYTES = 256 * 1024;
-        /// Minimum slice length copied into pooled slabs; smaller writes stay exact-sized in TLAB.
-        static final int SLAB_THRESHOLD = 64 * 1024;
-        /// Cap retained pooled slabs at 32 MiB (`128 * 256 KiB`) per writer.
-        private static final int MAX_SLABS = 128;
+        /// Minimum slice length copied into pooled slabs; smaller writes stay exact-sized in TLAB
+        /// (strictly below G1's 512 KiB humongous threshold) so small writes never overshoot.
+        static final int SLAB_THRESHOLD = SLAB_BYTES;
+        /// Default cap on retained pooled slabs (32 MiB).
+        private static final int DEFAULT_MAX_SLABS = 128;
+        /// Upper bound on retained pooled slabs per writer (128 MiB).
+        private static final int MAX_SLABS_CEILING = 512;
 
+        private final int maxSlabs;
         private final ConcurrentLinkedQueue<byte[]> slabs = new ConcurrentLinkedQueue<>();
         private final AtomicInteger count = new AtomicInteger();
+
+        SlabPool() {
+            this(DEFAULT_MAX_SLABS);
+        }
+
+        private SlabPool(int maxSlabs) {
+            this.maxSlabs = maxSlabs;
+        }
+
+        /// Sizes the slab pool to the smaller of one row group's target and one-sixteenth of the
+        /// JVM max heap (capped at 128 MiB), so multi-row-group writes reuse slabs across row
+        /// groups without retaining excess memory under tight heaps.
+        static SlabPool forRowGroupTarget(long rowGroupBufferTargetBytes) {
+            long heapBudget = Runtime.getRuntime().maxMemory() / 16;
+            long budget = Math.min(Math.max(0L, rowGroupBufferTargetBytes), heapBudget);
+            int maxSlabs = (int) Math.clamp(budget / SLAB_BYTES, 0L, MAX_SLABS_CEILING);
+            return new SlabPool(maxSlabs);
+        }
 
         byte[] acquire() {
             byte[] slab = slabs.poll();
@@ -61,7 +83,7 @@ interface ChunkSink {
                 return;
             }
             int current = count.get();
-            while (current < MAX_SLABS) {
+            while (current < maxSlabs) {
                 if (count.compareAndSet(current, current + 1)) {
                     slabs.offer(slab);
                     return;

@@ -23,10 +23,9 @@ final class LongChunkValues extends ChunkValues {
     private static final long[] EMPTY_PLAIN = new long[0];
 
     private final int startingCapacity;
-    private final int maxWindowCapacity;
     private long[] plain = EMPTY_PLAIN;
     private int plainCount;
-    private long[] window;
+    private final long[] window;
     private final LongDictionaryEncoder dictionary; // null when dictionary encoding is disabled
     private final boolean unsignedOrder;
     private LongStatisticsCollector statistics;
@@ -38,7 +37,7 @@ final class LongChunkValues extends ChunkValues {
 
     LongChunkValues(boolean buildDictionary, boolean unsignedOrder, int startingCapacity) {
         this.startingCapacity = startingCapacity;
-        this.maxWindowCapacity = windowCapacity(startingCapacity);
+        this.window = new long[windowCapacity(startingCapacity)];
         this.unsignedOrder = unsignedOrder;
         this.statistics = new LongStatisticsCollector(unsignedOrder);
         this.dictionary = buildDictionary ? new LongDictionaryEncoder() : null;
@@ -54,12 +53,8 @@ final class LongChunkValues extends ChunkValues {
 
     private long valueAt(int index) {
         if (index >= windowBase + windowLength) {
-            int remaining = size - index;
-            if (window == null || (window.length < maxWindowCapacity && remaining > window.length)) {
-                window = new long[Math.min(maxWindowCapacity, Math.max(SMALL_INITIAL_CAPACITY, remaining))];
-            }
             windowBase = index;
-            windowLength = Math.min(window.length, remaining);
+            windowLength = Math.min(window.length, size - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];

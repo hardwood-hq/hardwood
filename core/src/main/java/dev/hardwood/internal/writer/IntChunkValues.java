@@ -23,10 +23,9 @@ final class IntChunkValues extends ChunkValues {
     private static final int[] EMPTY_PLAIN = new int[0];
 
     private final int startingCapacity;
-    private final int maxWindowCapacity;
     private int[] plain = EMPTY_PLAIN; // lazily allocated when values are stored outside dictionary
     private int plainCount;
-    private int[] window;
+    private final int[] window;
     private final DictionaryEncoder dictionary; // null when dictionary encoding is disabled
     private final boolean unsignedOrder;
     private IntStatisticsCollector statistics;
@@ -38,7 +37,7 @@ final class IntChunkValues extends ChunkValues {
 
     IntChunkValues(boolean buildDictionary, boolean unsignedOrder, int startingCapacity) {
         this.startingCapacity = startingCapacity;
-        this.maxWindowCapacity = windowCapacity(startingCapacity);
+        this.window = new int[windowCapacity(startingCapacity)];
         this.unsignedOrder = unsignedOrder;
         this.statistics = new IntStatisticsCollector(unsignedOrder);
         this.dictionary = buildDictionary ? new DictionaryEncoder() : null;
@@ -54,12 +53,8 @@ final class IntChunkValues extends ChunkValues {
 
     private int valueAt(int index) {
         if (index >= windowBase + windowLength) {
-            int remaining = size - index;
-            if (window == null || (window.length < maxWindowCapacity && remaining > window.length)) {
-                window = new int[Math.min(maxWindowCapacity, Math.max(SMALL_INITIAL_CAPACITY, remaining))];
-            }
             windowBase = index;
-            windowLength = Math.min(window.length, remaining);
+            windowLength = Math.min(window.length, size - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];

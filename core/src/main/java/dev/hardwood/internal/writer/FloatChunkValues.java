@@ -25,10 +25,9 @@ final class FloatChunkValues extends ChunkValues {
     private static final float[] EMPTY_PLAIN = new float[0];
 
     private final int startingCapacity;
-    private final int maxWindowCapacity;
     private float[] plain = EMPTY_PLAIN;
     private int plainCount;
-    private float[] window;
+    private final float[] window;
     private final DictionaryEncoder dictionary; // null when dictionary encoding is disabled
     private FloatStatisticsCollector statistics = new FloatStatisticsCollector();
 
@@ -39,7 +38,7 @@ final class FloatChunkValues extends ChunkValues {
 
     FloatChunkValues(boolean buildDictionary, int startingCapacity) {
         this.startingCapacity = startingCapacity;
-        this.maxWindowCapacity = windowCapacity(startingCapacity);
+        this.window = new float[windowCapacity(startingCapacity)];
         this.dictionary = buildDictionary ? new DictionaryEncoder() : null;
     }
 
@@ -53,12 +52,8 @@ final class FloatChunkValues extends ChunkValues {
 
     private float valueAt(int index) {
         if (index >= windowBase + windowLength) {
-            int remaining = size - index;
-            if (window == null || (window.length < maxWindowCapacity && remaining > window.length)) {
-                window = new float[Math.min(maxWindowCapacity, Math.max(SMALL_INITIAL_CAPACITY, remaining))];
-            }
             windowBase = index;
-            windowLength = Math.min(window.length, remaining);
+            windowLength = Math.min(window.length, size - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];

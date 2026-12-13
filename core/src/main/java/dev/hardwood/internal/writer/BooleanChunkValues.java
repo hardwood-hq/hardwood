@@ -30,11 +30,10 @@ final class BooleanChunkValues extends ChunkValues {
     private static final long[] EMPTY_PLAIN = new long[0];
 
     private final int startingCapacity;
-    private final int maxWindowCapacity;
     private long[] plain = EMPTY_PLAIN;
     private int plainCapacity;
     private int plainCount;
-    private boolean[] window;
+    private final boolean[] window;
     private BooleanStatisticsCollector statistics = new BooleanStatisticsCollector();
 
     private BooleanColumnSource source;
@@ -44,7 +43,7 @@ final class BooleanChunkValues extends ChunkValues {
 
     BooleanChunkValues(int startingCapacity) {
         this.startingCapacity = startingCapacity;
-        this.maxWindowCapacity = windowCapacity(startingCapacity);
+        this.window = new boolean[windowCapacity(startingCapacity)];
     }
 
     /// The number of 64-bit words holding `values` bits, computed in `long` because the value
@@ -63,12 +62,8 @@ final class BooleanChunkValues extends ChunkValues {
 
     private boolean valueAt(int index) {
         if (index >= windowBase + windowLength) {
-            int remaining = size - index;
-            if (window == null || (window.length < maxWindowCapacity && remaining > window.length)) {
-                window = new boolean[Math.min(maxWindowCapacity, Math.max(SMALL_INITIAL_CAPACITY, remaining))];
-            }
             windowBase = index;
-            windowLength = Math.min(window.length, remaining);
+            windowLength = Math.min(window.length, size - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];
