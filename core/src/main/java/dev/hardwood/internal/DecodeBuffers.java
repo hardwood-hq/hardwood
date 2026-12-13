@@ -62,4 +62,20 @@ public final class DecodeBuffers {
         }
         values[slot.index] = value;
     }
+
+    /// Closes any [AutoCloseable] resources held in this set's slots and clears them.
+    void close() {
+        for (int i = 0; i < values.length; i++) {
+            Object v = values[i];
+            values[i] = null;
+            if (v instanceof AutoCloseable closeable) {
+                try {
+                    closeable.close();
+                }
+                catch (Exception ignored) {
+                    // Best-effort cleanup of per-worker scratch resources on shutdown.
+                }
+            }
+        }
+    }
 }

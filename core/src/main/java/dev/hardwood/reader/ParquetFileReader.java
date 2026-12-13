@@ -668,8 +668,9 @@ public class ParquetFileReader implements Closeable {
         // The reader's cursor drops the rows before a physical skip that the read cannot mask out,
         // which the read returns and counts against its limit, and the leading matches a filtered
         // read's offset covers.
+        long maxProducedRows = maxProducedRows(resolved, bounds, read.leadingRows(), filteredRowGroups);
         return createRowReader(read, schema, readProjection, resolved, read.leadingRows() + bounds.offset(),
-                bounds.consumerLimit(), filteredRowGroups);
+                bounds.consumerLimit(), filteredRowGroups, maxProducedRows);
     }
 
     /// How a read takes `head` and `skip`, as [RowReaderBuilder] and the column builders take them.
@@ -714,8 +715,9 @@ public class ParquetFileReader implements Closeable {
         ProjectedSchema projectedSchema = ProjectedSchema.create(paths, ColumnRequests.of(projection),
                 containerGroups.get());
         PreparedRead read = prepare(subset, ReadProjection.of(projectedSchema), null, true, 0, skip);
+        long maxProducedRows = BatchPlan.raiseCap(tailRows, read.leadingRows());
         return createRowReader(read, schema, ReadProjection.of(projectedSchema), null, read.leadingRows(),
-                Long.MAX_VALUE, subset);
+                Long.MAX_VALUE, subset, maxProducedRows);
     }
 
     /// Resolves a user-facing predicate against the reference schema, or returns `null`
@@ -755,11 +757,12 @@ public class ParquetFileReader implements Closeable {
     /// @param rowGroups first-file row groups, from which [#resolveBatchSize] derives the list
     ///        fan-out and the bound on the rows the read can produce
     private RowReader createRowReader(PreparedRead read, FileSchema schema, ReadProjection projection,
-                                      ResolvedPredicate filter, long drop, long limit, List<RowGroup> rowGroups)
+                                      ResolvedPredicate filter, long drop, long limit, List<RowGroup> rowGroups,
+                                      long maxProducedRows)
             throws IOException {
         // The row reader sizes its batches through the one funnel the column readers use, so a
         // projection sizes the same whichever API reads it.
-        int batchSize = resolveBatchSize(AUTO_BATCH_SIZE, projection.decoded(), rowGroups);
+        int batchSize = resolveBatchSize(AUTO_BATCH_SIZE, projection.decoded(), rowGroups, maxProducedRows);
         long budgetRows = readAheadBudgetRows(projection.decoded(), rowGroups);
         RowReader reader = RowReaderImpl.create(read, schema, layers.get(), projection, fixedListFastPathEnabled,
                 filter, drop, limit, batchSize, budgetRows);
@@ -861,9 +864,11 @@ public class ParquetFileReader implements Closeable {
                 bounds.limit(), bounds.skip());
         ProjectedSchema decoded = projection.decoded();
         NestedLevelComputer.Layers[] layers = this.layers.get();
+        long maxProducedRows = maxProducedRows(resolved, bounds, read.leadingRows(), rowGroups);
         BatchCursor cursor = trackedChild(read, BatchCursor.open(read, BatchCursor.Reader.COLUMNS,
                 fixedListFastPathEnabled, schema, layers, projection, BatchCursor.layersOfColumnRead(schema, decoded),
-                resolved, resolveBatchSize(batchSize, decoded, rowGroups), readAheadBudgetRows(decoded, rowGroups),
+                resolved, resolveBatchSize(batchSize, decoded, rowGroups, maxProducedRows),
+                readAheadBudgetRows(decoded, rowGroups),
                 read.leadingRows() + bounds.offset(), bounds.consumerLimit()));
         return new ColumnRead(cursor, projection.payload(), layers);
     }
@@ -940,7 +945,8 @@ public class ParquetFileReader implements Closeable {
     /// both regimes agree. The internal system property `hardwood.internal.batchSize`,
     /// read on every call, replaces the auto size; the test suites use it to run at
     /// small batch capacities.
-    private int resolveBatchSize(int requested, ProjectedSchema projected, List<RowGroup> rowGroups) {
+    private int resolveBatchSize(int requested, ProjectedSchema projected, List<RowGroup> rowGroups,
+                                 long maxProducedRows) {
         if (requested > 0) {
             return requested;
         }
@@ -948,8 +954,33 @@ public class ParquetFileReader implements Closeable {
         if (override != null) {
             return parseBatchSizeOverride(override);
         }
+        long rows = availableRows(rowGroups);
+        if (maxProducedRows != BatchSizing.ROWS_UNKNOWN) {
+            rows = rows == BatchSizing.ROWS_UNKNOWN ? maxProducedRows : Math.min(rows, maxProducedRows);
+        }
         return BatchSizing.computeOptimalBatchSize(projected,
-                BatchSizing.valuesPerRow(projected, rowGroups), availableRows(rowGroups));
+                BatchSizing.valuesPerRow(projected, rowGroups), rows);
+    }
+
+    /// Upper bound on the rows an unfiltered read with `bounds` and `leadingRows` can produce,
+    /// or [BatchSizing#ROWS_UNKNOWN] when unbounded or filtered (a filtered read may scan far
+    /// more rows than its match limit).
+    private long maxProducedRows(ResolvedPredicate resolved, RowBounds bounds, long leadingRows,
+                                 List<RowGroup> rowGroups) {
+        if (resolved != null) {
+            return BatchSizing.ROWS_UNKNOWN;
+        }
+        if (bounds.limit() > 0) {
+            return BatchPlan.raiseCap(bounds.limit(), leadingRows);
+        }
+        if (bounds.skip() > 0) {
+            long total = availableRows(rowGroups);
+            if (total != BatchSizing.ROWS_UNKNOWN) {
+                long remaining = Math.max(0L, total - bounds.skip());
+                return remaining > Long.MAX_VALUE - leadingRows ? Long.MAX_VALUE : remaining + leadingRows;
+            }
+        }
+        return BatchSizing.ROWS_UNKNOWN;
     }
 
     /// The rows of the read's batch byte budget, which bound its read-ahead

@@ -273,12 +273,17 @@ final class HeaderScanner {
         // inline page statistics are bounds like any other: a column whose bounds this file records
         // in an order this reader cannot read drops no page; the leaves are in the reference file's
         // ordinals, so the column's order travels with them
-        FileColumnOrdinals ordinals = u.listing().columnOrdinals();
-        int referenceOrdinal = columns.schema(column).columnIndex();
-        int fileOrdinal = ordinals.fileOrdinal(referenceOrdinal);
-        if (ordinals.boundsReadability().readable(fileOrdinal)) {
-            s.dropsBy(dropLeaves.getOrDefault(referenceOrdinal, List.of()),
-                    BoundsReadability.ofOneColumn(ordinals.boundsReadability().int96TimestampOrder(fileOrdinal)));
+        if (!dropLeaves.isEmpty()) {
+            int referenceOrdinal = columns.schema(column).columnIndex();
+            List<ResolvedPredicate> leaves = dropLeaves.get(referenceOrdinal);
+            if (leaves != null && !leaves.isEmpty()) {
+                FileColumnOrdinals ordinals = u.listing().columnOrdinals();
+                int fileOrdinal = ordinals.fileOrdinal(referenceOrdinal);
+                BoundsReadability boundsReadability = ordinals.boundsReadability();
+                if (boundsReadability.readable(fileOrdinal)) {
+                    s.dropsBy(leaves, BoundsReadability.ofOneColumn(boundsReadability.int96TimestampOrder(fileOrdinal)));
+                }
+            }
         }
         for (RangeFetch r : overlapping) {
             r.addReader();

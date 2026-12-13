@@ -12,6 +12,8 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.hardwood.OutputFile;
 
@@ -31,25 +33,113 @@ interface ChunkSink {
         return (bytes, offset, length, reused) -> out.write(ByteBuffer.wrap(bytes, offset, length));
     }
 
-    /// An encoded chunk held in memory, written out by [#writeTo] in the slices it arrived in, so
-    /// the destination sees the same writes as from a chunk streamed to it.
+    /// Bounded pool of non-humongous 256 KiB slabs shared across a writer's buffered chunks so
+    /// multi-threaded column encoding avoids allocating humongous `byte[]` arrays per page.
+    final class SlabPool {
+
+        /// 256 KiB: strictly below half of G1's 1 MiB region size (`512 KiB`) under `-Xmx2g`.
+        static final int SLAB_BYTES = 256 * 1024;
+        /// Minimum slice length copied into pooled slabs; smaller writes stay exact-sized in TLAB.
+        static final int SLAB_THRESHOLD = 64 * 1024;
+        /// Cap retained pooled slabs at 32 MiB (`128 * 256 KiB`) per writer.
+        private static final int MAX_SLABS = 128;
+
+        private final ConcurrentLinkedQueue<byte[]> slabs = new ConcurrentLinkedQueue<>();
+        private final AtomicInteger count = new AtomicInteger();
+
+        byte[] acquire() {
+            byte[] slab = slabs.poll();
+            if (slab != null) {
+                count.decrementAndGet();
+                return slab;
+            }
+            return new byte[SLAB_BYTES];
+        }
+
+        void release(byte[] slab) {
+            if (slab == null || slab.length != SLAB_BYTES) {
+                return;
+            }
+            int current = count.get();
+            while (current < MAX_SLABS) {
+                if (count.compareAndSet(current, current + 1)) {
+                    slabs.offer(slab);
+                    return;
+                }
+                current = count.get();
+            }
+        }
+    }
+
+    /// An encoded chunk held in memory, written out by [#writeTo] in order. Reused slices at or
+    /// above [SlabPool#SLAB_THRESHOLD] are copied into non-humongous 256 KiB slabs and returned to
+    /// the writer's pool once flushed.
     final class Buffered implements ChunkSink {
 
+        private final SlabPool slabPool;
         private final List<ByteBuffer> slices = new ArrayList<>();
+        private List<byte[]> pooledSlabs;
+
+        Buffered() {
+            this(null);
+        }
+
+        Buffered(SlabPool slabPool) {
+            this.slabPool = slabPool;
+        }
 
         @Override
         public void write(byte[] bytes, int offset, int length, boolean reused) {
-            slices.add(reused
-                    ? ByteBuffer.wrap(Arrays.copyOfRange(bytes, offset, offset + length))
-                    : ByteBuffer.wrap(bytes, offset, length));
+            if (!reused) {
+                slices.add(ByteBuffer.wrap(bytes, offset, length));
+                return;
+            }
+            if (length < SlabPool.SLAB_THRESHOLD) {
+                slices.add(ByteBuffer.wrap(Arrays.copyOfRange(bytes, offset, offset + length)));
+                return;
+            }
+            int pos = offset;
+            int remaining = length;
+            while (remaining >= SlabPool.SLAB_THRESHOLD) {
+                int chunk = Math.min(remaining, SlabPool.SLAB_BYTES);
+                byte[] slab = slabPool != null ? slabPool.acquire() : new byte[SlabPool.SLAB_BYTES];
+                System.arraycopy(bytes, pos, slab, 0, chunk);
+                slices.add(ByteBuffer.wrap(slab, 0, chunk));
+                if (slabPool != null) {
+                    if (pooledSlabs == null) {
+                        pooledSlabs = new ArrayList<>();
+                    }
+                    pooledSlabs.add(slab);
+                }
+                pos += chunk;
+                remaining -= chunk;
+            }
+            if (remaining > 0) {
+                slices.add(ByteBuffer.wrap(Arrays.copyOfRange(bytes, pos, pos + remaining)));
+            }
         }
 
         /// Writes the chunk to `out` and lets go of it.
         void writeTo(OutputFile out) throws IOException {
-            for (ByteBuffer slice : slices) {
-                out.write(slice);
+            try {
+                for (ByteBuffer slice : slices) {
+                    out.write(slice);
+                }
             }
+            finally {
+                release();
+            }
+        }
+
+        /// Releases any pooled slabs held by this buffered chunk.
+        void release() {
             slices.clear();
+            if (pooledSlabs != null) {
+                for (byte[] slab : pooledSlabs) {
+                    slabPool.release(slab);
+                }
+                pooledSlabs.clear();
+            }
         }
     }
 }

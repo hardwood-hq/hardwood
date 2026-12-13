@@ -357,8 +357,8 @@ final class FooterReader {
     /// filter in them.
     static FileColumnOrdinals ordinals(SchemaCompatibility compatibility, ResolvedPredicate filter,
                                        FileMetadataCache.PreparedFile file) {
-        return FileColumnOrdinals.of(compatibility.validateSchemaCompatibility(file), filter,
-                file.boundsReadability());
+        return FileColumnOrdinals.ofLazy(compatibility.validateSchemaCompatibility(file), filter,
+                file::boundsReadability);
     }
 
     /// Gives up the loads whose next job is past `end`, where the read ends at its failure or

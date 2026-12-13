@@ -122,7 +122,7 @@ public final class DecodeExecutor {
             task.accept(buffers);
         }
         finally {
-            idle.offer(buffers);
+            release(buffers);
         }
     }
 
@@ -133,13 +133,27 @@ public final class DecodeExecutor {
             return work.apply(buffers);
         }
         finally {
-            idle.offer(buffers);
+            release(buffers);
         }
     }
 
     private DecodeBuffers take() {
         DecodeBuffers buffers = idle.poll();
         return buffers != null ? buffers : new DecodeBuffers();
+    }
+
+    private void release(DecodeBuffers buffers) {
+        if (!idle.offer(buffers)) {
+            buffers.close();
+        }
+    }
+
+    /// Closes all idle buffer sets held by this executor.
+    void close() {
+        DecodeBuffers buffers;
+        while ((buffers = idle.poll()) != null) {
+            buffers.close();
+        }
     }
 
     /// Waits for `result` through interrupts, which it restores: the work is one page's decode.

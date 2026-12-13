@@ -23,9 +23,13 @@ import dev.hardwood.metadata.Statistics;
 /// bits.
 final class DoubleChunkValues extends ChunkValues {
 
-    private double[] plain;      // this chunk's stored values, grown as the row group fills
+    private static final double[] EMPTY_PLAIN = new double[0];
+
+    private final int startingCapacity;
+    private final int maxWindowCapacity;
+    private double[] plain = EMPTY_PLAIN;
     private int plainCount;
-    private final double[] window;
+    private double[] window;
     private final LongDictionaryEncoder dictionary; // null when dictionary encoding is disabled
     private DoubleStatisticsCollector statistics = new DoubleStatisticsCollector();
 
@@ -35,8 +39,8 @@ final class DoubleChunkValues extends ChunkValues {
     private int windowLength;
 
     DoubleChunkValues(boolean buildDictionary, int startingCapacity) {
-        this.plain = new double[startingCapacity];
-        this.window = new double[windowCapacity(startingCapacity)];
+        this.startingCapacity = startingCapacity;
+        this.maxWindowCapacity = windowCapacity(startingCapacity);
         this.dictionary = buildDictionary ? new LongDictionaryEncoder() : null;
     }
 
@@ -50,8 +54,12 @@ final class DoubleChunkValues extends ChunkValues {
 
     private double valueAt(int index) {
         if (index >= windowBase + windowLength) {
+            int remaining = size - index;
+            if (window == null || (window.length < maxWindowCapacity && remaining > window.length)) {
+                window = new double[Math.min(maxWindowCapacity, Math.max(SMALL_INITIAL_CAPACITY, remaining))];
+            }
             windowBase = index;
-            windowLength = Math.min(window.length, size - index);
+            windowLength = Math.min(window.length, remaining);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];
@@ -81,7 +89,7 @@ final class DoubleChunkValues extends ChunkValues {
     @Override
     void storeRun(int from, int count) {
         if (plainCount + count > plain.length) {
-            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + count));
+            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + count, startingCapacity));
         }
         // Straight from the source into the store: a run is contiguous in both.
         source.copyInto(from, plain, plainCount, count);
@@ -167,7 +175,7 @@ final class DoubleChunkValues extends ChunkValues {
 
     private void append(double value) {
         if (plainCount == plain.length) {
-            plain = Arrays.copyOf(plain, grownCapacity(plain.length));
+            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + 1, startingCapacity));
         }
         plain[plainCount++] = value;
     }

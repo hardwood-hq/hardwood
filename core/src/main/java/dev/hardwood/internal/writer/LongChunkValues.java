@@ -20,9 +20,13 @@ import dev.hardwood.metadata.Statistics;
 /// [ChunkValues] for `INT64` columns.
 final class LongChunkValues extends ChunkValues {
 
-    private long[] plain;      // this chunk's stored values, grown as the row group fills
+    private static final long[] EMPTY_PLAIN = new long[0];
+
+    private final int startingCapacity;
+    private final int maxWindowCapacity;
+    private long[] plain = EMPTY_PLAIN;
     private int plainCount;
-    private final long[] window;
+    private long[] window;
     private final LongDictionaryEncoder dictionary; // null when dictionary encoding is disabled
     private final boolean unsignedOrder;
     private LongStatisticsCollector statistics;
@@ -33,10 +37,10 @@ final class LongChunkValues extends ChunkValues {
     private int windowLength;
 
     LongChunkValues(boolean buildDictionary, boolean unsignedOrder, int startingCapacity) {
+        this.startingCapacity = startingCapacity;
+        this.maxWindowCapacity = windowCapacity(startingCapacity);
         this.unsignedOrder = unsignedOrder;
         this.statistics = new LongStatisticsCollector(unsignedOrder);
-        this.plain = new long[startingCapacity];
-        this.window = new long[windowCapacity(startingCapacity)];
         this.dictionary = buildDictionary ? new LongDictionaryEncoder() : null;
     }
 
@@ -50,8 +54,12 @@ final class LongChunkValues extends ChunkValues {
 
     private long valueAt(int index) {
         if (index >= windowBase + windowLength) {
+            int remaining = size - index;
+            if (window == null || (window.length < maxWindowCapacity && remaining > window.length)) {
+                window = new long[Math.min(maxWindowCapacity, Math.max(SMALL_INITIAL_CAPACITY, remaining))];
+            }
             windowBase = index;
-            windowLength = Math.min(window.length, size - index);
+            windowLength = Math.min(window.length, remaining);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];
@@ -81,7 +89,7 @@ final class LongChunkValues extends ChunkValues {
     @Override
     void storeRun(int from, int count) {
         if (plainCount + count > plain.length) {
-            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + count));
+            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + count, startingCapacity));
         }
         // Straight from the source into the store: a run is contiguous in both.
         source.copyInto(from, plain, plainCount, count);
@@ -160,7 +168,7 @@ final class LongChunkValues extends ChunkValues {
 
     private void append(long value) {
         if (plainCount == plain.length) {
-            plain = Arrays.copyOf(plain, grownCapacity(plain.length));
+            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + 1, startingCapacity));
         }
         plain[plainCount++] = value;
     }

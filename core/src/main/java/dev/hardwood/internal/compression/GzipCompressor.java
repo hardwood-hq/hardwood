@@ -9,9 +9,11 @@ package dev.hardwood.internal.compression;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
 
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.writer.ParquetWriteException;
 
 /// [Compressor] for the GZIP codec, the inverse of [GzipDecompressor]. Backed by the JDK's
@@ -55,6 +57,20 @@ public class GzipCompressor implements Compressor {
     }
 
     @Override
+    public int compressInto(byte[] data, int offset, int length, ByteArrayBuilder out) {
+        out.reset();
+        out.ensureCapacity(Math.max(64, length / 2));
+        try (GZIPOutputStream gzip = new LeveledGzipOutputStream(new BuilderOutputStream(out),
+                DEFLATE_BUFFER_BYTES, level)) {
+            gzip.write(data, offset, length);
+        }
+        catch (IOException e) {
+            throw new ParquetWriteException("GZIP compression failed", e);
+        }
+        return out.length();
+    }
+
+    @Override
     public String getName() {
         return "GZIP";
     }
@@ -62,9 +78,28 @@ public class GzipCompressor implements Compressor {
     /// `GZIPOutputStream` takes no level; its `Deflater` is reachable only from a subclass.
     private static final class LeveledGzipOutputStream extends GZIPOutputStream {
 
-        LeveledGzipOutputStream(ByteArrayOutputStream out, int bufferBytes, int level) throws IOException {
+        LeveledGzipOutputStream(OutputStream out, int bufferBytes, int level) throws IOException {
             super(out, bufferBytes);
             def.setLevel(level);
+        }
+    }
+
+    private static final class BuilderOutputStream extends OutputStream {
+
+        private final ByteArrayBuilder out;
+
+        BuilderOutputStream(ByteArrayBuilder out) {
+            this.out = out;
+        }
+
+        @Override
+        public void write(int b) {
+            out.write(b);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) {
+            out.write(b, off, len);
         }
     }
 }

@@ -7,9 +7,6 @@
  */
 package dev.hardwood.internal.schema;
 
-import java.util.function.Function;
-import java.util.function.ToIntFunction;
-
 import dev.hardwood.internal.conversion.FixedWidths;
 import dev.hardwood.metadata.ConvertedType;
 import dev.hardwood.metadata.LogicalType;
@@ -31,168 +28,59 @@ import dev.hardwood.metadata.PhysicalType;
 /// parquet-format `bf099392`.
 public enum AnnotationKind {
 
-    STRING(1, Target.PRIMITIVE, Content.TEXT, ByteColumnOrder.BYTES,
-            // "may only be used to annotate the BYTE_ARRAY primitive type"
-            (type, typeLength, annotation) -> AnnotationPairings.byteArray(type),
-            annotation -> ConvertedType.UTF8,
-            annotation -> "String",
-            annotation -> "getString"),
+    STRING(1, Target.PRIMITIVE, Content.TEXT, ByteColumnOrder.BYTES),
 
-    MAP(2, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE,
-            (type, typeLength, annotation) -> AnnotationPairings.groupAnnotation(),
-            annotation -> ConvertedType.MAP,
-            annotation -> null,
-            annotation -> null),
+    MAP(2, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE),
 
-    LIST(3, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE,
-            (type, typeLength, annotation) -> AnnotationPairings.groupAnnotation(),
-            annotation -> ConvertedType.LIST,
-            annotation -> null,
-            annotation -> null),
+    LIST(3, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE),
 
-    ENUM(4, Target.PRIMITIVE, Content.TEXT, ByteColumnOrder.BYTES,
-            // "annotates the BYTE_ARRAY primitive type"
-            (type, typeLength, annotation) -> AnnotationPairings.byteArray(type),
-            annotation -> ConvertedType.ENUM,
-            annotation -> "String",
-            annotation -> "getString"),
+    ENUM(4, Target.PRIMITIVE, Content.TEXT, ByteColumnOrder.BYTES),
 
     /// "DECIMAL - signed comparison of the represented value", its bytes big-endian.
-    DECIMAL(5, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.SIGNED_BIG_ENDIAN,
-            // The narrowest width that holds the precision.
-            annotation -> AnnotationPairings.minDecimalWidth(((LogicalType.DecimalType) annotation).precision()),
-            (type, typeLength, annotation) ->
-                    AnnotationPairings.decimalPairing(type, typeLength, (LogicalType.DecimalType) annotation),
-            annotation -> ConvertedType.DECIMAL,
-            annotation -> "BigDecimal",
-            annotation -> "getDecimal"),
+    DECIMAL(5, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.SIGNED_BIG_ENDIAN),
 
-    DATE(6, Target.PRIMITIVE, Content.OTHER, null,
-            // "must annotate an int32 that stores the number of days from the Unix epoch"
-            (type, typeLength, annotation) -> AnnotationPairings.only(type, PhysicalType.INT32),
-            annotation -> ConvertedType.DATE,
-            annotation -> "LocalDate",
-            annotation -> "getDate"),
+    DATE(6, Target.PRIMITIVE, Content.OTHER, null),
 
-    TIME(7, Target.PRIMITIVE, Content.OTHER, null,
-            // MILLIS "must annotate an int32"; MICROS and NANOS "must annotate an int64".
-            (type, typeLength, annotation) ->
-                    ((LogicalType.TimeType) annotation).unit() == LogicalType.TimeUnit.MILLIS
-                            ? AnnotationPairings.only(type, PhysicalType.INT32)
-                            : AnnotationPairings.only(type, PhysicalType.INT64),
-            annotation -> switch (((LogicalType.TimeType) annotation).unit()) {
-                case MILLIS -> ConvertedType.TIME_MILLIS;
-                case MICROS -> ConvertedType.TIME_MICROS;
-                case NANOS -> null;
-            },
-            annotation -> "LocalTime",
-            annotation -> "getTime"),
+    TIME(7, Target.PRIMITIVE, Content.OTHER, null),
 
     /// "signed two's-complement comparison of the represented value", which over a
     /// `FIXED_LEN_BYTE_ARRAY(12)` is a little-endian count.
-    TIMESTAMP(8, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.SIGNED_LITTLE_ENDIAN,
-            annotation -> FixedWidths.FLBA12_TIMESTAMP,
-            (type, typeLength, annotation) -> AnnotationPairings.timestampPairing(type, typeLength),
-            annotation -> switch (((LogicalType.TimestampType) annotation).unit()) {
-                case MILLIS -> ConvertedType.TIMESTAMP_MILLIS;
-                case MICROS -> ConvertedType.TIMESTAMP_MICROS;
-                case NANOS -> null;
-            },
-            annotation -> ((LogicalType.TimestampType) annotation).isAdjustedToUTC() ? "Instant" : "LocalDateTime",
-            annotation -> ((LogicalType.TimestampType) annotation).isAdjustedToUTC() ? "getTimestamp" : "getLocalTimestamp"),
+    TIMESTAMP(8, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.SIGNED_LITTLE_ENDIAN),
 
     /// parquet.thrift reserves union field 9 for `INTERVAL` without ever defining the member
     /// struct, so the annotation is written as the legacy `converted_type` alone, and field 9 reads
     /// as an unrecognized member. The format defines no order over its values and states that no
     /// `min` / `max` should be written for it.
-    INTERVAL(AnnotationKind.NO_UNION_FIELD, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.NONE,
-            // "must annotate a FIXED_LEN_BYTE_ARRAY of length 12"
-            FixedWidths.INTERVAL,
-            annotation -> ConvertedType.INTERVAL,
-            annotation -> "PqInterval",
-            annotation -> "getInterval"),
+    INTERVAL(AnnotationKind.NO_UNION_FIELD, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.NONE),
 
-    INT(10, Target.PRIMITIVE, Content.OTHER, null,
-            (type, typeLength, annotation) ->
-                    AnnotationPairings.integerPairing(type, (LogicalType.IntType) annotation),
-            annotation -> intConvertedType((LogicalType.IntType) annotation),
-            annotation -> null,
-            annotation -> null),
+    INT(10, Target.PRIMITIVE, Content.OTHER, null),
 
     /// The format's `UNKNOWN`, which names no order over a column holding only nulls.
-    NULL(11, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.NONE,
-            // "allowed for any physical type, only null values stored": no physical type
-            // contradicts it, and the schema alone cannot disprove the claim.
-            (type, typeLength, annotation) -> AnnotationPairings.LEGAL,
-            annotation -> null,
-            annotation -> null,
-            annotation -> null),
+    NULL(11, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.NONE),
 
-    JSON(12, Target.PRIMITIVE, Content.TEXT, ByteColumnOrder.BYTES,
-            // "must annotate a BYTE_ARRAY primitive type"
-            (type, typeLength, annotation) -> AnnotationPairings.byteArray(type),
-            annotation -> ConvertedType.JSON,
-            annotation -> "String",
-            annotation -> "getString"),
+    JSON(12, Target.PRIMITIVE, Content.TEXT, ByteColumnOrder.BYTES),
 
-    BSON(13, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.BYTES,
-            // "must annotate a BYTE_ARRAY primitive type"
-            (type, typeLength, annotation) -> AnnotationPairings.byteArray(type),
-            annotation -> ConvertedType.BSON,
-            annotation -> null,
-            annotation -> null),
+    BSON(13, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.BYTES),
 
     /// Not in `ColumnOrder`'s list, so the `FIXED_LEN_BYTE_ARRAY`'s own unsigned byte order.
-    UUID(14, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.BYTES,
-            // "annotates a 16-byte FIXED_LEN_BYTE_ARRAY primitive type"
-            FixedWidths.UUID,
-            annotation -> null,
-            annotation -> "UUID",
-            annotation -> "getUuid"),
+    UUID(14, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.BYTES),
 
     /// "FLOAT16 - signed comparison of the represented value", compared as the half float.
-    FLOAT16(15, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.HALF_FLOAT,
-            // "The primitive type is a 2-byte FIXED_LEN_BYTE_ARRAY."
-            FixedWidths.FLOAT16,
-            annotation -> null,
-            annotation -> "float",
-            annotation -> "getFloat"),
+    FLOAT16(15, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.HALF_FLOAT),
 
     /// "must annotate a group".
-    VARIANT(16, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE,
-            (type, typeLength, annotation) -> AnnotationPairings.groupAnnotation(),
-            annotation -> null,
-            annotation -> null,
-            annotation -> null),
+    VARIANT(16, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE),
 
-    GEOMETRY(17, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.NONE,
-            // "Allowed for physical type: BYTE_ARRAY.", the payload being WKB.
-            (type, typeLength, annotation) -> AnnotationPairings.byteArray(type),
-            annotation -> null,
-            annotation -> null,
-            annotation -> null),
+    GEOMETRY(17, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.NONE),
 
-    GEOGRAPHY(18, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.NONE,
-            // "Allowed for physical type: BYTE_ARRAY.", the payload being WKB.
-            (type, typeLength, annotation) -> AnnotationPairings.byteArray(type),
-            annotation -> null,
-            annotation -> null,
-            annotation -> null),
+    GEOGRAPHY(18, Target.PRIMITIVE, Content.OTHER, ByteColumnOrder.NONE),
 
     /// "`FILE` annotates a group"; its children carry the statistics their own types define.
-    FILE(19, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE,
-            (type, typeLength, annotation) -> AnnotationPairings.groupAnnotation(),
-            annotation -> null,
-            annotation -> null,
-            annotation -> null),
+    FILE(19, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE),
 
     /// Annotates the outer group of a `LIST` structure, beside the legacy `LIST`; the format
     /// defines no order over its values.
-    FINITE_VECTOR(20, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE,
-            (type, typeLength, annotation) -> AnnotationPairings.groupAnnotation(),
-            annotation -> ConvertedType.LIST,
-            annotation -> null,
-            annotation -> null);
+    FINITE_VECTOR(20, Target.GROUP, Content.OTHER, ByteColumnOrder.NONE);
 
     /// The [#unionField] of an annotation the `LogicalType` union has no member for.
     public static final int NO_UNION_FIELD = 0;
@@ -214,21 +102,10 @@ public enum AnnotationKind {
         OTHER
     }
 
-    /// Whether the format defines an annotation over a column of a physical type and width.
-    @FunctionalInterface
-    private interface PairingRule {
-        Pairing check(PhysicalType type, Integer typeLength, LogicalType annotation);
-    }
-
     private final int unionField;
     private final Target target;
     private final Content content;
     private final ByteColumnOrder byteOrder;
-    private final ToIntFunction<LogicalType> impliedWidth;
-    private final PairingRule pairing;
-    private final Function<LogicalType, ConvertedType> convertedType;
-    private final Function<LogicalType, String> literal;
-    private final Function<LogicalType, String> accessor;
 
     /// @param unionField the `LogicalType` union field id, [#NO_UNION_FIELD] where it has none
     /// @param target what the annotation is defined over
@@ -236,47 +113,11 @@ public enum AnnotationKind {
     /// @param byteOrder the order its values sort in when stored as bytes: [ByteColumnOrder#NONE]
     ///        where the format names no order over them, `null` where the annotation is defined
     ///        over no byte-stored type and its values order as the integers that store them
-    /// @param pairing the physical types and widths it is defined over
-    /// @param convertedType the legacy annotation written beside it, `null` where none is
-    /// @param literal the Java type of its column's logical accessor, as a refusal names it,
-    ///        `null` where only the physical accessor reads the column
-    /// @param accessor the name of the accessor that reads its column's values as that type,
-    ///        `null` where only the physical accessor reads the column
-    AnnotationKind(int unionField, Target target, Content content, ByteColumnOrder byteOrder,
-            PairingRule pairing, Function<LogicalType, ConvertedType> convertedType,
-            Function<LogicalType, String> literal, Function<LogicalType, String> accessor) {
-        this(unionField, target, content, byteOrder, annotation -> NO_IMPLIED_WIDTH, pairing, convertedType,
-                literal, accessor);
-    }
-
-    /// An annotation parquet-format defines over a `FIXED_LEN_BYTE_ARRAY` of `pinnedWidth` bytes
-    /// alone: that is the one pairing it is defined over, and the width a column declared without
-    /// one takes.
-    ///
-    /// @param pinnedWidth the one `FIXED_LEN_BYTE_ARRAY` width the annotation is defined over
-    AnnotationKind(int unionField, Target target, Content content, ByteColumnOrder byteOrder,
-            int pinnedWidth, Function<LogicalType, ConvertedType> convertedType,
-            Function<LogicalType, String> literal, Function<LogicalType, String> accessor) {
-        this(unionField, target, content, byteOrder, annotation -> pinnedWidth,
-                (type, typeLength, annotation) -> AnnotationPairings.fixedWidth(type, typeLength, pinnedWidth),
-                convertedType, literal, accessor);
-    }
-
-    /// @param impliedWidth the `FIXED_LEN_BYTE_ARRAY` width a column declared without one takes,
-    ///        [#NO_IMPLIED_WIDTH] where the annotation implies none; [#pairing] must call it legal
-    AnnotationKind(int unionField, Target target, Content content, ByteColumnOrder byteOrder,
-            ToIntFunction<LogicalType> impliedWidth, PairingRule pairing,
-            Function<LogicalType, ConvertedType> convertedType, Function<LogicalType, String> literal,
-            Function<LogicalType, String> accessor) {
+    AnnotationKind(int unionField, Target target, Content content, ByteColumnOrder byteOrder) {
         this.unionField = unionField;
         this.target = target;
         this.content = content;
         this.byteOrder = byteOrder;
-        this.impliedWidth = impliedWidth;
-        this.pairing = pairing;
-        this.convertedType = convertedType;
-        this.literal = literal;
-        this.accessor = accessor;
     }
 
     /// The constant of `annotation`'s member.
@@ -388,7 +229,15 @@ public enum AnnotationKind {
         if (annotation == null) {
             return null;
         }
-        int width = of(annotation).impliedWidth.applyAsInt(annotation);
+        int width = switch (of(annotation)) {
+            case DECIMAL -> AnnotationPairings.minDecimalWidth(((LogicalType.DecimalType) annotation).precision());
+            case TIMESTAMP -> FixedWidths.FLBA12_TIMESTAMP;
+            case INTERVAL -> FixedWidths.INTERVAL;
+            case UUID -> FixedWidths.UUID;
+            case FLOAT16 -> FixedWidths.FLOAT16;
+            case STRING, MAP, LIST, ENUM, DATE, TIME, INT, NULL, JSON, BSON, VARIANT, GEOMETRY, GEOGRAPHY,
+                    FILE, FINITE_VECTOR -> NO_IMPLIED_WIDTH;
+        };
         return width == NO_IMPLIED_WIDTH ? null : width;
     }
 
@@ -422,7 +271,22 @@ public enum AnnotationKind {
     ///
     /// @throws IllegalArgumentException if `annotation` is not of this kind
     Pairing pairing(PhysicalType type, Integer typeLength, LogicalType annotation) {
-        return pairing.check(type, typeLength, requireOwn(annotation));
+        LogicalType own = requireOwn(annotation);
+        return switch (this) {
+            case STRING, ENUM, JSON, BSON, GEOMETRY, GEOGRAPHY -> AnnotationPairings.byteArray(type);
+            case MAP, LIST, VARIANT, FILE, FINITE_VECTOR -> AnnotationPairings.groupAnnotation();
+            case DECIMAL -> AnnotationPairings.decimalPairing(type, typeLength, (LogicalType.DecimalType) own);
+            case DATE -> AnnotationPairings.only(type, PhysicalType.INT32);
+            case TIME -> ((LogicalType.TimeType) own).unit() == LogicalType.TimeUnit.MILLIS
+                    ? AnnotationPairings.only(type, PhysicalType.INT32)
+                    : AnnotationPairings.only(type, PhysicalType.INT64);
+            case TIMESTAMP -> AnnotationPairings.timestampPairing(type, typeLength);
+            case INTERVAL -> AnnotationPairings.fixedWidth(type, typeLength, FixedWidths.INTERVAL);
+            case INT -> AnnotationPairings.integerPairing(type, (LogicalType.IntType) own);
+            case NULL -> AnnotationPairings.LEGAL;
+            case UUID -> AnnotationPairings.fixedWidth(type, typeLength, FixedWidths.UUID);
+            case FLOAT16 -> AnnotationPairings.fixedWidth(type, typeLength, FixedWidths.FLOAT16);
+        };
     }
 
     /// The legacy `converted_type` a writer writes beside `annotation`, of this kind, so that a
@@ -435,7 +299,30 @@ public enum AnnotationKind {
     ///
     /// @throws IllegalArgumentException if `annotation` is not of this kind
     public ConvertedType convertedType(LogicalType annotation) {
-        return convertedType.apply(requireOwn(annotation));
+        LogicalType own = requireOwn(annotation);
+        return switch (this) {
+            case STRING -> ConvertedType.UTF8;
+            case MAP -> ConvertedType.MAP;
+            case LIST, FINITE_VECTOR -> ConvertedType.LIST;
+            case ENUM -> ConvertedType.ENUM;
+            case DECIMAL -> ConvertedType.DECIMAL;
+            case DATE -> ConvertedType.DATE;
+            case TIME -> switch (((LogicalType.TimeType) own).unit()) {
+                case MILLIS -> ConvertedType.TIME_MILLIS;
+                case MICROS -> ConvertedType.TIME_MICROS;
+                case NANOS -> null;
+            };
+            case TIMESTAMP -> switch (((LogicalType.TimestampType) own).unit()) {
+                case MILLIS -> ConvertedType.TIMESTAMP_MILLIS;
+                case MICROS -> ConvertedType.TIMESTAMP_MICROS;
+                case NANOS -> null;
+            };
+            case INTERVAL -> ConvertedType.INTERVAL;
+            case INT -> intConvertedType((LogicalType.IntType) own);
+            case JSON -> ConvertedType.JSON;
+            case BSON -> ConvertedType.BSON;
+            case NULL, UUID, FLOAT16, VARIANT, GEOMETRY, GEOGRAPHY, FILE -> null;
+        };
     }
 
     /// The Java type of the value the logical accessor of a column carrying `annotation`, of this
@@ -444,7 +331,18 @@ public enum AnnotationKind {
     ///
     /// @throws IllegalArgumentException if `annotation` is not of this kind
     public String literal(LogicalType annotation) {
-        return literal.apply(requireOwn(annotation));
+        LogicalType own = requireOwn(annotation);
+        return switch (this) {
+            case STRING, ENUM, JSON -> "String";
+            case DECIMAL -> "BigDecimal";
+            case DATE -> "LocalDate";
+            case TIME -> "LocalTime";
+            case TIMESTAMP -> ((LogicalType.TimestampType) own).isAdjustedToUTC() ? "Instant" : "LocalDateTime";
+            case INTERVAL -> "PqInterval";
+            case UUID -> "UUID";
+            case FLOAT16 -> "float";
+            case MAP, LIST, INT, NULL, BSON, VARIANT, GEOMETRY, GEOGRAPHY, FILE, FINITE_VECTOR -> null;
+        };
     }
 
     /// The name of the accessor that reads the values of a column carrying `annotation`, of this
@@ -453,7 +351,19 @@ public enum AnnotationKind {
     ///
     /// @throws IllegalArgumentException if `annotation` is not of this kind
     public String accessor(LogicalType annotation) {
-        return accessor.apply(requireOwn(annotation));
+        LogicalType own = requireOwn(annotation);
+        return switch (this) {
+            case STRING, ENUM, JSON -> "getString";
+            case DECIMAL -> "getDecimal";
+            case DATE -> "getDate";
+            case TIME -> "getTime";
+            case TIMESTAMP -> ((LogicalType.TimestampType) own).isAdjustedToUTC()
+                    ? "getTimestamp" : "getLocalTimestamp";
+            case INTERVAL -> "getInterval";
+            case UUID -> "getUuid";
+            case FLOAT16 -> "getFloat";
+            case MAP, LIST, INT, NULL, BSON, VARIANT, GEOMETRY, GEOGRAPHY, FILE, FINITE_VECTOR -> null;
+        };
     }
 
     /// `annotation`, checked to be of this kind, so that a fact of one kind is never read off

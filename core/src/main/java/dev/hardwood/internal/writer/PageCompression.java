@@ -7,7 +7,6 @@
  */
 package dev.hardwood.internal.writer;
 
-import java.util.Arrays;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -16,6 +15,7 @@ import java.util.function.BooleanSupplier;
 import java.util.zip.CRC32;
 
 import dev.hardwood.internal.compression.Compressor;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 
 /// The page bodies one flush hands from a chunk's thread to whichever flush thread is idle, so a
 /// chunk's compression spreads across threads once there are fewer chunks left than threads.
@@ -34,6 +34,43 @@ import dev.hardwood.internal.compression.Compressor;
 /// threads for its whole length.
 final class PageCompression {
 
+    /// Bounded pool of reusable [ByteArrayBuilder] instances shared across pages and row groups of
+    /// one writer, avoiding per-page humongous `byte[]` allocations during compression handoff.
+    static final class BufferPool {
+
+        private static final int MAX_BUFFERS = 24;
+        private static final int MAX_RETAINED_BYTES = 4 * 1024 * 1024;
+
+        private final ConcurrentLinkedQueue<ByteArrayBuilder> buffers = new ConcurrentLinkedQueue<>();
+        private final AtomicInteger count = new AtomicInteger();
+
+        ByteArrayBuilder acquire() {
+            ByteArrayBuilder buf = buffers.poll();
+            if (buf != null) {
+                count.decrementAndGet();
+                buf.reset();
+                return buf;
+            }
+            return new ByteArrayBuilder();
+        }
+
+        void release(ByteArrayBuilder buf) {
+            if (buf == null || buf.array().length > MAX_RETAINED_BYTES) {
+                return;
+            }
+            buf.reset();
+            int current = count.get();
+            while (current < MAX_BUFFERS) {
+                if (count.compareAndSet(current, current + 1)) {
+                    buffers.offer(buf);
+                    return;
+                }
+                current = count.get();
+            }
+        }
+    }
+
+    private final BufferPool bufferPool;
     private final ConcurrentLinkedQueue<Page> queue = new ConcurrentLinkedQueue<>();
     /// Bodies handed off and not yet claimed.
     private final AtomicInteger queued = new AtomicInteger();
@@ -41,6 +78,19 @@ final class PageCompression {
     private final AtomicInteger idle = new AtomicInteger();
     /// Idle workers parked until a body is offered or the flush is over.
     private final ConcurrentLinkedQueue<Thread> parked = new ConcurrentLinkedQueue<>();
+
+    PageCompression() {
+        this(new BufferPool());
+    }
+
+    PageCompression(BufferPool bufferPool) {
+        this.bufferPool = bufferPool;
+    }
+
+    /// Acquires a reusable buffer for staging a handed-off page body.
+    ByteArrayBuilder acquireBuffer() {
+        return bufferPool.acquire();
+    }
 
     /// Reserves a place for the next body a chunk hands off, where an idle worker has nothing
     /// queued for it; `false` where the chunk should compress the body itself. Reserved
@@ -54,14 +104,14 @@ final class PageCompression {
         return false;
     }
 
-    /// Hands `length` bytes of `body`, which the caller no longer touches, to an idle worker, in
-    /// the place [#tryReserve()] reserved.
+    /// Hands `bodyBuf` (acquired via [#acquireBuffer()], which the caller no longer touches) to an
+    /// idle worker, in the place [#tryReserve()] reserved.
     ///
     /// @param levels the bytes stored uncompressed ahead of the body, which its CRC covers too
     /// @param rawIfNotSmaller whether the body is stored as it is where compressing it does not
     ///        shrink it
-    Page offer(Compressor compressor, byte[] levels, byte[] body, int length, boolean rawIfNotSmaller) {
-        Page page = new Page(compressor, levels, body, 0, length, rawIfNotSmaller);
+    Page offer(Compressor compressor, byte[] levels, ByteArrayBuilder bodyBuf, boolean rawIfNotSmaller) {
+        Page page = new Page(compressor, levels, bodyBuf, rawIfNotSmaller);
         queue.add(page);
         Thread worker = parked.poll();
         if (worker != null) {
@@ -84,10 +134,10 @@ final class PageCompression {
     /// @param rawIfNotSmaller whether the body is stored as it is where compressing it does not
     ///        shrink it
     Page compressHere(Compressor compressor, byte[] levels, byte[] body, int offset, int length,
-                      boolean rawIfNotSmaller) {
-        Page page = new Page(compressor, levels, body, offset, length, rawIfNotSmaller);
+                      boolean rawIfNotSmaller, CRC32 crc) {
+        Page page = new Page(compressor, levels, null, rawIfNotSmaller);
         page.claimed.set(true);
-        page.run();
+        page.compressInline(body, offset, length, crc);
         return page;
     }
 
@@ -98,6 +148,7 @@ final class PageCompression {
     /// moment, so the next body can be a page's compression away, which no fixed wait bounds
     /// across codecs.
     void help(BooleanSupplier done) {
+        CRC32 crc = new CRC32();
         idle.incrementAndGet();
         try {
             while (!done.getAsBoolean()) {
@@ -115,7 +166,7 @@ final class PageCompression {
                 else if (page.claim()) {
                     idle.decrementAndGet();
                     try {
-                        page.run();
+                        page.run(crc);
                     }
                     finally {
                         idle.incrementAndGet();
@@ -137,25 +188,23 @@ final class PageCompression {
         private final Compressor compressor;
         private final AtomicBoolean claimed = new AtomicBoolean();
         private final byte[] levels;
-        private byte[] body;
-        private final int offset;
+        private ByteArrayBuilder bodyBuf;
         private final int length;
         private final boolean rawIfNotSmaller;
         /// Set once the body is compressed or has failed; the fields below are read after it.
         private volatile boolean done;
         private volatile Thread waiter;
-        private byte[] stored;
+        private ByteArrayBuilder storedBuf;
+        private int storedLength;
         private boolean compressed;
         private int crc;
         private Throwable failure;
 
-        private Page(Compressor compressor, byte[] levels, byte[] body, int offset, int length,
-                     boolean rawIfNotSmaller) {
+        private Page(Compressor compressor, byte[] levels, ByteArrayBuilder bodyBuf, boolean rawIfNotSmaller) {
             this.compressor = compressor;
             this.levels = levels;
-            this.body = body;
-            this.offset = offset;
-            this.length = length;
+            this.bodyBuf = bodyBuf;
+            this.length = bodyBuf != null ? bodyBuf.length() : 0;
             this.rawIfNotSmaller = rawIfNotSmaller;
         }
 
@@ -168,29 +217,88 @@ final class PageCompression {
             return false;
         }
 
-        /// Compresses the claimed body and takes the CRC of what is stored, the levels ahead of
-        /// it included, recording a failure for the chunk to raise.
-        void run() {
+        /// Compresses `body[offset .. offset + len)` inline on the caller's thread into a pooled
+        /// output buffer.
+        void compressInline(byte[] body, int offset, int len, CRC32 checksum) {
+            ByteArrayBuilder outBuf = bufferPool.acquire();
             try {
-                byte[] out = compressor.compress(body, offset, length);
-                compressed = !rawIfNotSmaller || out.length < length;
-                // Copied: the body may be the chunk's buffer, which its next page overwrites.
-                stored = compressed ? out : Arrays.copyOfRange(body, offset, offset + length);
-                CRC32 checksum = new CRC32();
+                int outLen = compressor.compressInto(body, offset, len, outBuf);
+                compressed = !rawIfNotSmaller || outLen < len;
+                if (!compressed) {
+                    // Copied: the body is the chunk's buffer, which its next page overwrites.
+                    outBuf.reset();
+                    outBuf.write(body, offset, len);
+                    storedLength = len;
+                }
+                else {
+                    storedLength = outLen;
+                }
+                storedBuf = outBuf;
+                checksum.reset();
                 checksum.update(levels, 0, levels.length);
-                checksum.update(stored, 0, stored.length);
+                checksum.update(storedBuf.array(), 0, storedLength);
                 crc = (int) checksum.getValue();
             }
             catch (Throwable t) {
+                bufferPool.release(outBuf);
+                storedBuf = null;
                 failure = t;
             }
             finally {
-                body = null;
+                done = true;
+            }
+        }
+
+        /// Compresses the claimed body and takes the CRC of what is stored, the levels ahead of
+        /// it included, recording a failure for the chunk to raise.
+        void run(CRC32 checksum) {
+            ByteArrayBuilder input = bodyBuf;
+            bodyBuf = null;
+            ByteArrayBuilder outBuf = bufferPool.acquire();
+            try {
+                int outLen = compressor.compressInto(input.array(), 0, length, outBuf);
+                compressed = !rawIfNotSmaller || outLen < length;
+                if (compressed) {
+                    storedBuf = outBuf;
+                    storedLength = outLen;
+                    bufferPool.release(input);
+                }
+                else {
+                    storedBuf = input;
+                    storedLength = length;
+                    bufferPool.release(outBuf);
+                }
+                checksum.reset();
+                checksum.update(levels, 0, levels.length);
+                checksum.update(storedBuf.array(), 0, storedLength);
+                crc = (int) checksum.getValue();
+            }
+            catch (Throwable t) {
+                bufferPool.release(outBuf);
+                bufferPool.release(input);
+                storedBuf = null;
+                failure = t;
+            }
+            finally {
                 done = true;
                 Thread w = waiter;
                 if (w != null) {
                     LockSupport.unpark(w);
                 }
+            }
+        }
+
+        /// Returns any pooled buffers still held by this page once it has been written or abandoned.
+        void release() {
+            ByteArrayBuilder stored = storedBuf;
+            if (stored != null) {
+                storedBuf = null;
+                bufferPool.release(stored);
+            }
+            ByteArrayBuilder body = bodyBuf;
+            if (body != null) {
+                bodyBuf = null;
+                bufferPool.release(body);
             }
         }
 
@@ -206,16 +314,20 @@ final class PageCompression {
             }
         }
 
-        /// The levels stored uncompressed ahead of [#stored()].
+        /// The levels stored uncompressed ahead of [#storedArray()].
         byte[] levels() {
             return levels;
         }
 
-        byte[] stored() {
-            return stored;
+        byte[] storedArray() {
+            return storedBuf.array();
         }
 
-        /// Whether [#stored()] is the body compressed, rather than the body as it is.
+        int storedLength() {
+            return storedLength;
+        }
+
+        /// Whether [#storedArray()] is the body compressed, rather than the body as it is.
         boolean compressed() {
             return compressed;
         }

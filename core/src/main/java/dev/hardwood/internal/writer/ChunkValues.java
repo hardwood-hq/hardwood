@@ -151,6 +151,22 @@ abstract class ChunkValues {
         return capacity;
     }
 
+    /// Capacity for a lazily-allocated store that needs at least `needed` elements. Small writes
+    /// stay compact (starting at [#SMALL_INITIAL_CAPACITY]), while batch-sized writes jump straight
+    /// to `startingCapacity` to avoid intermediate geometric copies.
+    static int grownCapacity(int current, int needed, int startingCapacity) {
+        if (current == 0) {
+            if (needed <= SMALL_INITIAL_CAPACITY) {
+                return Math.min(startingCapacity, SMALL_INITIAL_CAPACITY);
+            }
+            return needed >= MIN_BUFFER_VALUES
+                    ? Math.max(startingCapacity, grownCapacity(startingCapacity, needed))
+                    : grownCapacity(SMALL_INITIAL_CAPACITY, needed);
+        }
+        int next = grownCapacity(current, needed);
+        return needed >= MIN_BUFFER_VALUES ? Math.max(startingCapacity, next) : next;
+    }
+
     /// The capacity of the fixed window a column reads its source through.
     ///
     /// The window is scratch, not storage: it is filled from the batch in bulk and read value by
@@ -167,10 +183,14 @@ abstract class ChunkValues {
 
     private static final int WINDOW_VALUES = RowGroupBuffer.MIN_SLICE_RECORDS;
 
+    /// Compact starting capacity for small or cold writes before batch-sized writes jump to
+    /// `startingCapacity`.
+    static final int SMALL_INITIAL_CAPACITY = 64;
+
     /// Low enough that a schema of hundreds of columns still starts near its target rather than
     /// at a per-column constant multiplied by the column count, and high enough that a column
     /// which does fill reaches a useful size in a few growths.
-    private static final int MIN_BUFFER_VALUES = 512;
+    static final int MIN_BUFFER_VALUES = 512;
     private static final int MAX_BUFFER_VALUES = 1 << 16;
 
     /// Rebinds to a new batch's source and resets the value read window. The dictionary and

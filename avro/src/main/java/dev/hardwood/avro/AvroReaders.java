@@ -116,7 +116,7 @@ public final class AvroReaders {
             // column worker per projected column, which closing it stops.
             RowReader rows = underlying.build();
             try {
-                return new AvroRowReader(rows, AvroSchemaConverter.plan(fileReader.getFileSchema(), projection));
+                return new AvroRowReader(rows, AvroSchemaConverter.plan(fileReader.getFileSchema(), projection), true);
             }
             catch (RuntimeException | Error e) {
                 try {

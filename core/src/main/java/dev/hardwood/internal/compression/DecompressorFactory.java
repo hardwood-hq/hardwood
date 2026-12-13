@@ -7,6 +7,9 @@
  */
 package dev.hardwood.internal.compression;
 
+import java.util.Objects;
+import java.util.function.Supplier;
+
 import dev.hardwood.internal.compression.CodecLibraries.Library;
 import dev.hardwood.internal.compression.libdeflate.LibdeflateDecompressor;
 import dev.hardwood.internal.compression.libdeflate.LibdeflatePool;
@@ -18,12 +21,25 @@ import dev.hardwood.metadata.CompressionCodec;
 public class DecompressorFactory {
 
     private final LibdeflatePool libdeflatePool;
+    private final Supplier<LibdeflatePool> libdeflatePoolSupplier;
 
     /// Create a new factory with the given libdeflate pool.
     ///
     /// @param libdeflatePool pool for libdeflate decompressor handles
     public DecompressorFactory(LibdeflatePool libdeflatePool) {
         this.libdeflatePool = libdeflatePool;
+        this.libdeflatePoolSupplier = null;
+    }
+
+    private DecompressorFactory(Supplier<LibdeflatePool> libdeflatePoolSupplier) {
+        this.libdeflatePool = null;
+        this.libdeflatePoolSupplier = Objects.requireNonNull(libdeflatePoolSupplier, "libdeflatePoolSupplier");
+    }
+
+    /// Create a new factory that lazily acquires its [LibdeflatePool] only when a `GZIP`
+    /// decompressor is requested, avoiding native/FFM probing on non-GZIP workloads.
+    public static DecompressorFactory lazy(Supplier<LibdeflatePool> libdeflatePoolSupplier) {
+        return new DecompressorFactory(libdeflatePoolSupplier);
     }
 
     /// Get a decompressor for the given compression codec.
@@ -35,8 +51,11 @@ public class DecompressorFactory {
         return switch (codec) {
             case UNCOMPRESSED -> new UncompressedDecompressor();
             case GZIP -> {
-                if (libdeflatePool != null) {
-                    yield new LibdeflateDecompressor(libdeflatePool);
+                LibdeflatePool pool = libdeflatePoolSupplier != null
+                        ? libdeflatePoolSupplier.get()
+                        : libdeflatePool;
+                if (pool != null) {
+                    yield new LibdeflateDecompressor(pool);
                 }
                 yield new GzipDecompressor();
             }

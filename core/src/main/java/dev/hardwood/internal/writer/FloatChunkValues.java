@@ -22,9 +22,13 @@ import dev.hardwood.metadata.Statistics;
 /// its `INT32` bits is identical, so the dictionary body is encoded straight from the bits.
 final class FloatChunkValues extends ChunkValues {
 
-    private float[] plain;      // this chunk's stored values, grown as the row group fills
+    private static final float[] EMPTY_PLAIN = new float[0];
+
+    private final int startingCapacity;
+    private final int maxWindowCapacity;
+    private float[] plain = EMPTY_PLAIN;
     private int plainCount;
-    private final float[] window;
+    private float[] window;
     private final DictionaryEncoder dictionary; // null when dictionary encoding is disabled
     private FloatStatisticsCollector statistics = new FloatStatisticsCollector();
 
@@ -34,8 +38,8 @@ final class FloatChunkValues extends ChunkValues {
     private int windowLength;
 
     FloatChunkValues(boolean buildDictionary, int startingCapacity) {
-        this.plain = new float[startingCapacity];
-        this.window = new float[windowCapacity(startingCapacity)];
+        this.startingCapacity = startingCapacity;
+        this.maxWindowCapacity = windowCapacity(startingCapacity);
         this.dictionary = buildDictionary ? new DictionaryEncoder() : null;
     }
 
@@ -49,8 +53,12 @@ final class FloatChunkValues extends ChunkValues {
 
     private float valueAt(int index) {
         if (index >= windowBase + windowLength) {
+            int remaining = size - index;
+            if (window == null || (window.length < maxWindowCapacity && remaining > window.length)) {
+                window = new float[Math.min(maxWindowCapacity, Math.max(SMALL_INITIAL_CAPACITY, remaining))];
+            }
             windowBase = index;
-            windowLength = Math.min(window.length, size - index);
+            windowLength = Math.min(window.length, remaining);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];
@@ -80,7 +88,7 @@ final class FloatChunkValues extends ChunkValues {
     @Override
     void storeRun(int from, int count) {
         if (plainCount + count > plain.length) {
-            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + count));
+            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + count, startingCapacity));
         }
         // Straight from the source into the store: a run is contiguous in both.
         source.copyInto(from, plain, plainCount, count);
@@ -166,7 +174,7 @@ final class FloatChunkValues extends ChunkValues {
 
     private void append(float value) {
         if (plainCount == plain.length) {
-            plain = Arrays.copyOf(plain, grownCapacity(plain.length));
+            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + 1, startingCapacity));
         }
         plain[plainCount++] = value;
     }

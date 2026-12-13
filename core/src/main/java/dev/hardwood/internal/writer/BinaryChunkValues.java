@@ -29,14 +29,18 @@ final class BinaryChunkValues extends ChunkValues {
     /// `plainData[plainOffsets[i], plainOffsets[i + 1])`. The bytes are copied rather than
     /// referenced, both because the caller owns its arrays once `writeBatch` returns and because
     /// one buffer per row group costs far less than one object per value.
+    private static final int[] EMPTY_OFFSETS = new int[1];
+
+    private final int startingCapacity;
+    private final int maxWindowCapacity;
     private final ByteArrayBuilder plainData = new ByteArrayBuilder();
-    private int[] plainOffsets;
+    private int[] plainOffsets = EMPTY_OFFSETS;
     private int plainCount;
     /// What this chunk's present values would occupy `PLAIN`-encoded, accumulated as each is read
     /// rather than recomputed: a variable-width value's size is the one the schema cannot state.
     private long plainValueBits;
 
-    private final byte[][] window;
+    private byte[][] window;
     private final BinaryDictionary dictionary; // null when dictionary encoding is disabled
     private final Supplier<BinaryStatistics> statisticsFactory;
     private BinaryStatistics statistics;
@@ -49,8 +53,8 @@ final class BinaryChunkValues extends ChunkValues {
 
     BinaryChunkValues(boolean buildDictionary, Integer typeLength, int startingCapacity,
                       Supplier<BinaryStatistics> statisticsFactory) {
-        this.plainOffsets = new int[startingCapacity + 1];
-        this.window = new byte[windowCapacity(startingCapacity)][];
+        this.startingCapacity = startingCapacity;
+        this.maxWindowCapacity = windowCapacity(startingCapacity);
         this.dictionary = buildDictionary ? BinaryDictionary.forTypeLength(typeLength) : null;
         // FIXED_LEN_BYTE_ARRAY bounds are written whole and always exact — a fixed width already
         // bounds them — so only BYTE_ARRAY truncates. Integer.MAX_VALUE disables truncation, since
@@ -74,8 +78,12 @@ final class BinaryChunkValues extends ChunkValues {
 
     private byte[] valueAt(int index) {
         if (index >= windowBase + windowLength) {
+            int remaining = size - index;
+            if (window == null || (window.length < maxWindowCapacity && remaining > window.length)) {
+                window = new byte[Math.min(maxWindowCapacity, Math.max(SMALL_INITIAL_CAPACITY, remaining))][];
+            }
             windowBase = index;
-            windowLength = Math.min(window.length, size - index);
+            windowLength = Math.min(window.length, remaining);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];
@@ -106,6 +114,10 @@ final class BinaryChunkValues extends ChunkValues {
 
     @Override
     void storeRun(int from, int count) {
+        if (plainCount + count + 1 > plainOffsets.length) {
+            plainOffsets = Arrays.copyOf(plainOffsets,
+                    grownCapacity(plainOffsets.length - 1, plainCount + count, startingCapacity) + 1);
+        }
         long bytes = 0;
         for (int i = 0; i < count; i++) {
             byte[] value = valueAt(from + i);
@@ -207,7 +219,8 @@ final class BinaryChunkValues extends ChunkValues {
 
     private void append(byte[] value) {
         if (plainCount + 1 == plainOffsets.length) {
-            plainOffsets = Arrays.copyOf(plainOffsets, grownCapacity(plainOffsets.length));
+            plainOffsets = Arrays.copyOf(plainOffsets,
+                    grownCapacity(plainOffsets.length - 1, plainCount + 1, startingCapacity) + 1);
         }
         plainData.write(value, 0, value.length);
         plainOffsets[++plainCount] = plainData.length();

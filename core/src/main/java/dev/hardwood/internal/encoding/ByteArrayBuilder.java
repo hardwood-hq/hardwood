@@ -87,6 +87,21 @@ public final class ByteArrayBuilder {
         return count;
     }
 
+    /// Ensures the backing array holds at least `minCapacity` bytes without changing [#length()].
+    public void ensureCapacity(int minCapacity) {
+        if (minCapacity > buf.length) {
+            grow(minCapacity);
+        }
+    }
+
+    /// Sets the number of valid bytes written directly into [#array()].
+    public void setLength(int length) {
+        if (length < 0 || length > buf.length) {
+            throw new IllegalArgumentException("Invalid length " + length + " for capacity " + buf.length);
+        }
+        this.count = length;
+    }
+
     /// Extends the buffer by `length` bytes and returns the offset at which they begin, so an
     /// encoder can produce a section straight into the buffer that will carry it rather than
     /// into an array of its own for the caller to copy in.
