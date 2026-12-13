@@ -7,7 +7,8 @@
  */
 package dev.hardwood.internal.reader.memory;
 
-import java.util.ArrayDeque;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 
@@ -58,7 +59,7 @@ public final class WorkingSet {
 
     private final long limit;
     private final AtomicLongArray dictionaries;
-    /// Per column, the dictionaries its current batch may hold.
+    /// Per column, the dictionaries its batches hold.
     private final HeldDictionaries[] heldDictionaries;
     private final AtomicLongArray pages;
     /// Per column, the per-entry outcome tables its filter keeps beside each dictionary.
@@ -111,13 +112,14 @@ public final class WorkingSet {
         return new Column(this, index, schema, form);
     }
 
-    /// Tells the column at `index` that its pages now come from a row group the read's batch plan
-    /// places, which holds the rows of the chunk whose dictionary it charges next: the batch
-    /// holding the row group's first planned row starts at the read's row `batchStartRow`, and the
-    /// row group's planned rows end before the read's row `endRow`. Called before each dictionary
-    /// of the column's chunk in that row group is charged.
-    public void enter(int index, long batchStartRow, long endRow) {
-        heldDictionaries[index].enter(batchStartRow, endRow);
+    /// Lets go of every column's dictionaries whose chunks' rows end at or before the read's row
+    /// `readRow`, which no batch starting there or later holds: the caller charges no dictionary
+    /// whose batch starts before `readRow` from then on. Bounds what the columns keep to the
+    /// chunks of the batches still ahead, and leaves the charges made as they are.
+    public void dropHeldDictionariesBefore(long readRow) {
+        for (HeldDictionaries h : heldDictionaries) {
+            h.dropBefore(readRow);
+        }
     }
 
     /// The working-set limit of a read: [#DEFAULT_HEAP_PERCENT] of the maximum heap unless
@@ -173,12 +175,35 @@ public final class WorkingSet {
         private final ColumnSchema schema;
         /// the form the column's values and dictionary entries take
         private final BatchValueForm form;
+        /// whether the handle charges the dictionaries of a row group the read's batch plan places
+        private final boolean inRowGroup;
+        /// the read's row the batch holding that row group's first planned row starts at
+        private final long batchStartRow;
+        /// the read's row that row group's planned rows end before
+        private final long endRow;
 
         private Column(WorkingSet set, int index, ColumnSchema schema, BatchValueForm form) {
+            this(set, index, schema, form, false, 0, 0);
+        }
+
+        private Column(WorkingSet set, int index, ColumnSchema schema, BatchValueForm form, boolean inRowGroup,
+                       long batchStartRow, long endRow) {
             this.set = set;
             this.index = index;
             this.schema = schema;
             this.form = form;
+            this.inRowGroup = inRowGroup;
+            this.batchStartRow = batchStartRow;
+            this.endRow = endRow;
+        }
+
+        /// The column's handle for the chunk of a row group the read's batch plan places, whose
+        /// dictionaries count beside those of the other chunks the batch holding its first row
+        /// holds: that batch starts at the read's row `batchStartRow`, and the row group's planned
+        /// rows end before the read's row `endRow`. Its charges are made in any order, on any
+        /// thread.
+        public Column inRowGroup(long batchStartRow, long endRow) {
+            return new Column(set, index, schema, form, true, batchStartRow, endRow);
         }
 
         /// The form the column's values and dictionary entries take.
@@ -227,7 +252,7 @@ public final class WorkingSet {
             else if (schema.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY) {
                 entries = entries / schema.typeLength() * form.bytesPerValue();
             }
-            set.charge(set.dictionaries, index, set.heldDictionaries[index].add(entries), uncompressedSize,
+            set.charge(set.dictionaries, index, heldWith(entries), uncompressedSize,
                     entries + uncompressedSize, "Dictionary page");
         }
 
@@ -240,7 +265,13 @@ public final class WorkingSet {
                     ? binary.byteCount() + Integer.BYTES * ((long) dictionary.size() + binary.chunkCount())
                             + outcomeBytes(dictionary.size())
                     : (long) dictionary.size() * form.bytesPerValue();
-            set.charge(set.dictionaries, index, set.heldDictionaries[index].add(entries), 0, entries, "Dictionary page");
+            set.charge(set.dictionaries, index, heldWith(entries), 0, entries, "Dictionary page");
+        }
+
+        /// Adds a dictionary of `entries` bytes, and returns the bytes of the dictionaries held with
+        /// it: in a row group, those the batch holding its first row holds; outside one, its own.
+        private long heldWith(long entries) {
+            return inRowGroup ? set.heldDictionaries[index].add(batchStartRow, endRow, entries) : entries;
         }
 
         /// Charges a data page before it is decompressed and decoded: the batches its task fills,
@@ -336,43 +367,59 @@ public final class WorkingSet {
         }
     }
 
-    /// The dictionaries a column's current batch may hold: those of the chunks whose rows end after
-    /// the batch holding the current chunk's first row starts. Row groups are entered and charged
-    /// in the read's row order, on the column's walk advances.
+    /// The dictionaries a column's batches hold. A batch starting at the read's row `b` holds the
+    /// dictionary of every chunk whose batch starts at or before `b` and whose rows end after it;
+    /// a charge returns the most any batch it changes holds. The result does not depend on the
+    /// order of the charges: a chunk charged after a later one still counts in the batches they
+    /// share, and the most any batch holds is the same as with the charges in row order.
     private static final class HeldDictionaries {
 
-        /// A dictionary charged, held while a batch holds rows before `endRow`.
-        private record Held(long endRow, long bytes) {
+        /// A dictionary charged, of a chunk whose batch starts at `batchStartRow` and whose rows
+        /// end before `endRow`.
+        private record Held(long batchStartRow, long bytes) {
         }
 
-        private final ArrayDeque<Held> held = new ArrayDeque<>();
-        private long heldBytes;
-        /// Whether the column's pages come from a row group of a read's batch plan; outside one,
-        /// each dictionary counts alone.
-        private boolean planned;
-        /// The read's row the batch holding the current row group's first planned row starts at.
-        private long batchStartRow;
-        /// The read's row the current row group's planned rows end before.
-        private long endRow;
+        /// The dictionaries charged, by the row their chunk's rows end before: chunks of one column
+        /// are disjoint row ranges, so their batch starts grow with their ends.
+        private final TreeMap<Long, Held> held = new TreeMap<>();
 
-        synchronized void enter(long batchStartRow, long endRow) {
-            this.planned = true;
-            this.batchStartRow = batchStartRow;
-            this.endRow = endRow;
+        /// Adds the dictionary of `bytes` of a chunk whose batch starts at the read's row
+        /// `batchStartRow` and whose row group's planned rows end before `endRow`, and returns the
+        /// most bytes of dictionaries a batch holding any of the chunk's rows holds.
+        synchronized long add(long batchStartRow, long endRow, long bytes) {
+            held.merge(endRow, new Held(batchStartRow, bytes),
+                    (previous, added) -> new Held(previous.batchStartRow(), previous.bytes() + added.bytes()));
+            long most = 0;
+            // The batches the chunk's rows lie in start at its own batch start or at a later
+            // chunk's batch start before its end
+            for (Map.Entry<Long, Held> entry : held.tailMap(batchStartRow, false).entrySet()) {
+                long start = entry.getValue().batchStartRow();
+                if (start >= endRow) {
+                    break;
+                }
+                if (start >= batchStartRow) {
+                    most = Math.max(most, heldBy(start));
+                }
+            }
+            return most;
         }
 
-        /// Adds the current chunk's dictionary of `bytes`, and returns the bytes of the
-        /// dictionaries the batch holding the chunk's first row holds with it.
-        synchronized long add(long bytes) {
-            if (!planned) {
-                return bytes;
+        /// Drops the dictionaries whose chunks' rows end at or before `readRow`.
+        synchronized void dropBefore(long readRow) {
+            held.headMap(readRow, true).clear();
+        }
+
+        /// The bytes of the dictionaries the batch starting at `batchStart` holds: those of the
+        /// chunks whose batch starts at or before it and whose rows end after it.
+        private long heldBy(long batchStart) {
+            long bytes = 0;
+            for (Held h : held.tailMap(batchStart, false).values()) {
+                if (h.batchStartRow() > batchStart) {
+                    break;
+                }
+                bytes += h.bytes();
             }
-            while (!held.isEmpty() && held.peekFirst().endRow() <= batchStartRow) {
-                heldBytes -= held.pollFirst().bytes();
-            }
-            held.addLast(new Held(endRow, bytes));
-            heldBytes += bytes;
-            return heldBytes;
+            return bytes;
         }
     }
 }

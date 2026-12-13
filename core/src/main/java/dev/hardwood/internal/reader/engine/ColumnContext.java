@@ -9,7 +9,6 @@ package dev.hardwood.internal.reader.engine;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.function.Supplier;
 
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.HardwoodContextImpl;
@@ -21,9 +20,10 @@ import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.schema.ColumnSchema;
 
 /// Gives the read's parts each decoded column, by index: its schema, its layers where it is decoded
-/// through levels, and its handle on the read's working set. Charges each column's dictionaries to
-/// the working set one at a time, and adds the column, file, row group and page to a failure met
-/// reading it. Holds the read's working set; used on any thread.
+/// through levels, and its handle on the read's working set, and for a batched unit's chunk a handle
+/// bound to the batches the unit places, through which its dictionaries are charged. Adds the
+/// column, file, row group and page to a failure met reading it. Holds the read's working set; used
+/// on any thread.
 final class ColumnContext {
 
     private final ColumnSchema[] schemas;
@@ -34,8 +34,6 @@ final class ColumnContext {
     /// the read's working set, which every decode and dictionary charges before it allocates
     private final WorkingSet workingSet;
     private final boolean footersSupplied;
-    /// per column, what its dictionaries' charges are made under, one at a time
-    private final Object[] dictionaryCharges;
 
     /// @param layers per column, its layers where it repeats, `null` where it does not
     /// @throws IllegalArgumentException if a column that repeats has no layers or one that does not
@@ -54,10 +52,6 @@ final class ColumnContext {
         this.layers = layers;
         this.workingSet = workingSet;
         this.footersSupplied = footersSupplied;
-        this.dictionaryCharges = new Object[schemas.length];
-        for (int c = 0; c < schemas.length; c++) {
-            dictionaryCharges[c] = new Object();
-        }
     }
 
     /// The number of decoded columns.
@@ -101,15 +95,17 @@ final class ColumnContext {
         return workingSet.column(column, schemas[column], forms[column]);
     }
 
-    /// Runs `charge`, which charges a dictionary of `column`'s chunk of `u`, against the batches
-    /// `u` places: one column's dictionaries one at a time, so that each counts beside
-    /// those of its own batch alone, in whichever order they decode; on any thread.
-    <T> T chargeDictionary(int column, Unit.Batched u, Supplier<T> charge) {
+    /// Lets go of the dictionaries no batch from the read's row `readRow` on holds; every
+    /// dictionary charged from then on lies in such a batch.
+    void dropHeldDictionariesBefore(long readRow) {
+        workingSet.dropHeldDictionariesBefore(readRow);
+    }
+
+    /// The working set's handle for `column`'s chunk of `u`, whose dictionaries count against the
+    /// batches `u` places.
+    WorkingSet.Column workingSet(int column, Unit.Batched u) {
         BatchPlan.RowGroupParts parts = u.parts();
-        synchronized (dictionaryCharges[column]) {
-            workingSet.enter(column, parts.batchStartRow(), parts.readRow(parts.plannedRows()));
-            return charge.get();
-        }
+        return workingSet(column).inRowGroup(parts.batchStartRow(), parts.readRow(parts.plannedRows()));
     }
 
     /// `e`, with the column and the file, row group and page of `page` as its context.

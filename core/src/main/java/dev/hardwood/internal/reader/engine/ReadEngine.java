@@ -78,6 +78,8 @@ public final class ReadEngine implements Closeable {
     private final RowGroupPlanner planner;
     private final FooterReader footers;
     private final CellWriter cells;
+    /// each decoded column's schema, working set and failure context
+    private final ColumnContext columns;
     private final ReadFailure readFailure = new ReadFailure();
     /// each decoded column's exchange, in decoded order
     private final List<BatchExchange> exchanges;
@@ -117,7 +119,7 @@ public final class ReadEngine implements Closeable {
         JobScheduler scheduler = driver.scheduler();
         RangeFetcher fetcher = new RangeFetcher(scheduler);
         publisher = new BatchPublisher(fetcher, readFailure, started, batchSize, CAP_BUDGETS * budgetRows);
-        ColumnContext columns = new ColumnContext(schemas, forms, layers, new WorkingSet(outcomeTables(filters, n)),
+        columns = new ColumnContext(schemas, forms, layers, new WorkingSet(outcomeTables(filters, n)),
                 read.files().footersSupplied());
         cells = new CellWriter(scheduler, publisher, readFailure, columns, started, fixedListFastPathEnabled,
                 batchSize, context.decompressorFactory(), filters);
@@ -212,6 +214,8 @@ public final class ReadEngine implements Closeable {
             footers.endAt(at.end());
         }
         planner.report(publisher.firstUnpublished(batchedTo));
+        // a dictionary not charged yet lies in a batch some column has not published
+        columns.dropHeldDictionariesBefore(publisher.firstUnpublishedReadRow());
         return at;
     }
 
