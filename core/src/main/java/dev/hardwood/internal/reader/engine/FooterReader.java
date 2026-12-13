@@ -90,6 +90,14 @@ final class FooterReader {
     /// trips, and overlaps as many files as this lets it; a read of larger files fills F first,
     /// and its footers wait behind its data.
     static final int DEFAULT_MAX_FILES_AHEAD = 64;
+    /// The files after the one a read has reached whose footers it reads ahead without the
+    /// override, for a read of files all in memory. Their footers cost no request, but a file is
+    /// listed, and its row groups planned and decoded, only once its footer is read, so reading
+    /// only the next footer ahead keeps the read's decoding within about one file of its consumer.
+    /// A few files cover the look-ahead of files of about a batch budget's rows; further footers
+    /// hold the parsed metadata of files the read cannot decode yet, which for a wide schema is
+    /// heap the read spends without gain.
+    static final int DEFAULT_MAX_FILES_AHEAD_IN_MEMORY = 8;
 
     private static final Waiting WAITING = new Waiting(null);
     private static final GivenUp GIVEN_UP = new GivenUp();
@@ -134,14 +142,17 @@ final class FooterReader {
         this.footers = new FooterLoad[inputs.size()];
     }
 
-    /// The files past the one it has reached whose footers a read of `fileCount` files reads ahead:
-    /// [#DEFAULT_MAX_FILES_AHEAD] unless overridden through [#MAX_FILES_AHEAD_PROPERTY], for a
-    /// multi-file read of files not all in memory and without a row limit; otherwise only the next
-    /// file: a read of files all in memory waits for nothing to overlap, and one with a row limit
-    /// may need no further file. A property value that is not a positive count is rejected.
+    /// The files past the one it has reached whose footers a read of `fileCount` files reads ahead,
+    /// for a multi-file read without a row limit: [#DEFAULT_MAX_FILES_AHEAD], or
+    /// [#DEFAULT_MAX_FILES_AHEAD_IN_MEMORY] for files all in memory, unless overridden through
+    /// [#MAX_FILES_AHEAD_PROPERTY]; otherwise only the next file: a read with a row limit may need
+    /// no further file. A property value that is not a positive count is rejected.
     private static int filesAhead(boolean limited, boolean allInMemory, int fileCount) {
-        return fileCount < 2 || allInMemory || limited ? 1
-                : InternalProperty.intValue(MAX_FILES_AHEAD_PROPERTY, DEFAULT_MAX_FILES_AHEAD, 1, "a positive count");
+        if (fileCount < 2 || limited) {
+            return 1;
+        }
+        return InternalProperty.intValue(MAX_FILES_AHEAD_PROPERTY,
+                allInMemory ? DEFAULT_MAX_FILES_AHEAD_IN_MEMORY : DEFAULT_MAX_FILES_AHEAD, 1, "a positive count");
     }
 
     /// Lists the first file, `file` as its footer's load left it, with `schema`, the row groups its
