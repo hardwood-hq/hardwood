@@ -26,6 +26,12 @@ public final class ScalarOperations implements SimdOperations {
         return count;
     }
 
+    /// Unpacks nothing: the decoder's per-width extractors are the scalar kernels.
+    @Override
+    public int unpackGroups(int width, byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
+        return 0;
+    }
+
     /// `1` if `level == maxDef`, `0` otherwise, for both at least `0`.
     private static int isMax(int level, int maxDef) {
         return ((level ^ maxDef) - 1) >>> 31;

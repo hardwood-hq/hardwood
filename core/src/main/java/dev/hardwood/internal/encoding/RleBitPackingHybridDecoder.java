@@ -12,6 +12,8 @@ import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 
+import dev.hardwood.internal.encoding.simd.SimdOperations;
+import dev.hardwood.internal.encoding.simd.VectorSupport;
 import dev.hardwood.reader.ParquetReadException;
 
 /// Decoder for RLE/Bit-Packing Hybrid encoding.
@@ -19,6 +21,9 @@ import dev.hardwood.reader.ParquetReadException;
 public class RleBitPackingHybridDecoder {
 
     private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+
+    /// Unpacks groups ahead of the per-width extractors where the Vector API module is added.
+    private static final SimdOperations SIMD = VectorSupport.operations();
 
     private final byte[] data;
     private final int dataEnd;
@@ -265,9 +270,20 @@ public class RleBitPackingHybridDecoder {
     /// from `o`, through the extractor for that width. Stops early where the extractor's reads would
     /// pass `dataEnd`, and returns the number of groups extracted.
     ///
+    /// The Vector API kernels, where the module is added, take the groups first, and the extractor
+    /// the rest. Both stay in this one method so that it remains well past the bytecode size up to
+    /// which C2 inlines a hot callee (`FreqInlineSize`, 325): a caller such as
+    /// `DeltaBinaryPackedDecoder.fillInto` then calls it rather than taking the kernel's vector code
+    /// into its own loops, where it spilled the running sum of the INT64 prefix sum on aarch64. Do
+    /// not split the kernel call into a small method of its own in front of the switch.
+    ///
     /// @param width the bit width, from 1 to 32
     static int unpackGroups(int width, byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
-        return switch (width) {
+        int done = SIMD.unpackGroups(width, data, pos, dataEnd, out, o, groups);
+        pos += done * width;
+        o += done * 8;
+        groups -= done;
+        return done + switch (width) {
             case 1 -> unpack1(data, pos, dataEnd, out, o, groups);
             case 2 -> unpack2(data, pos, dataEnd, out, o, groups);
             case 3 -> unpack3(data, pos, dataEnd, out, o, groups);
@@ -961,6 +977,14 @@ public class RleBitPackingHybridDecoder {
         int buffered = decodeBuffered(output, outPos, count, true);
         outPos += buffered;
         count -= buffered;
+
+        // The Vector API kernels, where the module is added, ahead of the per-width extractors
+        if (bitsInBuffer == 0) {
+            int done = SIMD.unpackGroups(width, data, pos, dataEnd, output, outPos, count >>> 3);
+            pos += done * width;
+            outPos += done * 8;
+            count -= done * 8;
+        }
 
         // 1: a group of eight is one byte. Like the other widths, it has an extractor of its own,
         // which works on a local position rather than this decoder's field

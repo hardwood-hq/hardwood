@@ -13,6 +13,7 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Random;
 import java.util.stream.IntStream;
 
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -157,5 +159,74 @@ class SimdOperationsTest {
             defLevels[i] = RANDOM.nextInt(4);
         }
         return defLevels;
+    }
+
+    // ==================== unpackGroups Tests ====================
+
+    /// Every width, unpacked from within a larger array whose bytes past `dataEnd` differ from
+    /// the packed ones: the groups an implementation reports must hold the values packed there,
+    /// and it must stop where its reads would pass `dataEnd`, whatever lies beyond.
+    @ParameterizedTest
+    @MethodSource("allWidths")
+    void unpackGroupsMatchesPackedValues(int width) {
+        int groups = 37;
+        int start = 3;
+        int[] values = new int[groups * 8];
+        long mask = (1L << width) - 1;
+        for (int i = 0; i < values.length; i++) {
+            values[i] = (int) (RANDOM.nextLong() & mask);
+        }
+        int packedBytes = groups * width;
+        for (int end = start + packedBytes - 40; end <= start + packedBytes + 40; end++) {
+            byte[] data = new byte[start + packedBytes + 64];
+            RANDOM.nextBytes(data);
+            Arrays.fill(data, start, start + packedBytes, (byte) 0);
+            for (int i = 0; i < values.length; i++) {
+                long bit = (long) i * width;
+                for (int b = 0; b < width; b++) {
+                    if ((values[i] >>> b & 1) != 0) {
+                        long at = bit + b;
+                        data[start + (int) (at >>> 3)] |= (byte) (1 << (at & 7));
+                    }
+                }
+            }
+            byte[] guarded = Arrays.copyOf(data, end);
+            for (SimdOperations ops : new SimdOperations[]{ SCALAR, SIMD }) {
+                int[] out = new int[values.length + 2];
+                int done = ops.unpackGroups(width, guarded, start, end, out, 1, groups);
+                assertThat(done).as("%s at width %d, dataEnd %d", ops.getClass().getSimpleName(), width, end)
+                        .isBetween(0, groups);
+                for (int i = 0; i < done * 8; i++) {
+                    assertThat(out[1 + i]).as("value %d at width %d", i, width).isEqualTo(values[i]);
+                }
+                assertThat(out[0]).isZero();
+            }
+        }
+    }
+
+    /// Widths 2 to 25, on x86 from AVX2 (256-bit `int` vectors) and on aarch64; nothing elsewhere.
+    @Test
+    void vectorKernelsUnpackTheWidthsTheyCover() throws ReflectiveOperationException {
+        String arch = System.getProperty("os.arch");
+        boolean x86 = "amd64".equals(arch) || "x86_64".equals(arch);
+        boolean unpacks = x86 && preferredIntVectorBits() >= 256 || "aarch64".equals(arch);
+        int covered = unpacks ? 8 : 0;
+        byte[] data = new byte[1024];
+        int[] out = new int[64];
+        assertThat(SIMD.unpackGroups(1, data, 0, data.length, out, 0, 8)).isZero();
+        assertThat(SIMD.unpackGroups(2, data, 0, data.length, out, 0, 8)).isEqualTo(covered);
+        assertThat(SIMD.unpackGroups(25, data, 0, data.length, out, 0, 8)).isEqualTo(covered);
+        assertThat(SIMD.unpackGroups(26, data, 0, data.length, out, 0, 8)).isZero();
+    }
+
+    static IntStream allWidths() {
+        return IntStream.rangeClosed(1, 32);
+    }
+
+    /// The bit size of the preferred `int` vector species, read reflectively: the test sources
+    /// compile without the Vector API module, which only the test JVM adds.
+    private static int preferredIntVectorBits() throws ReflectiveOperationException {
+        Object species = Class.forName("jdk.incubator.vector.IntVector").getField("SPECIES_PREFERRED").get(null);
+        return (int) Class.forName("jdk.incubator.vector.VectorSpecies").getMethod("vectorBitSize").invoke(species);
     }
 }

@@ -223,7 +223,7 @@ Tests: `LeafKindTest`, `LeafDecoderTest`, `DictionaryStringReuseTest`.
 
 ## SIMD and scalar fallback
 
-`SimdOperations` (`internal.encoding.simd`) is the interface for the vectorisable kernels; `ScalarOperations` implements it with plain loops and `VectorOperations` in the `java22` overlay, which depends on the incubating Vector API (`jdk.incubator.vector`). Its one kernel, `countNonNulls`, counts the entries of a definition-level range at the maximum level.
+`SimdOperations` (`internal.encoding.simd`) is the interface for the vectorisable kernels; `ScalarOperations` implements it with plain loops and `VectorOperations` in the `java22` overlay, which depends on the incubating Vector API (`jdk.incubator.vector`). Its kernels are `countNonNulls`, which counts the entries of a definition-level range at the maximum level, and `unpackGroups`, which unpacks leading groups of eight bit-packed values and leaves the groups it does not take to the caller.
 
 **Selection.** `VectorSupport.operations()` returns the implementation, decided once per JVM when `VectorSupport` initialises. `core` is a multi-release JAR:
 
@@ -242,11 +242,13 @@ There is no system property or reader option; omitting the module flag is the wa
 - the non-null values a reader's cursor passes on the way to a run's first row, in both readers;
 - the present rows of a fixed-width fill with nulls that stops short of the page's end; a fill that reaches it takes the page's count less the values the cursor has passed.
 
-The level decode and the readers' per-value loops are scalar.
+`RleBitPackingHybridDecoder` calls `unpackGroups` ahead of its per-width scalar extractors, in its bit-packed runs (levels, dictionary ids, `RLE` booleans) and in its static `unpackGroups`, through which `DeltaBinaryPackedDecoder` and `AlpDecoder` unpack. `VectorOperations` takes widths 2 to 25, and only where the kernel's per-lane variable shift has a native instruction: x86 from AVX2, which it recognises by a preferred `int` vector of 256 bits or more, and aarch64. Elsewhere the Vector API would run the shift through its Java fallback, far slower than the scalar extractors. In the kernel a group is two 128-bit halves, each a byte shuffle that moves the four bytes holding a value into its own 32-bit lane, a per-lane shift and a mask, so a value of up to 25 bits starting at most 7 bits into a byte fits a lane. Width 1, whose scalar extractor is faster, and widths 26 to 32 stay scalar. The kernel call sits inside the static `unpackGroups` with the switch over the extractors, which keeps that method beyond the bytecode size up to which C2 inlines a hot callee: a caller such as `DeltaBinaryPackedDecoder.fillInto` calls it rather than compiling the vector code into its own loops, where it spilled the INT64 prefix sum's running value to the stack on aarch64. A small wrapper in front of the switch would undo that.
+
+The readers' per-value loops are scalar.
 
 **Contract.** Both implementations return identical results for every input, and the scalar path is always complete, so correctness never depends on which one is selected.
 
-Tests: `SimdOperationsTest`, which loads `VectorOperations` from the multi-release overlay and compares it with `ScalarOperations`.
+Tests: `SimdOperationsTest`, which loads `VectorOperations` from the multi-release overlay and compares it with `ScalarOperations`, and checks the unpacked groups against the packed values at widths 1 to 32. The inlining boundary is untested.
 
 ## Boundaries
 
@@ -257,4 +259,4 @@ Tests: `SimdOperationsTest`, which loads `VectorOperations` from the multi-relea
 - **A scanned page is refused at its header.** A chunk without an offset index is read in requests no larger than the read's largest request ([READ_PIPELINE.md](READ_PIPELINE.md#configuration-readerconfig)), ordered by how far into the chunk each lies, so a page larger than the limit is refused only once a scan reaches its header; by then the requests fetched ahead of the scan, which the read-ahead buffer bounds, and the one request the scan waits on may hold part of it.
 - **Direct memory below the limit.** An S3 range is received into a direct buffer, and a page's decode holds all of its ranges, so a page larger than a `-XX:MaxDirectMemorySize` set below the working-set limit exhausts direct memory before the limit refuses it.
 - **Codecs without an expansion bound.** `BROTLI` expands a few bytes further than a bound would usefully limit (a meta-block writes up to 16 MiB from a few bytes), and `LZO` is not read, so a page of theirs allocates up to its declared `uncompressed_page_size` within the working-set limit alone.
-- **Vector API bit unpacking (#680).** The bit-packed index and level decode is scalar.
+- **Vector API bit unpacking (#680).** Bit widths 1 and 26 to 32 are unpacked scalar, also with the Vector API module.
