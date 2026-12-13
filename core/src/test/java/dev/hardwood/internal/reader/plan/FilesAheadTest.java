@@ -8,11 +8,14 @@
 package dev.hardwood.internal.reader.plan;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.UncheckedIOException;
+import java.lang.management.ThreadInfo;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -31,6 +34,7 @@ import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.ObservedPool;
 import dev.hardwood.internal.io.CountingInputFile;
+import dev.hardwood.internal.io.HeldBytes;
 import dev.hardwood.internal.reader.plan.GatedReads.GatedFile;
 import dev.hardwood.internal.reader.plan.GatedReads.ReadGate;
 import dev.hardwood.internal.reader.plan.GatedReads.RemoteLike;
@@ -50,8 +54,8 @@ import static dev.hardwood.internal.reader.plan.GatedReads.awaitSettled;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// A multi-file read over files whose bytes are not in memory reads the footers of up to
-/// `hardwood.internal.maxFilesAhead` files ahead of the one it waits for (FETCH_PLANNING.md,
+/// A multi-file read reads the footers of up to `hardwood.internal.maxFilesAhead` files ahead of
+/// the one it waits for (READ_PIPELINE.md,
 /// Opening files ahead): their footers are in flight together, a file statistics keep has its
 /// first data fetched ahead in one request, a run of files statistics prune is opened ahead rather than one
 /// file after another, what is fetched beyond the next file stays within the context's read-ahead
@@ -126,6 +130,124 @@ class FilesAheadTest {
             consumer.join(TimeUnit.SECONDS.toMillis(30));
             assertThat(consumer.isAlive()).as("consumer still reading").isFalse();
             assertThat(rows.get()).isEqualTo(ROWS + 10);
+        }
+    }
+
+    /// A read of files in memory reads footers ahead too, as a file's pages are decoded only once
+    /// its footer is read: the footer of the file the read waits for and those of the eight after
+    /// it are loaded together.
+    @Test
+    void footersOfFilesInMemoryAheadAreLoadedTogether() throws Exception {
+        OpenGate gate = new OpenGate();
+        List<InputFile> files = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            files.add(new GatedOpenFile(InputFile.of(ByteBuffer.wrap(writeFile(i))), gate));
+        }
+        ObservedPool pool = new ObservedPool(12, "files-ahead-test");
+        try (HardwoodContextImpl context = pool.context();
+             ParquetFileReader reader = ParquetFileReader.openAll(files, context)) {
+            gate.arm();
+            Consumer consumer;
+            try {
+                consumer = Consumer.start(() -> reader.buildColumnReaders(ColumnProjection.all()).build());
+
+                // The first file's rows are decoded at once; the read waits for the second file's footer
+                awaitTrue(() -> gate.inFlight() == 9, "nine footer loads in flight");
+                pool.awaitIdleExcept(OpenGate::holds,
+                        "A thread of the pool is busy while the footer loads wait at the gate");
+                assertThat(gate.maxInFlight()).as("most footer loads in flight at once").isEqualTo(9);
+            }
+            finally {
+                gate.release();
+            }
+            assertThat(consumer.rows()).isEqualTo(20L * ROWS);
+        }
+    }
+
+    /// Holds every open of a [GatedOpenFile] once armed, until released.
+    private static final class OpenGate {
+
+        private final CountDownLatch released = new CountDownLatch(1);
+        private final AtomicInteger inFlight = new AtomicInteger();
+        private final AtomicInteger maxInFlight = new AtomicInteger();
+        private volatile boolean armed;
+
+        void arm() {
+            armed = true;
+        }
+
+        /// Whether the thread `info` describes waits at a gate.
+        static boolean holds(ThreadInfo info) {
+            for (StackTraceElement frame : info.getStackTrace()) {
+                if (frame.getClassName().equals(OpenGate.class.getName()) && frame.getMethodName().equals("pass")) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void release() {
+            released.countDown();
+        }
+
+        int inFlight() {
+            return inFlight.get();
+        }
+
+        int maxInFlight() {
+            return maxInFlight.get();
+        }
+
+        void pass() throws IOException {
+            if (!armed) {
+                return;
+            }
+            maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+            try {
+                released.await();
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("Interrupted at the open gate");
+            }
+            finally {
+                inFlight.decrementAndGet();
+            }
+        }
+    }
+
+    /// A file in memory whose open waits at `gate`.
+    private record GatedOpenFile(InputFile delegate, OpenGate gate) implements InputFile, HeldBytes {
+
+        @Override
+        public void open() throws IOException {
+            gate.pass();
+            delegate.open();
+        }
+
+        @Override
+        public ByteBuffer readRange(long offset, int length) throws IOException {
+            return delegate.readRange(offset, length);
+        }
+
+        @Override
+        public long length() throws IOException {
+            return delegate.length();
+        }
+
+        @Override
+        public String name() {
+            return delegate.name();
+        }
+
+        @Override
+        public ByteBuffer sliceHeld(long offset, int length) {
+            return ((HeldBytes) delegate).sliceHeld(offset, length);
+        }
+
+        @Override
+        public void close() throws IOException {
+            delegate.close();
         }
     }
 

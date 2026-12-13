@@ -17,6 +17,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.fail;
@@ -59,19 +60,31 @@ public final class ObservedPool {
     ///
     /// @param busyMeans what a pool still busy at the deadline means, for the failure message
     public void awaitIdle(String busyMeans) throws InterruptedException {
+        awaitIdleExcept(info -> false, busyMeans);
+    }
+
+    /// As [#awaitIdle], except that a thread `held` matches counts as settled: one a test holds
+    /// inside a task, such as at a gate, which runs that task until the test lets it go.
+    ///
+    /// @param busyMeans what a pool still busy at the deadline means, for the failure message
+    public void awaitIdleExcept(Predicate<ThreadInfo> held, String busyMeans) throws InterruptedException {
         ThreadMXBean bean = ManagementFactory.getThreadMXBean();
         long deadline = System.nanoTime() + IDLE_DEADLINE_NANOS;
         while (true) {
             long completed = executor.getCompletedTaskCount();
             ThreadInfo busy = null;
+            int heldThreads = 0;
             for (Thread thread : threads) {
                 ThreadInfo info = bean.getThreadInfo(thread.threadId(), Integer.MAX_VALUE);
-                if (info != null && !idle(info)) {
+                if (info != null && held.test(info)) {
+                    heldThreads++;
+                }
+                else if (info != null && !idle(info)) {
                     busy = info;
                     break;
                 }
             }
-            boolean quiet = executor.getQueue().isEmpty() && executor.getActiveCount() == 0
+            boolean quiet = executor.getQueue().isEmpty() && executor.getActiveCount() == heldThreads
                     && executor.getCompletedTaskCount() == completed;
             if (busy == null && quiet) {
                 return;
