@@ -160,7 +160,7 @@ The mechanism has three parts:
 
 | Part | Where | Statement |
 |---|---|---|
-| Per-chunk cache | `ByteArrayDictionary.internedString(i)` | A lazily allocated `String[]` per chunk, parallel to its entries; entry `i` is decoded as UTF-8 on first request and cached. |
+| Entry cache | `ByteArrayDictionary.internedString(i)` | A lazily allocated `String[]` parallel to the entries; entry `i` is decoded as UTF-8 on first request and cached. A dictionary of no more entries than one chunk's offsets can address has one array over all its entries, which stays within `ArrayBound.MAX_BYTES` as the offsets do, so a lookup is one array access; a larger one has an array per chunk, and a lookup first locates the entry's chunk. |
 | Ids on the page | `BinaryPageValues.dictionary()` | A dictionary-encoded byte-array page's reader carries its `ByteArrayDictionary` and one id per non-null value, and these are its only representation of the values. A plain or delta page's reader has neither. |
 | Index on the batch | `BinaryBatchValues.dictionary` / `dictIndices` | For a string column the batch records, per value, the entry index or `-1`. `stringAt(i)` returns the cached `String` when the batch has a dictionary and the index is non-negative, and decodes from the value's bytes otherwise. A dictionary-aware binary matcher reads the same index to reuse its cached predicate outcome. |
 
