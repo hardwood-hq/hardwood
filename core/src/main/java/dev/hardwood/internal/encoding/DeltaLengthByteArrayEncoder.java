@@ -27,6 +27,7 @@ import dev.hardwood.metadata.Encoding;
 public final class DeltaLengthByteArrayEncoder implements ValueEncoder {
 
     private final DeltaBinaryPackedEncoder lengthEncoder = new DeltaBinaryPackedEncoder();
+    private int[] lengths;
 
     @Override
     public Encoding encoding() {
@@ -35,11 +36,14 @@ public final class DeltaLengthByteArrayEncoder implements ValueEncoder {
 
     @Override
     public void encodeByteArrays(byte[] data, int[] offsets, int from, int count, ByteArrayBuilder out) {
-        int[] lengths = new int[count];
-        for (int i = 0; i < count; i++) {
-            lengths[i] = offsets[from + i + 1] - offsets[from + i];
+        if (lengths == null || lengths.length < count) {
+            lengths = new int[count];
         }
-        lengthEncoder.encodeInts(lengths, 0, count, out);
+        int[] lens = this.lengths;
+        for (int i = 0; i < count; i++) {
+            lens[i] = offsets[from + i + 1] - offsets[from + i];
+        }
+        lengthEncoder.encodeInts(lens, 0, count, out);
         out.write(data, offsets[from], offsets[from + count] - offsets[from]);
     }
 }

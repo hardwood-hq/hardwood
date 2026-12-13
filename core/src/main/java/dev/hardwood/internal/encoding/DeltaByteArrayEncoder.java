@@ -28,6 +28,8 @@ import dev.hardwood.metadata.Encoding;
 public final class DeltaByteArrayEncoder implements ValueEncoder {
 
     private final DeltaBinaryPackedEncoder lengthEncoder = new DeltaBinaryPackedEncoder();
+    private int[] prefixLengths;
+    private int[] suffixLengths;
 
     @Override
     public Encoding encoding() {
@@ -47,8 +49,13 @@ public final class DeltaByteArrayEncoder implements ValueEncoder {
     }
 
     private void encode(byte[] data, int[] offsets, int from, int count, ByteArrayBuilder out) {
-        int[] prefixLengths = new int[count];
-        int[] suffixLengths = new int[count];
+        if (prefixLengths == null || prefixLengths.length < count) {
+            prefixLengths = new int[count];
+            suffixLengths = new int[count];
+        }
+        int[] prefixes = this.prefixLengths;
+        int[] suffixes = this.suffixLengths;
+        int totalSuffixBytes = 0;
         for (int i = 0; i < count; i++) {
             int offset = offsets[from + i];
             int length = offsets[from + i + 1] - offset;
@@ -56,14 +63,24 @@ public final class DeltaByteArrayEncoder implements ValueEncoder {
             // a page must decode without the page before it.
             int prefix = i == 0 ? 0
                     : sharedPrefix(data, offsets[from + i - 1], offset - offsets[from + i - 1], offset, length);
-            prefixLengths[i] = prefix;
-            suffixLengths[i] = length - prefix;
+            int suffix = length - prefix;
+            prefixes[i] = prefix;
+            suffixes[i] = suffix;
+            totalSuffixBytes += suffix;
         }
-        lengthEncoder.encodeInts(prefixLengths, 0, count, out);
-        lengthEncoder.encodeInts(suffixLengths, 0, count, out);
+        lengthEncoder.encodeInts(prefixes, 0, count, out);
+        lengthEncoder.encodeInts(suffixes, 0, count, out);
+        int dstPos = out.length();
+        out.ensureCapacity(Math.addExact(dstPos, totalSuffixBytes));
+        byte[] dst = out.array();
         for (int i = 0; i < count; i++) {
-            out.write(data, offsets[from + i] + prefixLengths[i], suffixLengths[i]);
+            int suffix = suffixes[i];
+            if (suffix > 0) {
+                System.arraycopy(data, offsets[from + i] + prefixes[i], dst, dstPos, suffix);
+                dstPos += suffix;
+            }
         }
+        out.setLength(dstPos);
     }
 
     /// How many leading bytes two values share, capped at the shorter of them.
