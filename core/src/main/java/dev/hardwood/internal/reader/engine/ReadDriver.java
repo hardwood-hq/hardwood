@@ -332,8 +332,12 @@ final class ReadDriver {
 
     /// `jobs` without the one at `i`.
     private static List<JobScheduler.Job<?>> without(List<JobScheduler.Job<?>> jobs, int i) {
-        List<JobScheduler.Job<?>> rest = new ArrayList<>(jobs.size() - 1);
-        for (int j = 0; j < jobs.size(); j++) {
+        int size = jobs.size();
+        if (size <= 1) {
+            return List.of();
+        }
+        List<JobScheduler.Job<?>> rest = new ArrayList<>(size - 1);
+        for (int j = 0; j < size; j++) {
             if (j != i) {
                 rest.add(jobs.get(j));
             }
@@ -353,8 +357,8 @@ final class ReadDriver {
             for (; ended > 0; ended--) {
                 tasks.ended();
             }
-            for (JobScheduler.Job<?> job : dispatch) {
-                dispatch(job);
+            for (int i = 0, n = dispatch.size(); i < n; i++) {
+                dispatch(dispatch.get(i));
             }
         }
     }

@@ -86,7 +86,9 @@ final class Batch {
 
     /// It holds `ranges` until every column has published it.
     void hold(List<RangeFetch> ranges) {
-        held.addAll(ranges);
+        for (int i = 0, n = ranges.size(); i < n; i++) {
+            held.add(ranges.get(i));
+        }
     }
 
     /// `column` is done with it; returns whether it was the last column, after which the ranges it

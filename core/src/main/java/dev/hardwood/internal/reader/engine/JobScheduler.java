@@ -237,7 +237,7 @@ final class JobScheduler {
         if (roomArrived.getAndSet(false)) {
             waitingForRoom.set(false);
         }
-        List<Job<?>> out = new ArrayList<>();
+        List<Job<?>> out = null;
         int refused = 0;
         while (true) {
             Job<?> job = null;
@@ -249,7 +249,10 @@ final class JobScheduler {
                 }
             }
             if (job == null) {
-                return out;
+                return out != null ? out : List.of();
+            }
+            if (out == null) {
+                out = new ArrayList<>(4);
             }
             refused |= tryStart(job, at, out);
         }
