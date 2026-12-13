@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.s3.internal;
+package dev.hardwood.internal.http;
 
 import java.io.IOException;
 import java.net.http.HttpResponse;
@@ -36,7 +36,7 @@ class IdleBoundSubscriberTest {
     void setUp() {
         IdleTimer queued = (check, delay) -> checks.add(check);
         handler = new IdleBoundSubscriber.Handler<>(responseInfo -> HttpResponse.BodySubscribers.ofByteArray(),
-                Duration.ofSeconds(30), queued, "GET s3://bucket/key range bytes=0-3");
+                Duration.ofSeconds(30), queued, "GET https://example.com/data.parquet range bytes=0-3");
         subscriber = handler.apply(null);
         subscriber.onSubscribe(new Flow.Subscription() {
             @Override
@@ -82,7 +82,7 @@ class IdleBoundSubscriberTest {
                 .cause()
                 .isSameAs(handler.timeout())
                 .isInstanceOf(IOException.class)
-                .hasMessage("GET s3://bucket/key range bytes=0-3 timed out: no body bytes for 30000 ms");
+                .hasMessage("GET https://example.com/data.parquet range bytes=0-3 timed out: no body bytes for 30000 ms");
 
         handler.reset();
         assertThat(handler.timeout()).isNull();

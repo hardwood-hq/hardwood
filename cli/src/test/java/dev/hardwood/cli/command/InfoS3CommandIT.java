@@ -44,7 +44,7 @@ class InfoS3CommandIT extends AbstractS3CommandIT implements InfoCommandContract
         assertThat(result.exitCode()).isZero();
         assertThat(result.errorOutput()).isEmpty();
         assertThat(Files.readAllLines(logFile)).anySatisfy(line -> assertThat(line)
-                .contains(" FINE [dev.hardwood.s3.S3Fetcher] ")
+                .contains(" FINE [dev.hardwood.internal.http.HttpFetcher] ")
                 .contains(" fetch #1 "));
     }
 }

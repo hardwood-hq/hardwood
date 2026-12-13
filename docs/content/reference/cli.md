@@ -11,7 +11,7 @@
 -->
 # CLI
 
-The `hardwood` CLI inspects and converts Parquet files from the command line. Its commands run non-interactively, for use in scripts and by [AI coding agents](../getting-started.md#use-with-ai-coding-agents), and [`hardwood dive`](#interactive-exploration-dive) opens an interactive terminal UI for exploring a file by hand. It reads local files and S3 URIs. [Getting Started](../getting-started.md#command-line-tool) covers installation.
+The `hardwood` CLI inspects and converts Parquet files from the command line. Its commands run non-interactively, for use in scripts and by [AI coding agents](../getting-started.md#use-with-ai-coding-agents), and [`hardwood dive`](#interactive-exploration-dive) opens an interactive terminal UI for exploring a file by hand. It reads local files, S3 URIs and HTTP(S) URLs. [Getting Started](../getting-started.md#command-line-tool) covers installation.
 
 A command writes its result to standard output and any warning or error to standard error, so its output can be piped or redirected to a file as is.
 
@@ -547,6 +547,32 @@ The CLI additionally reads this environment variable:
 |----------------------|-------------|
 | `AWS_PATH_STYLE` | Set to `true` to use path-style access (required by some S3-compatible services) |
 
+## Reading Files over HTTP(S)
+
+All commands accept `http://` and `https://` URLs via the `-f` flag. The server must answer HTTP range requests; the [HTTP Reference](http.md#requests) describes what is sent.
+
+```shell
+hardwood info -f https://example.com/data/events.parquet
+```
+
+Redirects are followed when the file is opened. A presigned URL carries its credentials in the query string, which needs quoting in the shell:
+
+```shell
+hardwood schema -f 'https://my-bucket.s3.amazonaws.com/data.parquet?X-Amz-Signature=...'
+```
+
+For a server that expects a bearer token, set this environment variable:
+
+| Environment Variable | Description |
+|----------------------|-------------|
+| `HARDWOOD_HTTP_BEARER_TOKEN` | Token sent as `Authorization: Bearer <token>` to the scheme, host and port of the `-f` URL, whichever they are, and not to another host a redirect leads to. A blank value counts as unset. |
+
+```shell
+HARDWOOD_HTTP_BEARER_TOKEN="$TOKEN" hardwood info -f https://example.com/private/events.parquet
+```
+
+`hardwood dive` keeps the byte ranges it fetches in a temporary file, as it does for `s3://` URIs.
+
 ### TLS certificates
 
 The native binary verifies HTTPS connections against the root certificates of the JDK it was built with. It does not read the operating system's certificate store. It rejects any certificate chain that contains a certificate listed in [`blocked.certs`](https://github.com/hardwood-hq/hardwood/blob/main/cli/src/main/trust/blocked.certs), whichever trust store is in use.
@@ -562,7 +588,7 @@ The file replaces the built-in root certificates entirely; the certificates in `
 
 ## Log file
 
-Every command that reads a file accepts `--log-file <path>`, which writes the command's log records to `<path>`, replacing the file's contents: Hardwood's from `FINE`, including one line per byte range fetched from S3, and other libraries' warnings, each with a timestamp and the name of its logger. Warnings still go to standard error as they do without the option, and the extra records go to the file only. The command exits with an error when it cannot create the file.
+Every command that reads a file accepts `--log-file <path>`, which writes the command's log records to `<path>`, replacing the file's contents: Hardwood's from `FINE`, including one line per byte range fetched from S3 or over HTTP(S), and other libraries' warnings, each with a timestamp and the name of its logger. Warnings still go to standard error as they do without the option, and the extra records go to the file only. The command exits with an error when it cannot create the file.
 
 ```shell
 hardwood info -f s3://my-bucket/data.parquet --log-file hardwood.log

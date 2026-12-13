@@ -28,6 +28,8 @@ import org.junit.jupiter.api.Test;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.hardwood.internal.http.RangeBody;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Checks that an anonymous [S3Api] sends its requests unsigned, retries included,

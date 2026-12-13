@@ -48,7 +48,7 @@ The TUI owns the terminal, so no record reaches stderr while it runs. `CliLoggin
 
 ## Obtaining loggers
 
-A read that logs nothing obtains no logger. The first `System.getLogger` in a process makes the JDK look up a `System.LoggerFinder` through `ServiceLoader`, which opens every jar on the class path, tens of milliseconds on a large one. Each Hardwood class therefore holds its `System.Logger` in a `Lazy` constant, obtained on the first log statement. Deciding whether a message is enabled needs the backend too, so no log call, `isLoggable` included, runs on a read path regardless of outcome, at any level. `S3Fetcher` logs every fetch at `DEBUG`, so an S3 read obtains a logger on its first fetch.
+A read that logs nothing obtains no logger. The first `System.getLogger` in a process makes the JDK look up a `System.LoggerFinder` through `ServiceLoader`, which opens every jar on the class path, tens of milliseconds on a large one. Each Hardwood class therefore holds its `System.Logger` in a `Lazy` constant, obtained on the first log statement. Deciding whether a message is enabled needs the backend too, so no log call, `isLoggable` included, runs on a read path regardless of outcome, at any level. `HttpFetcher` logs every fetch at `DEBUG`, so an S3 or HTTP(S) read obtains a logger on its first fetch.
 
 Test: `dev.hardwood.LoggerLookupTest`.
 

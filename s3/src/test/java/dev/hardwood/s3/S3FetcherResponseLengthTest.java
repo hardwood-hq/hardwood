@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.hardwood.internal.http.HttpFetcher;
 import dev.hardwood.s3.internal.S3Api;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,7 +52,7 @@ class S3FetcherResponseLengthTest {
     private volatile int extra;
     private HttpServer server;
     private HttpClient httpClient;
-    private S3Fetcher fetcher;
+    private HttpFetcher fetcher;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -68,7 +69,7 @@ class S3FetcherResponseLengthTest {
         S3Credentials credentials = S3Credentials.of("access", "secret");
         S3Api api = new S3Api(httpClient, () -> credentials,
                 "us-east-1", endpoint, true, Duration.ofSeconds(10), 0);
-        fetcher = new S3Fetcher(api, "bucket", "object.parquet");
+        fetcher = S3Fetcher.create(api, "bucket", "object.parquet");
     }
 
     @AfterEach
