@@ -370,9 +370,9 @@ abstract class ChunkValues {
     /// What a new entry costs each dictionary, mirroring the tables charged in `retainedBytes()`.
     static final long INT_DICTIONARY_BYTES_PER_ENTRY = Integer.BYTES + 2L * (Integer.BYTES + Integer.BYTES);
     static final long LONG_DICTIONARY_BYTES_PER_ENTRY = Long.BYTES + 2L * (Long.BYTES + Integer.BYTES);
-    /// A binary entry's fixed part: the `byte[]` header, the value array's reference, and the
-    /// table slots. Its content is read from the batch and added to this.
-    static final long BINARY_DICTIONARY_BYTES_PER_ENTRY = 16 + 4 + 2L * (Integer.BYTES + Integer.BYTES);
+    /// A packed binary entry's fixed part: its offset slot and the hash-table slots. Its content is
+    /// read from the batch and added to this.
+    static final long BINARY_DICTIONARY_BYTES_PER_ENTRY = Integer.BYTES + 2L * (Integer.BYTES + Integer.BYTES);
 
     /// The bytes an index costs in the chunk's index stream, which a value pays on top of its
     /// dictionary entry while the chunk is still interning.

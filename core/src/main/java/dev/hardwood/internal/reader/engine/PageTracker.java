@@ -377,7 +377,7 @@ final class PageTracker {
         }
         // its values are the read's working set's, which the decode charges; R holds its task's
         // buffers beside the decode need forces
-        scheduler.add(decodeJob(tracked, 0, (page, buffers) -> {
+        scheduler.add(decodeJob(tracked, 0, true, (page, buffers) -> {
             Dictionary dictionary = tracked.dictionary() == null ? null : tracked.dictionary().output().value();
             return cells.decode(tracked.column(), tracked.task(), page, dictionary, buffers);
         }, completed -> {
@@ -392,7 +392,9 @@ final class PageTracker {
 
     /// Decodes a page decoded through levels and counts its records, which can then be placed.
     private void addNestedDecode(TrackedPage tracked) {
-        scheduler.add(decodeJob(tracked, 0, (page, buffers) -> {
+        // Nested pages may keep uncompressed page bytes until later NestedCell fills complete,
+        // so straddle buffers must not be backed by reusable worker scratch.
+        scheduler.add(decodeJob(tracked, 0, false, (page, buffers) -> {
             DataPage dataPage;
             try {
                 dataPage = tracked.placeholder() > 0 ? null : page.get();
@@ -442,14 +444,15 @@ final class PageTracker {
     /// fit it ends without decoding and is added again, charged the bytes it needs and keeping the
     /// header it parsed, so that the scheduler starts it as room is released, or uncharged where
     /// need forces it. A header that does not parse charges nothing, and the decode fails on it.
-    private <T> JobScheduler.Job<Attempt<T>> decodeJob(TrackedPage tracked, long charged, PageWork<T> work,
-                                                       Consumer<T> onValue, Consumer<Throwable> onFailure) {
+    private <T> JobScheduler.Job<Attempt<T>> decodeJob(TrackedPage tracked, long charged, boolean reuseStraddle,
+                                                       PageWork<T> work, Consumer<T> onValue,
+                                                       Consumer<Throwable> onFailure) {
         ReadAheadBuffer readAhead = context.readAheadBuffer();
         ColumnSchema schema = columns.schema(tracked.column());
         BatchValueForm form = columns.form(tracked.column());
         Charge charge = new Charge();
         return new JobScheduler.Job<>(tracked.sequence(), charged, JobScheduler.Kind.DECODE, charge, buffers -> {
-                    PageSource page = new PageSource(tracked);
+                    PageSource page = new PageSource(tracked, reuseStraddle ? buffers : null);
                     long own = charged > 0 ? 0 : taskBytes(tracked, schema, form, page);
                     if (own > DecodeBuffers.RETAINED_BYTES) {
                         if (!readAhead.tryCharge(own)) {
@@ -462,7 +465,7 @@ final class PageTracker {
                 }, attempt -> {
                     if (attempt.needs() > 0) {
                         tracked.headerRead(attempt.header());
-                        scheduler.add(decodeJob(tracked, attempt.needs(), work, onValue, onFailure));
+                        scheduler.add(decodeJob(tracked, attempt.needs(), reuseStraddle, work, onValue, onFailure));
                     }
                     else {
                         onValue.accept(attempt.value());
@@ -475,11 +478,13 @@ final class PageTracker {
     private static final class PageSource implements Supplier<DataPage> {
 
         private final TrackedPage tracked;
+        private final DecodeBuffers straddleBuffers;
         private DataPage page;
         private RuntimeException failure;
 
-        PageSource(TrackedPage tracked) {
+        PageSource(TrackedPage tracked, DecodeBuffers straddleBuffers) {
             this.tracked = tracked;
+            this.straddleBuffers = straddleBuffers;
         }
 
         @Override
@@ -489,7 +494,7 @@ final class PageTracker {
             }
             if (page == null) {
                 try {
-                    page = tracked.dataPage();
+                    page = tracked.dataPage(straddleBuffers);
                 }
                 catch (RuntimeException e) {
                     failure = e;
@@ -530,7 +535,7 @@ final class PageTracker {
     /// pages wait on.
     private void addDictionaryDecode(TrackedPage tracked) {
         Output<Dictionary> output = tracked.dictionary().output();
-        scheduler.add(decodeJob(tracked, 0, (page, buffers) -> {
+        scheduler.add(decodeJob(tracked, 0, true, (page, buffers) -> {
             try {
                 return parseDictionary(tracked, page.get(), buffers);
             }

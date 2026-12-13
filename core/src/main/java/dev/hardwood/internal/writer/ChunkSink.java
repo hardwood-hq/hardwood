@@ -12,8 +12,6 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.hardwood.OutputFile;
 
@@ -47,16 +45,15 @@ interface ChunkSink {
         /// Upper bound on retained pooled slabs per writer (128 MiB).
         private static final int MAX_SLABS_CEILING = 512;
 
-        private final int maxSlabs;
-        private final ConcurrentLinkedQueue<byte[]> slabs = new ConcurrentLinkedQueue<>();
-        private final AtomicInteger count = new AtomicInteger();
+        private final byte[][] stack;
+        private int top;
 
         SlabPool() {
             this(DEFAULT_MAX_SLABS);
         }
 
         private SlabPool(int maxSlabs) {
-            this.maxSlabs = maxSlabs;
+            this.stack = new byte[maxSlabs][];
         }
 
         /// Sizes the slab pool to the smaller of one row group's target and one-sixteenth of the
@@ -70,10 +67,12 @@ interface ChunkSink {
         }
 
         byte[] acquire() {
-            byte[] slab = slabs.poll();
-            if (slab != null) {
-                count.decrementAndGet();
-                return slab;
+            synchronized (this) {
+                if (top > 0) {
+                    byte[] slab = stack[--top];
+                    stack[top] = null;
+                    return slab;
+                }
             }
             return new byte[SLAB_BYTES];
         }
@@ -82,13 +81,10 @@ interface ChunkSink {
             if (slab == null || slab.length != SLAB_BYTES) {
                 return;
             }
-            int current = count.get();
-            while (current < maxSlabs) {
-                if (count.compareAndSet(current, current + 1)) {
-                    slabs.offer(slab);
-                    return;
+            synchronized (this) {
+                if (top < stack.length) {
+                    stack[top++] = slab;
                 }
-                current = count.get();
             }
         }
     }

@@ -7,7 +7,8 @@
  */
 package dev.hardwood.internal.writer;
 
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -41,13 +42,21 @@ final class PageCompression {
         private static final int MAX_BUFFERS = 24;
         private static final int MAX_RETAINED_BYTES = 4 * 1024 * 1024;
 
-        private final ConcurrentLinkedQueue<ByteArrayBuilder> buffers = new ConcurrentLinkedQueue<>();
-        private final AtomicInteger count = new AtomicInteger();
+        private final ByteArrayBuilder[] stack = new ByteArrayBuilder[MAX_BUFFERS];
+        private int top;
 
         ByteArrayBuilder acquire() {
-            ByteArrayBuilder buf = buffers.poll();
+            ByteArrayBuilder buf;
+            synchronized (this) {
+                if (top > 0) {
+                    buf = stack[--top];
+                    stack[top] = null;
+                }
+                else {
+                    buf = null;
+                }
+            }
             if (buf != null) {
-                count.decrementAndGet();
                 buf.reset();
                 return buf;
             }
@@ -59,25 +68,25 @@ final class PageCompression {
                 return;
             }
             buf.reset();
-            int current = count.get();
-            while (current < MAX_BUFFERS) {
-                if (count.compareAndSet(current, current + 1)) {
-                    buffers.offer(buf);
-                    return;
+            synchronized (this) {
+                if (top < MAX_BUFFERS) {
+                    stack[top++] = buf;
                 }
-                current = count.get();
             }
         }
     }
 
     private final BufferPool bufferPool;
-    private final ConcurrentLinkedQueue<Page> queue = new ConcurrentLinkedQueue<>();
+    private final Object monitor = new Object();
+    private final ArrayDeque<Page> queue = new ArrayDeque<>();
     /// Bodies handed off and not yet claimed.
     private final AtomicInteger queued = new AtomicInteger();
     /// Flush threads waiting for work.
     private final AtomicInteger idle = new AtomicInteger();
-    /// Idle workers parked until a body is offered or the flush is over.
-    private final ConcurrentLinkedQueue<Thread> parked = new ConcurrentLinkedQueue<>();
+    /// Idle workers parked until a body is offered or the flush is over, stored in a compact
+    /// array under [#monitor] to avoid per-park queue node allocations.
+    private Thread[] parked = new Thread[8];
+    private int parkedCount;
 
     PageCompression() {
         this(new BufferPool());
@@ -112,8 +121,17 @@ final class PageCompression {
     ///        shrink it
     Page offer(Compressor compressor, byte[] levels, ByteArrayBuilder bodyBuf, boolean rawIfNotSmaller) {
         Page page = new Page(compressor, levels, bodyBuf, rawIfNotSmaller);
-        queue.add(page);
-        Thread worker = parked.poll();
+        Thread worker;
+        synchronized (monitor) {
+            queue.addLast(page);
+            if (parkedCount > 0) {
+                worker = parked[--parkedCount];
+                parked[parkedCount] = null;
+            }
+            else {
+                worker = null;
+            }
+        }
         if (worker != null) {
             LockSupport.unpark(worker);
         }
@@ -122,8 +140,49 @@ final class PageCompression {
 
     /// Wakes every parked worker, for the flush has nothing left to hand off.
     void wakeAll() {
-        for (Thread worker = parked.poll(); worker != null; worker = parked.poll()) {
-            LockSupport.unpark(worker);
+        Thread single = null;
+        Thread[] multiple = null;
+        int n;
+        synchronized (monitor) {
+            n = parkedCount;
+            if (n == 0) {
+                return;
+            }
+            if (n == 1) {
+                single = parked[0];
+                parked[0] = null;
+            }
+            else {
+                multiple = Arrays.copyOf(parked, n);
+                Arrays.fill(parked, 0, n, null);
+            }
+            parkedCount = 0;
+        }
+        if (single != null) {
+            LockSupport.unpark(single);
+        }
+        else {
+            for (int i = 0; i < n; i++) {
+                LockSupport.unpark(multiple[i]);
+            }
+        }
+    }
+
+    private void addParked(Thread worker) {
+        if (parkedCount == parked.length) {
+            parked = Arrays.copyOf(parked, parked.length * 2);
+        }
+        parked[parkedCount++] = worker;
+    }
+
+    private void removeParked(Thread worker) {
+        for (int i = parkedCount - 1; i >= 0; i--) {
+            if (parked[i] == worker) {
+                int last = --parkedCount;
+                parked[i] = parked[last];
+                parked[last] = null;
+                return;
+            }
         }
     }
 
@@ -149,19 +208,28 @@ final class PageCompression {
     /// across codecs.
     void help(BooleanSupplier done) {
         CRC32 crc = new CRC32();
+        Thread self = Thread.currentThread();
         idle.incrementAndGet();
         try {
             while (!done.getAsBoolean()) {
-                Page page = queue.poll();
-                if (page == null) {
-                    Thread self = Thread.currentThread();
-                    parked.add(self);
-                    // Checked after registering, so a body offered or a flush ended before it is
-                    // seen here, and one after it wakes this thread.
-                    if (queue.isEmpty() && !done.getAsBoolean()) {
-                        LockSupport.park(this);
+                Page page;
+                boolean shouldPark = false;
+                synchronized (monitor) {
+                    page = queue.pollFirst();
+                    // Checked under monitor while registering, so an offer or wakeAll before this
+                    // is seen here, and one after it finds self in parked and unparks it.
+                    if (page == null && !done.getAsBoolean()) {
+                        addParked(self);
+                        shouldPark = true;
                     }
-                    parked.remove(self);
+                }
+                if (page == null) {
+                    if (shouldPark) {
+                        LockSupport.park(this);
+                        synchronized (monitor) {
+                            removeParked(self);
+                        }
+                    }
                 }
                 else if (page.claim()) {
                     idle.decrementAndGet();

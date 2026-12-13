@@ -180,12 +180,16 @@ public final class BatchCursor implements Closeable {
         ColumnBatchMatcher[] matchers = compiled == null ? null : compiled.columnMatchers();
         // the per-record matcher tests a group for null from its layer's validity
         BitSet groupNullTests = filter == null ? new BitSet() : ResolvedPredicate.groupNullTestColumns(filter);
+        int payloadCount = projection.payloadColumnCount();
         List<BatchExchange> exchanges = new ArrayList<>(columnCount);
         for (int c = 0; c < columnCount; c++) {
             boolean matched = matchers != null && c < matchers.length && matchers[c] != null;
             boolean layered = carriesLayers[c] || groupNullTests.get(decoded.toOriginalIndex(c));
             int[] layerThresholds = layered ? columnLayers[c].defThresholds() : null;
-            exchanges.add(exchange(reader, columns[c], nestedLayers.get(c) != null, matched, layerThresholds,
+            // Filter-only columns (c >= payloadCount) are never handed to a ColumnReader, so they
+            // can safely recycle their batch holders even on a column read.
+            boolean recycle = rows || c >= payloadCount;
+            exchanges.add(exchange(rows, recycle, columns[c], nestedLayers.get(c) != null, matched, layerThresholds,
                     batchSize));
         }
         ReadEngine engine = read.start(nestedLayers, fixedListFastPathEnabled, rows, batchSize,
@@ -194,36 +198,37 @@ public final class BatchCursor implements Closeable {
         for (int i = 0; i < cursors.length; i++) {
             cursors[i] = ColumnCursor.of(engine.exchanges().get(i), nestedLayers.get(i) != null);
         }
-        return new BatchCursor(cursors, projection.payloadColumnCount(), selection, engine, rows, drop, limit);
+        return new BatchCursor(cursors, payloadCount, selection, engine, rows, drop, limit);
     }
 
-    /// The exchange `reader` takes the column batches of `column` through: a detaching one for a column
-    /// read, a recycling one for a row read, which keeps every holder of a flat column, its value
-    /// arrays allocated once, and at most three of a nested one, whose arrays each fill allocates.
-    /// A flat batch carries a `matches` array where `matched`.
+    /// The exchange a column takes its batches through: a detaching one for payload columns of a
+    /// column read, or a recycling one for a row read and for filter-only columns of a column read
+    /// (which are never handed to the caller). A flat recycling exchange keeps every holder, its
+    /// value arrays allocated once, and a nested recycling one keeps at most three. A flat batch
+    /// carries a `matches` array where `matched`.
     ///
     /// @param layerThresholds the thresholds of every `STRUCT` layer of the column, whose validity
     ///        the batches carry in the layers' order, derived from the definition levels they
     ///        keep; `null` for none
     /// @throws IllegalStateException if a matcher is compiled for a column decoded through levels,
     ///         whose batches carry no `matches` array
-    private static BatchExchange exchange(Reader reader, ColumnSchema column, boolean nested, boolean matched,
-                                          int[] layerThresholds, int batchSize) {
+    private static BatchExchange exchange(boolean rows, boolean recycle, ColumnSchema column, boolean nested,
+                                          boolean matched, int[] layerThresholds, int batchSize) {
         String name = column.name();
         if (nested) {
             if (matched) {
                 throw new IllegalStateException("Column '" + name
                         + "' is decoded through levels and cannot carry a batch matcher");
             }
-            return reader == Reader.ROWS
+            return recycle
                     ? BatchExchange.recycling(name, NestedColumnBatch::new)
                     : BatchExchange.detachingNested(name, batchSize);
         }
-        if (reader == Reader.COLUMNS) {
+        if (!recycle) {
             return BatchExchange.detachingFlat(name, batchSize, matched, layerThresholds);
         }
         int matchWords = (batchSize + 63) >>> 6;
-        BatchValueForm form = BatchValueForm.of(column, true);
+        BatchValueForm form = BatchValueForm.of(column, rows);
         return BatchExchange.recyclingEveryHolder(name, () -> {
             FlatColumnBatch batch = new FlatColumnBatch();
             batch.values = form.allocate(batchSize);
@@ -292,6 +297,11 @@ public final class BatchCursor implements Closeable {
             if (inPlace) {
                 for (ColumnCursor cursor : cursors) {
                     cursor.recycle();
+                }
+            }
+            else if (payloadCount < cursors.length) {
+                for (int i = payloadCount; i < cursors.length; i++) {
+                    cursors[i].recycle();
                 }
             }
             int decodedCount = ColumnCursor.advance(cursors, payloadCount);

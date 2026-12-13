@@ -7,6 +7,7 @@
  */
 package dev.hardwood.internal.encoding;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Random;
 
@@ -107,6 +108,31 @@ class FixedWidthDictionaryEncoderTest {
         assertThat(BinaryDictionary.forTypeLength(8)).isInstanceOf(FixedWidthDictionaryEncoder.class);
         assertThat(BinaryDictionary.forTypeLength(9)).isInstanceOf(BinaryDictionaryEncoder.class);
         assertThat(BinaryDictionary.forTypeLength(null)).isInstanceOf(BinaryDictionaryEncoder.class);
+    }
+
+    @Test
+    void packedBinaryDictionaryHandlesEmptyVariableLengthsAndClear() {
+        BinaryDictionaryEncoder dict = new BinaryDictionaryEncoder();
+        byte[] empty = new byte[0];
+        byte[] a = "alpha".getBytes(StandardCharsets.UTF_8);
+        byte[] b = "beta-longer-value".getBytes(StandardCharsets.UTF_8);
+        byte[] packed = "xxalpha--beta-longer-value".getBytes(StandardCharsets.UTF_8);
+
+        for (int chunk = 0; chunk < 2; chunk++) {
+            assertThat(dict.intern(empty)).isEqualTo(0);
+            assertThat(dict.intern(a)).isEqualTo(1);
+            assertThat(dict.intern(b)).isEqualTo(2);
+            assertThat(dict.intern(packed, 0, 0)).isEqualTo(0);
+            assertThat(dict.intern(packed, 2, 7)).isEqualTo(1);
+            assertThat(dict.intern(packed, 9, packed.length)).isEqualTo(2);
+            assertThat(dict.size()).isEqualTo(3);
+            assertThat(dict.contentBytes()).isEqualTo(a.length + b.length);
+            assertThat(dict.values()).isDeepEqualTo(new byte[][] { empty, a, b });
+
+            dict.clear();
+            assertThat(dict.size()).isZero();
+            assertThat(dict.contentBytes()).isZero();
+        }
     }
 
     /// `count` values of `width` bytes, packed end to end, drawn from at most `distinct` values

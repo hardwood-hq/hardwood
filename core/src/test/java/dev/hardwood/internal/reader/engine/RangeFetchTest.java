@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import dev.hardwood.InputFile;
+import dev.hardwood.internal.DecodeBuffers;
+import dev.hardwood.internal.TestDecodeBuffers;
 import dev.hardwood.internal.reader.fetch.FileRange;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -84,6 +86,20 @@ class RangeFetchTest {
         List<RangeFetch> ranges = List.of(arrived(10, 20), arrived(0, 10));
 
         assertThat(RangeFetch.read(ranges, 5, 10)).isEqualTo(region(5, 15));
+    }
+
+    @Test
+    void aReadStraddlingTwoRangesReusesDecodeBuffersScratch() {
+        List<RangeFetch> ranges = List.of(arrived(10, 30), arrived(0, 10));
+        DecodeBuffers buffers = TestDecodeBuffers.create();
+
+        ByteBuffer first = RangeFetch.read(ranges, 5, 10, buffers);
+        assertThat(first).isEqualTo(region(5, 15));
+        byte[] backing = first.array();
+
+        ByteBuffer second = RangeFetch.read(ranges, 8, 6, buffers);
+        assertThat(second).isEqualTo(region(8, 14));
+        assertThat(second.array()).isSameAs(backing);
     }
 
     /// A read across a gap between the ranges is not held by them, rather than copied with the

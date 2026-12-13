@@ -134,20 +134,39 @@ final class BinaryChunkValues extends ChunkValues {
 
     @Override
     void encodeDictionaryBody(ByteArrayBuilder out) {
+        byte[] data = dictionary.data();
+        int[] offsets = dictionary.offsets();
+        int count = dictionary.size();
         if (fixedLength()) {
-            PlainEncoder.INSTANCE.encodeFixedLenByteArrays(dictionary.values(), dictionary.size(), typeLength, out);
+            if (offsets == null) {
+                out.write(data, 0, Math.multiplyExact(count, typeLength));
+            }
+            else {
+                PlainEncoder.INSTANCE.encodeFixedLenByteArrays(data, offsets, typeLength, 0, count, out);
+            }
         }
         else {
-            PlainEncoder.INSTANCE.encodeByteArrays(dictionary.values(), dictionary.size(), out);
+            PlainEncoder.INSTANCE.encodeByteArrays(data, offsets, 0, count, out);
         }
     }
 
     @Override
     void insertInto(SplitBlockBloomFilterBuilder filter, boolean fromDictionary) {
         if (fromDictionary) {
-            byte[][] values = dictionary.values();
-            for (int i = 0; i < dictionary.size(); i++) {
-                filter.insert(XxHash64.hash(values[i]));
+            byte[] data = dictionary.data();
+            int[] offsets = dictionary.offsets();
+            int count = dictionary.size();
+            if (offsets == null) {
+                int width = typeLength;
+                for (int i = 0; i < count; i++) {
+                    filter.insert(XxHash64.hash(data, i * width, width));
+                }
+            }
+            else {
+                for (int i = 0; i < count; i++) {
+                    int start = offsets[i];
+                    filter.insert(XxHash64.hash(data, start, offsets[i + 1] - start));
+                }
             }
         }
         else {
@@ -178,7 +197,16 @@ final class BinaryChunkValues extends ChunkValues {
 
     @Override
     void storeDictionaryValue(int dictionaryIndex) {
-        append(dictionary.values()[dictionaryIndex]);
+        byte[] data = dictionary.data();
+        int[] offsets = dictionary.offsets();
+        if (offsets == null) {
+            int width = typeLength;
+            append(data, dictionaryIndex * width, width);
+        }
+        else {
+            int start = offsets[dictionaryIndex];
+            append(data, start, offsets[dictionaryIndex + 1] - start);
+        }
     }
 
     @Override
@@ -213,11 +241,15 @@ final class BinaryChunkValues extends ChunkValues {
     }
 
     private void append(byte[] value) {
+        append(value, 0, value.length);
+    }
+
+    private void append(byte[] value, int offset, int length) {
         if (plainCount + 1 == plainOffsets.length) {
             plainOffsets = Arrays.copyOf(plainOffsets,
                     grownCapacity(plainOffsets.length - 1, plainCount + 1, startingCapacity) + 1);
         }
-        plainData.write(value, 0, value.length);
+        plainData.write(value, offset, length);
         plainOffsets[++plainCount] = plainData.length();
     }
 
@@ -236,10 +268,20 @@ final class BinaryChunkValues extends ChunkValues {
         BinaryStatistics page = statisticsFactory.get();
         int end = valueFrom + valueCount;
         if (indices != null) {
-            byte[][] entries = dictionary.values();
-            for (int i = valueFrom; i < end; i++) {
-                byte[] entry = entries[indices[i]];
-                page.accept(entry, 0, entry.length);
+            byte[] data = dictionary.data();
+            int[] offsets = dictionary.offsets();
+            if (offsets == null) {
+                int width = typeLength;
+                for (int i = valueFrom; i < end; i++) {
+                    page.accept(data, indices[i] * width, width);
+                }
+            }
+            else {
+                for (int i = valueFrom; i < end; i++) {
+                    int idx = indices[i];
+                    int start = offsets[idx];
+                    page.accept(data, start, offsets[idx + 1] - start);
+                }
             }
         }
         else {
@@ -253,10 +295,20 @@ final class BinaryChunkValues extends ChunkValues {
     PageBounds dictionaryPageStatistics(int[] entries, int[] occurrences, int distinct, int valueCount,
                                         long nullCount) {
         BinaryStatistics page = statisticsFactory.get();
-        byte[][] values = dictionary.values();
-        for (int k = 0; k < distinct; k++) {
-            byte[] entry = values[entries[k]];
-            page.accept(entry, 0, entry.length, occurrences[k]);
+        byte[] data = dictionary.data();
+        int[] offsets = dictionary.offsets();
+        if (offsets == null) {
+            int width = typeLength;
+            for (int k = 0; k < distinct; k++) {
+                page.accept(data, entries[k] * width, width, occurrences[k]);
+            }
+        }
+        else {
+            for (int k = 0; k < distinct; k++) {
+                int idx = entries[k];
+                int start = offsets[idx];
+                page.accept(data, start, offsets[idx + 1] - start, occurrences[k]);
+            }
         }
         return PageBounds.finish(statistics, page, valueCount, nullCount);
     }
@@ -269,10 +321,11 @@ final class BinaryChunkValues extends ChunkValues {
         if (indices == null) {
             return plainOffsets[valueFrom + valueCount] - plainOffsets[valueFrom];
         }
-        byte[][] entries = dictionary.values();
+        int[] offsets = dictionary.offsets();
         long bytes = 0;
         for (int i = valueFrom; i < valueFrom + valueCount; i++) {
-            bytes += entries[indices[i]].length;
+            int idx = indices[i];
+            bytes += offsets[idx + 1] - offsets[idx];
         }
         return bytes;
     }

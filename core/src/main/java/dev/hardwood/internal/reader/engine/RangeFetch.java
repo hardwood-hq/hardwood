@@ -14,6 +14,7 @@ import java.util.Comparator;
 import java.util.List;
 
 import dev.hardwood.InputFile;
+import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.io.HeldBytes;
 import dev.hardwood.internal.io.ReadRanges;
 import dev.hardwood.internal.reader.fetch.FileRange;
@@ -23,6 +24,12 @@ import dev.hardwood.internal.reader.fetch.FileRange;
 /// R from the fetch's start; its bytes are its fetch's [Output], which pages, scans and the planner
 /// wait on. [RangeFetcher] fetches it and releases it. Used under the read's lock.
 final class RangeFetch {
+
+    /// Per-worker scratch buffer reused when assembling a page that straddles multiple range
+    /// fetches during a decode job whose page bytes do not outlive the job.
+    private static final DecodeBuffers.Slot<byte[]> STRADDLE_BUFFER = DecodeBuffers.slot();
+    /// Upper bound on the retained per-worker straddle buffer (4 MiB).
+    private static final int MAX_RETAINED_STRADDLE_BYTES = 4 * 1024 * 1024;
 
     private final FileRange range;
     private final Charge charge = new Charge();
@@ -126,6 +133,14 @@ final class RangeFetch {
     /// not arrived, or the ranges leave part of it uncovered. The ranges may come in any order
     /// and overlap, as the ranges of structures a footer lays over each other do.
     static ByteBuffer read(List<RangeFetch> ranges, long offset, int length) {
+        return read(ranges, offset, length, null);
+    }
+
+    /// As [#read(List, long, int)], reusing a per-worker straddle buffer from `buffers` (when
+    /// non-null and within [#MAX_RETAINED_STRADDLE_BYTES]) instead of allocating a fresh buffer
+    /// when the requested span crosses range boundaries. Callers must pass `null` whenever the
+    /// returned buffer can outlive the current decode job.
+    static ByteBuffer read(List<RangeFetch> ranges, long offset, int length, DecodeBuffers buffers) {
         long end = offset + length;
         List<RangeFetch> parts = null;
         for (RangeFetch r : ranges) {
@@ -144,12 +159,12 @@ final class RangeFetch {
             }
             parts.add(r);
         }
-        return parts == null ? null : copy(parts, offset, length);
+        return parts == null ? null : copy(parts, offset, length, buffers);
     }
 
     /// `[offset, offset + length)` copied from `parts`, each of which holds part of it; `null`
     /// where they leave part of it uncovered, found before anything is allocated.
-    private static ByteBuffer copy(List<RangeFetch> parts, long offset, int length) {
+    private static ByteBuffer copy(List<RangeFetch> parts, long offset, int length, DecodeBuffers buffers) {
         parts.sort(Comparator.comparingLong(r -> r.range.start()));
         long end = offset + length;
         long covered = offset;
@@ -162,7 +177,18 @@ final class RangeFetch {
         if (covered < end) {
             return null;
         }
-        ByteBuffer copy = ByteBuffer.allocate(length);
+        ByteBuffer copy;
+        if (buffers != null && length <= MAX_RETAINED_STRADDLE_BYTES) {
+            byte[] scratch = buffers.get(STRADDLE_BUFFER);
+            if (scratch == null || scratch.length < length) {
+                scratch = new byte[length];
+                buffers.set(STRADDLE_BUFFER, scratch);
+            }
+            copy = ByteBuffer.wrap(scratch, 0, length);
+        }
+        else {
+            copy = ByteBuffer.allocate(length);
+        }
         covered = offset;
         for (RangeFetch r : parts) {
             long e = Math.min(end, r.range.end());

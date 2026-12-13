@@ -46,8 +46,8 @@ public final class FixedWidthDictionaryEncoder implements BinaryDictionary {
     private int shift;
     private int threshold;
 
-    // The distinct values in index order, and the key of each.
-    private byte[][] values;
+    // The distinct values packed end to end in index order, and the key of each.
+    private final ByteArrayBuilder data = new ByteArrayBuilder();
     private long[] keys;
     private int size;
 
@@ -58,7 +58,6 @@ public final class FixedWidthDictionaryEncoder implements BinaryDictionary {
         this.width = width;
         this.keySpace = width <= MAX_DIRECT_WIDTH ? 1 << (width * Byte.SIZE) : 0;
         allocateTable(64);
-        this.values = new byte[16][];
         this.keys = new long[16];
     }
 
@@ -120,13 +119,13 @@ public final class FixedWidthDictionaryEncoder implements BinaryDictionary {
         return key;
     }
 
-    /// Appends a copy of `data[from, from + width)` as the next entry and returns its index.
-    private int append(long key, byte[] data, int from) {
-        if (size == values.length) {
-            values = Arrays.copyOf(values, size * 2);
+    /// Appends `source[from, from + width)` into the packed buffer as the next entry and returns
+    /// its index.
+    private int append(long key, byte[] source, int from) {
+        if (size == keys.length) {
             keys = Arrays.copyOf(keys, size * 2);
         }
-        values[size] = Arrays.copyOfRange(data, from, from + width);
+        data.write(source, from, width);
         keys[size] = key;
         return size++;
     }
@@ -134,7 +133,7 @@ public final class FixedWidthDictionaryEncoder implements BinaryDictionary {
     @Override
     public void clear() {
         Arrays.fill(slotIndex, EMPTY);
-        Arrays.fill(values, 0, size, null);
+        data.reset();
         size = 0;
     }
 
@@ -149,8 +148,24 @@ public final class FixedWidthDictionaryEncoder implements BinaryDictionary {
     }
 
     @Override
+    public byte[] data() {
+        return data.array();
+    }
+
+    @Override
+    public int[] offsets() {
+        return null;
+    }
+
+    @Override
     public byte[][] values() {
-        return values;
+        byte[][] result = new byte[size][];
+        byte[] bytes = data.array();
+        for (int i = 0; i < size; i++) {
+            int start = i * width;
+            result[i] = Arrays.copyOfRange(bytes, start, start + width);
+        }
+        return result;
     }
 
     /// Doubles the hash table, or replaces it with the direct table where doubling reaches half the
@@ -191,12 +206,10 @@ public final class FixedWidthDictionaryEncoder implements BinaryDictionary {
         return direct;
     }
 
-    /// An entry's key and two `int` slots, the table resizing at a 75% load, cost what
-    /// [BinaryDictionaryEncoder] charges for a hash and an index in each of two slots, and the
-    /// direct table is the size of that encoder's table for the same entries.
+    /// Matches [BinaryDictionaryEncoder#retainedBytes] for the same values so row groups cut at
+    /// identical points regardless of which encoder interned the column.
     @Override
     public long retainedBytes() {
-        return contentBytes() + (long) size * (ARRAY_HEADER_BYTES + REFERENCE_BYTES
-                + Long.BYTES + 2 * Integer.BYTES);
+        return contentBytes() + (long) size * (Integer.BYTES + Long.BYTES + 2 * Integer.BYTES);
     }
 }
