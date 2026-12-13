@@ -7,8 +7,7 @@
  */
 package org.apache.parquet.example.data.simple;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.nio.charset.StandardCharsets;
 
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.io.api.Binary;
@@ -19,6 +18,7 @@ import org.apache.parquet.schema.Type;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.row.PqList;
 import dev.hardwood.row.PqStruct;
+import dev.hardwood.row.StructAccessor;
 
 /// SimpleGroup implementation that wraps Hardwood's RowReader.
 ///
@@ -26,19 +26,21 @@ import dev.hardwood.row.PqStruct;
 /// a snapshot of the row data from Hardwood's RowReader API.
 public class SimpleGroup extends Group {
 
-    private final Map<String, Object> values;
-    private final Map<String, Boolean> nullFlags;
+    private static final Object INT32_TAG = new Object();
+    private static final Object INT64_TAG = new Object();
+    private static final Object FLOAT_TAG = new Object();
+    private static final Object DOUBLE_TAG = new Object();
+
     private final GroupType schema;
+    private final Object[] values;
+    private final long[] primitives;
 
     /// Create a SimpleGroup by capturing data from a RowReader at its current position.
     ///
     /// @param rowReader the Hardwood RowReader positioned at the row to capture
     /// @param schema the GroupType schema
     public SimpleGroup(RowReader rowReader, GroupType schema) {
-        this.schema = schema;
-        this.values = new HashMap<>();
-        this.nullFlags = new HashMap<>();
-        captureRowData(rowReader);
+        this((StructAccessor) rowReader, schema);
     }
 
     /// Create a SimpleGroup wrapping a nested PqStruct.
@@ -46,106 +48,99 @@ public class SimpleGroup extends Group {
     /// @param struct the Hardwood PqStruct
     /// @param schema the GroupType schema
     public SimpleGroup(PqStruct struct, GroupType schema) {
+        this((StructAccessor) struct, schema);
+    }
+
+    private SimpleGroup(StructAccessor accessor, GroupType schema) {
         this.schema = schema;
-        this.values = new HashMap<>();
-        this.nullFlags = new HashMap<>();
-        captureStructData(struct);
+        int fieldCount = schema.getFieldCount();
+        this.values = new Object[fieldCount];
+        this.primitives = captureData(accessor, fieldCount);
     }
 
-    private void captureRowData(RowReader rowReader) {
-        for (int i = 0; i < schema.getFieldCount(); i++) {
+    private long[] captureData(StructAccessor accessor, int fieldCount) {
+        boolean aligned = accessor.getFieldCount() == fieldCount;
+        long[] prims = null;
+        for (int i = 0; i < fieldCount; i++) {
             Type fieldType = schema.getType(i);
             String fieldName = fieldType.getName();
-            boolean isNull = rowReader.isNull(fieldName);
-            nullFlags.put(fieldName, isNull);
-            if (!isNull) {
-                values.put(fieldName, captureValue(rowReader, fieldName, fieldType));
+            boolean useIndex = aligned && fieldName.equals(accessor.getFieldName(i));
+            boolean isNull = useIndex ? accessor.isNull(i) : accessor.isNull(fieldName);
+            if (isNull) {
+                continue;
+            }
+            if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
+                values[i] = useIndex ? accessor.getList(i) : accessor.getList(fieldName);
+            }
+            else if (fieldType.isPrimitive()) {
+                switch (fieldType.asPrimitiveType().getPrimitiveTypeName()) {
+                    case INT32 -> {
+                        if (prims == null) {
+                            prims = new long[fieldCount];
+                        }
+                        prims[i] = useIndex ? accessor.getInt(i) : accessor.getInt(fieldName);
+                        values[i] = INT32_TAG;
+                    }
+                    case INT64 -> {
+                        if (prims == null) {
+                            prims = new long[fieldCount];
+                        }
+                        prims[i] = useIndex ? accessor.getLong(i) : accessor.getLong(fieldName);
+                        values[i] = INT64_TAG;
+                    }
+                    case FLOAT -> {
+                        if (prims == null) {
+                            prims = new long[fieldCount];
+                        }
+                        float v = useIndex ? accessor.getFloat(i) : accessor.getFloat(fieldName);
+                        prims[i] = Float.floatToRawIntBits(v);
+                        values[i] = FLOAT_TAG;
+                    }
+                    case DOUBLE -> {
+                        if (prims == null) {
+                            prims = new long[fieldCount];
+                        }
+                        double v = useIndex ? accessor.getDouble(i) : accessor.getDouble(fieldName);
+                        prims[i] = Double.doubleToRawLongBits(v);
+                        values[i] = DOUBLE_TAG;
+                    }
+                    case BOOLEAN -> {
+                        boolean v = useIndex ? accessor.getBoolean(i) : accessor.getBoolean(fieldName);
+                        values[i] = v ? Boolean.TRUE : Boolean.FALSE;
+                    }
+                    case BINARY, FIXED_LEN_BYTE_ARRAY, INT96 -> {
+                        values[i] = useIndex ? accessor.getBinary(i) : accessor.getBinary(fieldName);
+                    }
+                }
+            }
+            else {
+                GroupType groupType = fieldType.asGroupType();
+                if (isListType(groupType)) {
+                    values[i] = useIndex ? accessor.getList(i) : accessor.getList(fieldName);
+                }
+                else if (isMapType(groupType)) {
+                    values[i] = useIndex ? accessor.getMap(i) : accessor.getMap(fieldName);
+                }
+                else {
+                    values[i] = useIndex ? accessor.getStruct(i) : accessor.getStruct(fieldName);
+                }
             }
         }
+        return prims;
     }
 
-    private void captureStructData(PqStruct struct) {
-        for (int i = 0; i < schema.getFieldCount(); i++) {
-            Type fieldType = schema.getType(i);
-            String fieldName = fieldType.getName();
-            boolean isNull = struct.isNull(fieldName);
-            nullFlags.put(fieldName, isNull);
-            if (!isNull) {
-                values.put(fieldName, captureStructValue(struct, fieldName, fieldType));
-            }
-        }
-    }
-
-    private Object captureValue(RowReader rowReader, String fieldName, Type fieldType) {
-        if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            return rowReader.getList(fieldName);
-        }
-        if (fieldType.isPrimitive()) {
-            return capturePrimitiveFromRowReader(rowReader, fieldName, fieldType);
-        }
-        // Group type - check if it's a LIST or MAP
-        GroupType groupType = fieldType.asGroupType();
-        if (isListType(groupType)) {
-            return rowReader.getList(fieldName);
-        }
-        if (isMapType(groupType)) {
-            return rowReader.getMap(fieldName);
-        }
-        // Nested struct
-        return rowReader.getStruct(fieldName);
-    }
-
-    private Object captureStructValue(PqStruct struct, String fieldName, Type fieldType) {
-        if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            return struct.getList(fieldName);
-        }
-        if (fieldType.isPrimitive()) {
-            return capturePrimitiveFromStruct(struct, fieldName, fieldType);
-        }
-        // Group type - check if it's a LIST or MAP
-        GroupType groupType = fieldType.asGroupType();
-        if (isListType(groupType)) {
-            return struct.getList(fieldName);
-        }
-        if (isMapType(groupType)) {
-            return struct.getMap(fieldName);
-        }
-        // Nested struct
-        return struct.getStruct(fieldName);
-    }
-
-    private boolean isListType(GroupType groupType) {
+    private static boolean isListType(GroupType groupType) {
         OriginalType originalType = groupType.getOriginalType();
         return originalType == OriginalType.LIST;
     }
 
-    private boolean isMapType(GroupType groupType) {
+    private static boolean isMapType(GroupType groupType) {
         OriginalType originalType = groupType.getOriginalType();
         return originalType == OriginalType.MAP || originalType == OriginalType.MAP_KEY_VALUE;
     }
 
-    private Object capturePrimitiveFromRowReader(RowReader rowReader, String fieldName, Type fieldType) {
-        return switch (fieldType.asPrimitiveType().getPrimitiveTypeName()) {
-            case INT32 -> rowReader.getInt(fieldName);
-            case INT64 -> rowReader.getLong(fieldName);
-            case FLOAT -> rowReader.getFloat(fieldName);
-            case DOUBLE -> rowReader.getDouble(fieldName);
-            case BOOLEAN -> rowReader.getBoolean(fieldName);
-            case BINARY, FIXED_LEN_BYTE_ARRAY -> rowReader.getBinary(fieldName);
-            case INT96 -> rowReader.getBinary(fieldName);
-        };
-    }
-
-    private Object capturePrimitiveFromStruct(PqStruct struct, String fieldName, Type fieldType) {
-        return switch (fieldType.asPrimitiveType().getPrimitiveTypeName()) {
-            case INT32 -> struct.getInt(fieldName);
-            case INT64 -> struct.getLong(fieldName);
-            case FLOAT -> struct.getFloat(fieldName);
-            case DOUBLE -> struct.getDouble(fieldName);
-            case BOOLEAN -> struct.getBoolean(fieldName);
-            case BINARY, FIXED_LEN_BYTE_ARRAY -> struct.getBinary(fieldName);
-            case INT96 -> struct.getBinary(fieldName);
-        };
+    private static IndexOutOfBoundsException nonRepeatedIndexOutOfBounds(int index) {
+        return new IndexOutOfBoundsException("Index must be 0 for non-repeated fields, got: " + index);
     }
 
     @Override
@@ -155,14 +150,12 @@ public class SimpleGroup extends Group {
 
     @Override
     public int getFieldRepetitionCount(int fieldIndex) {
-        Type fieldType = schema.getType(fieldIndex);
-        String fieldName = fieldType.getName();
-        if (Boolean.TRUE.equals(nullFlags.get(fieldName))) {
+        Object value = values[fieldIndex];
+        if (value == null) {
             return 0;
         }
-        if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            PqList list = (PqList) values.get(fieldName);
-            return list != null ? list.size() : 0;
+        if (value instanceof PqList list && schema.getType(fieldIndex).getRepetition() == Type.Repetition.REPEATED) {
+            return list.size();
         }
         return 1;
     }
@@ -171,174 +164,189 @@ public class SimpleGroup extends Group {
 
     @Override
     public String getString(int fieldIndex, int index) {
-        Type fieldType = schema.getType(fieldIndex);
-        String fieldName = fieldType.getName();
-        if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            PqList list = (PqList) values.get(fieldName);
+        Object value = values[fieldIndex];
+        if (value instanceof byte[] bytes) {
+            if (index != 0) {
+                throw nonRepeatedIndexOutOfBounds(index);
+            }
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+        if (schema.getType(fieldIndex).getRepetition() == Type.Repetition.REPEATED) {
+            PqList list = (PqList) value;
             if (list == null || index >= list.size()) {
                 return null;
             }
             return (String) list.get(index);
         }
-        else {
-            if (index != 0) {
-                throw new IndexOutOfBoundsException("Index must be 0 for non-repeated fields, got: " + index);
-            }
-            Object value = values.get(fieldName);
-            if (value instanceof byte[] bytes) {
-                return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-            }
-            return (String) value;
+        if (index != 0) {
+            throw nonRepeatedIndexOutOfBounds(index);
         }
+        return (String) value;
     }
 
     @Override
     public int getInteger(int fieldIndex, int index) {
-        Type fieldType = schema.getType(fieldIndex);
-        String fieldName = fieldType.getName();
-        if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            PqList list = (PqList) values.get(fieldName);
+        Object value = values[fieldIndex];
+        if (value == INT32_TAG) {
+            if (index != 0) {
+                throw nonRepeatedIndexOutOfBounds(index);
+            }
+            return (int) primitives[fieldIndex];
+        }
+        if (schema.getType(fieldIndex).getRepetition() == Type.Repetition.REPEATED) {
+            PqList list = (PqList) value;
             if (list == null || index >= list.size()) {
                 return 0;
             }
-            Integer value = (Integer) list.get(index);
-            return value != null ? value : 0;
+            Integer elem = (Integer) list.get(index);
+            return elem != null ? elem : 0;
         }
-        else {
-            if (index != 0) {
-                throw new IndexOutOfBoundsException("Index must be 0 for non-repeated fields, got: " + index);
-            }
-            Integer value = (Integer) values.get(fieldName);
-            return value != null ? value : 0;
+        if (index != 0) {
+            throw nonRepeatedIndexOutOfBounds(index);
         }
+        Integer boxed = (Integer) value;
+        return boxed != null ? boxed : 0;
     }
 
     @Override
     public long getLong(int fieldIndex, int index) {
-        Type fieldType = schema.getType(fieldIndex);
-        String fieldName = fieldType.getName();
-        if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            PqList list = (PqList) values.get(fieldName);
+        Object value = values[fieldIndex];
+        if (value == INT64_TAG) {
+            if (index != 0) {
+                throw nonRepeatedIndexOutOfBounds(index);
+            }
+            return primitives[fieldIndex];
+        }
+        if (schema.getType(fieldIndex).getRepetition() == Type.Repetition.REPEATED) {
+            PqList list = (PqList) value;
             if (list == null || index >= list.size()) {
                 return 0L;
             }
-            Long value = (Long) list.get(index);
-            return value != null ? value : 0L;
+            Long elem = (Long) list.get(index);
+            return elem != null ? elem : 0L;
         }
-        else {
-            if (index != 0) {
-                throw new IndexOutOfBoundsException("Index must be 0 for non-repeated fields, got: " + index);
-            }
-            Long value = (Long) values.get(fieldName);
-            return value != null ? value : 0L;
+        if (index != 0) {
+            throw nonRepeatedIndexOutOfBounds(index);
         }
+        Long boxed = (Long) value;
+        return boxed != null ? boxed : 0L;
     }
 
     @Override
     public double getDouble(int fieldIndex, int index) {
-        Type fieldType = schema.getType(fieldIndex);
-        String fieldName = fieldType.getName();
-        if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            PqList list = (PqList) values.get(fieldName);
+        Object value = values[fieldIndex];
+        if (value == DOUBLE_TAG) {
+            if (index != 0) {
+                throw nonRepeatedIndexOutOfBounds(index);
+            }
+            return Double.longBitsToDouble(primitives[fieldIndex]);
+        }
+        if (schema.getType(fieldIndex).getRepetition() == Type.Repetition.REPEATED) {
+            PqList list = (PqList) value;
             if (list == null || index >= list.size()) {
                 return 0.0;
             }
-            Double value = (Double) list.get(index);
-            return value != null ? value : 0.0;
+            Double elem = (Double) list.get(index);
+            return elem != null ? elem : 0.0;
         }
-        else {
-            if (index != 0) {
-                throw new IndexOutOfBoundsException("Index must be 0 for non-repeated fields, got: " + index);
-            }
-            Double value = (Double) values.get(fieldName);
-            return value != null ? value : 0.0;
+        if (index != 0) {
+            throw nonRepeatedIndexOutOfBounds(index);
         }
+        Double boxed = (Double) value;
+        return boxed != null ? boxed : 0.0;
     }
 
     @Override
     public float getFloat(int fieldIndex, int index) {
-        Type fieldType = schema.getType(fieldIndex);
-        String fieldName = fieldType.getName();
-        if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            PqList list = (PqList) values.get(fieldName);
+        Object value = values[fieldIndex];
+        if (value == FLOAT_TAG) {
+            if (index != 0) {
+                throw nonRepeatedIndexOutOfBounds(index);
+            }
+            return Float.intBitsToFloat((int) primitives[fieldIndex]);
+        }
+        if (schema.getType(fieldIndex).getRepetition() == Type.Repetition.REPEATED) {
+            PqList list = (PqList) value;
             if (list == null || index >= list.size()) {
                 return 0.0f;
             }
-            Float value = (Float) list.get(index);
-            return value != null ? value : 0.0f;
+            Float elem = (Float) list.get(index);
+            return elem != null ? elem : 0.0f;
         }
-        else {
-            if (index != 0) {
-                throw new IndexOutOfBoundsException("Index must be 0 for non-repeated fields, got: " + index);
-            }
-            Float value = (Float) values.get(fieldName);
-            return value != null ? value : 0.0f;
+        if (index != 0) {
+            throw nonRepeatedIndexOutOfBounds(index);
         }
+        Float boxed = (Float) value;
+        return boxed != null ? boxed : 0.0f;
     }
 
     @Override
     public boolean getBoolean(int fieldIndex, int index) {
-        Type fieldType = schema.getType(fieldIndex);
-        String fieldName = fieldType.getName();
-        if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            PqList list = (PqList) values.get(fieldName);
+        Object value = values[fieldIndex];
+        if (value instanceof Boolean b) {
+            if (index != 0) {
+                throw nonRepeatedIndexOutOfBounds(index);
+            }
+            return b;
+        }
+        if (schema.getType(fieldIndex).getRepetition() == Type.Repetition.REPEATED) {
+            PqList list = (PqList) value;
             if (list == null || index >= list.size()) {
                 return false;
             }
-            Boolean value = (Boolean) list.get(index);
-            return value != null ? value : false;
+            Boolean elem = (Boolean) list.get(index);
+            return elem != null ? elem : false;
         }
-        else {
-            if (index != 0) {
-                throw new IndexOutOfBoundsException("Index must be 0 for non-repeated fields, got: " + index);
-            }
-            Boolean value = (Boolean) values.get(fieldName);
-            return value != null ? value : false;
+        if (index != 0) {
+            throw nonRepeatedIndexOutOfBounds(index);
         }
+        Boolean boxed = (Boolean) value;
+        return boxed != null ? boxed : false;
     }
 
     @Override
     public Binary getBinary(int fieldIndex, int index) {
-        Type fieldType = schema.getType(fieldIndex);
-        String fieldName = fieldType.getName();
-        byte[] bytes;
-        if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            PqList list = (PqList) values.get(fieldName);
+        Object value = values[fieldIndex];
+        if (value instanceof byte[] bytes) {
+            if (index != 0) {
+                throw nonRepeatedIndexOutOfBounds(index);
+            }
+            return Binary.fromConstantByteArray(bytes);
+        }
+        if (schema.getType(fieldIndex).getRepetition() == Type.Repetition.REPEATED) {
+            PqList list = (PqList) value;
             if (list == null || index >= list.size()) {
                 return null;
             }
-            bytes = (byte[]) list.get(index);
+            byte[] bytes = (byte[]) list.get(index);
+            return bytes != null ? Binary.fromConstantByteArray(bytes) : null;
         }
-        else {
-            if (index != 0) {
-                throw new IndexOutOfBoundsException("Index must be 0 for non-repeated fields, got: " + index);
-            }
-            bytes = (byte[]) values.get(fieldName);
+        if (index != 0) {
+            throw nonRepeatedIndexOutOfBounds(index);
         }
+        byte[] bytes = (byte[]) value;
         return bytes != null ? Binary.fromConstantByteArray(bytes) : null;
     }
 
     @Override
     public Group getGroup(int fieldIndex, int index) {
         Type fieldType = schema.getType(fieldIndex);
-        String fieldName = fieldType.getName();
         GroupType nestedType = fieldType.asGroupType();
+        Object value = values[fieldIndex];
 
         if (fieldType.getRepetition() == Type.Repetition.REPEATED) {
-            PqList list = (PqList) values.get(fieldName);
+            PqList list = (PqList) value;
             if (list == null || index >= list.size()) {
                 return null;
             }
             PqStruct nestedStruct = (PqStruct) list.get(index);
             return nestedStruct != null ? new SimpleGroup(nestedStruct, nestedType) : null;
         }
-        else {
-            if (index != 0) {
-                throw new IndexOutOfBoundsException("Index must be 0 for non-repeated fields, got: " + index);
-            }
-            PqStruct nestedStruct = (PqStruct) values.get(fieldName);
-            return nestedStruct != null ? new SimpleGroup(nestedStruct, nestedType) : null;
+        if (index != 0) {
+            throw nonRepeatedIndexOutOfBounds(index);
         }
+        PqStruct nestedStruct = (PqStruct) value;
+        return nestedStruct != null ? new SimpleGroup(nestedStruct, nestedType) : null;
     }
 
     @Override
