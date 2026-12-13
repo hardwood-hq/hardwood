@@ -17,6 +17,7 @@
 - [**Read Multiple Files as One Dataset**](multi-file.md): `Hardwood.openAll(...)` with cross-file prefetching and a shared thread pool.
 - [**Read into Avro GenericRecords**](avro.md): `AvroRowReader` and schema conversion (`hardwood-avro` module).
 - [**Read from S3**](s3.md): object-store reading without Hadoop (`hardwood-s3` module).
+- [**Read over HTTP(S)**](http.md): range reads from `http://` and `https://` URLs, presigned URLs included.
 - [**Read with the parquet-java API**](compat.md): drop-in `org.apache.parquet.*` replacement (experimental).
 - [**Read Variant Columns**](variant.md): `getVariant` and the `PqVariant` API.
 - [**Read Geospatial Columns**](geospatial.md): GEOMETRY / GEOGRAPHY columns, bounding-box filter pushdown.

@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.hardwood.internal.http.RangeBody;
 import dev.hardwood.s3.S3Credentials;
 
 import static org.assertj.core.api.Assertions.assertThat;

@@ -13,6 +13,7 @@ import java.util.Optional;
 
 import dev.hardwood.Experimental;
 import dev.hardwood.InputFile;
+import dev.hardwood.internal.http.HttpFetcher;
 import dev.hardwood.internal.io.RangeBackedInputFile;
 
 /// [InputFile] backed by an object in Amazon S3 (or an S3-compatible service).
@@ -42,7 +43,7 @@ public class S3InputFile implements InputFile {
     /// The S3 network path, retained so the counters report network
     /// traffic only: under [RangeBacking#SPARSE_TEMPFILE] a cache hit is
     /// served from the mapping and never reaches the fetcher.
-    private final S3Fetcher fetcher;
+    private final HttpFetcher fetcher;
 
     /// What the [InputFile] methods delegate to: either [#fetcher]
     /// itself, or the range cache wrapping it. Chosen once at
@@ -50,7 +51,7 @@ public class S3InputFile implements InputFile {
     private final InputFile impl;
 
     S3InputFile(S3Source source, String bucket, String key) {
-        this.fetcher = new S3Fetcher(source.api(), bucket, key);
+        this.fetcher = S3Fetcher.create(source.api(), bucket, key);
         this.impl = source.rangeBacking() == RangeBacking.SPARSE_TEMPFILE
                 ? new RangeBackedInputFile(fetcher, source.tempDir())
                 : fetcher;

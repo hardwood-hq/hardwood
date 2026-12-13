@@ -35,6 +35,7 @@ nav:
     - Read into Avro GenericRecords: how-to/avro.md
     - Read from S3: how-to/s3.md
     - Write to S3: how-to/write-to-s3.md
+    - Read over HTTP(S): how-to/http.md
     - Read with the parquet-java API: how-to/compat.md
     - Read Variant Columns: how-to/variant.md
     - Read Geospatial Columns: how-to/geospatial.md
@@ -62,6 +63,7 @@ nav:
     - Typed Accessors: reference/accessors.md
     - Query Controls: reference/query-controls.md
     - S3: reference/s3.md
+    - HTTP: reference/http.md
     - parquet-java Compat Filters: reference/parquet-java-compat.md
     - Error Handling: reference/error-handling.md
     - CLI: reference/cli.md

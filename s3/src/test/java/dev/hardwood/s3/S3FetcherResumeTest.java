@@ -30,8 +30,9 @@ import org.junit.jupiter.api.Test;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.hardwood.internal.http.HttpFetcher;
 import dev.hardwood.reader.ParquetReadException;
-import dev.hardwood.s3.internal.IdleTimer;
+import dev.hardwood.internal.http.IdleTimer;
 import dev.hardwood.s3.internal.S3Api;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -78,7 +79,7 @@ class S3FetcherResumeTest {
     private ExecutorService executor;
     private HttpServer server;
     private HttpClient httpClient;
-    private S3Fetcher fetcher;
+    private HttpFetcher fetcher;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -105,7 +106,7 @@ class S3FetcherResumeTest {
         };
         S3Api api = new S3Api(httpClient, () -> credentials, "us-east-1", endpoint, true,
                 Duration.ofSeconds(30), MAX_RETRIES, firstRequestOnly);
-        fetcher = new S3Fetcher(api, "bucket", "object.parquet");
+        fetcher = S3Fetcher.create(api, "bucket", "object.parquet");
     }
 
     @AfterEach

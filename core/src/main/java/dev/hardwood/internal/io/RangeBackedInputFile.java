@@ -160,6 +160,11 @@ public final class RangeBackedInputFile implements InputFile {
         return delegate.name();
     }
 
+    /// The file whose ranges this one caches.
+    public InputFile delegate() {
+        return delegate;
+    }
+
     @Override
     public Optional<String> identity() throws IOException {
         return delegate.identity();
