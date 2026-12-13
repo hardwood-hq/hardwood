@@ -47,6 +47,51 @@ class ByteArrayDictionaryInternTest {
         assertThat(beta).isNotSameAs(alpha);
     }
 
+    /// A dictionary whose bytes span several chunks, but whose entries are few, interns each entry
+    /// of every chunk once.
+    @Test
+    void internedStringDecodesTheEntriesOfEveryChunk() {
+        assertInternsEveryEntryOnce(entries(3000, 1000));
+    }
+
+    /// A dictionary of more entries than a chunk holds interns per chunk, and rejects an id
+    /// outside it.
+    @Test
+    void internedStringDecodesTheEntriesOfADictionaryOfManyEntries() {
+        byte[][] entries = entries(Dictionary.ByteArrayDictionary.MAX_CHUNK_ENTRIES + 10, 0);
+        Dictionary.ByteArrayDictionary dict = assertInternsEveryEntryOnce(entries);
+
+        // an id past the last entry fails on the last chunk's cache
+        int lastChunkEntries = entries.length - dict.firstEntry(dict.chunkCount() - 1);
+        assertThatThrownBy(() -> dict.internedString(entries.length))
+                .isInstanceOf(ArrayIndexOutOfBoundsException.class)
+                .hasMessage("Index " + lastChunkEntries + " out of bounds for length " + lastChunkEntries);
+    }
+
+    /// `count` entries, each its index followed by `padding` bytes.
+    private static byte[][] entries(int count, int padding) {
+        byte[][] entries = new byte[count][];
+        for (int i = 0; i < count; i++) {
+            entries[i] = (i + "-" + "x".repeat(padding)).getBytes(StandardCharsets.UTF_8);
+        }
+        return entries;
+    }
+
+    private static Dictionary.ByteArrayDictionary assertInternsEveryEntryOnce(byte[][] entries) {
+        Dictionary.ByteArrayDictionary dict = TestDictionaries.byteArrays(entries);
+        assertThat(dict.chunkCount()).isGreaterThan(1);
+
+        String[] first = new String[entries.length];
+        for (int i = entries.length - 1; i >= 0; i--) {
+            first[i] = dict.internedString(i);
+            assertThat(first[i]).isEqualTo(new String(entries[i], StandardCharsets.UTF_8));
+        }
+        for (int i = 0; i < entries.length; i++) {
+            assertThat(dict.internedString(i)).isSameAs(first[i]);
+        }
+        return dict;
+    }
+
     @Test
     void internedStringHandlesAnEmptyEntry() {
         Dictionary.ByteArrayDictionary dict = TestDictionaries.byteArrays(new byte[][] {

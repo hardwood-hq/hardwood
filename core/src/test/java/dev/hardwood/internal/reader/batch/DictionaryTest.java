@@ -253,10 +253,10 @@ class DictionaryTest {
                 .hasMessage("Index 381 out of bounds for length 381");
         assertThatThrownBy(() -> dict.internedString(-1))
                 .isInstanceOf(ArrayIndexOutOfBoundsException.class)
-                .hasMessage("Index -1 out of bounds for length 524");
+                .hasMessage("Index -1 out of bounds for length 3000");
         assertThatThrownBy(() -> dict.internedString(3000))
                 .isInstanceOf(ArrayIndexOutOfBoundsException.class)
-                .hasMessage("Index 380 out of bounds for length 380");
+                .hasMessage("Index 3000 out of bounds for length 3000");
     }
 
     /// Short entries close a chunk at its entry count, so that its offsets stay within the bound.
