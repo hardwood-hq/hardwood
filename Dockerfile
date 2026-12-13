@@ -35,6 +35,7 @@ RUN microdnf install -y --nodocs \
       hyperfine \
       fontconfig \
       dejavu-sans-fonts \
+      dejavu-sans-mono-fonts \
       google-noto-sans-vf-fonts \
       librsvg2-tools \
       python3 \
