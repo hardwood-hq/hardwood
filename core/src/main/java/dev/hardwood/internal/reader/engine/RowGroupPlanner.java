@@ -537,10 +537,7 @@ final class RowGroupPlanner {
     /// against the batches `u` places; a charge over the read's limit fails the read at the unit.
     private void chargePreloaded(Unit.Batched u, int column, Dictionary dictionary) {
         try {
-            columns.chargeDictionary(column, u, () -> {
-                columns.workingSet(column).dictionary(dictionary);
-                return null;
-            });
+            columns.workingSet(column, u).dictionary(dictionary);
         }
         catch (RuntimeException e) {
             readFailure.failAt(u.listing().base(), column, columns.withContext(column, e, u.listing().file().name(),

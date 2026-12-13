@@ -552,9 +552,9 @@ final class PageTracker {
         if (page.header().type() != PageType.DICTIONARY_PAGE) {
             return null;
         }
-        return columns.chargeDictionary(tracked.column(), tracked.unit(), () -> DictionaryParser.parsePage(page.header(), page.body(),
-                columns.schema(tracked.column()), tracked.unit().listing().chunks()[tracked.column()].metaData(), context,
-                columns.workingSet(tracked.column()), buffers));
+        return DictionaryParser.parsePage(page.header(), page.body(), columns.schema(tracked.column()),
+                tracked.unit().listing().chunks()[tracked.column()].metaData(), context,
+                columns.workingSet(tracked.column(), tracked.unit()), buffers);
     }
 
     /// A page is done with its ranges, once; the last reader of each returns it.

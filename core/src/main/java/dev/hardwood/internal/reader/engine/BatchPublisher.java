@@ -502,8 +502,7 @@ final class BatchPublisher {
         if (head == planned) {
             return pastBatched.applyAsLong(capRows);
         }
-        Span first = spans.get(spanOf(head));
-        long end = first.parts.readRow(sequenceOf(head) - first.parts.base()) + capRows;
+        long end = firstUnpublishedReadRow() + capRows;
         if (end >= keptBatched) {
             return pastBatched.applyAsLong(end - keptBatched);
         }
@@ -552,6 +551,16 @@ final class BatchPublisher {
         }
         consumerNext = next;
         atConsumerNext = at;
+    }
+
+    /// The read's row the first batch some column has not published starts at; past every batched
+    /// row where every batch made is published.
+    long firstUnpublishedReadRow() {
+        if (head == planned) {
+            return keptBatched;
+        }
+        Span first = spans.get(spanOf(head));
+        return first.parts.readRow(sequenceOf(head) - first.parts.base());
     }
 
     /// The sequence number of the first row some column has not published.
