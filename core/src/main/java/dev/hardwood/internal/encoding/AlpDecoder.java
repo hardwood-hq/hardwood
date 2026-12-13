@@ -74,7 +74,8 @@ public class AlpDecoder implements ValueDecoder {
     private int[] deltaBuffer;
 
     /// The values read or passed over so far, the vector in the vector buffer, and the buffer,
-    /// made on the first read: only the array of the decoder's type is ever made.
+    /// made on the first read that starts or ends inside a vector: only the array of the
+    /// decoder's type is ever made.
     private int pos;
     private int bufferedVector = -1;
     private float[] floatBuffer;
@@ -150,16 +151,14 @@ public class AlpDecoder implements ValueDecoder {
     }
 
     /// Writes the next `n` values of a [#validate]d `FLOAT` page to `out` from `destPos`, from the
-    /// vectors that hold them, each decoded once into the decoder's vector buffer.
+    /// vectors that hold them: a vector the read covers whole is decoded straight into `out`, one it
+    /// starts or ends inside once into the decoder's vector buffer.
     @Override
     public void readFloats(float[] out, int destPos, int n) {
         if (valueWidth != Float.BYTES) {
             throw new IllegalStateException("An ALP decoder of " + type + " values does not decode FLOAT values");
         }
-        if (floatBuffer == null) {
-            floatBuffer = new float[vectorSize];
-        }
-        read(out, destPos, n);
+        read(out, null, destPos, n);
     }
 
     /// Writes the next `n` values of a [#validate]d `DOUBLE` page as [#readFloats] does.
@@ -168,33 +167,70 @@ public class AlpDecoder implements ValueDecoder {
         if (valueWidth != Double.BYTES) {
             throw new IllegalStateException("An ALP decoder of " + type + " values does not decode DOUBLE values");
         }
-        if (doubleBuffer == null) {
-            doubleBuffer = new double[vectorSize];
-        }
-        read(out, destPos, n);
+        read(null, out, destPos, n);
     }
 
-    /// Copies the next `n` values to `out` from `destPos` out of the vector buffer, decoding each
-    /// vector they lie in that is not already there.
-    private void read(Object out, int destPos, int n) {
+    /// Writes the next `n` values to whichever of `floats` and `doubles` is non-null, from
+    /// `destPos`: a vector the read covers from its first value to its last is decoded there, the
+    /// values of one it starts or ends inside are copied out of the vector buffer, which holds the
+    /// vector decoded once.
+    private void read(float[] floats, double[] doubles, int destPos, int n) {
+        requireLeft(n);
         while (n > 0) {
             int vector = pos >>> logVectorSize;
-            if (vector != bufferedVector) {
-                decodeVector(vector, floatBuffer, doubleBuffer);
-                bufferedVector = vector;
-            }
             int at = pos - (vector << logVectorSize);
-            int k = Math.min(n, vectorSize - at);
-            System.arraycopy(doubleBuffer != null ? doubleBuffer : floatBuffer, at, out, destPos, k);
+            int count = Math.min(vectorSize, numElements - (vector << logVectorSize));
+            boolean whole = at == 0 && n >= count && vector != bufferedVector;
+            if (whole || vector != bufferedVector) {
+                decodeVector(vector, whole ? floats : floatBuffer(floats), whole ? doubles : doubleBuffer(doubles),
+                        whole ? destPos : 0);
+                if (!whole) {
+                    bufferedVector = vector;
+                }
+            }
+            int k = Math.min(n, count - at);
+            if (!whole) {
+                if (doubles != null) {
+                    System.arraycopy(doubleBuffer, at, doubles, destPos, k);
+                }
+                else {
+                    System.arraycopy(floatBuffer, at, floats, destPos, k);
+                }
+            }
             pos += k;
             destPos += k;
             n -= k;
         }
     }
 
+    /// The FLOAT vector buffer where `floats` is the array read into, made on first use.
+    private float[] floatBuffer(float[] floats) {
+        if (floats != null && floatBuffer == null) {
+            floatBuffer = new float[vectorSize];
+        }
+        return floats != null ? floatBuffer : null;
+    }
+
+    /// The DOUBLE vector buffer where `doubles` is the array read into, made on first use.
+    private double[] doubleBuffer(double[] doubles) {
+        if (doubles != null && doubleBuffer == null) {
+            doubleBuffer = new double[vectorSize];
+        }
+        return doubles != null ? doubleBuffer : null;
+    }
+
     @Override
     public void skip(int n) {
+        requireLeft(n);
         pos += n;
+    }
+
+    /// Refuses to read or pass over more values than the page has left, before anything moves.
+    private void requireLeft(int n) {
+        if (n > numElements - pos) {
+            throw new ParquetReadException("No more values to read: " + n + " requested, "
+                    + (numElements - pos) + " left of " + numElements);
+        }
     }
 
     /// A decoder of the same page positioned at its first value; it reads the page header again.
@@ -229,18 +265,67 @@ public class AlpDecoder implements ValueDecoder {
     ///
     /// @return the values the vector holds
     public int decodeVector(int vector, float[] floats, double[] doubles) {
-        int first = vector * vectorSize;
-        int count = Math.min(vectorSize, numElements - first);
+        return decodeVector(vector, floats, doubles, 0);
+    }
+
+    /// Decodes vector `vector` of a [#validate]d page onto whichever of the two arrays is non-null,
+    /// from `first`, where it has room for the vector's values, and restores its exceptions.
+    ///
+    /// The conversion loops and the exception patching are written out here rather than in helpers,
+    /// so that this method stays beyond the bytecode size up to which C2 inlines a hot callee
+    /// (`FreqInlineSize`, 325). Every caller then calls it, and its loops are compiled in this
+    /// method alone: inlined into a large caller, the conversion loop is unrolled too little for C2
+    /// to vectorise it at full width.
+    ///
+    /// @return the values the vector holds
+    private int decodeVector(int vector, float[] floats, double[] doubles, int first) {
+        int count = Math.min(vectorSize, numElements - vector * vectorSize);
         long storedOffset = Integer.toUnsignedLong(
                 (int) INT_LE.get(data, offsetsStart + vector * AlpFormat.OFFSET_SIZE));
         readVectorHeader(vector, storedOffset, count);
+        int exceptionValues = exceptionsStart + numExceptions * AlpFormat.POSITION_SIZE;
         if (doubles != null) {
-            decodeDoubles(doubles, 0, count);
-            patchDoubleExceptions(doubles, 0, count, vector);
+            double scale = AlpFormat.DOUBLE_POW10[factor];
+            double unscale = AlpFormat.DOUBLE_NEG_POW10[exponent];
+            long frame = frameOfReference;
+            if (bitWidth == 0) {
+                Arrays.fill(doubles, first, first + count, (double) frame * scale * unscale);
+            }
+            else if (bitWidth <= Integer.SIZE) {
+                int[] deltas = unpackDeltas(count);
+                for (int i = 0; i < count; i++) {
+                    // Wrapping addition: the encoder computes the delta in unsigned arithmetic
+                    doubles[first + i] = (double) (frame + Integer.toUnsignedLong(deltas[i])) * scale * unscale;
+                }
+            }
+            else {
+                decodeWideDoubles(doubles, first, count, frame, scale, unscale);
+            }
+            // Each exception's position overwritten with its stored bits, NaN payloads included
+            for (int j = 0; j < numExceptions; j++) {
+                long bits = (long) LONG_LE.get(data, exceptionValues + j * Double.BYTES);
+                doubles[first + exceptionPosition(j, count, vector)] = Double.longBitsToDouble(bits);
+            }
         }
         else {
-            decodeFloats(floats, 0, count);
-            patchFloatExceptions(floats, 0, count, vector);
+            // The DOUBLE decode in binary32 throughout. A FLOAT delta is at most 32 bits, so it is
+            // always unpacked first.
+            float scale = AlpFormat.FLOAT_POW10[factor];
+            float unscale = AlpFormat.FLOAT_NEG_POW10[exponent];
+            int frame = (int) frameOfReference;
+            if (bitWidth == 0) {
+                Arrays.fill(floats, first, first + count, (float) frame * scale * unscale);
+            }
+            else {
+                int[] deltas = unpackDeltas(count);
+                for (int i = 0; i < count; i++) {
+                    floats[first + i] = (float) (frame + deltas[i]) * scale * unscale;
+                }
+            }
+            for (int j = 0; j < numExceptions; j++) {
+                int bits = (int) INT_LE.get(data, exceptionValues + j * Float.BYTES);
+                floats[first + exceptionPosition(j, count, vector)] = Float.intBitsToFloat(bits);
+            }
         }
         return count;
     }
@@ -302,28 +387,6 @@ public class AlpDecoder implements ValueDecoder {
         return expectedOffset + size;
     }
 
-    /// Decodes the vector's values onto `output` from `first`. Deltas of up to 32 bits are
-    /// unpacked first, then converted in a loop of their own ([#unpackDeltas]); wider ones are
-    /// decoded by [#decodeWideDoubles].
-    private void decodeDoubles(double[] output, int first, int count) {
-        double scale = AlpFormat.DOUBLE_POW10[factor];
-        double unscale = AlpFormat.DOUBLE_NEG_POW10[exponent];
-        long frame = frameOfReference;
-        if (bitWidth == 0) {
-            Arrays.fill(output, first, first + count, (double) frame * scale * unscale);
-        }
-        else if (bitWidth <= Integer.SIZE) {
-            int[] deltas = unpackDeltas(count);
-            for (int i = 0; i < count; i++) {
-                // Wrapping addition: the encoder computes the delta in unsigned arithmetic
-                output[first + i] = (double) (frame + Integer.toUnsignedLong(deltas[i])) * scale * unscale;
-            }
-        }
-        else {
-            decodeWideDoubles(output, first, count, frame, scale, unscale);
-        }
-    }
-
     /// Decodes deltas wider than 32 bits, unpacking and converting them in one pass: value `i`
     /// starts at bit `i * bitWidth`, at most 7 bits into a byte, so up to a width of 57 it ends
     /// inside one eight-byte read. A wider value reaches at most bit 71: two overlapping reads cover
@@ -352,22 +415,6 @@ public class AlpDecoder implements ValueDecoder {
             // Wrapping addition: the encoder computes the delta in unsigned arithmetic
             output[first + i] = (double) (frame + delta) * scale * unscale;
             bitPos += bitWidth;
-        }
-    }
-
-    /// The FLOAT form of [#decodeDoubles], in binary32 throughout. A FLOAT delta is at most 32
-    /// bits, so it is always unpacked first.
-    private void decodeFloats(float[] output, int first, int count) {
-        float scale = AlpFormat.FLOAT_POW10[factor];
-        float unscale = AlpFormat.FLOAT_NEG_POW10[exponent];
-        int frame = (int) frameOfReference;
-        if (bitWidth == 0) {
-            Arrays.fill(output, first, first + count, (float) frame * scale * unscale);
-            return;
-        }
-        int[] deltas = unpackDeltas(count);
-        for (int i = 0; i < count; i++) {
-            output[first + i] = (float) (frame + deltas[i]) * scale * unscale;
         }
     }
 
@@ -424,25 +471,6 @@ public class AlpDecoder implements ValueDecoder {
         System.arraycopy(data, from, tailBytes, 0, available);
         Arrays.fill(tailBytes, available, tailBytes.length, (byte) 0);
         return tailBytes;
-    }
-
-    /// Overwrites each exception's position with its stored bits, NaN payloads included.
-    private void patchDoubleExceptions(double[] output, int first, int count, int vector) {
-        int valuesStart = exceptionsStart + numExceptions * AlpFormat.POSITION_SIZE;
-        for (int j = 0; j < numExceptions; j++) {
-            int position = exceptionPosition(j, count, vector);
-            long bits = (long) LONG_LE.get(data, valuesStart + j * Double.BYTES);
-            output[first + position] = Double.longBitsToDouble(bits);
-        }
-    }
-
-    private void patchFloatExceptions(float[] output, int first, int count, int vector) {
-        int valuesStart = exceptionsStart + numExceptions * AlpFormat.POSITION_SIZE;
-        for (int j = 0; j < numExceptions; j++) {
-            int position = exceptionPosition(j, count, vector);
-            int bits = (int) INT_LE.get(data, valuesStart + j * Float.BYTES);
-            output[first + position] = Float.intBitsToFloat(bits);
-        }
     }
 
     private int exceptionPosition(int exception, int count, int vector) {

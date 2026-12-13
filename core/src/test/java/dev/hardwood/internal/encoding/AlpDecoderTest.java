@@ -35,6 +35,21 @@ class AlpDecoderTest {
     private static final long[] NO_DELTAS = {};
     private static final int[] NO_POSITIONS = {};
 
+    /// Where the runs of [#READ_RUNS] are read into, so that a run's place in the array differs
+    /// from its place in the page.
+    private static final int OUT_OFFSET = 7;
+
+    /// Runs of `{ values skipped, values read }` over a page of vectors of 64, 64 and 13 values:
+    /// the whole page, whole vectors, runs inside vectors, a skip into a vector then a run to its
+    /// end, and a run ending inside a vector followed by one finishing it and covering the last.
+    private static final int[][][] READ_RUNS = {
+            { { 0, 141 } },
+            { { 0, 64 }, { 0, 64 }, { 0, 13 } },
+            { { 0, 10 }, { 0, 60 }, { 0, 30 }, { 0, 41 } },
+            { { 5, 59 }, { 0, 64 }, { 3, 10 } },
+            { { 0, 70 }, { 0, 71 } },
+            { { 64, 1 }, { 63, 13 } } };
+
     /// The worked example of the specification: (exponent 4, factor 3), one NaN exception, a
     /// frame of reference of 3335 and 15-bit deltas.
     @Test
@@ -255,6 +270,99 @@ class AlpDecoderTest {
                 assertThat(values[v * 64 + i]).as("vector %d, value %d", v, i).isEqualTo(expected);
             }
         }
+    }
+
+    /// Reads a page of three vectors (64, 64 and 13 values) through `readDoubles` in runs that
+    /// start and end inside vectors, cover them whole, or both in one call, after a skip or not, at
+    /// an offset into the array, and checks every value read against the page decoded vector by
+    /// vector. The first two vectors at a width unpacked ahead of the conversion or one above 32
+    /// bits, the last at width 0; every vector has an exception.
+    @ParameterizedTest
+    @ValueSource(ints = { 21, 40 })
+    void readsDoublesInRunsAcrossVectorBoundaries(int bitWidth) {
+        Random random = new Random(bitWidth);
+        long infinity = Double.doubleToRawLongBits(Double.POSITIVE_INFINITY);
+        long nan = Double.doubleToRawLongBits(Double.NaN);
+        byte[] page = page(6, 141,
+                doubleVector(0, 0, -7L, bitWidth, randomDeltas(random, 64, bitWidth), new int[]{ 63 }, new long[]{ infinity }),
+                doubleVector(0, 0, -7L, bitWidth, randomDeltas(random, 64, bitWidth), new int[]{ 5 }, new long[]{ nan }),
+                doubleVector(0, 0, -7L, 0, new long[13], new int[]{ 12 }, new long[]{ infinity }));
+        double[] expected = decodeDoubles(page, 141);
+
+        for (int[][] runs : READ_RUNS) {
+            AlpDecoder decoder = AlpDecoder.validated(page, 0, page.length, 141, PhysicalType.DOUBLE);
+            double[] values = new double[OUT_OFFSET + 141];
+            boolean[] read = new boolean[141];
+            int at = 0;
+            for (int[] run : runs) {
+                decoder.skip(run[0]);
+                at += run[0];
+                decoder.readDoubles(values, OUT_OFFSET + at, run[1]);
+                Arrays.fill(read, at, at + run[1], true);
+                at += run[1];
+            }
+            for (int i = 0; i < 141; i++) {
+                // Bit for bit, so that NaN compares equal and its payload is checked
+                assertThat(Double.doubleToRawLongBits(values[OUT_OFFSET + i]))
+                        .as("value %d of runs %s", i, Arrays.deepToString(runs))
+                        .isEqualTo(Double.doubleToRawLongBits(read[i] ? expected[i] : 0.0));
+            }
+        }
+    }
+
+    /// The FLOAT form of [#readsDoublesInRunsAcrossVectorBoundaries], at a width unpacked ahead of
+    /// the conversion and at width 0.
+    @Test
+    void readsFloatsInRunsAcrossVectorBoundaries() {
+        Random random = new Random(21);
+        int infinity = Float.floatToRawIntBits(Float.POSITIVE_INFINITY);
+        int nan = Float.floatToRawIntBits(Float.NaN);
+        byte[] page = page(6, 141,
+                floatVector(0, 0, -7, 21, randomDeltas(random, 64, 21), new int[]{ 63 }, new int[]{ infinity }),
+                floatVector(0, 0, -7, 21, randomDeltas(random, 64, 21), new int[]{ 5 }, new int[]{ nan }),
+                floatVector(0, 0, -7, 0, new long[13], new int[]{ 12 }, new int[]{ infinity }));
+        float[] expected = decodeFloats(page, 141);
+
+        for (int[][] runs : READ_RUNS) {
+            AlpDecoder decoder = AlpDecoder.validated(page, 0, page.length, 141, PhysicalType.FLOAT);
+            float[] values = new float[OUT_OFFSET + 141];
+            boolean[] read = new boolean[141];
+            int at = 0;
+            for (int[] run : runs) {
+                decoder.skip(run[0]);
+                at += run[0];
+                decoder.readFloats(values, OUT_OFFSET + at, run[1]);
+                Arrays.fill(read, at, at + run[1], true);
+                at += run[1];
+            }
+            for (int i = 0; i < 141; i++) {
+                assertThat(Float.floatToRawIntBits(values[OUT_OFFSET + i]))
+                        .as("value %d of runs %s", i, Arrays.deepToString(runs))
+                        .isEqualTo(Float.floatToRawIntBits(read[i] ? expected[i] : 0.0f));
+            }
+        }
+    }
+
+    @Test
+    void refusesToReadPastTheLastValue() {
+        byte[] page = page(10, 3, doubleVector(0, 0, 0L, 4, new long[]{ 1, 2, 3 }, NO_POSITIONS, new long[0]));
+        AlpDecoder decoder = AlpDecoder.validated(page, 0, page.length, 3, PhysicalType.DOUBLE);
+        decoder.readDoubles(new double[3], 0, 3);
+
+        assertThatThrownBy(() -> decoder.readDoubles(new double[1], 0, 1))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("No more values to read: 1 requested, 0 left of 3");
+    }
+
+    @Test
+    void refusesToSkipPastTheLastValue() {
+        byte[] page = page(10, 3, floatVector(0, 0, 0, 4, new long[]{ 1, 2, 3 }, NO_POSITIONS, new int[0]));
+        AlpDecoder decoder = AlpDecoder.validated(page, 0, page.length, 3, PhysicalType.FLOAT);
+        decoder.skip(2);
+
+        assertThatThrownBy(() -> decoder.skip(2))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("No more values to read: 2 requested, 1 left of 3");
     }
 
     static IntStream unpackedBitWidths() {
