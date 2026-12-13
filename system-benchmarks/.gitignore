@@ -1,0 +1,13 @@
+/target/
+/data/
+/results/
+/results-*/
+*.parquet
+*.jfr
+*.gc.log
+*.gc.log.*
+*.classload.log
+*.log
+*.tmp
+hs_err_pid*.log
+replay_pid*.log
