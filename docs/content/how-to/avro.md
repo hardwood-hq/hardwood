@@ -97,7 +97,7 @@ A key-only Parquet MAP, whose repeated `key_value` group has no value column, al
 
 A `repeated` field outside a `LIST` or `MAP` group is a required list of required elements, and maps to a non-nullable Avro `array` of the field's own type: `repeated int32 foo` becomes `array<int>`, a repeated group becomes an `array` of its record, and a repeated group whose only child is a repeated `MAP_KEY_VALUE` group becomes an `array` of Avro `map`s. Its values are `java.util.List` instances. Such a group converts as the row reader reads it, ignoring any `LIST`, `MAP` or `MAP_KEY_VALUE` annotation of its own (see [Legacy list encodings](../reference/accessors.md#legacy-list-encodings)). Building an `AvroRowReader` whose projection includes a column of such a group annotated `VARIANT` fails with an error; a projection without its columns reads the rest of the file.
 
-A group carrying an annotation other than `LIST`, `MAP` or `VARIANT`, such as a `LIST` element group annotated `MAP_KEY_VALUE`, maps to an Avro record of its fields.
+A required or optional group annotated `MAP_KEY_VALUE` whose only child is a repeated group is a legacy MAP and maps to an Avro `map`. A group carrying an annotation other than `LIST`, `MAP` or `VARIANT`, such as a `LIST` element group of several fields annotated `MAP_KEY_VALUE`, maps to an Avro record of its fields.
 
 Building an `AvroRowReader` fails with an error when a projected group or column is missing something its type needs, such as a `LIST` group with no element field. A projection that leaves that group or column out reads normally.
 

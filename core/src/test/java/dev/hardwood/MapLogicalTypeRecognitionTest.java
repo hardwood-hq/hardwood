@@ -10,17 +10,27 @@ package dev.hardwood;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Named;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import dev.hardwood.internal.metadata.SchemaElements;
+import dev.hardwood.internal.schema.BareRepeatedGroups;
+import dev.hardwood.internal.schema.UnreadableAnnotations;
+import dev.hardwood.metadata.ConvertedType;
 import dev.hardwood.metadata.LogicalType;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.metadata.SchemaElement;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.row.PqMap;
+import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,8 +45,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - `legacy key_value` — no annotation on the outer group, only
 ///   `ConvertedType.MAP_KEY_VALUE` on the inner repeated group. Older
 ///   parquet-mr / Hive / Impala writers emit this form (hardwood-hq/hardwood#596).
+/// - `legacy outer key_value` — `ConvertedType.MAP_KEY_VALUE` on the outer group,
+///   none on the inner repeated group: the format's example of a `MAP_KEY_VALUE`
+///   group outside a `MAP` group, handled as a `MAP` group (hardwood-hq/hardwood#2013).
 ///
-/// All three fixtures carry the same data: row 0 maps `a→1, b→2`; row 1 is null.
+/// All four fixtures carry the same data: row 0 maps `a→1, b→2`; row 1 is null.
 class MapLogicalTypeRecognitionTest {
 
     static Stream<Arguments> allVariants() {
@@ -46,7 +59,9 @@ class MapLogicalTypeRecognitionTest {
                 Arguments.of(Named.of("modern-only (logicalType only)",
                         Paths.get("src/test/resources/map_annotation_modern_only_test.parquet"))),
                 Arguments.of(Named.of("legacy key_value (MAP_KEY_VALUE on inner group only)",
-                        Paths.get("src/test/resources/map_annotation_legacy_key_value_test.parquet"))));
+                        Paths.get("src/test/resources/map_annotation_legacy_key_value_test.parquet"))),
+                Arguments.of(Named.of("legacy outer key_value (MAP_KEY_VALUE on outer group only)",
+                        Paths.get("src/test/resources/map_annotation_legacy_outer_key_value_test.parquet"))));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -111,5 +126,47 @@ class MapLogicalTypeRecognitionTest {
 
             assertThat(rowReader.hasNext()).isFalse();
         }
+    }
+
+    /// The outer `MAP_KEY_VALUE` makes a map of a group of a map's shape only, its sole child a
+    /// repeated group; over any other child the group reads as the struct it is in structure.
+    @Test
+    void testOuterMapKeyValueNeedsASoleRepeatedGroupChild() {
+        assertThat(outerGroup(RepetitionType.REPEATED).isMap()).isTrue();
+        assertThat(outerGroup(RepetitionType.REQUIRED).isMap()).isFalse();
+    }
+
+    /// A repeated group annotated `MAP_KEY_VALUE` is not a map's outer group, which is required or
+    /// optional: as the element of a two-level `LIST` it reads as a struct.
+    @Test
+    void testRepeatedGroupAnnotatedMapKeyValueIsNoMap() {
+        List<SchemaElement> elements = List.of(
+                SchemaElements.root("root", 1),
+                new SchemaElement("l", null, null, RepetitionType.OPTIONAL, 1, ConvertedType.LIST,
+                        null, null, null, null),
+                new SchemaElement("e", null, null, RepetitionType.REPEATED, 1, ConvertedType.MAP_KEY_VALUE,
+                        null, null, null, null),
+                SchemaElements.group("kv", RepetitionType.REPEATED, 2),
+                SchemaElements.primitive("key", PhysicalType.INT32, RepetitionType.REQUIRED),
+                SchemaElements.primitive("value", PhysicalType.INT32, RepetitionType.OPTIONAL));
+        FileSchema schema = FileSchema.fromSchemaElements(
+                UnreadableAnnotations.drop(BareRepeatedGroups.dropAnnotations(elements)));
+        SchemaNode.GroupNode list = (SchemaNode.GroupNode) schema.getRootNode().children().getFirst();
+
+        assertThat(list.isList()).isTrue();
+        assertThat(((SchemaNode.GroupNode) list.children().getFirst()).isMap()).isFalse();
+    }
+
+    private static SchemaNode.GroupNode outerGroup(RepetitionType childRepetition) {
+        List<SchemaElement> elements = List.of(
+                SchemaElements.root("root", 1),
+                new SchemaElement("m", null, null, RepetitionType.OPTIONAL, 1, ConvertedType.MAP_KEY_VALUE,
+                        null, null, null, null),
+                SchemaElements.group("map", childRepetition, 2),
+                SchemaElements.primitive("key", PhysicalType.INT32, RepetitionType.REQUIRED),
+                SchemaElements.primitive("value", PhysicalType.INT32, RepetitionType.OPTIONAL));
+        FileSchema schema = FileSchema.fromSchemaElements(
+                UnreadableAnnotations.drop(BareRepeatedGroups.dropAnnotations(elements)));
+        return (SchemaNode.GroupNode) schema.getRootNode().children().getFirst();
     }
 }

@@ -106,6 +106,24 @@ class DroppedAnnotationTest {
         assertThat(map.isMap()).isTrue();
     }
 
+    /// A required or optional group annotated `MAP_KEY_VALUE` over a sole repeated group is a
+    /// legacy `MAP`, so its entry group is inside a `MAP` group and not bare: an annotation the
+    /// entry carries is not dropped as one on a bare repeated group would be.
+    @Test
+    void theEntryOfAGroupAnnotatedMapKeyValueIsNotBare() {
+        List<SchemaElement> elements = List.of(
+                SchemaElements.group(ROOT, RepetitionType.REQUIRED, 1),
+                new SchemaElement("m", null, null, RepetitionType.OPTIONAL, 1, ConvertedType.MAP_KEY_VALUE,
+                        null, null, null, null),
+                new SchemaElement("map", null, null, RepetitionType.REPEATED, 2, ConvertedType.LIST,
+                        null, null, null, null),
+                SchemaElements.primitive("key", PhysicalType.INT32, RepetitionType.REQUIRED),
+                SchemaElements.primitive("value", PhysicalType.INT32, RepetitionType.OPTIONAL));
+
+        assertThat(BareRepeatedGroups.dropAnnotations(elements)).isSameAs(elements);
+        assertThat(warnings.messages()).isEmpty();
+    }
+
     /// The writer writes no annotation the reader would drop off a group.
     @Test
     void aPrimitiveAnnotationIsNotWrittenOnAGroup() {
