@@ -84,6 +84,8 @@ public final class ReadEngine implements Closeable {
     /// each decoded column's exchange, in decoded order
     private final List<BatchExchange> exchanges;
     private final Runnable closeListener;
+    /// the read's row the columns' held dictionaries were last dropped before; under the lock
+    private long heldDictionariesDroppedBefore;
 
     /// Starts `read`'s decoded columns; see [PreparedRead#start]. Closes what it started where its
     /// first file's listing fails, before the failure propagates.
@@ -214,8 +216,13 @@ public final class ReadEngine implements Closeable {
             footers.endAt(at.end());
         }
         planner.report(publisher.firstUnpublished(batchedTo));
-        // a dictionary not charged yet lies in a batch some column has not published
-        columns.dropHeldDictionariesBefore(publisher.firstUnpublishedReadRow());
+        // a dictionary not charged yet lies in a batch some column has not published; that row
+        // moves once per batch, and the drop visits every column
+        long firstUnpublishedReadRow = publisher.firstUnpublishedReadRow();
+        if (firstUnpublishedReadRow > heldDictionariesDroppedBefore) {
+            columns.dropHeldDictionariesBefore(firstUnpublishedReadRow);
+            heldDictionariesDroppedBefore = firstUnpublishedReadRow;
+        }
         return at;
     }
 

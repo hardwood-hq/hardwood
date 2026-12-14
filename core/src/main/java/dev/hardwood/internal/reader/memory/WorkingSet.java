@@ -406,7 +406,9 @@ public final class WorkingSet {
 
         /// Drops the dictionaries whose chunks' rows end at or before `readRow`.
         synchronized void dropBefore(long readRow) {
-            held.headMap(readRow, true).clear();
+            while (!held.isEmpty() && held.firstKey() <= readRow) {
+                held.pollFirstEntry();
+            }
         }
 
         /// The bytes of the dictionaries the batch starting at `batchStart` holds: those of the
