@@ -64,10 +64,16 @@ public final class ReadEngine implements Closeable {
 
     public static final String FETCH_AHEAD_BYTES_PROPERTY = "hardwood.internal.fetchAheadBytes";
 
-    /// F without the override. It counts bytes fetched and not yet consumed, arrived ones included,
-    /// so it is set independently of the largest request ([CoalescingPolicy#maxSpanBytes()]): it
-    /// bounds how many requests are in flight while decoding lags behind the fetches.
+    /// F ceiling without the override. It counts bytes fetched and not yet consumed, arrived ones
+    /// included, so it is set independently of the largest request ([CoalescingPolicy#maxSpanBytes()]):
+    /// it bounds how many requests are in flight while decoding lags behind the fetches.
     private static final long DEFAULT_FETCH_AHEAD_BYTES = 256L * 1024 * 1024;
+
+    /// Share of maximum heap (`1 / 16` = 6.25%) that bounds default fetch-ahead on smaller heaps
+    /// (`< 4 GiB`), keeping fetched humongous buffers young enough for G1 eager reclamation and
+    /// preventing Full GC thrashing on tight heaps while preserving the full 256 MiB cap on large
+    /// heaps.
+    private static final long DEFAULT_FETCH_AHEAD_HEAP_DIVISOR = 16L;
 
     /// Batch byte budgets a read decodes at most ahead of its first unpublished row (READ_PIPELINE.md,
     /// the look-ahead).
@@ -165,11 +171,18 @@ public final class ReadEngine implements Closeable {
         }
     }
 
-    /// F: [#DEFAULT_FETCH_AHEAD_BYTES] unless overridden through [#FETCH_AHEAD_BYTES_PROPERTY]. A
-    /// value that is not a non-negative byte count is rejected rather than replaced by the default.
+    /// F: `min([#DEFAULT_FETCH_AHEAD_BYTES], maxHeap / [#DEFAULT_FETCH_AHEAD_HEAP_DIVISOR])`
+    /// unless overridden through [#FETCH_AHEAD_BYTES_PROPERTY]. A value that is not a non-negative
+    /// byte count is rejected rather than replaced by the default.
     static long fetchAheadBytes() {
-        return InternalProperty.longValue(FETCH_AHEAD_BYTES_PROPERTY, DEFAULT_FETCH_AHEAD_BYTES, 0,
+        long defaultLimit = defaultFetchAheadBytes(Runtime.getRuntime().maxMemory());
+        return InternalProperty.longValue(FETCH_AHEAD_BYTES_PROPERTY, defaultLimit, 0,
                 "a non-negative byte count");
+    }
+
+    static long defaultFetchAheadBytes(long maxHeapBytes) {
+        long heapShare = Math.max(0L, maxHeapBytes / DEFAULT_FETCH_AHEAD_HEAP_DIVISOR);
+        return Math.min(DEFAULT_FETCH_AHEAD_BYTES, heapShare);
     }
 
     /// Fails every column's stream with `t` without allocating ([BatchExchange#abandon]).

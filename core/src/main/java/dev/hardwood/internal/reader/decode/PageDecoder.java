@@ -568,7 +568,7 @@ public class PageDecoder {
             Decompressor decompressor = decompressorFactory.getDecompressor(columnMetaData.codec());
             data = decompressor.decompress(pageData, limit,
                     outlivesTask ? scratch.bytes(limit) : transientBytes(buffers, limit), buffers);
-            body = ByteBuffer.wrap(data, 0, limit).order(ByteOrder.LITTLE_ENDIAN);
+            body = null;
         }
         int numValues = header.numValues();
         // A level whose maximum is 0 has no section, whatever encoding the header names for it
@@ -579,16 +579,22 @@ public class PageDecoder {
         int repOffset = 0;
         int repLength = 0;
         if (column.maxRepetitionLevel() > 0) {
-            repLength = levelSectionLength(repEncoding, header.repetitionLevelEncodingValue(), body, offset, limit,
-                    numValues, column.maxRepetitionLevel(), "repetition level");
+            repLength = stored
+                    ? levelSectionLength(repEncoding, header.repetitionLevelEncodingValue(), body, offset, limit,
+                            numValues, column.maxRepetitionLevel(), "repetition level")
+                    : levelSectionLength(repEncoding, header.repetitionLevelEncodingValue(), data, offset, limit,
+                            numValues, column.maxRepetitionLevel(), "repetition level");
             repOffset = levelSectionStart(repEncoding, offset);
             offset = repOffset + repLength;
         }
         int defOffset = 0;
         int defLength = 0;
         if (column.maxDefinitionLevel() > 0) {
-            defLength = levelSectionLength(defEncoding, header.definitionLevelEncodingValue(), body, offset, limit,
-                    numValues, column.maxDefinitionLevel(), "definition level");
+            defLength = stored
+                    ? levelSectionLength(defEncoding, header.definitionLevelEncodingValue(), body, offset, limit,
+                            numValues, column.maxDefinitionLevel(), "definition level")
+                    : levelSectionLength(defEncoding, header.definitionLevelEncodingValue(), data, offset, limit,
+                            numValues, column.maxDefinitionLevel(), "definition level");
             defOffset = levelSectionStart(defEncoding, offset);
             offset = defOffset + defLength;
         }
@@ -873,21 +879,11 @@ public class PageDecoder {
     ///
     /// @param encodingValue the raw Thrift value `encoding` was mapped from
     /// @param section `"repetition level"` or `"definition level"`
-    private int levelSectionLength(Encoding encoding, int encodingValue, ByteBuffer body, int offset, int limit,
+    private int levelSectionLength(Encoding encoding, int encodingValue, byte[] data, int offset, int limit,
             int numValues, int maxLevel, String section) {
         return switch (encoding) {
-            case RLE -> readSectionLength(body, offset, limit, section);
-            case BIT_PACKED -> {
-                int bitWidth = getBitWidth(maxLevel);
-                long length = ((long) numValues * bitWidth + 7) / 8;
-                int remaining = limit - offset;
-                if (length > remaining) {
-                    throw new ParquetReadException("BIT_PACKED " + section + "s of " + numValues + " values at "
-                            + bitWidth + (bitWidth == 1 ? " bit" : " bits") + " take " + length + " bytes: "
-                            + remaining + " bytes remain in the page");
-                }
-                yield Math.toIntExact(length);
-            }
+            case RLE -> readSectionLength(data, offset, limit, section);
+            case BIT_PACKED -> bitPackedSectionLength(offset, limit, numValues, maxLevel, section);
             // As for values, an encoding this release cannot name is a gap in this release rather
             // than a malformed file
             case UNKNOWN -> throw new UnsupportedOperationException("Encoding not yet supported for a DATA_PAGE's "
@@ -895,6 +891,32 @@ public class PageDecoder {
             default -> throw new ParquetReadException("A DATA_PAGE's " + section + "s cannot be " + encoding
                     + "; the format encodes them as RLE or BIT_PACKED");
         };
+    }
+
+    private int levelSectionLength(Encoding encoding, int encodingValue, ByteBuffer body, int offset, int limit,
+            int numValues, int maxLevel, String section) {
+        return switch (encoding) {
+            case RLE -> readSectionLength(body, offset, limit, section);
+            case BIT_PACKED -> bitPackedSectionLength(offset, limit, numValues, maxLevel, section);
+            // As for values, an encoding this release cannot name is a gap in this release rather
+            // than a malformed file
+            case UNKNOWN -> throw new UnsupportedOperationException("Encoding not yet supported for a DATA_PAGE's "
+                    + section + "s: UNKNOWN (Thrift encoding value " + encodingValue + ")");
+            default -> throw new ParquetReadException("A DATA_PAGE's " + section + "s cannot be " + encoding
+                    + "; the format encodes them as RLE or BIT_PACKED");
+        };
+    }
+
+    private static int bitPackedSectionLength(int offset, int limit, int numValues, int maxLevel, String section) {
+        int bitWidth = getBitWidth(maxLevel);
+        long length = ((long) numValues * bitWidth + 7) / 8;
+        int remaining = limit - offset;
+        if (length > remaining) {
+            throw new ParquetReadException("BIT_PACKED " + section + "s of " + numValues + " values at "
+                    + bitWidth + (bitWidth == 1 ? " bit" : " bits") + " take " + length + " bytes: "
+                    + remaining + " bytes remain in the page");
+        }
+        return Math.toIntExact(length);
     }
 
     /// Where the levels of a section at `offset` begin: behind the length prefix of an `RLE`
@@ -906,7 +928,19 @@ public class PageDecoder {
     /// Reads the 4-byte little-endian length prefix of a section of `data` at `offset`, and checks
     /// that the section it announces ends within the page.
     static int readSectionLength(byte[] data, int offset, int limit, String section) {
-        return readSectionLength(ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN), offset, limit, section);
+        if (Integer.BYTES > limit - offset) {
+            throw new ParquetReadException("Unexpected EOF reading the " + section + " length");
+        }
+        int length = (data[offset] & 0xFF)
+                | ((data[offset + 1] & 0xFF) << 8)
+                | ((data[offset + 2] & 0xFF) << 16)
+                | ((data[offset + 3] & 0xFF) << 24);
+        int remaining = limit - offset - Integer.BYTES;
+        if (length < 0 || length > remaining) {
+            throw new ParquetReadException("Invalid " + section + " length " + length + ": "
+                    + remaining + " bytes remain in the page");
+        }
+        return length;
     }
 
     /// Reads the 4-byte length prefix of a section of `data` at `offset`, and checks that the

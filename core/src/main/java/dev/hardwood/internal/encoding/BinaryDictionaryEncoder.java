@@ -16,22 +16,23 @@ public final class BinaryDictionaryEncoder implements BinaryDictionary {
     private static final int EMPTY = -1;
 
     // Open-addressed hash table with linear probing. slotIndex[s] is the dictionary index in
-    // slot s, or EMPTY when free; the value lives at values[slotIndex[s]]. slotHash[s] is that
-    // value's hash, kept beside it so that probing past an occupied slot compares two ints
-    // rather than two byte arrays — a full array comparison against an entry whose hash never
-    // matched is the probe's cost and none of its answer.
+    // slot s, or EMPTY when free; entry i lives at data[offsets[i], offsets[i + 1]). slotHash[s]
+    // is that value's hash, kept beside it so that probing past an occupied slot compares two ints
+    // rather than byte slices — a full comparison against an entry whose hash never matched is
+    // the probe's cost and none of its answer.
     private int[] slotIndex;
     private int[] slotHash;
     private int mask;
     private int threshold;
 
-    private byte[][] values;
+    private final ByteArrayBuilder data = new ByteArrayBuilder();
+    private int[] offsets;
     private int size;
     private long contentBytes;
 
     public BinaryDictionaryEncoder() {
         allocateTable(64);
-        this.values = new byte[16][];
+        this.offsets = new int[17];
     }
 
     /// Lookup and assignment are one operation because they are one hash. Asking first and
@@ -41,19 +42,24 @@ public final class BinaryDictionaryEncoder implements BinaryDictionary {
     public int intern(byte[] value) {
         int hash = hash(value);
         int slot = hash & mask;
-        while (slotIndex[slot] != EMPTY) {
-            if (slotHash[slot] == hash && Arrays.equals(values[slotIndex[slot]], value)) {
-                return slotIndex[slot];
+        byte[] bytes = data.array();
+        int idx;
+        while ((idx = slotIndex[slot]) != EMPTY) {
+            if (slotHash[slot] == hash
+                    && Arrays.equals(bytes, offsets[idx], offsets[idx + 1], value, 0, value.length)) {
+                return idx;
             }
             slot = (slot + 1) & mask;
         }
-        if (size == values.length) {
-            values = Arrays.copyOf(values, values.length * 2);
+        if (size + 1 == offsets.length) {
+            int grown = Math.min(size * 2, Integer.MAX_VALUE - 9);
+            offsets = Arrays.copyOf(offsets, grown + 1);
         }
         int index = size;
-        // Copy: the caller's array is a window over the batch it came from, which the writer must
-        // not still be referencing when the dictionary page is encoded at row-group flush.
-        values[size++] = Arrays.copyOf(value, value.length);
+        // Copy into the packed buffer: the caller's array is a window over the batch it came from,
+        // which the writer must not still be referencing when the dictionary page is encoded.
+        data.write(value, 0, value.length);
+        offsets[++size] = data.length();
         contentBytes += value.length;
         slotIndex[slot] = index;
         slotHash[slot] = hash;
@@ -66,22 +72,26 @@ public final class BinaryDictionaryEncoder implements BinaryDictionary {
     /// The two forms of intern keep separate bodies: routing [#intern(byte[])], the append path's,
     /// through the range form measured 13% slower on a wide schema's string columns.
     @Override
-    public int intern(byte[] data, int from, int to) {
-        int hash = hash(data, from, to);
+    public int intern(byte[] source, int from, int to) {
+        int hash = hash(source, from, to);
         int length = to - from;
         int slot = hash & mask;
-        while (slotIndex[slot] != EMPTY) {
-            byte[] entry = values[slotIndex[slot]];
-            if (slotHash[slot] == hash && Arrays.equals(entry, 0, entry.length, data, from, to)) {
-                return slotIndex[slot];
+        byte[] bytes = data.array();
+        int idx;
+        while ((idx = slotIndex[slot]) != EMPTY) {
+            if (slotHash[slot] == hash
+                    && Arrays.equals(bytes, offsets[idx], offsets[idx + 1], source, from, to)) {
+                return idx;
             }
             slot = (slot + 1) & mask;
         }
-        if (size == values.length) {
-            values = Arrays.copyOf(values, values.length * 2);
+        if (size + 1 == offsets.length) {
+            int grown = Math.min(size * 2, Integer.MAX_VALUE - 9);
+            offsets = Arrays.copyOf(offsets, grown + 1);
         }
         int index = size;
-        values[size++] = Arrays.copyOfRange(data, from, to);
+        data.write(source, from, length);
+        offsets[++size] = data.length();
         contentBytes += length;
         slotIndex[slot] = index;
         slotHash[slot] = hash;
@@ -94,7 +104,8 @@ public final class BinaryDictionaryEncoder implements BinaryDictionary {
     @Override
     public void clear() {
         Arrays.fill(slotIndex, EMPTY);
-        Arrays.fill(values, 0, size, null);
+        data.reset();
+        offsets[0] = 0;
         size = 0;
         contentBytes = 0;
     }
@@ -110,8 +121,23 @@ public final class BinaryDictionaryEncoder implements BinaryDictionary {
     }
 
     @Override
+    public byte[] data() {
+        return data.array();
+    }
+
+    @Override
+    public int[] offsets() {
+        return offsets;
+    }
+
+    @Override
     public byte[][] values() {
-        return values;
+        byte[][] result = new byte[size][];
+        byte[] bytes = data.array();
+        for (int i = 0; i < size; i++) {
+            result[i] = Arrays.copyOfRange(bytes, offsets[i], offsets[i + 1]);
+        }
+        return result;
     }
 
     private void insert(int hash, int index) {
@@ -159,11 +185,10 @@ public final class BinaryDictionaryEncoder implements BinaryDictionary {
         return h * 0x9E3779B1;
     }
 
-    /// A slot is an `int` index beside an `int` hash, and the table resizes at a 75% load, so two
-    /// slots per entry bounds it.
+    /// Each entry retains its packed bytes, one `int` offset, and two table slots (`int` index
+    /// beside `int` hash, since the table resizes at a 75% load).
     @Override
     public long retainedBytes() {
-        return contentBytes + (long) size * (ARRAY_HEADER_BYTES + REFERENCE_BYTES
-                + 2 * (Integer.BYTES + Integer.BYTES));
+        return contentBytes + (long) size * (Integer.BYTES + 2 * (Integer.BYTES + Integer.BYTES));
     }
 }

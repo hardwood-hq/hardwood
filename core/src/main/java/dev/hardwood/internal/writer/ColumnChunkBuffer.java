@@ -7,7 +7,6 @@
  */
 package dev.hardwood.internal.writer;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -165,6 +164,10 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// The page body under construction, reused across the chunk's pages: a fresh builder per
     /// page would regrow from nothing to the page size every time.
     private final ByteArrayBuilder body = new ByteArrayBuilder();
+    /// Reusable compressed-page output buffer shared across pages and row groups of this column.
+    private final ByteArrayBuilder compressedOut = new ByteArrayBuilder(0);
+    /// Reusable page checksum instance shared across pages and row groups of this column.
+    private final CRC32 crc = new CRC32();
 
     /// The RLE encoder every one of this chunk's streams runs through — the level streams and,
     /// for a dictionary-encoded chunk, each page's index stream. Reset per stream rather than
@@ -236,6 +239,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// the row group projects it.
     private final long budgetBytes;
     private final int targetRows;
+    private final int startingCapacity;
 
     /// Whether a verdict gave the dictionary up, so flush sketches the stored values and interns the
     /// chunk again where the dictionary might have won after all.
@@ -302,19 +306,19 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         this.pageTargetRows = pageTargetRows;
         this.maxPageEntries = maxPageEntries;
         this.encoding = encoding;
-        int startingCapacity = ChunkValues.startingCapacity(budgetBytesPerColumn,
+        this.startingCapacity = ChunkValues.startingCapacity(budgetBytesPerColumn,
                 ChunkValues.eagerBytesPerValue(column,
                         encoding == ColumnEncoding.AUTO && EncodingSupport.dictionaryCapable(column.type()),
                         this.levelBytesPerEntry));
-        this.values = ChunkValues.forColumn(column, encoding, statisticsTruncationLength, startingCapacity);
+        this.values = ChunkValues.forColumn(column, encoding, statisticsTruncationLength, this.startingCapacity);
         this.valueEncoder = valueEncoder(storedEncoding(), type);
         this.boundedStatistics = StatisticsOrder.supportsBounds(column);
         this.dictionaryAlive = values.dictionaryCapable();
-        // A column that cannot intern never writes an index, so it starts with no index store at
-        // all rather than one it will not use.
-        this.indices = dictionaryAlive ? new int[startingCapacity] : NO_INDICES;
-        this.defLevels = maxDefLevel > 0 ? new ByteArrayBuilder(startingCapacity) : null;
-        this.repLevels = maxRepLevel > 0 ? new ByteArrayBuilder(startingCapacity) : null;
+        // Allocated lazily on first append so small cold writes do not pre-allocate megabytes.
+        this.indices = NO_INDICES;
+        int initialLevels = Math.min(this.startingCapacity, ChunkValues.SMALL_INITIAL_CAPACITY);
+        this.defLevels = maxDefLevel > 0 ? new ByteArrayBuilder(initialLevels) : null;
+        this.repLevels = maxRepLevel > 0 ? new ByteArrayBuilder(initialLevels) : null;
         this.compressor = compressor;
         this.codec = codec;
         this.pageVersion = pageVersion;
@@ -386,6 +390,9 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// could fill it.
     private void appendPresent(int from, int count) {
         if (defLevels != null) {
+            if (count >= ChunkValues.MIN_BUFFER_VALUES && defLevels.array().length < startingCapacity) {
+                defLevels.ensureCapacity(startingCapacity);
+            }
             defLevels.fill(maxDefLevel, count);
         }
         int at = from;
@@ -401,7 +408,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
                 int toFull = Math.max(1, LAST_DICTIONARY_INDEX - values.dictionarySize());
                 taken = Math.min(taken, Math.min(toProbe, toFull));
                 if (indexCount + taken > indices.length) {
-                    indices = Arrays.copyOf(indices, ChunkValues.grownCapacity(indices.length, indexCount + taken));
+                    indices = Arrays.copyOf(indices,
+                            ChunkValues.grownCapacity(indices.length, indexCount + taken, startingCapacity));
                 }
                 values.internRun(at, taken, indices, indexCount);
                 indexCount += taken;
@@ -451,7 +459,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         if (present) {
             if (dictionaryAlive) {
                 if (indexCount == indices.length) {
-                    indices = Arrays.copyOf(indices, ChunkValues.grownCapacity(indices.length));
+                    indices = Arrays.copyOf(indices,
+                            ChunkValues.grownCapacity(indices.length, indexCount + 1, startingCapacity));
                 }
                 int index = values.intern(valueIndex);
                 indices[indexCount++] = index;
@@ -623,7 +632,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
             return;
         }
         if (indices.length < plainCount) {
-            indices = new int[ChunkValues.grownCapacity(indices.length, plainCount)];
+            indices = new int[ChunkValues.grownCapacity(indices.length, plainCount, startingCapacity)];
         }
         values.reinternStored(indices);
         indexCount = plainCount;
@@ -815,12 +824,11 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         long dictionaryCompressedSize = 0;
         long dictionaryUncompressedSize = 0;
         if (hasDictionary) {
-            byte[] dictionaryPage = buildDictionaryPage();
+            long dictionaryPageLength = writeDictionaryPage(sink);
             dictionaryPageOffset = 0L;
-            dataPageOffset = dictionaryPage.length;
-            dictionaryCompressedSize = dictionaryPage.length;
+            dataPageOffset = dictionaryPageLength;
+            dictionaryCompressedSize = dictionaryPageLength;
             dictionaryUncompressedSize = dictionaryPageUncompressedSize;
-            sink.write(dictionaryPage, 0, dictionaryPage.length, false);
         }
         // What a value costs is settled now that the encoding is: an index against the
         // dictionary, or the value itself. Read once for the whole chunk where every value costs
@@ -841,7 +849,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         SizeStatisticsBuilder sizes = new SizeStatisticsBuilder(column);
         byte[] repetitions = maxRepLevel > 0 ? repLevels.array() : null;
         byte[] definitions = maxDefLevel > 0 ? defLevels.array() : null;
-        DataPageWriter pages = new DataPageWriter(sink, codec, compressor, pageVersion, handoff, dataPageOffset);
+        DataPageWriter pages = new DataPageWriter(sink, codec, compressor, pageVersion, handoff, dataPageOffset,
+                compressedOut, crc);
         int dataPageCount = 0;
         int entryFrom = 0;
         int valueFrom = 0;
@@ -1185,28 +1194,33 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         return max;
     }
 
-    /// Builds the dictionary page: a `DICTIONARY_PAGE` header over the distinct values,
-    /// `PLAIN`-encoded in index order and compressed with the chunk's codec. Records the page's
-    /// uncompressed size (header plus uncompressed body) for the chunk metadata.
-    private byte[] buildDictionaryPage() {
-        ByteArrayBuilder body = new ByteArrayBuilder();
+    /// Writes the dictionary page directly to `sink`: a `DICTIONARY_PAGE` header over the distinct
+    /// values, `PLAIN`-encoded in index order and compressed with the chunk's codec. Records the
+    /// page's uncompressed size (header plus uncompressed body) for the chunk metadata.
+    private long writeDictionaryPage(ChunkSink sink) throws IOException {
+        body.reset();
         values.encodeDictionaryBody(body);
         int bodyLength = body.length();
-        byte[] stored = codec == CompressionCodec.UNCOMPRESSED
-                ? body.array()
-                : compressor.compress(body.array(), 0, bodyLength);
-        int storedLength = codec == CompressionCodec.UNCOMPRESSED ? bodyLength : stored.length;
-        CRC32 crc = new CRC32();
+        byte[] stored;
+        int storedLength;
+        if (codec == CompressionCodec.UNCOMPRESSED) {
+            stored = body.array();
+            storedLength = bodyLength;
+        }
+        else {
+            storedLength = compressor.compressInto(body.array(), 0, bodyLength, compressedOut);
+            stored = compressedOut.array();
+        }
+        crc.reset();
         crc.update(stored, 0, storedLength);
         ThriftCompactWriter header = new ThriftCompactWriter();
         PageHeaderWriter.writeDictionaryPageV1(header, values.dictionarySize(), bodyLength, storedLength,
                 (int) crc.getValue(), Encoding.PLAIN);
         byte[] headerBytes = header.toByteArray();
-        dictionaryPageUncompressedSize = headerBytes.length + bodyLength;
-        ByteArrayOutputStream page = new ByteArrayOutputStream();
-        page.writeBytes(headerBytes);
-        page.write(stored, 0, storedLength);
-        return page.toByteArray();
+        dictionaryPageUncompressedSize = (long) headerBytes.length + bodyLength;
+        sink.write(headerBytes, 0, headerBytes.length, false);
+        sink.write(stored, 0, storedLength, true);
+        return (long) headerBytes.length + storedLength;
     }
 
     /// The deduplicated set of encodings the chunk actually uses: `RLE` for the level streams

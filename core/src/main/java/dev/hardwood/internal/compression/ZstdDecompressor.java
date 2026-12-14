@@ -18,6 +18,8 @@ import dev.hardwood.reader.ParquetReadException;
 /// Decompressor for ZSTD compressed data.
 public class ZstdDecompressor implements Decompressor {
 
+    private static final DecodeBuffers.Slot<ZstdDecompressCtx> DECOMPRESS_CTX = DecodeBuffers.slot();
+
     @Override
     public byte[] decompress(ByteBuffer compressed, int uncompressedSize, byte[] output, DecodeBuffers buffers) {
         int actualSize;
@@ -26,7 +28,7 @@ public class ZstdDecompressor implements Decompressor {
                     // Heap to heap, bounded to the declared size
                     ? Math.toIntExact(Zstd.decompressByteArray(output, 0, uncompressedSize, compressed.array(),
                             compressed.arrayOffset() + compressed.position(), compressed.remaining()))
-                    : decompressDirect(DirectBuffers.ensureDirect(compressed), uncompressedSize, output);
+                    : decompressDirect(DirectBuffers.ensureDirect(compressed), uncompressedSize, output, buffers);
         }
         catch (RuntimeException e) {
             // zstd-jni reports a frame it cannot read, or one decoding past the bound, by throwing
@@ -42,11 +44,28 @@ public class ZstdDecompressor implements Decompressor {
         return output;
     }
 
-    /// Direct to heap, bounded to the declared size
-    private static int decompressDirect(ByteBuffer compressed, int uncompressedSize, byte[] output) {
-        try (ZstdDecompressCtx ctx = new ZstdDecompressCtx()) {
+    /// Direct to heap, bounded to the declared size, reusing the worker's `ZstdDecompressCtx` when
+    /// a `DecodeBuffers` set is provided.
+    private static int decompressDirect(ByteBuffer compressed, int uncompressedSize, byte[] output,
+                                        DecodeBuffers buffers) {
+        if (buffers == null) {
+            try (ZstdDecompressCtx ctx = new ZstdDecompressCtx()) {
+                return ctx.decompressDirectByteBufferToByteArray(output, 0, uncompressedSize, compressed,
+                        compressed.position(), compressed.remaining());
+            }
+        }
+        ZstdDecompressCtx ctx = buffers.get(DECOMPRESS_CTX);
+        if (ctx == null) {
+            ctx = new ZstdDecompressCtx();
+            buffers.set(DECOMPRESS_CTX, ctx);
+        }
+        try {
             return ctx.decompressDirectByteBufferToByteArray(output, 0, uncompressedSize, compressed,
                     compressed.position(), compressed.remaining());
+        }
+        catch (RuntimeException e) {
+            ctx.reset();
+            throw e;
         }
     }
 

@@ -11,6 +11,7 @@ import java.util.Arrays;
 
 import com.github.luben.zstd.Zstd;
 
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.writer.ParquetWriteException;
 
 /// [Compressor] for the ZSTD codec, the inverse of [ZstdDecompressor]. Compresses at zstd's
@@ -33,9 +34,24 @@ public class ZstdCompressor implements Compressor {
     @Override
     public byte[] compress(byte[] data, int offset, int length) {
         byte[] output = new byte[Math.toIntExact(Zstd.compressBound(length))];
+        int written = compressIntoArray(data, offset, length, output, output.length);
+        return Arrays.copyOf(output, written);
+    }
+
+    @Override
+    public int compressInto(byte[] data, int offset, int length, ByteArrayBuilder out) {
+        int maxLen = Math.toIntExact(Zstd.compressBound(length));
+        out.reset();
+        out.ensureCapacity(maxLen);
+        int written = compressIntoArray(data, offset, length, out.array(), maxLen);
+        out.setLength(written);
+        return written;
+    }
+
+    private int compressIntoArray(byte[] data, int offset, int length, byte[] output, int outputLength) {
         long written;
         try {
-            written = Zstd.compressByteArray(output, 0, output.length, data, offset, length, level);
+            written = Zstd.compressByteArray(output, 0, outputLength, data, offset, length, level);
         }
         catch (RuntimeException e) {
             // zstd-jni reports some failures by throwing rather than through the return code
@@ -46,7 +62,7 @@ public class ZstdCompressor implements Compressor {
             throw new ParquetWriteException(
                     "ZSTD compression failed: " + Zstd.getErrorName(written));
         }
-        return Arrays.copyOf(output, Math.toIntExact(written));
+        return Math.toIntExact(written);
     }
 
     @Override

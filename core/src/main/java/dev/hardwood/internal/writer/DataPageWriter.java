@@ -51,6 +51,8 @@ final class DataPageWriter {
     /// page a worker still holds.
     private final ArrayDeque<Pending> pending = new ArrayDeque<>();
     private final List<PageLocation> locations = new ArrayList<>();
+    private final ByteArrayBuilder compressedOut;
+    private final CRC32 crc;
     private long storedBytes;
     private long uncompressedBytes;
 
@@ -84,12 +86,19 @@ final class DataPageWriter {
     /// @param firstPageOffset the chunk-relative offset of the first data page
     DataPageWriter(ChunkSink sink, CompressionCodec codec, Compressor compressor, DataPageVersion version,
                    PageCompression handoff, long firstPageOffset) {
+        this(sink, codec, compressor, version, handoff, firstPageOffset, new ByteArrayBuilder(0), new CRC32());
+    }
+
+    DataPageWriter(ChunkSink sink, CompressionCodec codec, Compressor compressor, DataPageVersion version,
+                   PageCompression handoff, long firstPageOffset, ByteArrayBuilder compressedOut, CRC32 crc) {
         this.sink = sink;
         this.codec = codec;
         this.compressor = compressor;
         this.version = version;
         this.handoff = codec == CompressionCodec.UNCOMPRESSED ? null : handoff;
         this.firstPageOffset = firstPageOffset;
+        this.compressedOut = compressedOut;
+        this.crc = crc;
     }
 
     /// Writes the page whose body `body` holds, or hands the body off and writes the page once it
@@ -108,8 +117,9 @@ final class DataPageWriter {
         int prefix = v2 ? shape.levelsLength() : 0;
         if (handoff != null && handoff.tryReserve()) {
             byte[] levels = prefix > 0 ? Arrays.copyOf(body.array(), prefix) : NO_LEVELS;
-            PageCompression.Page page = handoff.offer(compressor, levels,
-                    Arrays.copyOfRange(body.array(), prefix, length), length - prefix, v2);
+            ByteArrayBuilder bodyBuf = handoff.acquireBuffer();
+            bodyBuf.write(body.array(), prefix, length - prefix);
+            PageCompression.Page page = handoff.offer(compressor, levels, bodyBuf, v2);
             pending.add(new Pending(page, shape, length));
             writeDone();
             return;
@@ -119,30 +129,29 @@ final class DataPageWriter {
             // polling for bodies takes up a moment after they are queued, and written after them.
             byte[] levels = prefix > 0 ? Arrays.copyOf(body.array(), prefix) : NO_LEVELS;
             pending.add(new Pending(handoff.compressHere(compressor, levels, body.array(), prefix, length - prefix,
-                    v2), shape, length));
+                    v2, crc), shape, length));
             writeDone();
             return;
         }
-        byte[] compressedValues = compressor.compress(body.array(), prefix, length - prefix);
-        if (v2 && compressedValues.length >= length - prefix) {
+        int compressedLength = compressor.compressInto(body.array(), prefix, length - prefix, compressedOut);
+        if (v2 && compressedLength >= length - prefix) {
             // Compressing does not shrink the values, so they are stored as they are.
             writeAsBuilt(body, shape);
             return;
         }
-        CRC32 crc = new CRC32();
+        crc.reset();
         crc.update(body.array(), 0, prefix);
-        crc.update(compressedValues, 0, compressedValues.length);
-        // The levels are read out of the body buffer, which the next page overwrites; a
-        // compressor's output is not.
-        frame(shape, length, body.array(), prefix, true, compressedValues, compressedValues.length,
-                (int) crc.getValue(), false, true);
+        crc.update(compressedOut.array(), 0, compressedLength);
+        // Both levels and compressedOut are reused on the next page.
+        frame(shape, length, body.array(), prefix, true, compressedOut.array(), compressedLength,
+                (int) crc.getValue(), true, true);
     }
 
     /// Writes the page as `body` holds it, uncompressed, straight out of the body buffer, which
     /// the next page overwrites.
     private void writeAsBuilt(ByteArrayBuilder body, Shape shape) throws IOException {
         int length = body.length();
-        CRC32 crc = new CRC32();
+        crc.reset();
         crc.update(body.array(), 0, length);
         frame(shape, length, NO_LEVELS, 0, false, body.array(), length, (int) crc.getValue(), true, false);
     }
@@ -159,6 +168,7 @@ final class DataPageWriter {
             if (!p.page().claim()) {
                 p.page().await();
             }
+            p.page().release();
         }
         pending.clear();
     }
@@ -189,7 +199,7 @@ final class DataPageWriter {
         while (!pending.isEmpty()) {
             Pending next = pending.peek();
             if (next.page().claim()) {
-                next.page().run();
+                next.page().run(crc);
             }
             else {
                 next.page().await();
@@ -200,19 +210,24 @@ final class DataPageWriter {
 
     private void writeHandedOff(Pending p) throws IOException {
         PageCompression.Page page = p.page();
-        Throwable failure = page.failure();
-        if (failure instanceof RuntimeException runtime) {
-            throw runtime;
+        try {
+            Throwable failure = page.failure();
+            if (failure instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (failure instanceof Error error) {
+                throw error;
+            }
+            if (failure != null) {
+                throw new IllegalStateException("Compressing a page failed", failure);
+            }
+            byte[] levels = page.levels();
+            frame(p.shape(), p.uncompressedLength(), levels, levels.length, false,
+                    page.storedArray(), page.storedLength(), page.crc(), true, page.compressed());
         }
-        if (failure instanceof Error error) {
-            throw error;
+        finally {
+            page.release();
         }
-        if (failure != null) {
-            throw new IllegalStateException("Compressing a page failed", failure);
-        }
-        byte[] levels = page.levels();
-        frame(p.shape(), p.uncompressedLength(), levels, levels.length, false, page.stored(), page.stored().length,
-                page.crc(), false, page.compressed());
     }
 
     /// Writes the header of a page, then the `levelsLength` bytes of `levels` stored ahead of its

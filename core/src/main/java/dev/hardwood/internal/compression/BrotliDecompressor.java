@@ -7,11 +7,10 @@
  */
 package dev.hardwood.internal.compression;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-import com.aayushatharva.brotli4j.decoder.BrotliInputStream;
+import com.aayushatharva.brotli4j.decoder.DecoderJNI;
 
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.reader.ParquetReadException;
@@ -19,51 +18,76 @@ import dev.hardwood.reader.ParquetReadException;
 /// Decompressor for Brotli compressed data.
 public class BrotliDecompressor implements Decompressor {
 
+    private static final int MAX_INPUT_BUFFER_SIZE = 16 * 1024;
+
     @Override
     public byte[] decompress(ByteBuffer compressed, int uncompressedSize, byte[] dest, DecodeBuffers buffers) {
         BrotliLoader.ensureLoaded();
 
-        // BrotliInputStream decodes through DecoderJNI directly. The one-shot
-        // Decoder.decompress()/DirectDecompress path returns its output wrapped in a
-        // Netty ByteBuf, which would otherwise force io.netty:netty-buffer onto the
-        // classpath just to unwrap the bytes.
-        int decompressedLength;
-        boolean trailingBytes;
-        try (BrotliInputStream in = new BrotliInputStream(inputStream(compressed, buffers))) {
-            decompressedLength = in.readNBytes(dest, 0, uncompressedSize);
-            trailingBytes = in.read() != -1;
+        // Drive DecoderJNI.Wrapper directly rather than through BrotliInputStream: this avoids
+        // Netty ByteBuf, avoids copying direct mmap buffers onto the heap via HeapCopies, and
+        // eliminates ByteArrayInputStream + Channels.newChannel intermediate buffering per page.
+        int inputLen = compressed.remaining();
+        int srcBase = compressed.position();
+        int srcOffset = 0;
+        int dstOffset = 0;
+        int chunkCap = Math.min(MAX_INPUT_BUFFER_SIZE, Math.max(1, inputLen));
+
+        DecoderJNI.Wrapper decoder = null;
+        try {
+            decoder = new DecoderJNI.Wrapper(chunkCap);
+            while (true) {
+                switch (decoder.getStatus()) {
+                    case NEEDS_MORE_INPUT -> {
+                        int remaining = inputLen - srcOffset;
+                        if (remaining <= 0) {
+                            throw new ParquetReadException("Brotli decompression failed: truncated stream");
+                        }
+                        int toCopy = Math.min(remaining, chunkCap);
+                        ByteBuffer inBuf = decoder.getInputBuffer();
+                        inBuf.put(0, compressed, srcBase + srcOffset, toCopy);
+                        srcOffset += toCopy;
+                        decoder.push(toCopy);
+                    }
+                    case NEEDS_MORE_OUTPUT -> dstOffset = drainOutput(decoder, dest, dstOffset, uncompressedSize);
+                    case DONE -> {
+                        while (decoder.hasOutput()) {
+                            dstOffset = drainOutput(decoder, dest, dstOffset, uncompressedSize);
+                        }
+                        if (dstOffset != uncompressedSize) {
+                            throw new ParquetReadException(
+                                    "Brotli decompression size mismatch: expected " + uncompressedSize
+                                            + ", got " + dstOffset);
+                        }
+                        return dest;
+                    }
+                    case OK -> decoder.push(0);
+                    case ERROR -> throw new ParquetReadException("Brotli decompression failed");
+                }
+            }
+        }
+        catch (ParquetReadException e) {
+            throw e;
         }
         catch (IOException | RuntimeException e) {
-            // The source is a byte array, so an IOException here is the decoder
-            // rejecting the stream rather than anything reaching a file.
             throw new ParquetReadException("Brotli decompression failed", e);
         }
-
-        // Outside the catch, and deliberately: the stream decoded, so a length that disagrees
-        // with the header is what the bytes say rather than the decoder refusing them. Raised
-        // inside, these would be caught by the arm above and reported as the generic failure
-        // with their own message demoted to a cause.
-        if (decompressedLength != uncompressedSize) {
-            throw new ParquetReadException(
-                    "Brotli decompression size mismatch: expected " + uncompressedSize +
-                            ", got " + decompressedLength);
+        finally {
+            if (decoder != null) {
+                decoder.destroy();
+            }
         }
-        if (trailingBytes) {
+    }
+
+    private static int drainOutput(DecoderJNI.Wrapper decoder, byte[] dest, int dstOffset, int uncompressedSize) {
+        ByteBuffer outBuf = decoder.pull();
+        int produced = outBuf.remaining();
+        if (produced > uncompressedSize - dstOffset) {
             throw new ParquetReadException(
                     "Brotli decompression produced more than the expected " + uncompressedSize + " bytes");
         }
-
-        return dest;
-    }
-
-    /// Brotli4j has no direct ByteBuffer API: a heap buffer is read where it lies, a direct one is
-    /// copied to the task's buffer first ([HeapCopies]).
-    private static ByteArrayInputStream inputStream(ByteBuffer compressed, DecodeBuffers buffers) {
-        if (compressed.hasArray()) {
-            return new ByteArrayInputStream(compressed.array(), compressed.arrayOffset() + compressed.position(),
-                    compressed.remaining());
-        }
-        return new ByteArrayInputStream(HeapCopies.copy(compressed, buffers), 0, compressed.remaining());
+        outBuf.get(dest, dstOffset, produced);
+        return dstOffset + produced;
     }
 
     @Override

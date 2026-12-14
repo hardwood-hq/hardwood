@@ -82,7 +82,8 @@ public class HardwoodContextImpl implements HardwoodContext {
     private final int threads;
     /// The pool's threads, which a read must not run on: it waits for work only they can run.
     private final Set<Thread> poolThreads;
-    private final LibdeflatePool libdeflatePool;
+    private volatile boolean libdeflateInitialized;
+    private LibdeflatePool libdeflatePool;
     private final DecompressorFactory decompressorFactory;
     /// The read-ahead its reads share.
     private final ReadAheadBuffer readAheadBuffer = new ReadAheadBuffer();
@@ -92,15 +93,14 @@ public class HardwoodContextImpl implements HardwoodContext {
     private volatile boolean closed;
 
     private HardwoodContextImpl(ExecutorService executor, int threads, Set<Thread> poolThreads,
-                                Executor ioExecutor, LibdeflatePool libdeflatePool, MetadataSource metadataSource) {
+                                Executor ioExecutor, MetadataSource metadataSource) {
         this.executor = executor;
         this.ioExecutor = ioExecutor;
         this.decodeExecutor = new DecodeExecutor(executor,
                 executor != null ? threads : Runtime.getRuntime().availableProcessors());
         this.threads = threads;
         this.poolThreads = poolThreads;
-        this.libdeflatePool = libdeflatePool;
-        this.decompressorFactory = new DecompressorFactory(libdeflatePool);
+        this.decompressorFactory = DecompressorFactory.lazy(this::getOrCreateLibdeflatePool);
         this.metadataSource = metadataSource;
     }
 
@@ -135,7 +135,7 @@ public class HardwoodContextImpl implements HardwoodContext {
     /// run on `ioExecutor`; for tests that wait until a read can make no progress.
     public static HardwoodContextImpl create(ExecutorService executor, int threads, Set<Thread> poolThreads,
                                              Executor ioExecutor) {
-        return new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, createLibdeflatePoolIfAvailable(),
+        return new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor,
                 ParquetMetadataReader.FROM_FILE);
     }
 
@@ -146,9 +146,8 @@ public class HardwoodContextImpl implements HardwoodContext {
     }
 
     private static HardwoodContextImpl create(int threads, MetadataSource metadataSource, Executor ioExecutor) {
-        LibdeflatePool libdeflatePool = createLibdeflatePoolIfAvailable();
         if (threads == 0) {
-            return new HardwoodContextImpl(null, 0, Set.of(), ioExecutor, libdeflatePool, metadataSource);
+            return new HardwoodContextImpl(null, 0, Set.of(), ioExecutor, metadataSource);
         }
         AtomicInteger threadCounter = new AtomicInteger(0);
         Set<Thread> poolThreads = ConcurrentHashMap.newKeySet();
@@ -164,7 +163,7 @@ public class HardwoodContextImpl implements HardwoodContext {
         // otherwise wait for the pool's first thread to start; it starts here, while the footer
         // is read
         executor.prestartCoreThread();
-        return new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, libdeflatePool, metadataSource);
+        return new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, metadataSource);
     }
 
     /// Start building a context.
@@ -176,6 +175,20 @@ public class HardwoodContextImpl implements HardwoodContext {
     /// when none is.
     public MetadataSource metadataSource() {
         return metadataSource;
+    }
+
+    private LibdeflatePool getOrCreateLibdeflatePool() {
+        if (!libdeflateInitialized) {
+            synchronized (this) {
+                if (!libdeflateInitialized) {
+                    if (!closed) {
+                        libdeflatePool = createLibdeflatePoolIfAvailable();
+                    }
+                    libdeflateInitialized = true;
+                }
+            }
+        }
+        return libdeflatePool;
     }
 
     private static LibdeflatePool createLibdeflatePoolIfAvailable() {
@@ -334,6 +347,7 @@ public class HardwoodContextImpl implements HardwoodContext {
     public void close() {
         closed = true;
         if (executor == null) {
+            decodeExecutor.close();
             clearLibdeflatePool();
             return;
         }
@@ -344,10 +358,12 @@ public class HardwoodContextImpl implements HardwoodContext {
         catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        decodeExecutor.close();
         clearLibdeflatePool();
     }
 
-    private void clearLibdeflatePool() {
+    private synchronized void clearLibdeflatePool() {
+        libdeflateInitialized = true;
         if (libdeflatePool != null) {
             libdeflatePool.clear();
         }

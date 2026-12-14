@@ -114,6 +114,11 @@ public final class AvroPlanNode {
         return children[index];
     }
 
+    /// @return the number of children (field count for a struct node)
+    public int childCount() {
+        return children.length;
+    }
+
     /// @return the plan for this list's elements
     public AvroPlanNode listElement() {
         if (kind != Kind.LIST) {

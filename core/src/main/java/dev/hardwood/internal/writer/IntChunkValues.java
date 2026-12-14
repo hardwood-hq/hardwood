@@ -20,7 +20,10 @@ import dev.hardwood.metadata.Statistics;
 /// [ChunkValues] for `INT32` columns.
 final class IntChunkValues extends ChunkValues {
 
-    private int[] plain;      // this chunk's stored values, grown as the row group fills
+    private static final int[] EMPTY_PLAIN = new int[0];
+
+    private final int startingCapacity;
+    private int[] plain = EMPTY_PLAIN; // lazily allocated when values are stored outside dictionary
     private int plainCount;
     private final int[] window;
     private final DictionaryEncoder dictionary; // null when dictionary encoding is disabled
@@ -33,10 +36,10 @@ final class IntChunkValues extends ChunkValues {
     private int windowLength;
 
     IntChunkValues(boolean buildDictionary, boolean unsignedOrder, int startingCapacity) {
+        this.startingCapacity = startingCapacity;
+        this.window = new int[windowCapacity(startingCapacity)];
         this.unsignedOrder = unsignedOrder;
         this.statistics = new IntStatisticsCollector(unsignedOrder);
-        this.plain = new int[startingCapacity];
-        this.window = new int[windowCapacity(startingCapacity)];
         this.dictionary = buildDictionary ? new DictionaryEncoder() : null;
     }
 
@@ -81,7 +84,7 @@ final class IntChunkValues extends ChunkValues {
     @Override
     void storeRun(int from, int count) {
         if (plainCount + count > plain.length) {
-            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + count));
+            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + count, startingCapacity));
         }
         // Straight from the source into the store: a run is contiguous in both.
         source.copyInto(from, plain, plainCount, count);
@@ -160,7 +163,7 @@ final class IntChunkValues extends ChunkValues {
 
     private void append(int value) {
         if (plainCount == plain.length) {
-            plain = Arrays.copyOf(plain, grownCapacity(plain.length));
+            plain = Arrays.copyOf(plain, grownCapacity(plain.length, plainCount + 1, startingCapacity));
         }
         plain[plainCount++] = value;
     }

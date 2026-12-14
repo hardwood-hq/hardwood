@@ -10,6 +10,7 @@ package dev.hardwood.internal.reader.engine;
 import java.nio.ByteBuffer;
 import java.util.List;
 
+import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.decode.PageFormatProbe;
@@ -126,8 +127,8 @@ final class TrackedPage {
     }
 
     /// The page's bytes, from its ranges: `null` where one has not arrived.
-    ByteBuffer bytes() {
-        return RangeFetch.read(ranges, page.location().offset(), page.location().compressedPageSize());
+    ByteBuffer bytes(DecodeBuffers buffers) {
+        return RangeFetch.read(ranges, page.location().offset(), page.location().compressedPageSize(), buffers);
     }
 
     /// Its header was parsed into `header`.
@@ -139,9 +140,11 @@ final class TrackedPage {
     /// was not parsed before or did not parse, which fails with what the header's defect is, in the words every
     /// reader of a header uses ([PageFormatProbe#readHeader]).
     ///
+    /// @param buffers worker scratch buffers for straddle-copy reuse when the returned page's bytes
+    ///        do not outlive the current job, or `null` to allocate a standalone copy
     /// @throws dev.hardwood.reader.ParquetReadException if its header does not parse
-    DataPage dataPage() {
-        ByteBuffer bytes = bytes();
+    DataPage dataPage(DecodeBuffers buffers) {
+        ByteBuffer bytes = bytes(buffers);
         return header == null ? DataPage.parse(bytes, page.location().offset())
                 : new DataPage(header.header(), header.length(), bytes);
     }

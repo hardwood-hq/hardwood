@@ -52,42 +52,11 @@ import dev.hardwood.row.StructAccessor;
 /// ```
 public class AvroRowReader implements Closeable {
 
-    private sealed interface ValueLocation
-            permits RootFieldLocation, StructFieldLocation, ListElementLocation, MapValueLocation {
-        String description();
-    }
-
-    private record RootFieldLocation(String name) implements ValueLocation {
-        @Override
-        public String description() {
-            return "field '" + name + "'";
-        }
-    }
-
-    private record StructFieldLocation(String name) implements ValueLocation {
-        @Override
-        public String description() {
-            return "struct field '" + name + "'";
-        }
-    }
-
-    private record ListElementLocation(int index) implements ValueLocation {
-        @Override
-        public String description() {
-            return "list element " + index;
-        }
-    }
-
-    private record MapValueLocation(String key) implements ValueLocation {
-        @Override
-        public String description() {
-            return "map value for key '" + key + "'";
-        }
-    }
-
-    private enum RecordPosition {
-        ROOT,
-        STRUCT
+    private enum LocationKind {
+        ROOT_FIELD,
+        STRUCT_FIELD,
+        LIST_ELEMENT,
+        MAP_VALUE
     }
 
     private final RowReader rowReader;
@@ -98,9 +67,19 @@ public class AvroRowReader implements Closeable {
     /// ordinary `{metadata, value}` struct.
     private final AvroPlanNode plan;
 
+    /// True when `rowReader` and its nested `PqStruct`s share exact projected child order with
+    /// `plan` (as built by [AvroReaders]), enabling direct positional [StructAccessor] calls
+    /// without per-field name lookup or redundant `isNull` checks.
+    private final boolean positional;
+
     AvroRowReader(RowReader rowReader, AvroPlanNode plan) {
+        this(rowReader, plan, false);
+    }
+
+    AvroRowReader(RowReader rowReader, AvroPlanNode plan, boolean positional) {
         this.rowReader = rowReader;
         this.plan = plan;
+        this.positional = positional;
     }
 
     /// Check if there are more rows to read.
@@ -115,7 +94,7 @@ public class AvroRowReader implements Closeable {
     /// @return the current row as a GenericRecord
     public GenericRecord next() throws IOException {
         rowReader.next();
-        return materializeRecord(rowReader, plan, RecordPosition.ROOT);
+        return materializeRecord(rowReader, plan, LocationKind.ROOT_FIELD);
     }
 
     /// Returns the Avro schema used for materialization.
@@ -133,42 +112,90 @@ public class AvroRowReader implements Closeable {
     /// Materialize a row or a nested struct. [RowReader] and [PqStruct] are both
     /// [StructAccessor], so the two differ only in the plan node they are read with.
     private GenericRecord materializeRecord(StructAccessor accessor, AvroPlanNode node,
-            RecordPosition position) {
-        Schema recordSchema = node.avro();
-        GenericRecord record = new GenericData.Record(recordSchema);
-        int fieldCount = recordSchema.getFields().size();
-        for (int i = 0; i < fieldCount; i++) {
-            AvroPlanNode child = node.child(i);
-            String parquetName = child.source().name();
-            if (accessor.isNull(parquetName)) {
-                record.put(i, null);
-                continue;
+            LocationKind locationKind) {
+        GenericRecord record = new GenericData.Record(node.avro());
+        int fieldCount = node.childCount();
+        if (positional) {
+            for (int i = 0; i < fieldCount; i++) {
+                AvroPlanNode child = node.child(i);
+                Object value = materializeFieldByIndex(accessor, i, child, locationKind);
+                if (value != null) {
+                    record.put(i, value);
+                }
             }
-            ValueLocation location = position == RecordPosition.ROOT
-                    ? new RootFieldLocation(parquetName)
-                    : new StructFieldLocation(parquetName);
-            record.put(i, materializeField(accessor, parquetName, child, location));
+        }
+        else {
+            for (int i = 0; i < fieldCount; i++) {
+                AvroPlanNode child = node.child(i);
+                String parquetName = child.source().name();
+                if (accessor.isNull(parquetName)) {
+                    continue;
+                }
+                record.put(i, materializeFieldByName(accessor, parquetName, child, locationKind));
+            }
         }
         return record;
     }
 
-    private Object materializeField(StructAccessor accessor, String name, AvroPlanNode node,
-            ValueLocation location) {
+    private Object materializeFieldByIndex(StructAccessor accessor, int index, AvroPlanNode node,
+            LocationKind locationKind) {
+        return switch (node.kind()) {
+            case BOOLEAN, INT, LONG, FLOAT, DOUBLE, UNSIGNED_INT32, BINARY, FIXED -> {
+                Object raw = accessor.getRawValue(index);
+                yield raw == null ? null : rawToAvro(raw, node, locationKind, node.source().name(), 0);
+            }
+            case STRING -> accessor.getString(index);
+            case UUID -> {
+                UUID uuid = accessor.getUuid(index);
+                yield uuid == null ? null : uuidString(uuid);
+            }
+            case DECIMAL -> {
+                Object raw = accessor.getRawValue(index);
+                yield raw == null ? null : decimalBytes(raw, node, locationKind, node.source().name(), 0);
+            }
+            case STRUCT -> {
+                PqStruct struct = accessor.getStruct(index);
+                yield struct == null ? null : materializeRecord(struct, node, LocationKind.STRUCT_FIELD);
+            }
+            case VARIANT -> {
+                PqVariant variant = accessor.getVariant(index);
+                yield variant == null ? null : materializeVariant(variant, node.avro());
+            }
+            case LIST -> {
+                PqList list = accessor.getList(index);
+                yield list == null ? null : materializeList(list, node.listElement());
+            }
+            case MAP -> {
+                PqMap map = accessor.getMap(index);
+                yield map == null ? null : materializeMap(map, node.mapValue());
+            }
+            case NULL -> {
+                if (accessor.isNull(index)) {
+                    yield null;
+                }
+                throw materializationFailure(node, locationKind, node.source().name(), 0, accessor.getValue(index),
+                        "NULL has no non-null materialization");
+            }
+        };
+    }
+
+    private Object materializeFieldByName(StructAccessor accessor, String name, AvroPlanNode node,
+            LocationKind locationKind) {
         return switch (node.kind()) {
             case BOOLEAN, INT, LONG, FLOAT, DOUBLE, UNSIGNED_INT32, BINARY, FIXED ->
-                    rawToAvro(accessor.getRawValue(name), node, location);
-            case STRING -> requireValue(accessor.getString(name), node, location);
-            case UUID -> uuidString(requireValue(accessor.getUuid(name), node, location));
-            case DECIMAL -> decimalBytes(accessor.getRawValue(name), node, location);
-            case STRUCT -> materializeRecord(requireValue(accessor.getStruct(name), node, location),
-                    node, RecordPosition.STRUCT);
-            case VARIANT -> materializeVariant(requireValue(accessor.getVariant(name), node, location),
+                    rawToAvro(accessor.getRawValue(name), node, locationKind, name, 0);
+            case STRING -> requireValue(accessor.getString(name), node, locationKind, name, 0);
+            case UUID -> uuidString(requireValue(accessor.getUuid(name), node, locationKind, name, 0));
+            case DECIMAL -> decimalBytes(accessor.getRawValue(name), node, locationKind, name, 0);
+            case STRUCT -> materializeRecord(requireValue(accessor.getStruct(name), node, locationKind, name, 0),
+                    node, LocationKind.STRUCT_FIELD);
+            case VARIANT -> materializeVariant(requireValue(accessor.getVariant(name), node, locationKind, name, 0),
                     node.avro());
-            case LIST -> materializeList(requireValue(accessor.getList(name), node, location),
+            case LIST -> materializeList(requireValue(accessor.getList(name), node, locationKind, name, 0),
                     node.listElement());
-            case MAP -> materializeMap(requireValue(accessor.getMap(name), node, location),
+            case MAP -> materializeMap(requireValue(accessor.getMap(name), node, locationKind, name, 0),
                     node.mapValue());
-            case NULL -> throw materializationFailure(node, location, accessor.getValue(name),
+            case NULL -> throw materializationFailure(node, locationKind, name, 0, accessor.getValue(name),
                     "NULL has no non-null materialization");
         };
     }
@@ -184,20 +211,23 @@ public class AvroRowReader implements Closeable {
     ///
     /// @param raw the value in its physical representation
     /// @param node the plan node for the value's position
-    /// @param location the value's position for a materialization failure
     /// @return the value as its Avro schema requires
-    private Object rawToAvro(Object raw, AvroPlanNode node, ValueLocation location) {
+    private Object rawToAvro(Object raw, AvroPlanNode node, LocationKind locationKind,
+            String locationName, int locationIndex) {
         return switch (node.kind()) {
             case UNSIGNED_INT32 -> Integer.toUnsignedLong(
-                    requireValueType(raw, Integer.class, node, location));
-            case BINARY -> wrapBytes(requireValueType(raw, byte[].class, node, location));
-            case FIXED -> wrapFixed(requireValueType(raw, byte[].class, node, location), node, location);
+                    requireValueType(raw, Integer.class, node, locationKind, locationName, locationIndex));
+            case BINARY -> wrapBytes(
+                    requireValueType(raw, byte[].class, node, locationKind, locationName, locationIndex));
+            case FIXED -> wrapFixed(
+                    requireValueType(raw, byte[].class, node, locationKind, locationName, locationIndex),
+                    node, locationKind, locationName, locationIndex);
             // Already in their Avro representation as read.
-            case BOOLEAN -> requireValueType(raw, Boolean.class, node, location);
-            case INT -> requireValueType(raw, Integer.class, node, location);
-            case LONG -> requireValueType(raw, Long.class, node, location);
-            case FLOAT -> requireValueType(raw, Float.class, node, location);
-            case DOUBLE -> requireValueType(raw, Double.class, node, location);
+            case BOOLEAN -> requireValueType(raw, Boolean.class, node, locationKind, locationName, locationIndex);
+            case INT -> requireValueType(raw, Integer.class, node, locationKind, locationName, locationIndex);
+            case LONG -> requireValueType(raw, Long.class, node, locationKind, locationName, locationIndex);
+            case FLOAT -> requireValueType(raw, Float.class, node, locationKind, locationName, locationIndex);
+            case DOUBLE -> requireValueType(raw, Double.class, node, locationKind, locationName, locationIndex);
             case STRING, UUID, DECIMAL, STRUCT, VARIANT, LIST, MAP, NULL -> throw new IllegalStateException(
                     "Not a physically represented kind: " + node.kind());
         };
@@ -214,8 +244,9 @@ public class AvroRowReader implements Closeable {
     }
 
     private List<Object> materializeList(PqList pqList, AvroPlanNode element) {
-        List<Object> result = new ArrayList<>(pqList.size());
-        for (int i = 0; i < pqList.size(); i++) {
+        int size = pqList.size();
+        List<Object> result = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
             if (pqList.isNull(i)) {
                 result.add(null);
                 continue;
@@ -235,27 +266,28 @@ public class AvroRowReader implements Closeable {
     /// throws an `IllegalArgumentException` naming the element index, Avro type, and
     /// actual Java value type.
     private Object materializeListElement(PqList pqList, int index, AvroPlanNode node) {
-        ValueLocation location = new ListElementLocation(index);
         return switch (node.kind()) {
             case BOOLEAN, INT, LONG, FLOAT, DOUBLE, UNSIGNED_INT32, BINARY, FIXED ->
-                    rawToAvro(pqList.getRaw(index), node, location);
-            case DECIMAL -> decimalBytes(pqList.getRaw(index), node, location);
+                    rawToAvro(pqList.getRaw(index), node, LocationKind.LIST_ELEMENT, null, index);
+            case DECIMAL -> decimalBytes(pqList.getRaw(index), node, LocationKind.LIST_ELEMENT, null, index);
             // Decoded value: the Avro representation is defined in terms of the logical
             // value, which the raw physical bytes or number do not carry.
-            case UUID -> uuidString(requireValueType(pqList.get(index), UUID.class, node, location));
-            case STRING -> requireValueType(pqList.get(index), String.class, node, location);
+            case UUID -> uuidString(requireValueType(pqList.get(index), UUID.class, node,
+                    LocationKind.LIST_ELEMENT, null, index));
+            case STRING -> requireValueType(pqList.get(index), String.class, node,
+                    LocationKind.LIST_ELEMENT, null, index);
             // Raw: a FILE element is a record of its children, which only the raw route returns
             // as a struct.
-            case STRUCT -> materializeRecord(requireValueType(pqList.getRaw(index), PqStruct.class, node, location),
-                    node, RecordPosition.STRUCT);
-            case VARIANT -> materializeVariant(requireValueType(pqList.get(index), PqVariant.class, node, location),
-                    node.avro());
-            case LIST -> materializeList(requireValueType(pqList.get(index), PqList.class, node, location),
-                    node.listElement());
-            case MAP -> materializeMap(requireValueType(pqList.get(index), PqMap.class, node, location),
-                    node.mapValue());
-            case NULL -> throw materializationFailure(node, location, pqList.get(index),
-                    "NULL has no non-null materialization");
+            case STRUCT -> materializeRecord(requireValueType(pqList.getRaw(index), PqStruct.class, node,
+                    LocationKind.LIST_ELEMENT, null, index), node, LocationKind.STRUCT_FIELD);
+            case VARIANT -> materializeVariant(requireValueType(pqList.get(index), PqVariant.class, node,
+                    LocationKind.LIST_ELEMENT, null, index), node.avro());
+            case LIST -> materializeList(requireValueType(pqList.get(index), PqList.class, node,
+                    LocationKind.LIST_ELEMENT, null, index), node.listElement());
+            case MAP -> materializeMap(requireValueType(pqList.get(index), PqMap.class, node,
+                    LocationKind.LIST_ELEMENT, null, index), node.mapValue());
+            case NULL -> throw materializationFailure(node, LocationKind.LIST_ELEMENT, null, index,
+                    pqList.get(index), "NULL has no non-null materialization");
         };
     }
 
@@ -273,22 +305,21 @@ public class AvroRowReader implements Closeable {
     }
 
     private Object materializeMapValue(PqMap.Entry entry, String key, AvroPlanNode node) {
-        ValueLocation location = new MapValueLocation(key);
         return switch (node.kind()) {
             case BOOLEAN, INT, LONG, FLOAT, DOUBLE, UNSIGNED_INT32, BINARY, FIXED ->
-                    rawToAvro(entry.getRawValue(), node, location);
-            case STRING -> requireValue(entry.getStringValue(), node, location);
-            case UUID -> uuidString(requireValue(entry.getUuidValue(), node, location));
-            case DECIMAL -> decimalBytes(entry.getRawValue(), node, location);
-            case STRUCT -> materializeRecord(requireValue(entry.getStructValue(), node, location),
-                    node, RecordPosition.STRUCT);
-            case VARIANT -> materializeVariant(requireValue(entry.getVariantValue(), node, location),
+                    rawToAvro(entry.getRawValue(), node, LocationKind.MAP_VALUE, key, 0);
+            case STRING -> requireValue(entry.getStringValue(), node, LocationKind.MAP_VALUE, key, 0);
+            case UUID -> uuidString(requireValue(entry.getUuidValue(), node, LocationKind.MAP_VALUE, key, 0));
+            case DECIMAL -> decimalBytes(entry.getRawValue(), node, LocationKind.MAP_VALUE, key, 0);
+            case STRUCT -> materializeRecord(requireValue(entry.getStructValue(), node, LocationKind.MAP_VALUE, key, 0),
+                    node, LocationKind.STRUCT_FIELD);
+            case VARIANT -> materializeVariant(requireValue(entry.getVariantValue(), node, LocationKind.MAP_VALUE, key, 0),
                     node.avro());
-            case LIST -> materializeList(requireValue(entry.getListValue(), node, location),
+            case LIST -> materializeList(requireValue(entry.getListValue(), node, LocationKind.MAP_VALUE, key, 0),
                     node.listElement());
-            case MAP -> materializeMap(requireValue(entry.getMapValue(), node, location),
+            case MAP -> materializeMap(requireValue(entry.getMapValue(), node, LocationKind.MAP_VALUE, key, 0),
                     node.mapValue());
-            case NULL -> throw materializationFailure(node, location, entry.getValue(),
+            case NULL -> throw materializationFailure(node, LocationKind.MAP_VALUE, key, 0, entry.getValue(),
                     "NULL has no non-null materialization");
         };
     }
@@ -298,12 +329,13 @@ public class AvroRowReader implements Closeable {
     /// those bytes, which pass on as read, except that an empty value, which stands for
     /// zero, becomes the one byte Avro needs; an `INT32` or `INT64` column stores the
     /// unscaled value.
-    private ByteBuffer decimalBytes(Object raw, AvroPlanNode node, ValueLocation location) {
+    private ByteBuffer decimalBytes(Object raw, AvroPlanNode node, LocationKind locationKind,
+            String locationName, int locationIndex) {
         return switch (raw) {
             case byte[] bytes -> ByteBuffer.wrap(bytes.length == 0 ? new byte[1] : bytes);
             case Integer unscaled -> ByteBuffer.wrap(BigInteger.valueOf(unscaled).toByteArray());
             case Long unscaled -> ByteBuffer.wrap(BigInteger.valueOf(unscaled).toByteArray());
-            case null, default -> throw materializationFailure(node, location, raw,
+            case null, default -> throw materializationFailure(node, locationKind, locationName, locationIndex, raw,
                     "required byte[], java.lang.Integer or java.lang.Long");
         };
     }
@@ -323,38 +355,51 @@ public class AvroRowReader implements Closeable {
     /// record is serialized through a `GenericDatumWriter`. A `FIXED_LEN_BYTE_ARRAY`
     /// column stores exactly `type_length` bytes per value, so a payload whose width
     /// does not match the declared `fixed` size is malformed and rejected.
-    private GenericData.Fixed wrapFixed(byte[] bytes, AvroPlanNode node, ValueLocation location) {
+    private GenericData.Fixed wrapFixed(byte[] bytes, AvroPlanNode node, LocationKind locationKind,
+            String locationName, int locationIndex) {
         Schema fixedSchema = node.avro();
         int size = fixedSchema.getFixedSize();
         if (bytes.length != size) {
-            throw materializationFailure(node, location, bytes,
+            throw materializationFailure(node, locationKind, locationName, locationIndex, bytes,
                     "required fixed width " + size + " but received " + bytes.length);
         }
         return new GenericData.Fixed(fixedSchema, bytes);
     }
 
-    private <T> T requireValue(T value, AvroPlanNode node, ValueLocation location) {
+    private <T> T requireValue(T value, AvroPlanNode node, LocationKind locationKind,
+            String locationName, int locationIndex) {
         if (value == null) {
-            throw materializationFailure(node, location, null, "required non-null value");
+            throw materializationFailure(node, locationKind, locationName, locationIndex, null,
+                    "required non-null value");
         }
         return value;
     }
 
     private <T> T requireValueType(Object value, Class<T> expectedClass, AvroPlanNode node,
-            ValueLocation location) {
+            LocationKind locationKind, String locationName, int locationIndex) {
         if (!expectedClass.isInstance(value)) {
-            throw materializationFailure(node, location, value,
+            throw materializationFailure(node, locationKind, locationName, locationIndex, value,
                     "required " + expectedClass.getTypeName());
         }
         return expectedClass.cast(value);
     }
 
-    private IllegalArgumentException materializationFailure(AvroPlanNode node,
-            ValueLocation location, Object value, String detail) {
+    private IllegalArgumentException materializationFailure(AvroPlanNode node, LocationKind locationKind,
+            String locationName, int locationIndex, Object value, String detail) {
         String actualType = value == null ? "null" : value.getClass().getTypeName();
-        return new IllegalArgumentException(filePrefix() + "Cannot materialize " + location.description()
+        return new IllegalArgumentException(filePrefix() + "Cannot materialize "
+                + locationDescription(locationKind, locationName, locationIndex)
                 + " as " + targetType(node) + ": actual Java value type " + actualType
                 + " (" + detail + ")");
+    }
+
+    private static String locationDescription(LocationKind kind, String name, int index) {
+        return switch (kind) {
+            case ROOT_FIELD -> "field '" + name + "'";
+            case STRUCT_FIELD -> "struct field '" + name + "'";
+            case LIST_ELEMENT -> "list element " + index;
+            case MAP_VALUE -> "map value for key '" + name + "'";
+        };
     }
 
     /// Name the Avro type a value is being materialized as, adding the plan's kind

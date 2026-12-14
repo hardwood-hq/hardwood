@@ -56,6 +56,8 @@ final class RowGroupFlush {
     private volatile boolean stopped;
     /// Where chunks hand page bodies to idle workers; `null` where pages are not compressed.
     private final PageCompression handoff;
+    /// Bounded pool of non-humongous slabs reused across buffered chunks.
+    private final ChunkSink.SlabPool slabPool;
 
     /// A chunk encoded ahead of its turn: its metadata with chunk-relative offsets, and its bytes.
     private record Encoded(ColumnChunkBuffer.Flushed flushed, ChunkSink.Buffered bytes) {
@@ -63,9 +65,17 @@ final class RowGroupFlush {
 
     /// @param handOffPages whether idle workers compress page bodies the chunks hand off
     RowGroupFlush(ColumnChunkBuffer[] columns, FileSchema schema, boolean handOffPages) {
+        this(columns, schema, handOffPages, null, null);
+    }
+
+    RowGroupFlush(ColumnChunkBuffer[] columns, FileSchema schema, boolean handOffPages,
+                  PageCompression.BufferPool pageBuffers, ChunkSink.SlabPool slabPool) {
         this.columns = columns;
         this.schema = schema;
-        this.handoff = handOffPages ? new PageCompression() : null;
+        this.handoff = handOffPages
+                ? (pageBuffers != null ? new PageCompression(pageBuffers) : new PageCompression())
+                : null;
+        this.slabPool = slabPool;
         this.encoded = new ArrayList<>(columns.length);
         for (int c = 0; c < columns.length; c++) {
             encoded.add(new CompletableFuture<>());
@@ -108,7 +118,7 @@ final class RowGroupFlush {
     private void work() {
         for (int c = next.getAndIncrement(); c < columns.length; c = next.getAndIncrement()) {
             try {
-                encode(c, new ChunkSink.Buffered());
+                encode(c, new ChunkSink.Buffered(slabPool));
             }
             catch (Throwable t) {
                 // Recorded against the chunk, where the caller meets it in schema order.
@@ -140,7 +150,7 @@ final class RowGroupFlush {
                 break;
             }
             try {
-                encode(c, new ChunkSink.Buffered());
+                encode(c, new ChunkSink.Buffered(slabPool));
             }
             catch (Throwable t) {
                 // Recorded against chunk c; chunk d, which may be failing too, is reported first.
@@ -163,6 +173,9 @@ final class RowGroupFlush {
             return result;
         }
         catch (Throwable t) {
+            if (sink instanceof ChunkSink.Buffered buffered) {
+                buffered.release();
+            }
             encoded.get(c).completeExceptionally(t);
             throw t;
         }
@@ -183,7 +196,10 @@ final class RowGroupFlush {
         }
         int claimed = Math.min(next.getAndSet(columns.length), columns.length);
         for (int c = 0; c < claimed; c++) {
-            encoded.get(c).exceptionally(t -> null).join();
+            Encoded done = encoded.get(c).exceptionally(t -> null).join();
+            if (done != null && done.bytes() != null) {
+                done.bytes().release();
+            }
         }
     }
 

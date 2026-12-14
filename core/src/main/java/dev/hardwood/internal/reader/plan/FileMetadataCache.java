@@ -26,6 +26,7 @@ import dev.hardwood.internal.reader.footer.FileFooter;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader.FooterRead;
 import dev.hardwood.internal.schema.UnreadableGroups;
+import dev.hardwood.internal.thrift.FileMetaDataReader.ReadFooter;
 import dev.hardwood.jfr.FileOpenedEvent;
 import dev.hardwood.metadata.FileMetaData;
 import dev.hardwood.metadata.RowGroup;
@@ -547,31 +548,67 @@ public final class FileMetadataCache {
 
     /// One file's reusable, projection-independent state. Every component is
     /// parsed from that file's own footer, so none of them is ever absent.
-    ///
-    /// @param boundsReadability which of the file's columns have `min` / `max` bounds
-    ///        in an order this reader can read
-    /// @param unreadableGroups the groups of the file's schema whose columns no read may touch
-    public record PreparedFile(
-            InputFile inputFile,
-            FileMetaData metaData,
-            FileSchema schema,
-            List<RowGroup> rowGroups,
-            BoundsReadability boundsReadability,
-            UnreadableGroups unreadableGroups
-    ) {
-        public PreparedFile {
-            Objects.requireNonNull(inputFile, "inputFile");
-            Objects.requireNonNull(metaData, "metaData");
-            Objects.requireNonNull(schema, "schema");
-            Objects.requireNonNull(rowGroups, "rowGroups");
-            Objects.requireNonNull(boundsReadability, "boundsReadability");
-            Objects.requireNonNull(unreadableGroups, "unreadableGroups");
+    /// [BoundsReadability] is computed lazily on first access so unfiltered opens and scans avoid
+    /// initializing the pairing tables.
+    public static final class PreparedFile {
+
+        private final InputFile inputFile;
+        private final FileMetaData metaData;
+        private final FileSchema schema;
+        private final List<RowGroup> rowGroups;
+        private final ReadFooter readFooter;
+        private final UnreadableGroups unreadableGroups;
+        private volatile BoundsReadability boundsReadability;
+
+        private PreparedFile(InputFile inputFile, FileMetaData metaData, FileSchema schema,
+                             List<RowGroup> rowGroups, ReadFooter readFooter,
+                             UnreadableGroups unreadableGroups) {
+            this.inputFile = Objects.requireNonNull(inputFile, "inputFile");
+            this.metaData = Objects.requireNonNull(metaData, "metaData");
+            this.schema = Objects.requireNonNull(schema, "schema");
+            this.rowGroups = Objects.requireNonNull(rowGroups, "rowGroups");
+            this.readFooter = Objects.requireNonNull(readFooter, "readFooter");
+            this.unreadableGroups = Objects.requireNonNull(unreadableGroups, "unreadableGroups");
+        }
+
+        public InputFile inputFile() {
+            return inputFile;
+        }
+
+        public FileMetaData metaData() {
+            return metaData;
+        }
+
+        public FileSchema schema() {
+            return schema;
+        }
+
+        public List<RowGroup> rowGroups() {
+            return rowGroups;
+        }
+
+        public BoundsReadability boundsReadability() {
+            BoundsReadability result = boundsReadability;
+            if (result == null) {
+                synchronized (this) {
+                    result = boundsReadability;
+                    if (result == null) {
+                        result = BoundsReadability.of(schema, readFooter);
+                        boundsReadability = result;
+                    }
+                }
+            }
+            return result;
+        }
+
+        public UnreadableGroups unreadableGroups() {
+            return unreadableGroups;
         }
 
         static PreparedFile of(InputFile inputFile, FileFooter footer) {
             FileMetaData metaData = footer.metaData();
             return new PreparedFile(inputFile, metaData, footer.schema(), metaData.rowGroups(),
-                    BoundsReadability.of(footer.schema(), footer.readFooter()), footer.unreadableGroups());
+                    footer.readFooter(), footer.unreadableGroups());
         }
     }
 }

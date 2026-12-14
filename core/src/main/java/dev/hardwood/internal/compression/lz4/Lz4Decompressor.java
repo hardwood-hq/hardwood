@@ -14,7 +14,6 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.compression.Decompressor;
 import dev.hardwood.internal.compression.HeapCopies;
 import dev.hardwood.reader.ParquetReadException;
-import net.jpountz.lz4.LZ4Factory;
 import net.jpountz.lz4.LZ4SafeDecompressor;
 
 /// Decompressor for LZ4 compressed data.
@@ -30,7 +29,7 @@ public class Lz4Decompressor implements Decompressor {
     private final LZ4SafeDecompressor safeDecompressor;
 
     public Lz4Decompressor() {
-        this.safeDecompressor = LZ4Factory.fastestInstance().safeDecompressor();
+        this.safeDecompressor = Lz4Factories.safeDecompressor();
     }
 
     @Override

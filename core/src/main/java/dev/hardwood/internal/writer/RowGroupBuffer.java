@@ -63,6 +63,10 @@ public final class RowGroupBuffer {
     private int rowCount;
     /// Holds each row group to its declared sort order; `null` where none is declared.
     private final SortOrderCheck sortOrder;
+    /// Reusable pools shared across row groups of this writer to eliminate per-page humongous
+    /// buffer churn during multi-threaded page compression and buffered chunk encoding.
+    private final PageCompression.BufferPool pageBuffers = new PageCompression.BufferPool();
+    private final ChunkSink.SlabPool chunkSlabs;
     private long peakRetainedBytes;
 
     /// Writes out and resets the buffered row group, which [RowGroupBuffer#append] calls to cut
@@ -111,6 +115,7 @@ public final class RowGroupBuffer {
         this.sliceRecords = recordsPerSlice(columns.length);
         this.targetBytes = rowGroupBufferTargetBytes;
         this.targetRows = (int) Math.min(rowGroupTargetRows, maxRows(storeCapacity));
+        this.chunkSlabs = ChunkSink.SlabPool.forRowGroupTarget(rowGroupBufferTargetBytes);
         // An equal share each, so the whole schema's buffers start at one row group's worth
         // however many columns it has.
         long budgetBytesPerColumn = rowGroupBufferTargetBytes / columns.length;
@@ -367,7 +372,8 @@ public final class RowGroupBuffer {
     ///        chunks still being encoded
     public FlushedRowGroup flushTo(OutputFile out, ExecutorService executor, int workers, boolean handOffPages)
             throws IOException {
-        List<ColumnChunkBuffer.Flushed> written = new RowGroupFlush(columns, schema, handOffPages).writeTo(out, executor, workers);
+        List<ColumnChunkBuffer.Flushed> written = new RowGroupFlush(columns, schema, handOffPages,
+                pageBuffers, chunkSlabs).writeTo(out, executor, workers);
         List<ColumnChunk> chunks = new ArrayList<>(columns.length);
         List<ColumnIndex> columnIndexes = new ArrayList<>(columns.length);
         List<OffsetIndex> offsetIndexes = new ArrayList<>(columns.length);

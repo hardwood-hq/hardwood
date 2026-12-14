@@ -12,7 +12,6 @@ import java.nio.ByteBuffer;
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.compression.Decompressor;
 import dev.hardwood.reader.ParquetReadException;
-import net.jpountz.lz4.LZ4Factory;
 import net.jpountz.lz4.LZ4SafeDecompressor;
 
 /// Decompressor for LZ4_RAW compressed data (standard LZ4 block format).
@@ -28,7 +27,7 @@ public class Lz4RawDecompressor implements Decompressor {
     private final LZ4SafeDecompressor decompressor;
 
     public Lz4RawDecompressor() {
-        this.decompressor = LZ4Factory.fastestInstance().safeDecompressor();
+        this.decompressor = Lz4Factories.safeDecompressor();
     }
 
     @Override

@@ -714,4 +714,95 @@ class ParquetReaderCompatTest {
             assertThat(count).isEqualTo(300);
         }
     }
+
+    @Test
+    void testSimpleGroupAllPrimitivesNullsAndSnapshotRetention(@TempDir File dir) throws Exception {
+        File file = new File(dir, "all_primitives_snapshot.parquet");
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("i32", PhysicalType.INT32, RepetitionType.OPTIONAL)
+                .primitive("i64", PhysicalType.INT64, RepetitionType.OPTIONAL)
+                .primitive("f32", PhysicalType.FLOAT, RepetitionType.OPTIONAL)
+                .primitive("f64", PhysicalType.DOUBLE, RepetitionType.OPTIONAL)
+                .primitive("flag", PhysicalType.BOOLEAN, RepetitionType.OPTIONAL)
+                .primitive("txt", LogicalType.string(), RepetitionType.OPTIONAL)
+                .primitive("bin", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL)
+                .build();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file.toPath()), schema)) {
+            writer.rowWriter().writeRow(row -> row
+                    .setInt("i32", Integer.MIN_VALUE)
+                    .setLong("i64", Long.MAX_VALUE)
+                    .setFloat("f32", -0.0f)
+                    .setDouble("f64", Double.NaN)
+                    .setBoolean("flag", true)
+                    .setString("txt", "hello-utf8")
+                    .setBinary("bin", new byte[] { 1, 2, 3 }));
+            writer.rowWriter().writeRow(row -> row
+                    .setNull("i32")
+                    .setNull("i64")
+                    .setNull("f32")
+                    .setNull("f64")
+                    .setNull("flag")
+                    .setNull("txt")
+                    .setNull("bin"));
+            writer.rowWriter().writeRow(row -> row
+                    .setInt("i32", 42_000)
+                    .setLong("i64", -9_876_543_210L)
+                    .setFloat("f32", Float.MAX_VALUE)
+                    .setDouble("f64", -123.456)
+                    .setBoolean("flag", false)
+                    .setString("txt", "row-3")
+                    .setBinary("bin", new byte[] { 9, 8 }));
+        }
+
+        List<Group> snapshots = new ArrayList<>();
+        try (ParquetReader<Group> reader = ParquetReader.builder(new GroupReadSupport(), new Path(file.getPath()))
+                .build()) {
+            Group g;
+            while ((g = reader.read()) != null) {
+                snapshots.add(g);
+            }
+        }
+
+        // Verify snapshots remain valid after reader is closed
+        assertThat(snapshots).hasSize(3);
+
+        Group r0 = snapshots.get(0);
+        assertThat(r0.getInteger(0, 0)).isEqualTo(Integer.MIN_VALUE);
+        assertThat(r0.getLong(1, 0)).isEqualTo(Long.MAX_VALUE);
+        assertThat(Float.floatToRawIntBits(r0.getFloat(2, 0))).isEqualTo(Float.floatToRawIntBits(-0.0f));
+        assertThat(r0.getDouble(3, 0)).isNaN();
+        assertThat(r0.getBoolean(4, 0)).isTrue();
+        assertThat(r0.getString(5, 0)).isEqualTo("hello-utf8");
+        assertThat(r0.getBinary(6, 0).getBytes()).containsExactly(1, 2, 3);
+        for (int i = 0; i < 7; i++) {
+            assertThat(r0.getFieldRepetitionCount(i)).isEqualTo(1);
+        }
+
+        Group r1 = snapshots.get(1);
+        for (int i = 0; i < 7; i++) {
+            assertThat(r1.getFieldRepetitionCount(i)).isZero();
+        }
+        assertThat(r1.getInteger(0, 0)).isZero();
+        assertThat(r1.getLong(1, 0)).isZero();
+        assertThat(r1.getFloat(2, 0)).isZero();
+        assertThat(r1.getDouble(3, 0)).isZero();
+        assertThat(r1.getBoolean(4, 0)).isFalse();
+        assertThat(r1.getString(5, 0)).isNull();
+        assertThat(r1.getBinary(6, 0)).isNull();
+
+        Group r2 = snapshots.get(2);
+        assertThat(r2.getInteger("i32", 0)).isEqualTo(42_000);
+        assertThat(r2.getLong("i64", 0)).isEqualTo(-9_876_543_210L);
+        assertThat(r2.getFloat("f32", 0)).isEqualTo(Float.MAX_VALUE);
+        assertThat(r2.getDouble("f64", 0)).isEqualTo(-123.456);
+        assertThat(r2.getBoolean("flag", 0)).isFalse();
+        assertThat(r2.getString("txt", 0)).isEqualTo("row-3");
+        assertThat(r2.getBinary("bin", 0).getBytes()).containsExactly(9, 8);
+
+        // Non-repeated index != 0 and wrong-type getter checks
+        assertThatThrownBy(() -> r0.getInteger(0, 1)).isInstanceOf(IndexOutOfBoundsException.class);
+        assertThatThrownBy(() -> r1.getInteger(0, 1)).isInstanceOf(IndexOutOfBoundsException.class);
+        assertThatThrownBy(() -> r0.getInteger(1, 0)).isInstanceOf(ClassCastException.class);
+        assertThatThrownBy(() -> r0.getLong(0, 0)).isInstanceOf(ClassCastException.class);
+    }
 }

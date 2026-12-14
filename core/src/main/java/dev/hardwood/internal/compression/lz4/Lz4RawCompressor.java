@@ -10,8 +10,8 @@ package dev.hardwood.internal.compression.lz4;
 import java.util.Arrays;
 
 import dev.hardwood.internal.compression.Compressor;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import net.jpountz.lz4.LZ4Compressor;
-import net.jpountz.lz4.LZ4Factory;
 
 /// [Compressor] for the LZ4_RAW codec, the inverse of [Lz4RawDecompressor].
 ///
@@ -26,14 +26,14 @@ public class Lz4RawCompressor implements Compressor {
 
     /// Compresses through the fast compressor.
     public Lz4RawCompressor() {
-        this.compressor = LZ4Factory.fastestInstance().fastCompressor();
+        this.compressor = Lz4Factories.fastCompressor();
     }
 
     /// Compresses through the high compressor.
     ///
     /// @param level a level within `CompressionLevels`' range for `LZ4_RAW`
     public Lz4RawCompressor(int level) {
-        this.compressor = LZ4Factory.fastestInstance().highCompressor(level);
+        this.compressor = Lz4Factories.highCompressor(level);
     }
 
     @Override
@@ -41,6 +41,16 @@ public class Lz4RawCompressor implements Compressor {
         byte[] output = new byte[compressor.maxCompressedLength(length)];
         int written = compressor.compress(data, offset, length, output, 0, output.length);
         return Arrays.copyOf(output, written);
+    }
+
+    @Override
+    public int compressInto(byte[] data, int offset, int length, ByteArrayBuilder out) {
+        int maxLen = compressor.maxCompressedLength(length);
+        out.reset();
+        out.ensureCapacity(maxLen);
+        int written = compressor.compress(data, offset, length, out.array(), 0, maxLen);
+        out.setLength(written);
+        return written;
     }
 
     @Override

@@ -7,6 +7,8 @@
  */
 package dev.hardwood.internal.reader.footer;
 
+import java.util.function.Supplier;
+
 import dev.hardwood.internal.predicate.BoundsReadability;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 
@@ -29,12 +31,14 @@ public final class FileColumnOrdinals {
     private final int[] fileOrdinals;
     private final ResolvedPredicate filter;
     private final BoundsReadability boundsReadability;
+    private final Supplier<BoundsReadability> boundsReadabilitySupplier;
 
     private FileColumnOrdinals(int[] fileOrdinals, ResolvedPredicate filter,
-            BoundsReadability boundsReadability) {
+            BoundsReadability boundsReadability, Supplier<BoundsReadability> boundsReadabilitySupplier) {
         this.fileOrdinals = fileOrdinals;
         this.filter = filter;
         this.boundsReadability = boundsReadability;
+        this.boundsReadabilitySupplier = boundsReadabilitySupplier;
     }
 
     /// Mapping for the reference file itself, whose leaf ordinals are the reference
@@ -45,11 +49,22 @@ public final class FileColumnOrdinals {
     /// @param boundsReadability the reference file's bounds readability
     public static FileColumnOrdinals identity(int referenceLeafCount, ResolvedPredicate filter,
             BoundsReadability boundsReadability) {
+        return identity(referenceLeafCount, filter, boundsReadability, null);
+    }
+
+    /// Mapping for the reference file itself, resolving bounds readability lazily on first access.
+    public static FileColumnOrdinals identityLazy(int referenceLeafCount, ResolvedPredicate filter,
+            Supplier<BoundsReadability> boundsReadabilitySupplier) {
+        return identity(referenceLeafCount, filter, null, boundsReadabilitySupplier);
+    }
+
+    private static FileColumnOrdinals identity(int referenceLeafCount, ResolvedPredicate filter,
+            BoundsReadability boundsReadability, Supplier<BoundsReadability> boundsReadabilitySupplier) {
         int[] ordinals = new int[referenceLeafCount];
         for (int i = 0; i < referenceLeafCount; i++) {
             ordinals[i] = i;
         }
-        return new FileColumnOrdinals(ordinals, filter, boundsReadability);
+        return new FileColumnOrdinals(ordinals, filter, boundsReadability, boundsReadabilitySupplier);
     }
 
     /// Mapping for a file whose leaf order may differ from the reference schema.
@@ -62,7 +77,16 @@ public final class FileColumnOrdinals {
             BoundsReadability boundsReadability) {
         return new FileColumnOrdinals(fileOrdinals,
                 filter == null ? null : ResolvedPredicate.remapColumns(filter, fileOrdinals),
-                boundsReadability);
+                boundsReadability, null);
+    }
+
+    /// Mapping for a file whose leaf order may differ from the reference schema, resolving bounds
+    /// readability lazily on first access.
+    public static FileColumnOrdinals ofLazy(int[] fileOrdinals, ResolvedPredicate filter,
+            Supplier<BoundsReadability> boundsReadabilitySupplier) {
+        return new FileColumnOrdinals(fileOrdinals,
+                filter == null ? null : ResolvedPredicate.remapColumns(filter, fileOrdinals),
+                null, boundsReadabilitySupplier);
     }
 
     /// This file's leaf ordinal for a reference schema leaf ordinal — the index to
@@ -88,6 +112,6 @@ public final class FileColumnOrdinals {
     /// Which of this file's leaves carry bounds this reader can read, by this file's ordinals —
     /// the ones [#filter] and [#fileOrdinal] speak in.
     public BoundsReadability boundsReadability() {
-        return boundsReadability;
+        return boundsReadabilitySupplier != null ? boundsReadabilitySupplier.get() : boundsReadability;
     }
 }
