@@ -366,34 +366,19 @@ the `logicalType` is `UNKNOWN`: then the `converted_type` decides. parquet-java 
 columns in that form, as `converted_type = INTERVAL` beside `logicalType = UNKNOWN`, and they read
 as `INTERVAL`.
 
-The MAP group annotation has two legacy forms too: some older parquet-mr / Hive / Impala files annotate
-only the inner repeated `key_value` group with `MAP_KEY_VALUE` and leave the outer group unannotated,
-and others annotate a required or optional outer group with `MAP_KEY_VALUE` over an unannotated
-repeated group. Hardwood recognizes both forms as a map, so `getMap` returns a `PqMap` and the group's
-`SchemaNode.GroupNode.isMap()` reports `true` (with `logicalType()` returning a `MapType`), exactly as
-for the modern `MAP` annotation.
+The legacy MAP encodings, with `MAP_KEY_VALUE` on the outer group or on the inner repeated group in
+place of a `MAP` annotation, read as maps: `getMap` returns a `PqMap` and `GroupNode.isMap()` reports
+`true`, as for the modern annotation.
 
 ## Legacy list encodings
 
-Lists predate the modern `LIST`-annotated three-level group and appear in older files in two legacy
-forms. Hardwood reads both as lists, so `getList` returns a `PqList` with no caller-side opt-in:
+The legacy list encodings read as lists, so `getList` returns a `PqList`:
 
-- **Unannotated repeated field.** A `REPEATED` field carrying no `LIST`/`MAP` annotation is a required
-  list of required elements whose element type is the field itself. A repeated primitive reads as a
-  list of scalars (`getList("foo").ints()`); a repeated group reads as a list of structs
-  (`getList("foo").structs()`). A repeated group whose only child is a repeated `MAP_KEY_VALUE`
-  group reads as a list of maps (`getList("attrs").maps()`), and `getFileSchema()` reports the group
-  as a map. A repeated group outside a `LIST` or `MAP` group that carries an annotation of its own,
-  such as `MAP_KEY_VALUE`, `LIST` or `MAP`, reads as the same group without that annotation:
-  Hardwood drops the annotation, logging a warning, and `getFileSchema()` reports the group as it
-  would the unannotated one. Such a group annotated `VARIANT` keeps its annotation in
-  `getFileSchema()`; building a reader whose projection includes one of its columns raises an
-  `UnsupportedOperationException` naming the group, and reads of the other columns succeed. A
-  filter on the group or its columns is rejected as on any repeated column (see
-  [Query Controls](query-controls.md)).
-- **Two-level `LIST` group.** A `LIST`-annotated group whose repeated child is the element directly,
-  with no intermediate `list` wrapper. Hardwood applies the parquet-format
-  [backward-compatibility rules](https://parquet.apache.org/docs/file-format/types/logicaltypes/#backward-compatibility-rules)
-  to resolve the element: a repeated group with multiple fields, a repeated group named `array` or
-  `<list>_tuple`, or a repeated group whose single field is itself repeated is the element struct;
-  otherwise the repeated group's single child is the element.
+- **Unannotated repeated field.** A `REPEATED` field outside a `LIST` or `MAP` group is a required
+  list of required elements of the field's own type: `getList("foo").ints()` for a repeated
+  primitive, `.structs()` for a repeated group, `.maps()` for a repeated legacy map. An annotation
+  on such a group is ignored, except `VARIANT`: a read that projects one of that group's columns
+  fails with an `UnsupportedOperationException`.
+- **Two-level `LIST` group.** A `LIST` group whose repeated child is the element itself, without the
+  `list` wrapper. The element is resolved by the format's
+  [backward-compatibility rules](https://parquet.apache.org/docs/file-format/types/logicaltypes/#backward-compatibility-rules).
