@@ -1,14 +1,14 @@
 ---
 name: hardwood-quick-vs-nightly
-description: Time a Hardwood branch on a homelab benchmarking box (the N300 by default, or ryzen-9950x), with the quick regression profile or with one or more named regression benchmarks, and compare it with the latest nightly results of the same machine, as a table of latest nightly value (with its commit), this run and the delta per contender. Use whenever the user asks to "run the quick profile", "check my branch for regressions", "compare against nightly", "quick vs nightly", "how does this branch compare with main's nightly numbers", "run the nested (or filter, s3, …) benchmark against nightly", or wants a regression check of committed work before opening or merging a PR.
+description: Time a Hardwood branch on a homelab benchmarking box (ryzen-9950x by default, or the N300), with the quick regression profile or with one or more named regression benchmarks, and compare it with the latest nightly results of the same machine, as a table of latest nightly value (with its commit), this run and the delta per contender. Use whenever the user asks to "run the quick profile", "check my branch for regressions", "compare against nightly", "quick vs nightly", "how does this branch compare with main's nightly numbers", "run the nested (or filter, s3, …) benchmark against nightly", or wants a regression check of committed work before opening or merging a PR.
 ---
 
 # Quick profile against the nightly history
 
 Times the committed `HEAD` of the current Hardwood checkout on a benchmarking box, then shows
 each contender against the latest nightly value of the same contender, definition and machine
-from `hardwood-benchmark-results`. The box is the N300 unless the user names `ryzen-9950x`
-(AVX-512, 16 cores); either box compares only with its own nightly history. A snapshot build of a new commit takes up to 3 minutes (about
+from `hardwood-benchmark-results`. The box is `ryzen-9950x` unless the user names the N300
+(AVX2 only, 8 E-cores); either box compares only with its own nightly history. A snapshot build of a new commit takes up to 3 minutes (about
 30 seconds when the box's checkout is close to it); then, in the quick profile, which measures
 each contender as its nightly preset does but in one fork and without gates:
 
@@ -37,10 +37,12 @@ each contender as its nightly preset does but in one fork and without gates:
 
 How the regression suite works, and what a contender, epoch and machine epoch are, is in
 hardwood-benchmarks' `_designs/REGRESSION_SUITE.md`. The box's access, layout and sharing
-rules are the `n300-profiling` skill's, and hold for `ryzen-9950x` too; follow them.
+rules are the `homelab-profiling` skill's; follow them.
 
 **The box.** `build@<box>`, by its name (`n300` or `ryzen-9950x`), never an address; key
 `/workspace/_tmp/<box>-claude`. If the name doesn't resolve or the key is missing, ask the user.
+A fresh container has no `known_hosts`: the push in step 2 accepts a first host key
+(`accept-new`, which still refuses a changed one), so the later SSH calls find it.
 
 ## What it compares, and what it does not
 
@@ -69,8 +71,8 @@ rules are the `n300-profiling` skill's, and hold for `ryzen-9950x` too; follow t
    branch):
 
    ```sh
-   BOX=n300; K=/workspace/_tmp/$BOX-claude
-   GIT_SSH_COMMAND="ssh -i $K -o IdentitiesOnly=yes" git push -f "build@$BOX:projects/hardwood" HEAD:refs/heads/quick-vs-nightly
+   BOX=ryzen-9950x; K=/workspace/_tmp/$BOX-claude
+   GIT_SSH_COMMAND="ssh -i $K -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git push -f "build@$BOX:projects/hardwood" HEAD:refs/heads/quick-vs-nightly
    ```
 
 3. **Copy the script and start it as a unit of its own**, then poll its log. A transient system
