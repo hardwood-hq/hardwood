@@ -32,6 +32,8 @@
 
   <properties>
     <flink.version>2.3.0</flink.version>
+    <!-- the native S3 plugin the ITs load; set it to test a build of another Flink version -->
+    <flink-s3-fs-native.version>${flink.version}</flink-s3-fs-native.version>
   </properties>
 
   <dependencyManagement>
@@ -208,11 +210,16 @@
               <goal>copy</goal>
             </goals>
             <configuration>
+              <!-- one fixed file name per plugin, always overwritten, so that switching versions
+                   leaves no second jar of the plugin behind -->
+              <stripVersion>true</stripVersion>
+              <overWriteReleases>true</overWriteReleases>
+              <overWriteSnapshots>true</overWriteSnapshots>
               <artifactItems>
                 <artifactItem>
                   <groupId>org.apache.flink</groupId>
                   <artifactId>flink-s3-fs-native</artifactId>
-                  <version>${flink.version}</version>
+                  <version>${flink-s3-fs-native.version}</version>
                   <outputDirectory>${project.build.directory}/flink-plugins/native/s3-fs-native</outputDirectory>
                 </artifactItem>
                 <artifactItem>

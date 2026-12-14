@@ -20,6 +20,11 @@ import java.util.concurrent.Future;
 
 import org.apache.flink.core.fs.Path;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import dev.hardwood.flink.StreamOnlyFileSystem;
+import dev.hardwood.flink.StreamOnlyFileSystem.Streams;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -31,8 +36,18 @@ class FlinkInputFileTest {
 
     @Test
     void readsRangesConcurrently() throws Exception {
+        readsRangesConcurrently(path());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Streams.class)
+    void readsRangesConcurrentlyThroughEachKindOfStream(Streams streams) throws Exception {
+        readsRangesConcurrently(StreamOnlyFileSystem.of(path(), streams));
+    }
+
+    private static void readsRangesConcurrently(Path path) throws Exception {
         byte[] content = Files.readAllBytes(FIXTURE.toPath());
-        try (FlinkInputFile file = open(content.length)) {
+        try (FlinkInputFile file = open(path, content.length)) {
             assertThat(file.length()).isEqualTo(content.length);
             try (ExecutorService threads = Executors.newFixedThreadPool(8)) {
                 List<Future<?>> reads = new ArrayList<>();
@@ -82,7 +97,11 @@ class FlinkInputFileTest {
     }
 
     private static FlinkInputFile open(long length) throws Exception {
-        FlinkInputFile file = new FlinkInputFile(path(), length, 0);
+        return open(path(), length);
+    }
+
+    private static FlinkInputFile open(Path path, long length) throws Exception {
+        FlinkInputFile file = new FlinkInputFile(path, length, 0);
         file.open();
         return file;
     }

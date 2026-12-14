@@ -98,7 +98,8 @@ that of `narrow` locally and narrows on S3A (3.24x to 2.91x); where the read dec
 - `FlinkHadoopS3IT` runs on Java 21 to 23 only and is skipped by the Java 25 build. Failsafe
   can fork the test JVM on Java 21 (`-Djvm=.../bin/java`) while Maven runs on 25; a CI step
   doing so would run it.
-- The native file system: implement `ByteBufferReadable` in `NativeS3InputStream` with a
-  bounded GET (upstream; no Flink issue or PR asks for it as of 2026-11-26, FLINK-39603 in
-  2.4.0 only skips forward within the read buffer), and read through `ByteBufferReadable` in
-  `FlinkInputFile` where a stream implements it.
+- The native file system: `ByteBufferReadable` with a bounded GET in `NativeS3InputStream`
+  is FLINK-41880 (branch `FLINK-41880` of the fork, not yet released). `FlinkInputFile` reads
+  through `ByteBufferReadable` where a stream implements it; `-Dflink-s3-fs-native.version`
+  points the ITs at a build of the patched plugin. Once a Flink release carries it, raise
+  `flink.version`.

@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
+import org.apache.flink.core.fs.ByteBufferReadable;
 import org.apache.flink.core.fs.FSDataInputStream;
 import org.apache.flink.core.fs.FileSystem;
 import org.apache.flink.core.fs.Path;
@@ -26,9 +27,15 @@ import dev.hardwood.InputFile;
 ///
 /// A Flink input stream has one position and serves one reader at a time, while Hardwood
 /// reads ranges of a file concurrently. Each [#readRange] therefore takes an open stream
-/// from a pool, or opens one if none is free, seeks it, reads the range and returns the
-/// stream to the pool. A stream whose read failed is closed instead. The pool grows to the
-/// number of ranges read at once and is closed with the file.
+/// from a pool, or opens one if none is free, reads the range and returns the stream to the
+/// pool. A stream whose read failed is closed instead. The pool grows to the number of ranges
+/// read at once and is closed with the file. [ByteBufferReadable] does not promise that one
+/// stream serves concurrent reads, so streams are pooled for those too.
+///
+/// A stream that is [ByteBufferReadable] reads the range positionally, which lets the file
+/// system fetch exactly the range: a bounded request on an object store, where a seek
+/// followed by a read opens a request that runs to the end of the object. Any other stream
+/// is seeked and read.
 ///
 /// The length and modification time come from the split, so opening a file makes no
 /// request of its own.
@@ -69,16 +76,13 @@ public final class FlinkInputFile implements InputFile {
         if (stream == null) {
             stream = fileSystem.open(path);
         }
-        byte[] bytes = new byte[length];
+        ByteBuffer buffer = ByteBuffer.allocate(length);
         try {
-            stream.seek(offset);
-            for (int read = 0; read < length;) {
-                int n = stream.read(bytes, read, length - read);
-                if (n < 0) {
-                    throw new EOFException("End of " + path + " at " + (offset + read) + ", reading " + length
-                            + " bytes from " + offset);
-                }
-                read += n;
+            if (stream instanceof ByteBufferReadable positional) {
+                readPositionally(positional, offset, buffer);
+            }
+            else {
+                readAfterSeek(stream, offset, buffer.array());
             }
         }
         catch (IOException | RuntimeException e) {
@@ -86,7 +90,42 @@ public final class FlinkInputFile implements InputFile {
             throw e;
         }
         release(stream);
-        return ByteBuffer.wrap(bytes);
+        return buffer.clear();
+    }
+
+    /// Fills `buffer` with the bytes from `offset` on. Some implementations write from the
+    /// start of the buffer's array whatever its position, and do not advance the position, so
+    /// the position is set before each call and advanced by the count each call returns.
+    private void readPositionally(ByteBufferReadable stream, long offset, ByteBuffer buffer) throws IOException {
+        int length = buffer.capacity();
+        for (int read = 0; read < length;) {
+            buffer.limit(length).position(read);
+            int n = stream.read(offset + read, buffer);
+            if (n < 0) {
+                throw endOfFile(offset, read, length);
+            }
+            if (n == 0) {
+                throw new IOException("Positional read of " + path + " at " + (offset + read)
+                        + " returned no bytes, reading " + length + " bytes from " + offset);
+            }
+            read += n;
+        }
+    }
+
+    private void readAfterSeek(FSDataInputStream stream, long offset, byte[] bytes) throws IOException {
+        stream.seek(offset);
+        for (int read = 0; read < bytes.length;) {
+            int n = stream.read(bytes, read, bytes.length - read);
+            if (n < 0) {
+                throw endOfFile(offset, read, bytes.length);
+            }
+            read += n;
+        }
+    }
+
+    private EOFException endOfFile(long offset, int read, int length) {
+        return new EOFException("End of " + path + " at " + (offset + read) + ", reading " + length
+                + " bytes from " + offset);
     }
 
     /// Returns `stream` to the pool, or closes it if the file was closed meanwhile.
