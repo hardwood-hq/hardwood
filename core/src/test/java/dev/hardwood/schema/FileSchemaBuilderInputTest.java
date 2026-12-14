@@ -180,7 +180,12 @@ class FileSchemaBuilderInputTest {
         assertThatThrownBy(() -> FileSchema.builder("s").struct("p", RepetitionType.OPTIONAL, p -> p
                 .map("m", RepetitionType.OPTIONAL, k -> k.primitive(PhysicalType.INT32), value -> { })))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Must declare the value of p.m");
+                .hasMessage("The value lambda of MAP p.m declares nothing; call a verb such as primitive(...) on the builder it receives");
+        assertThatThrownBy(() -> FileSchema.builder("s").map("m", RepetitionType.OPTIONAL,
+                key -> key.primitive(LogicalType.string()),
+                value -> value.list(RepetitionType.OPTIONAL, element -> LogicalType.string())))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The element lambda of LIST m.key_value.value declares nothing; call a verb such as primitive(...) on the builder it receives");
         assertThatThrownBy(() -> FileSchema.builder("s").struct("p", RepetitionType.OPTIONAL, p -> p
                 .primitive("x", PhysicalType.INT32, RepetitionType.REQUIRED, col -> col.fieldId(1).fieldId(2))))
                 .isInstanceOf(IllegalArgumentException.class)

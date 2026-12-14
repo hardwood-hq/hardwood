@@ -296,7 +296,7 @@ class FileSchemaAnnotatedPrimitiveTest {
                 .map("m", RepetitionType.OPTIONAL, k -> { },
                         v -> v.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Must declare the key of m");
+                .hasMessage("The key lambda of MAP m declares nothing; call a verb such as primitive(...) on the builder it receives");
         assertThatThrownBy(() -> FileSchema.builder("schema")
                 .map("m", RepetitionType.OPTIONAL, k -> {
                     k.primitive(PhysicalType.INT32);
