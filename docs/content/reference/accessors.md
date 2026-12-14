@@ -366,9 +366,10 @@ the `logicalType` is `UNKNOWN`: then the `converted_type` decides. parquet-java 
 columns in that form, as `converted_type = INTERVAL` beside `logicalType = UNKNOWN`, and they read
 as `INTERVAL`.
 
-The MAP group annotation has a legacy form too: some older parquet-mr / Hive / Impala files annotate
-only the inner repeated `key_value` group with `MAP_KEY_VALUE` and leave the outer group unannotated.
-Hardwood recognizes this form as a map, so `getMap` returns a `PqMap` and the group's
+The MAP group annotation has two legacy forms too: some older parquet-mr / Hive / Impala files annotate
+only the inner repeated `key_value` group with `MAP_KEY_VALUE` and leave the outer group unannotated,
+and others annotate a required or optional outer group with `MAP_KEY_VALUE` over an unannotated
+repeated group. Hardwood recognizes both forms as a map, so `getMap` returns a `PqMap` and the group's
 `SchemaNode.GroupNode.isMap()` reports `true` (with `logicalType()` returning a `MapType`), exactly as
 for the modern `MAP` annotation.
 

@@ -411,7 +411,7 @@ public class FileSchema {
                         name,
                         repType,
                         element.convertedType(),
-                        effectiveGroupLogicalType(element.logicalType(), groupChildren),
+                        effectiveGroupLogicalType(element, repType, groupChildren),
                         groupChildren,
                         defLevel,
                         repLevel,
@@ -443,19 +443,29 @@ public class FileSchema {
     }
 
     /// Resolve the effective logical type of a group element. The modern
-    /// `logicalType()` wins when present. Otherwise, recognise the legacy MAP
-    /// encoding in which only the inner repeated `key_value` group carries the
-    /// `MAP_KEY_VALUE` converted type, with no `MAP` annotation on the outer
-    /// group. Older parquet-mr / Hive / Impala writers emit this form; surfacing
-    /// it as a [LogicalType.MapType] lets the rest of the reader treat it
-    /// identically to a MAP-annotated group.
+    /// `logicalType()` wins when present. Otherwise, recognise the two legacy MAP
+    /// encodings that carry the `MAP_KEY_VALUE` converted type and no `MAP`
+    /// annotation: on the inner repeated `key_value` group under an unannotated
+    /// outer group, as older parquet-mr / Hive / Impala writers emit, and on the
+    /// outer group itself, which the format says to handle as a `MAP`-annotated
+    /// group where no `MAP` group contains it. Surfacing either as a
+    /// [LogicalType.MapType] lets the rest of the reader treat it identically to a
+    /// MAP-annotated group.
+    ///
+    /// The outer form is recognised only on a group of a map's shape, a required
+    /// or optional group whose only child is a repeated group: a repeated group
+    /// annotated `MAP_KEY_VALUE` is either the `key_value` group of a map or, outside
+    /// one, has lost the annotation to `BareRepeatedGroups`, and a group of any other
+    /// shape reads as the struct it is in structure.
     ///
     /// @see <a href="https://github.com/apache/parquet-format/blob/master/LogicalTypes.md#maps">Parquet LogicalTypes – Maps backward-compatibility rules</a>
-    private static LogicalType effectiveGroupLogicalType(LogicalType annotation, List<SchemaNode> children) {
-        if (annotation != null) {
-            return annotation;
+    private static LogicalType effectiveGroupLogicalType(SchemaElement element, RepetitionType repetition,
+                                                         List<SchemaNode> children) {
+        if (element.logicalType() != null) {
+            return element.logicalType();
         }
-        if (hasMapKeyValueChild(children)) {
+        if (hasMapKeyValueChild(children)
+                || isMapKeyValueOuterGroup(element.convertedType(), repetition, children)) {
             return LogicalType.map();
         }
         return null;
@@ -469,6 +479,17 @@ public class FileSchema {
                 && children.get(0) instanceof SchemaNode.GroupNode child
                 && child.repetitionType() == RepetitionType.REPEATED
                 && child.convertedType() == ConvertedType.MAP_KEY_VALUE;
+    }
+
+    /// Returns true if a group annotated `converted` is the outer group of a legacy MAP that
+    /// carries `MAP_KEY_VALUE` itself: required or optional, its only child a REPEATED group.
+    private static boolean isMapKeyValueOuterGroup(ConvertedType converted, RepetitionType repetition,
+                                                   List<SchemaNode> children) {
+        return converted == ConvertedType.MAP_KEY_VALUE
+                && repetition != RepetitionType.REPEATED
+                && children.size() == 1
+                && children.get(0) instanceof SchemaNode.GroupNode child
+                && child.repetitionType() == RepetitionType.REPEATED;
     }
 
     @Override

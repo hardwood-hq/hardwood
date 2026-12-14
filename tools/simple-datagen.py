@@ -4476,8 +4476,14 @@ _map_data = pa.Table.from_pylist([
 pq.write_table(_map_data, _map_ann_base, use_dictionary=False, compression=None, data_page_version='1.0')
 strip_converted_type(_map_ann_base, 'core/src/test/resources/map_annotation_modern_only_test.parquet', 'attrs')
 annotate_map_as_legacy_key_value(_map_ann_base, 'core/src/test/resources/map_annotation_legacy_key_value_test.parquet', 'attrs')
+# MAP_KEY_VALUE on the outer group instead, the inner group unannotated: the
+# format's example of a MAP_KEY_VALUE group outside a MAP group, which a reader
+# handles as a MAP-annotated group (hardwood-hq/hardwood#2013).
+_map_outer_kv = 'core/src/test/resources/map_annotation_legacy_outer_key_value_test.parquet'
+shutil.copyfile(_map_ann_base, _map_outer_kv)
+annotate_group_at_path(_map_outer_kv, ['attrs'], converted_type='MAP_KEY_VALUE')
 
-print("\nGenerated map_annotation_both/modern_only/legacy_key_value_test.parquet:")
+print("\nGenerated map_annotation_both/modern_only/legacy_key_value/legacy_outer_key_value_test.parquet:")
 print("  - Schema: id INT32, attrs MAP<STRING, INT32>")
 
 # =====================================================================

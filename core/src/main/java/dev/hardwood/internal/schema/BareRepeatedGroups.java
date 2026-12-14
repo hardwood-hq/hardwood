@@ -39,8 +39,10 @@ import dev.hardwood.schema.FileSchema;
 ///
 /// Whether a group is inside a `LIST` or `MAP` group follows [FileSchema#fromSchemaElements]:
 /// a group whose only child is a repeated `MAP_KEY_VALUE` group, and which carries no logical
-/// type, reads as a legacy `MAP`, so that child is not bare. A bare repeated group of that shape
-/// keeps its inferred `MAP`: it is a list whose element is a legacy map.
+/// type, reads as a legacy `MAP`, as does a required or optional group annotated `MAP_KEY_VALUE`
+/// itself whose only child is a repeated group, so that child is not bare. A bare repeated group
+/// whose only child is a repeated `MAP_KEY_VALUE` group keeps its inferred `MAP`: it is a list
+/// whose element is a legacy map.
 ///
 /// The drop applies to schemas read from a footer only. A schema declared for the writer
 /// never reaches this class, and `WriterSchemaShape` refuses these groups there.
@@ -124,11 +126,13 @@ public final class BareRepeatedGroups {
     }
 
     /// Whether the group at `index` reads as a `LIST` or `MAP`, as [FileSchema#fromSchemaElements]
-    /// decides it: by its own annotation, or, carrying no logical type, by a sole repeated
-    /// `MAP_KEY_VALUE` child. Both read a group's annotations as [AnnotationPairings] keeps them,
-    /// so an annotation only a primitive carries is no annotation here either. A `FINITE_VECTOR`
-    /// group is a `LIST` exactly where it reads as one, whether `UnreadableAnnotations` keeps its
-    /// annotation or drops it ([FiniteVectors#readsAsList]), whatever its converted type.
+    /// decides it: by its own annotation; carrying no logical type, by a sole repeated
+    /// `MAP_KEY_VALUE` child; or, carrying no logical type, required or optional and annotated
+    /// `MAP_KEY_VALUE` itself, by a sole repeated group child. All read a group's annotations as
+    /// [AnnotationPairings] keeps them, so an annotation only a primitive carries is no annotation
+    /// here either. A `FINITE_VECTOR` group is a `LIST` exactly where it reads as one, whether
+    /// `UnreadableAnnotations` keeps its annotation or drops it ([FiniteVectors#readsAsList]),
+    /// whatever its converted type.
     private static boolean isListOrMap(List<SchemaElement> elements, int index) {
         SchemaElement group = elements.get(index);
         LogicalType logical = AnnotationPairings.readableGroupAnnotation(group.logicalType());
@@ -144,10 +148,14 @@ public final class BareRepeatedGroups {
             return false;
         }
         SchemaElement child = elements.get(index + 1);
-        return !child.isPrimitive()
-                && child.repetitionType() == RepetitionType.REPEATED
-                && AnnotationPairings.readableGroupConvertedType(
-                        AnnotationPairings.readableGroupAnnotation(child.logicalType()), child.convertedType())
-                        == ConvertedType.MAP_KEY_VALUE;
+        if (child.isPrimitive() || child.repetitionType() != RepetitionType.REPEATED) {
+            return false;
+        }
+        if (converted == ConvertedType.MAP_KEY_VALUE && group.repetitionType() != RepetitionType.REPEATED) {
+            return true;
+        }
+        return AnnotationPairings.readableGroupConvertedType(
+                AnnotationPairings.readableGroupAnnotation(child.logicalType()), child.convertedType())
+                == ConvertedType.MAP_KEY_VALUE;
     }
 }

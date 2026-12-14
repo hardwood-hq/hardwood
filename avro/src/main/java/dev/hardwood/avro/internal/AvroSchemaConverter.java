@@ -163,7 +163,8 @@ public final class AvroSchemaConverter {
 
     /// Classify a group the way the row reader does: a Variant, list or map by its
     /// annotation, and a struct otherwise, including a group carrying an annotation
-    /// that is none of those three (such as `MAP_KEY_VALUE` on a list element).
+    /// that is none of those three (such as `MAP_KEY_VALUE` on a list element of several
+    /// fields).
     private AvroPlanNode convertGroupNode(SchemaNode.GroupNode group, String path) {
         if (group.isVariant()) {
             return convertVariant(group);
