@@ -187,8 +187,8 @@ final class LongChunkValues extends ChunkValues {
     }
 
     /// Takes the bounds of a page whose values are the dictionary entries `indices` names, and
-    /// returns its largest index, taken in the same pass. It has a method of its own, apart from [#plainBounds], for the reason
-    /// [ChunkValues#pageStatistics] gives.
+    /// returns its largest index, taken in the same pass. It has a method of its own, apart from
+    /// [#plainBounds], for the reason [ChunkValues#pageStatistics] gives.
     private int dictionaryBounds(LongStatisticsCollector page, int[] indices, int valueFrom, int valueCount) {
         long[] entries = dictionary.values();
         int end = valueFrom + valueCount;
