@@ -81,9 +81,11 @@ rules are the `n300-profiling` skill's, and hold for `ryzen-9950x` too; follow t
    ```sh
    ssh -i $K build@$BOX 'mkdir -p ~/scratch/quick-vs-nightly'
    scp -i $K .claude/skills/hardwood-quick-vs-nightly/scripts/quick-vs-nightly.sh build@$BOX:scratch/quick-vs-nightly/
-   ssh -i $K build@$BOX 'sudo -n systemd-run --quiet --collect --uid=build --gid=build --unit=quick-vs-nightly /bin/bash -lc "bash ~/scratch/quick-vs-nightly/quick-vs-nightly.sh <sha> wall > ~/scratch/quick-vs-nightly/last.out 2>&1"; sleep 5; cat ~/scratch/quick-vs-nightly/last.out'
+   ssh -i $K build@$BOX 'sudo -n systemd-run --quiet --collect --uid=build --gid=build --unit=quick-vs-nightly --setenv=BENCH_LEASE_OWNER=claude:'"$CLAUDE_CODE_SESSION_ID"':quick-vs-nightly /bin/bash -lc "bash ~/scratch/quick-vs-nightly/quick-vs-nightly.sh <sha> wall > ~/scratch/quick-vs-nightly/last.out 2>&1"; sleep 5; cat ~/scratch/quick-vs-nightly/last.out'
    ```
 
+   `BENCH_LEASE_OWNER` names this session to whoever finds the run holding the box's lease
+   (`bench-lease holder`); it is expanded here, outside the remote command's single quotes.
    `wall` is the metric; pass `cpu`, `alloc` or `live` when the user asks about those (an
    allocation change, say, shows best as `alloc`). To time named benchmarks instead of the
    quick profile, add them as a third argument: `… quick-vs-nightly.sh <sha> alloc nested-columns`.
