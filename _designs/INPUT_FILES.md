@@ -6,6 +6,7 @@ Related documents:
 
 - [FETCH_PLANNING.md](FETCH_PLANNING.md): which byte ranges a read requests and how they are coalesced
 - [S3_STORAGE.md](S3_STORAGE.md): the S3 backend, its client and its choice of range backing
+- [HTTP_STORAGE.md](HTTP_STORAGE.md): the plain HTTP(S) backend
 - [FILE_METADATA.md](FILE_METADATA.md): reading and caching the footer
 - [EXCEPTION_MODEL.md](EXCEPTION_MODEL.md): how transport failures are typed
 - [READ_PIPELINE.md](READ_PIPELINE.md): when a read plans files and when their failures surface, and the lifecycle lock of a reader's close
@@ -44,6 +45,7 @@ Tests: `ByteBufferInputFileTest`, `MappedInputFileLargeFileTest`, `FileNameInExc
 |---|---|---|
 | `MappedInputFile` | `size:mtime:fileKey` from `BasicFileAttributes`, the modification time at the file system's full precision; the absolute path takes the file key's place where the file system has none, since size and modification time alone can be shared by two different files | one stat in `open()`, none when a reader without a `MetadataSource` opens it |
 | `S3InputFile` | the object's `ETag` ([S3_STORAGE.md](S3_STORAGE.md#object-identity)) | none |
+| a file of `HttpSource` | the file's name and its strong `ETag`; empty for a weak or missing one ([HTTP_STORAGE.md](HTTP_STORAGE.md#identity)) | none |
 | `ByteBufferInputFile` | empty | none |
 | `RangeBackedInputFile` | its wrapped file's | none |
 
@@ -106,7 +108,7 @@ Tests: `ByteBufferInputFileTest`.
 
 ## Range-backed input
 
-`RangeBackedInputFile` (`dev.hardwood.internal.io`) is a decorator that caches the ranges it reads from a delegate `InputFile` in a sparse, memory-mapped temp file and serves reads as slices of that mapping. It knows nothing about the delegate's transport; `S3InputFile` is its only user, and its design is in [S3_STORAGE.md](S3_STORAGE.md#rangebackedinputfile).
+`RangeBackedInputFile` (`dev.hardwood.internal.io`) is a decorator that caches the ranges it reads from a delegate `InputFile` in a sparse, memory-mapped temp file and serves reads as slices of that mapping. It knows nothing about the delegate's transport; `S3InputFile` under `RangeBacking.SPARSE_TEMPFILE` and the CLI's `http(s)://` files under `hardwood dive` are its users, and its design is in [S3_STORAGE.md](S3_STORAGE.md#rangebackedinputfile).
 
 ## Size and offset limits
 

@@ -71,7 +71,7 @@ public class DiveCommand implements Command<CommandInvocation> {
         if (logging == null) {
             return CommandResult.FAILURE;
         }
-        try (logging; ParquetModel model = ParquetModel.open(inputFile, fileMixin.file)) {
+        try (logging; ParquetModel model = ParquetModel.open(inputFile, fileMixin.displayPath(inputFile))) {
             model.setDictionaryReadCapBytes(maxDictBytes);
             DiveApp app = new DiveApp(model);
             if (smokeRender) {

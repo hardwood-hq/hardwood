@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.s3.internal;
+package dev.hardwood.internal.http;
 
 import java.io.IOException;
 import java.net.http.HttpClient;

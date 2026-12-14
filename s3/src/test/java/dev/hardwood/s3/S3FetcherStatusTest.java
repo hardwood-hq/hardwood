@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.hardwood.internal.http.HttpFetcher;
 import dev.hardwood.internal.reader.fetch.TailedInputFile;
 import dev.hardwood.s3.internal.S3Api;
 
@@ -49,7 +50,7 @@ class S3FetcherStatusTest {
     private HttpClient httpClient;
     private S3Api signedApi;
     private S3Api anonymousApi;
-    private S3Fetcher fetcher;
+    private HttpFetcher fetcher;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -70,7 +71,7 @@ class S3FetcherStatusTest {
                 "us-east-1", endpoint, true, Duration.ofSeconds(10), 0);
         anonymousApi = new S3Api(httpClient, null,
                 "us-east-1", endpoint, true, Duration.ofSeconds(10), 0);
-        fetcher = new S3Fetcher(signedApi, "bucket", "object.parquet");
+        fetcher = S3Fetcher.create(signedApi, "bucket", "object.parquet");
     }
 
     @AfterEach
@@ -127,7 +128,7 @@ class S3FetcherStatusTest {
 
     @Test
     void deniedAnonymousOpenNamesUnsignedRequest() throws IOException {
-        S3Fetcher anonymousFetcher = new S3Fetcher(anonymousApi, "bucket", "private.parquet");
+        HttpFetcher anonymousFetcher = S3Fetcher.create(anonymousApi, "bucket", "private.parquet");
 
         assertThatThrownBy(anonymousFetcher::open)
                 .isInstanceOf(IOException.class)
@@ -137,7 +138,7 @@ class S3FetcherStatusTest {
 
     @Test
     void deniedAnonymousRangeReadNamesUnsignedRequest() throws IOException {
-        S3Fetcher anonymousFetcher = new S3Fetcher(anonymousApi, "bucket", "tail-only.parquet");
+        HttpFetcher anonymousFetcher = S3Fetcher.create(anonymousApi, "bucket", "tail-only.parquet");
         anonymousFetcher.open();
 
         assertThatThrownBy(() -> anonymousFetcher.readRange(100, 100))
@@ -148,7 +149,7 @@ class S3FetcherStatusTest {
 
     @Test
     void deniedSignedOpenHasNoUnsignedHint() {
-        S3Fetcher signedFetcher = new S3Fetcher(signedApi, "bucket", "private.parquet");
+        HttpFetcher signedFetcher = S3Fetcher.create(signedApi, "bucket", "private.parquet");
 
         assertThatThrownBy(signedFetcher::open)
                 .isInstanceOf(IOException.class)
@@ -167,7 +168,7 @@ class S3FetcherStatusTest {
 
     @Test
     void openAcceptsWholeObjectAnswerWithinSuffix() throws IOException {
-        S3Fetcher smallFetcher = new S3Fetcher(signedApi, "bucket", "small.parquet");
+        HttpFetcher smallFetcher = S3Fetcher.create(signedApi, "bucket", "small.parquet");
         smallFetcher.open();
 
         assertThat(smallFetcher.length()).isEqualTo(small.length);

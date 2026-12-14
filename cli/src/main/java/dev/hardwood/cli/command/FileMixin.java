@@ -14,6 +14,8 @@ import org.aesh.command.option.Option;
 import dev.hardwood.InputFile;
 import dev.hardwood.aws.auth.SdkCredentialsProviders;
 import dev.hardwood.aws.auth.internal.CredentialSources;
+import dev.hardwood.http.HttpSource;
+import dev.hardwood.internal.io.RangeBackedInputFile;
 import dev.hardwood.s3.RangeBacking;
 import dev.hardwood.s3.S3CredentialsProvider;
 import dev.hardwood.s3.S3Source;
@@ -22,6 +24,7 @@ import software.amazon.awssdk.core.exception.SdkClientException;
 public class FileMixin {
 
     private static final String[] REMOTE_PREFIXES = { "s3://" };
+    private static final String[] HTTP_PREFIXES = { "http://", "https://" };
     private static final String[] UNSUPPORTED_REMOTE_PREFIXES = { "gs://", "gcs://", "hdfs://" };
 
     @Option(shortName = 'f', name = "file", required = true, description = "Path to the Parquet file.")
@@ -29,14 +32,15 @@ public class FileMixin {
 
     private S3Source s3Source;
     private RangeBacking s3RangeBacking;
+    private HttpSource httpSource;
 
     InputFile toInputFile() {
         return toInputFile(RangeBacking.NONE);
     }
 
     /// Resolves the configured `--file` to an [InputFile]. For remote
-    /// (`s3://`) URIs, opens an [S3Source] with the given range-caching
-    /// strategy. Streaming commands (`print`, `convert`, `info`,
+    /// (`s3://`, `http://` and `https://`) URIs, opens an [S3Source] or an
+    /// [HttpSource], and applies the given range-caching strategy. Streaming commands (`print`, `convert`, `info`,
     /// `inspect`) leave the default [RangeBacking#NONE]; interactive
     /// commands like `dive` opt into [RangeBacking#SPARSE_TEMPFILE] so
     /// repeat reads of the same byte ranges hit a local mmap-backed
@@ -46,6 +50,9 @@ public class FileMixin {
             if (file.startsWith(prefix)) {
                 return createS3InputFile(rangeBacking);
             }
+        }
+        if (isHttp()) {
+            return createHttpInputFile(rangeBacking);
         }
         for (String prefix : UNSUPPORTED_REMOTE_PREFIXES) {
             if (file.startsWith(prefix)) {
@@ -76,6 +83,41 @@ public class FileMixin {
         }
         s3RangeBacking = rangeBacking;
         return s3Source.inputFile(file);
+    }
+
+    /// Opens the `http://` or `https://` file, or reports why it cannot be opened and returns
+    /// `null`. Under [RangeBacking#SPARSE_TEMPFILE] the file sits behind the same range cache as
+    /// an `s3://` file.
+    /// The `--file` as messages and `dive` show it: for an `http://` or `https://` URL, the
+    /// name of `inputFile`, which leaves out the query a presigned URL carries its signature in.
+    String displayPath(InputFile inputFile) {
+        return isHttp() ? inputFile.name() : file;
+    }
+
+    private boolean isHttp() {
+        for (String prefix : HTTP_PREFIXES) {
+            if (file.regionMatches(true, 0, prefix, 0, prefix.length())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private InputFile createHttpInputFile(RangeBacking rangeBacking) {
+        if (httpSource == null) {
+            httpSource = HttpSource.builder().build();
+        }
+        InputFile httpFile;
+        try {
+            httpFile = httpSource.inputFile(file);
+        }
+        catch (IllegalArgumentException e) {
+            System.err.println(e.getMessage());
+            return null;
+        }
+        return rangeBacking == RangeBacking.SPARSE_TEMPFILE
+                ? new RangeBackedInputFile(httpFile, Path.of(System.getProperty("java.io.tmpdir")))
+                : httpFile;
     }
 
     private static S3Source createS3Source(RangeBacking rangeBacking) {
