@@ -57,6 +57,10 @@ jobs:
       matrix:
         os: [ ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2025-vs2026 ]
     runs-on: ${{ matrix.os }}
+    # Git Bash on the Windows runners has no unzip, so the bash ./mvnw falls back to the
+    # .tar.gz distribution and fails the SHA-256 pinned for the .zip; mvnw.cmd unpacks the .zip.
+    env:
+      MVNW: ${{ startsWith(matrix.os, 'windows') && './mvnw.cmd' || './mvnw' }}
     steps:
       - name: 'Check out repository'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 — https://github.com/actions/checkout/releases/tag/v7.0.1
@@ -95,7 +99,8 @@ jobs:
 
       - name: 'Check the binary blocks every certificate in cli/src/main/trust/blocked.certs'
         shell: bash
-        run: ./mvnw -ntp -B failsafe:integration-test failsafe:verify -pl :hardwood-cli -Dfailsafe.excludedGroups= -Dgroups=native '-Dit.test=NativeBinarySmokeIT#embedsEveryBlockedCertificate'
+        run: |
+          "$MVNW" -ntp -B failsafe:integration-test failsafe:verify -pl :hardwood-cli -Dfailsafe.excludedGroups= -Dgroups=native '-Dit.test=NativeBinarySmokeIT#embedsEveryBlockedCertificate'
 
       - name: 'Upload build artifact (tar.gz)'
         if: ${{ runner.os != 'Windows' }}
