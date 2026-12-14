@@ -31,7 +31,7 @@
   </scm>
 
   <properties>
-    <flink.version>2.3.0</flink.version>
+    <flink.version>2.3.1</flink.version>
     <!-- the native S3 plugin the ITs load; set it to test a build of another Flink version -->
     <flink-s3-fs-native.version>${flink.version}</flink-s3-fs-native.version>
   </properties>
