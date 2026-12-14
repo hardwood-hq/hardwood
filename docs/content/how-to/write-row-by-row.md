@@ -146,7 +146,22 @@ rows.writeRow(row -> row
                 .addStringKey("writes").setNullValue()));
 ```
 
-A map entry is written as a key followed by exactly one value: `addXKey` takes the key and `setXValue` the value, named as the reader's `PqMap.Entry` accessors are. A null value is `setNullValue()`. A struct, list or map key or value takes a filler, as a nested field does:
+A map entry is written as a key followed by exactly one value: `addXKey` takes the key and `setXValue` the value, named as the reader's `PqMap.Entry` accessors are. A null value is `setNullValue()`.
+
+A map key or value that is itself a struct, list or map is declared through the verbs of the builder its lambda receives, and every level ends in a call that declares something: `element -> element.primitive(...)`, not `element -> LogicalType.string()`. This map has a struct key and a list value:
+
+```java
+FileSchema schema = FileSchema.builder("measurements")
+        .map("by_point", RepetitionType.OPTIONAL,
+                key -> key.struct(point -> point
+                        .primitive("x", PhysicalType.INT32, RepetitionType.REQUIRED)
+                        .primitive("y", PhysicalType.INT32, RepetitionType.REQUIRED)),
+                value -> value.list(RepetitionType.OPTIONAL,
+                        element -> element.primitive(PhysicalType.FLOAT, RepetitionType.REQUIRED)))
+        .build();
+```
+
+Such a key or value is written through a filler, as a nested field is:
 
 ```java
 rows.writeRow(row -> row

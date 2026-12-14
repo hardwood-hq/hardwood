@@ -1123,15 +1123,18 @@ public class FileSchema {
     public static final class ElementBuilder {
 
         private final String childName;
+        private final String container;
         private final String groupPath;
         private final String path;
         private BuilderNode element;
 
         /// @param childName `element`, `key` or `value`; `key` only behind a [KeyBuilder]
+        /// @param container `LIST` or `MAP`, the kind of the enclosing group
         /// @param groupPath the dotted path of the enclosing `LIST` or `MAP`
         /// @param path the dotted path of the node this builder declares
-        private ElementBuilder(String childName, String groupPath, String path) {
+        private ElementBuilder(String childName, String container, String groupPath, String path) {
             this.childName = childName;
+            this.container = container;
             this.groupPath = groupPath;
             this.path = path;
         }
@@ -1268,7 +1271,8 @@ public class FileSchema {
 
         private BuilderNode require() {
             if (element == null) {
-                throw new IllegalArgumentException("Must declare the " + childName + " of " + groupPath);
+                throw new IllegalArgumentException("The " + childName + " lambda of " + container + " " + groupPath
+                        + " declares nothing; call a verb such as primitive(...) on the builder it receives");
             }
             return element;
         }
@@ -1286,7 +1290,7 @@ public class FileSchema {
 
         /// @param groupPath the dotted path of the enclosing `MAP`
         private KeyBuilder(String groupPath) {
-            this.key = new ElementBuilder(MAP_KEY, groupPath, groupPath + ".key_value.key");
+            this.key = new ElementBuilder(MAP_KEY, "MAP", groupPath, groupPath + ".key_value.key");
         }
 
         /// Declare an unannotated primitive key without optional attributes.
@@ -1464,7 +1468,8 @@ public class FileSchema {
 
         private BuilderLeaf require() {
             if (element == null) {
-                throw new IllegalArgumentException("Must declare the element of " + vectorPath);
+                throw new IllegalArgumentException("The element lambda of FINITE_VECTOR " + vectorPath
+                        + " declares nothing; call primitive(...) on the builder it receives");
             }
             return element;
         }
@@ -1535,7 +1540,7 @@ public class FileSchema {
     private static BuilderList buildList(String name, String path, RepetitionType repetition,
                                          Consumer<GroupBuilder> group, Consumer<ElementBuilder> element) {
         Integer fieldId = groupFieldId(path, group);
-        ElementBuilder builder = new ElementBuilder("element", path, path + ".list.element");
+        ElementBuilder builder = new ElementBuilder("element", "LIST", path, path + ".list.element");
         requireArgument(element, "element lambda", path).accept(builder);
         return new BuilderList(name, repetition, fieldId, LogicalType.list(), builder.require());
     }
@@ -1568,7 +1573,7 @@ public class FileSchema {
         Integer fieldId = groupFieldId(path, group);
         KeyBuilder keyBuilder = new KeyBuilder(path);
         requireArgument(key, "key lambda", path).accept(keyBuilder);
-        ElementBuilder valueBuilder = new ElementBuilder("value", path, path + ".key_value.value");
+        ElementBuilder valueBuilder = new ElementBuilder("value", "MAP", path, path + ".key_value.value");
         requireArgument(value, "value lambda", path).accept(valueBuilder);
         return new BuilderMap(name, repetition, fieldId, keyBuilder.key.require(), valueBuilder.require());
     }

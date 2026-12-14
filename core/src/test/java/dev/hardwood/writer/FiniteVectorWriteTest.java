@@ -97,7 +97,7 @@ class FiniteVectorWriteTest {
         assertThatThrownBy(() -> FileSchema.builder("schema")
                 .finiteVector("embedding", RepetitionType.OPTIONAL, 3, element -> { }))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Must declare the element of embedding");
+                .hasMessage("The element lambda of FINITE_VECTOR embedding declares nothing; call primitive(...) on the builder it receives");
         assertThatThrownBy(() -> FileSchema.builder("schema")
                 .finiteVector("embedding", RepetitionType.OPTIONAL, 3, element -> {
                     element.primitive(PhysicalType.FLOAT);
