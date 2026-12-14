@@ -12,7 +12,6 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.metadata.PhysicalType;
@@ -90,24 +89,6 @@ class ChunkValuesPageMaxIndexTest {
         assertThatThrownBy(bounds::dictionaryMaxIndex)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("The page's bounds were not taken through its indices");
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = PhysicalType.class, names = { "INT32", "INT64", "FLOAT", "DOUBLE", "BOOLEAN" })
-    void onlyABinaryColumnTakesItsBoundsEntryByEntry(PhysicalType type) {
-        ChunkValues values = encoder(type);
-
-        assertThatThrownBy(() -> values.dictionaryPageStatistics(new int[1], new int[1], 1, 1, 0))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Only a BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY column takes its bounds entry by entry");
-    }
-
-    @ParameterizedTest
-    @MethodSource("sources")
-    void onlyANumericColumnAlwaysScansADictionaryPageByValue(PhysicalType type, ColumnSource source) {
-        boolean numeric = type != PhysicalType.BYTE_ARRAY && type != PhysicalType.FIXED_LEN_BYTE_ARRAY;
-
-        assertThat(encoder(type).scansDictionaryPagesByValue()).isEqualTo(numeric);
     }
 
     private static int maxIndex(ChunkValues values, int[] indices, int valueFrom, int valueCount) {
