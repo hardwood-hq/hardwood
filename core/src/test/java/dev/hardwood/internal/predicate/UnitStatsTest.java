@@ -44,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// [UnitStats#decide] over a column chunk and over a page carrying the same statistics: the two
 /// units are sourced from different structures, and must prove the same things from them.
+/// [UnitStats#canDrop] must hold exactly where that decision is [FilterDecision#CANNOT_MATCH].
 class UnitStatsTest {
 
     private static final LogContext UNNAMED =
@@ -57,6 +58,8 @@ class UnitStatsTest {
             long nullCount, long[] histogram, FilterDecision expected) {
         assertThat(chunk(nullCount, histogram).decide(leaf, UNNAMED)).isEqualTo(expected);
         assertThat(page(nullCount, histogram).decide(leaf, UNNAMED)).isEqualTo(expected);
+        assertThat(chunk(nullCount, histogram).canDrop(leaf, UNNAMED)).isEqualTo(expected == CANNOT_MATCH);
+        assertThat(page(nullCount, histogram).canDrop(leaf, UNNAMED)).isEqualTo(expected == CANNOT_MATCH);
     }
 
     static Stream<Arguments> chunkAndPageProveTheSameFromTheSameStatistics() {
@@ -75,6 +78,7 @@ class UnitStatsTest {
         ResolvedPredicate requiredGroupIsNotNull = new ResolvedPredicate.IsNotNullPredicate(0, 0, 1);
         ResolvedPredicate gt5 = new ResolvedPredicate.IntPredicate(0, Operator.GT, 5);
         ResolvedPredicate gt15 = new ResolvedPredicate.IntPredicate(0, Operator.GT, 15);
+        ResolvedPredicate inOutside = new ResolvedPredicate.IntInPredicate(0, new int[]{ 5, 25 });
 
         return Stream.of(
                 Arguments.of("IS NULL, no nulls", isNull, 0L, null, CANNOT_MATCH),
@@ -119,6 +123,7 @@ class UnitStatsTest {
                 Arguments.of("value, bounds straddle it", gt15, 0L, null, MIGHT_MATCH),
                 Arguments.of("value, bounds satisfy it, some nulls", gt5, 40L, null, MIGHT_MATCH),
                 Arguments.of("value, every row null", gt5, 100L, null, CANNOT_MATCH),
+                Arguments.of("IN list outside the bounds", inOutside, 0L, null, CANNOT_MATCH),
                 // Bounds prove every row matches only over a unit proven null-free, which a unit
                 // recording no null count is not.
                 Arguments.of("value, bounds satisfy it, null count unknown", gt5,
@@ -239,8 +244,9 @@ class UnitStatsTest {
 
         assertThat(UnitStats.ChunkStats.of(rowGroup, 0, BoundsReadability.ALL).decide(leaf, UNNAMED))
                 .isEqualTo(expected);
-        assertThat(new UnitStats.InlinePageStats(statistics, ROWS, BoundsReadability.ALL).decide(leaf, UNNAMED))
-                .isEqualTo(expected);
+        UnitStats page = new UnitStats.InlinePageStats(statistics, ROWS, BoundsReadability.ALL);
+        assertThat(page.decide(leaf, UNNAMED)).isEqualTo(expected);
+        assertThat(page.canDrop(leaf, UNNAMED)).isEqualTo(expected == CANNOT_MATCH);
     }
 
     static Stream<Arguments> allNaNUnitIsDecidedByWhetherANaNRowMatches() {

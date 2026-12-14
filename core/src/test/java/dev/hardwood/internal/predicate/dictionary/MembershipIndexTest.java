@@ -119,6 +119,32 @@ class MembershipIndexTest {
         assertThat(index.set).isNotNull();
     }
 
+    /// Each kernel of an integer list answers for a single value as the list itself does.
+    @Test
+    void integerListsAnswerForASingleValueInEveryKernel() {
+        int step = Math.toIntExact(RangeBitmask.SPAN_LIMIT);
+        int[][] lists = { ints(PASS_LIMIT, -2, 2), ints(PASS_LIMIT + 1, -2, 2), ints(SPARSE_PASS_LIMIT + 1, -2, step) };
+        assertPasses(MembershipIndex.Ints.of(lists[0]));
+        assertBitmask(MembershipIndex.Ints.of(lists[1]));
+        assertSet(MembershipIndex.Ints.of(lists[2]));
+
+        for (int[] list : lists) {
+            long[] widened = Arrays.stream(list).asLongStream().toArray();
+            MembershipIndex.Ints index = MembershipIndex.Ints.of(list);
+            MembershipIndex.Longs longIndex = MembershipIndex.Longs.of(widened);
+            for (int value : list) {
+                assertThat(index.contains(value)).isTrue();
+                assertThat(index.contains(value + 1)).isFalse();
+                assertThat(longIndex.contains(value)).isTrue();
+                assertThat(longIndex.contains(value + 1L)).isFalse();
+                // Equal to a literal only when narrowed to an int
+                assertThat(longIndex.contains(value + (1L << 32))).isFalse();
+            }
+            assertThat(index.contains(Integer.MIN_VALUE)).isFalse();
+            assertThat(longIndex.contains(Long.MAX_VALUE)).isFalse();
+        }
+    }
+
     @Test
     void longListsTakePassesThenABitmaskOrPassesThenASet() {
         // Close literals: passes up to the limit, a bitmask above it. The dictionary holds the

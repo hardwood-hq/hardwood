@@ -52,7 +52,7 @@ A unit is one column's statistics over a stretch of rows. `UnitStats` is a seale
 
 Sourcing resolves where a statistic comes from once, and absorbs every guard against it not being there: a column ordinal the row group does not carry, absent `ColumnMetaData`, absent `Statistics`, an absent null count, `NaN` count or histogram. A unit that cannot be sourced has every statistic unknown and proves nothing. Every proof that needs a row count yields `MIGHT_MATCH` under `UNKNOWN_ROW_COUNT`.
 
-`UnitStats.decide(leaf, logContext)` is the single entry point. It names every leaf type of `ResolvedPredicate` in an exhaustive switch, so a new leaf does not compile until it states which statistic answers it, and in particular whether a null can satisfy it. `AND` and `OR` passed to it throw `IllegalArgumentException`. Row-group filtering, column-index page filtering and the inline page drop all go through it, so a chunk and a page carrying the same statistics prove the same thing.
+`UnitStats.decide(leaf, logContext)` is the single entry point, and `canDrop` is its drop half: whether the answer is `CANNOT_MATCH`, without asking the bounds whether every row matches. `decide` names every leaf type of `ResolvedPredicate` in an exhaustive switch, so a new leaf does not compile until it states which statistic answers it, and in particular whether a null can satisfy it. `AND` and `OR` passed to it throw `IllegalArgumentException`. Row-group filtering asks `decide`; column-index page filtering and the inline page drop ask `canDrop`. Both run the one switch, so a chunk and a page carrying the same statistics are dropped on the same proofs.
 
 What is shared is the leaf decision only. The `AND`/`OR` fold stays per evaluator, because the row-group side folds `FilterDecision`s and the page side folds `RowRanges`. The Bloom-filter and dictionary tests stay in `RowGroupFilterEvaluator`, because Parquet carries bloom filters, dictionaries and geospatial statistics per column chunk only.
 
@@ -90,7 +90,7 @@ The per-operator rules live in `StatisticsFilterSupport`, as pure functions of a
 | `LT_EQ` | `min > v` | `max <= v` |
 | `GT` | `max <= v` | `min > v` |
 | `GT_EQ` | `max < v` | `min >= v` |
-| `IN` | no probe lies in `[min, max]` | `min == max` and that value is a probe |
+| `IN` | no probe lies in `[min, max]` | integers: every value in `[min, max]` is a probe; other types: `min == max` and that value is a probe |
 
 Truncated bounds need no handling: truncation only widens the interval, and an interval that proves something widened proves it narrowed.
 
@@ -156,6 +156,8 @@ Tests: `UnitStatsTest`, `PageFilterEvaluatorTest`, `RequiredGroupNullPruningTest
 ### `ALWAYS_MATCHES` and composition
 
 A value leaf is `ALWAYS_MATCHES` when its bounds are usable, the whole interval satisfies the operator, and `NullStats` proves `nullCount == 0`. `MinMaxStats.decideLeaf` takes the null-free fact as a parameter, so a caller cannot promise every row while leaving null rows unaccounted for. A unit recording no null count is not null-free.
+
+An `IN` list satisfies the interval when it holds every value the interval allows. An integer leaf, signed or unsigned, proves this for a range: integers are discrete, so a list holding each one from the minimum to the maximum covers it (`StatisticsFilterSupport.alwaysMatchesIntIn` / `alwaysMatchesLongIn`). The check looks the integers up in the list's `MembershipIndex`, from the minimum until one is missing, rather than passing over the list: it runs for every row group, and a list can be far longer than a row group's range. Any other type proves it only for a single-point interval, `min == max`, whose value the list holds.
 
 A floating-point leaf (`FLOAT`, `DOUBLE`, `FLOAT16`) additionally needs a `NaN` row accounted for, since `NaN` sits outside the bounds: by a recorded `nan_count` of zero, or by the operator where a `NaN` row satisfies it anyway (`GT`, `GT_EQ`, `NOT_EQ` against a number, `LT_EQ` and `GT_EQ` against `NaN`, an `IN` list holding `NaN`). The ±0 widening of [Column order and signed zeros](#column-order-and-signed-zeros) only enlarges the interval, so it applies here as well.
 
@@ -304,7 +306,7 @@ Tests: `RowGroupDictionaryFilterSourceTest`, `DictionaryPushDownTest`, `Dictiona
 
 ## Pages
 
-Page pruning reads `CANNOT_MATCH` only; see Boundaries for why the always-match half is discarded.
+Page pruning asks `UnitStats.canDrop` only; see Boundaries for why a page is not asked whether every row matches.
 
 ### Column index
 
@@ -342,7 +344,7 @@ Tests: `RowGroupBloomFilterEventTest`, `RowGroupDictionaryFilterEventTest`, `Row
 
 ## Boundaries
 
-- **Page-level `ALWAYS_MATCHES` is not read.** Units compute it and page filtering discards it. Reading it would save only per-row evaluation inside row groups the statistics left undecided, and for a range predicate on sorted data only the row group holding the cutoff is undecided; a kept page is fetched and decoded either way. The flag it would set changes value mid-page, since each column's page boundaries are its own, so every column would have to split batches at that row, and `RowReaderImpl` reads the flag from one column's batch on the understanding that all columns flush at the same row. The per-row-group always-match decision and a column the predicate references but the projection does not are in [RECORD_FILTERING.md](RECORD_FILTERING.md).
+- **Page-level `ALWAYS_MATCHES` is not asked for.** Page filtering asks a unit only whether it can be dropped. Acting on a full match would save only per-row evaluation inside row groups the statistics left undecided, and for a range predicate on sorted data only the row group holding the cutoff is undecided; a kept page is fetched and decoded either way. The flag it would set changes value mid-page, since each column's page boundaries are its own, so every column would have to split batches at that row, and `RowReaderImpl` reads the flag from one column's batch on the understanding that all columns flush at the same row. The per-row-group always-match decision and a column the predicate references but the projection does not are in [RECORD_FILTERING.md](RECORD_FILTERING.md).
 - **Inline page drops are per column.** A page dropped on its inline statistics saves that column's decompression and decode only; sibling columns fetch and decode the same rows, because the drop is found while walking the column's page headers, after every fetch plan is built.
 - **Bloom-filter and dictionary pruning are row-group scoped.** Parquet carries no per-page bloom filter or dictionary, so they stay outside `UnitStats`.
 - **Geospatial `intersects` is row-group only.** `GeospatialStatistics` lives on `ColumnMetaData`; page units report it unknown ([LOGICAL_TYPES.md](LOGICAL_TYPES.md)).

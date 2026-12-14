@@ -21,9 +21,9 @@ import dev.hardwood.metadata.Statistics;
 ///
 /// Each implementation resolves where the unit's statistics come from. What each statistic
 /// proves is written once, in [MinMaxStats], [NullStats] and [DefinitionLevelStats], and which
-/// of them answers which predicate is written once, in [#decide]. [RowGroupFilterEvaluator] and
-/// [PageFilterEvaluator] both ask [#decide], so the two prove the same things from the same
-/// statistics.
+/// of them answers which predicate is written once, in [#decide]. [RowGroupFilterEvaluator] asks
+/// [#decide] and the page filters ask [#canDrop], its drop half, so a chunk and a page are dropped
+/// on the same proofs from the same statistics.
 ///
 /// A unit that cannot be sourced — a column the row group does not carry, or one it carries no
 /// metadata for — is a unit whose every statistic is unknown, and it proves nothing.
@@ -85,6 +85,22 @@ sealed interface UnitStats {
     /// @param logContext the position enclosing this unit, which the unit narrows to itself to
     ///        report bounds it had to discard
     default FilterDecision decide(ResolvedPredicate leaf, LogContext logContext) {
+        return decide(leaf, logContext, true);
+    }
+
+    /// Whether [#decide] answers [FilterDecision#CANNOT_MATCH], for a caller to which the other two
+    /// answers are the same. The bounds are then not asked whether every row matches, which for an
+    /// `IN` list can take a lookup per literal.
+    ///
+    /// @param leaf a leaf predicate, as for [#decide]
+    /// @param logContext the position enclosing this unit, as for [#decide]
+    default boolean canDrop(ResolvedPredicate leaf, LogContext logContext) {
+        return decide(leaf, logContext, false) == FilterDecision.CANNOT_MATCH;
+    }
+
+    /// @param proveFullMatch whether the bounds are asked to prove that every row matches; without
+    ///        it they leave a value predicate they cannot drop undecided
+    private FilterDecision decide(ResolvedPredicate leaf, LogContext logContext, boolean proveFullMatch) {
         return switch (leaf) {
             case ResolvedPredicate.IsNullPredicate p when p.definitionLevel() == 0 -> FilterDecision.CANNOT_MATCH;
             case ResolvedPredicate.IsNotNullPredicate p when p.definitionLevel() == 0 -> FilterDecision.ALWAYS_MATCHES;
@@ -104,23 +120,23 @@ sealed interface UnitStats {
             // level-0 histogram would only repeat what it says.
             case ResolvedPredicate.EveryNonNullRowPredicate ignored -> nulls().decideIsNotNull();
             case ResolvedPredicate.NoRowPredicate ignored -> FilterDecision.CANNOT_MATCH;
-            case ResolvedPredicate.IntPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.LongPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.UnsignedIntPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.UnsignedLongPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.FloatPredicate ignored -> decideFloatingPoint(leaf, logContext);
-            case ResolvedPredicate.Float16Predicate ignored -> decideFloatingPoint(leaf, logContext);
-            case ResolvedPredicate.DoublePredicate ignored -> decideFloatingPoint(leaf, logContext);
-            case ResolvedPredicate.BooleanPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.BinaryPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.IntInPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.LongInPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.UnsignedIntInPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.UnsignedLongInPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.BinaryInPredicate ignored -> decideValue(leaf, logContext);
-            case ResolvedPredicate.FloatInPredicate ignored -> decideFloatingPoint(leaf, logContext);
-            case ResolvedPredicate.DoubleInPredicate ignored -> decideFloatingPoint(leaf, logContext);
-            case ResolvedPredicate.Float16InPredicate ignored -> decideFloatingPoint(leaf, logContext);
+            case ResolvedPredicate.IntPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.LongPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.UnsignedIntPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.UnsignedLongPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.FloatPredicate ignored -> decideFloatingPoint(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.Float16Predicate ignored -> decideFloatingPoint(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.DoublePredicate ignored -> decideFloatingPoint(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.BooleanPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.BinaryPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.IntInPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.LongInPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.UnsignedIntInPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.UnsignedLongInPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.BinaryInPredicate ignored -> decideValue(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.FloatInPredicate ignored -> decideFloatingPoint(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.DoubleInPredicate ignored -> decideFloatingPoint(leaf, logContext, proveFullMatch);
+            case ResolvedPredicate.Float16InPredicate ignored -> decideFloatingPoint(leaf, logContext, proveFullMatch);
             // Geospatial statistics sit on the column chunk's metadata alone, outside any unit.
             case ResolvedPredicate.GeospatialPredicate ignored -> FilterDecision.MIGHT_MATCH;
             case ResolvedPredicate.And ignored -> throw notALeaf(leaf);
@@ -128,20 +144,24 @@ sealed interface UnitStats {
         };
     }
 
-    private FilterDecision decideValue(ResolvedPredicate leaf, LogContext logContext) {
+    private FilterDecision decideValue(ResolvedPredicate leaf, LogContext logContext, boolean proveFullMatch) {
         NullStats nulls = nulls();
         if (nulls.allNull()) {
             return FilterDecision.CANNOT_MATCH;
         }
         MinMaxStats minMax = minMax(leaf);
         minMax.reportIfDiscarded(locate(logContext), readability(), ResolvedPredicate.leafColumnIndex(leaf));
+        if (!proveFullMatch) {
+            return minMax.canDrop(leaf) ? FilterDecision.CANNOT_MATCH : FilterDecision.MIGHT_MATCH;
+        }
         return minMax.decideLeaf(leaf, nulls.noNulls());
     }
 
-    private FilterDecision decideFloatingPoint(ResolvedPredicate leaf, LogContext logContext) {
+    private FilterDecision decideFloatingPoint(ResolvedPredicate leaf, LogContext logContext,
+            boolean proveFullMatch) {
         NullStats nulls = nulls();
         NaNStats nans = nans();
-        return nans.allNaN(nulls) ? nans.decideAllNaN(leaf, nulls) : decideValue(leaf, logContext);
+        return nans.allNaN(nulls) ? nans.decideAllNaN(leaf, nulls) : decideValue(leaf, logContext, proveFullMatch);
     }
 
     private static IllegalArgumentException notALeaf(ResolvedPredicate predicate) {

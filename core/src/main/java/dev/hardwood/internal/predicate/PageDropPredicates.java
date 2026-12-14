@@ -133,11 +133,10 @@ public final class PageDropPredicates {
     /// supplied inline page [Statistics] alone, that the page cannot match — i.e.
     /// the page can be skipped.
     ///
-    /// Each leaf is decided through [UnitStats#decide], the same decision a column chunk and a
-    /// page of the column index answer, so a page proves what its statistics support: its bounds
-    /// exclude the literal, or its null count accounts for every row it holds. Only
-    /// [FilterDecision#CANNOT_MATCH] is read; a page this path keeps is read and filtered as it
-    /// always was.
+    /// Each leaf is decided through [UnitStats#canDrop], which a page of the column index answers
+    /// too, so a page proves what its statistics support: its bounds exclude the literal, or its
+    /// null count accounts for every row it holds. A page this path keeps is read and filtered as
+    /// it always was.
     ///
     /// Returns `false` when `stats` is `null`, when its bounds are unusable — see
     /// [MinMaxStats] — or when no leaf can drop.
@@ -158,7 +157,7 @@ public final class PageDropPredicates {
         }
         UnitStats page = new UnitStats.InlinePageStats(stats, rowCount, readability);
         for (ResolvedPredicate leaf : leaves) {
-            if (page.decide(leaf, logContext) == FilterDecision.CANNOT_MATCH) {
+            if (page.canDrop(leaf, logContext)) {
                 return true;
             }
         }

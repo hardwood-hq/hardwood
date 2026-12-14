@@ -34,7 +34,7 @@ allocation profiling, `-rf json -rff out.json` for machine-readable results,
 | `RecordFilterMicroBenchmark` | Per-row predicate compile + dispatch cost across predicate shapes, no I/O | none (in-memory) |
 | `SimdBenchmark` | Scalar vs. Vector API kernels (null counting, dictionary lookup, …) | none (in-memory) |
 | `ValidityIterationBenchmark` | Null-bitmap iteration strategies over a `long[]` column | none (in-memory) |
-| `AlwaysMatchReadBenchmark` | Filtered end-to-end reads when statistics prove row groups match in full (#795) | `generate_filter_pushdown_data.py` |
+| `AlwaysMatchReadBenchmark` | Filtered end-to-end reads when statistics prove row groups match in full (#795, #1748) | `generate_filter_pushdown_data.py` |
 | `DictionaryStringReadBenchmark` | Allocation per full-column scan of a dictionary-encoded string column (run with `-prof gc`) | `generate_dict_string_data.py` |
 | `DictionarySpacePredicateBenchmark` | Dictionary-space against per-value binary predicate evaluation across cold/hot, sparse/full, short/long, and EQ/LT/IN shapes (#859) | self-generating |
 | `DictionaryInListBenchmark` | Kernels deciding an `IN` leaf against a row group's dictionary when every literal is absent: the shipped method against the former sorted search and the prototypes it was chosen from (pass per literal, hash set, range bitmask), over `INT64`, `INT32`, `DOUBLE` and `FIXED_LEN_BYTE_ARRAY(16)` (#1594) | none (in-memory) |
