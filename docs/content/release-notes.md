@@ -17,22 +17,47 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 Highlights of this release:
 
-- A map key can be a group: a `struct`, `LIST`, `MAP` or `FILE` ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
-- Faster `FLOAT16` reads through the row readers: a dictionary-encoded `FLOAT16` vector column reads about three times as fast ([#2053](https://github.com/hardwood-hq/hardwood/issues/2053))
+- New API
+    - `FINITE_VECTOR` columns, such as [embeddings](how-to/embeddings.md), are read and written: `FileSchema.Builder.finiteVector(...)` declares one, and `addFloats` writes a vector in one call ([#1804](https://github.com/hardwood-hq/hardwood/issues/1804), [#1837](https://github.com/hardwood-hq/hardwood/issues/1837))
+    - A map key can be a group: a `struct`, `LIST`, `MAP` or `FILE` ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
+    - `ParquetFileReader.getRowGroupIndexes(...)` returns a row group's column and offset indexes ([#554](https://github.com/hardwood-hq/hardwood/issues/554))
+    - The column reader builders take `head(...)` and `skip(...)` ([#433](https://github.com/hardwood-hq/hardwood/issues/433))
+    - `ListBuilder` appends a primitive array in one call (`addInts`, `addFloats`, …) and takes `addValue(Object)` ([#2014](https://github.com/hardwood-hq/hardwood/issues/2014), [#2015](https://github.com/hardwood-hq/hardwood/issues/2015))
+- Faster reads
+    - A read of top-level columns together with a struct's leaf or a list chooses the flat or nested path per column, taking up to 70 % less time ([#1169](https://github.com/hardwood-hq/hardwood/issues/1169), [#1903](https://github.com/hardwood-hq/hardwood/issues/1903))
+    - Reads of wide schemas and many small row groups are no longer quadratic in the column or row-group count ([#1974](https://github.com/hardwood-hq/hardwood/issues/1974), [#1976](https://github.com/hardwood-hq/hardwood/issues/1976), [#1977](https://github.com/hardwood-hq/hardwood/issues/1977), [#1979](https://github.com/hardwood-hq/hardwood/issues/1979))
+    - Faster decoding of bit-packed, `DELTA_BINARY_PACKED`, `BYTE_STREAM_SPLIT` and `ALP` values and of pages with nulls ([#1998](https://github.com/hardwood-hq/hardwood/issues/1998), [#2002](https://github.com/hardwood-hq/hardwood/issues/2002), [#2124](https://github.com/hardwood-hq/hardwood/issues/2124), [#2003](https://github.com/hardwood-hq/hardwood/issues/2003), [#2006](https://github.com/hardwood-hq/hardwood/issues/2006), [#2127](https://github.com/hardwood-hq/hardwood/issues/2127))
+    - A dictionary-encoded `FLOAT16` vector column reads about three times as fast through the row readers ([#2053](https://github.com/hardwood-hq/hardwood/issues/2053))
+    - An integer `IN` filter covering a row group's whole range skips the per-row checks ([#1748](https://github.com/hardwood-hq/hardwood/issues/1748))
+- Writing numeric and string columns takes up to 11 % less time, and the row writer does less work per record ([#1787](https://github.com/hardwood-hq/hardwood/issues/1787), [#2093](https://github.com/hardwood-hq/hardwood/issues/2093), [#1514](https://github.com/hardwood-hq/hardwood/issues/1514), [#1045](https://github.com/hardwood-hq/hardwood/issues/1045))
+- Correctness fixes
+    - An interrupted row reader fails instead of reporting the end of its rows ([#2064](https://github.com/hardwood-hq/hardwood/issues/2064))
+    - `isNull` and `isNotNull` on a Variant's leaves no longer fail or match wrongly when evaluated per record ([#1157](https://github.com/hardwood-hq/hardwood/issues/1157))
+    - A column without an offset index no longer misaligns rows when a page index or skip trims its row group ([#2080](https://github.com/hardwood-hq/hardwood/issues/2080))
+    - `getFileMetaData(int)` no longer hangs on a context of zero threads while a read has claimed that file's footer ([#2040](https://github.com/hardwood-hq/hardwood/issues/2040))
+    - A legacy `MAP_KEY_VALUE` annotation on a map's outer group is read as a `MAP` ([#2013](https://github.com/hardwood-hq/hardwood/issues/2013))
+- A release's artifacts on Maven Central can be [verified](how-to/verify-a-release.md) to rebuild from its tag ([#2125](https://github.com/hardwood-hq/hardwood/issues/2125))
 
 **Breaking Changes:**
 
+- `LogicalType` permits the new `FiniteVectorType`; an exhaustive `switch` over it needs a case for it ([#1804](https://github.com/hardwood-hq/hardwood/issues/1804))
 - `PqList.floats()` returns a `PqFloatList` and `PqList.booleans()` a `PqBooleanList` instead of a `List<Float>` / `List<Boolean>`, reading the elements without boxing ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
 - `get(int)` and `toArray()` of `PqList.floats()` and `booleans()` throw `NullPointerException` on a null element, which the boxed `List` returned as `null`; `PqList.values()` still returns `null` for it ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
 - The typed views of a `PqList` throw `IllegalArgumentException` for an element they do not read: the primitive views for an element of another physical type, and every leaf view for a group element, where `ints()`, `longs()`, `doubles()` and `binaries()` on a list of lists or of structs returned wrong values ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
 
 **Changes to 1.1 preview API:**
 
+Code written against 1.1.0.CR1 needs the following changes in addition to the Breaking Changes above; the [API changes](/api-changes/1.1.0.CR2/) list every signature.
+
 - `FileSchema` builders declare an annotated primitive by its annotation, which implies the physical type, as in `primitive("user", LogicalType.string(), OPTIONAL)`; `PrimitiveBuilder.logicalType(...)` is removed, and `AnnotatedPrimitiveBuilder.physicalType(...)` picks another physical type the annotation is legal on ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
 - The `map(...)` verbs declare the key in a `KeyBuilder` lambda instead of taking its `PhysicalType`, as in `map("attributes", OPTIONAL, key -> key.primitive(LogicalType.string()), value -> ...)` ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
 - `MapBuilder` writes an entry as a typed key and value, as in `addStringKey("region").setStringValue("eu-central-1")`; `addEntry(Consumer<StructBuilder>)` is removed, and a `MAP` whose `key_value` group has more than two fields is refused ([#2012](https://github.com/hardwood-hq/hardwood/issues/2012))
 - A read touching a `FIXED_LEN_BYTE_ARRAY` column without a positive width, or a row group whose column chunks disagree with the schema, raises `ParquetReadException` instead of its subclass `SchemaIncompatibleException`, which a multi-file read now raises only for a file whose schema differs from the first file's ([#2008](https://github.com/hardwood-hq/hardwood/issues/2008))
 - The fixed-size `LIST` fast path is always on, and the `hardwood.fixed-list-fast-path` reader option is removed ([#2030](https://github.com/hardwood-hq/hardwood/issues/2030))
+
+See the [1.1.0.CR2 milestone](https://github.com/hardwood-hq/hardwood/milestone/14?closed=1) on GitHub for the full list of resolved issues.
+
+Thank you to all contributors to this release: [Cody Dudley](https://github.com/CodyD604), [Fawzi Essam](https://github.com/iifawzi), [Gunnar Morling](https://github.com/gunnarmorling), [Mingjie Zhao](https://github.com/ZhaoMJ), [pkq403](https://github.com/pkq403), [Richard Startin](https://github.com/richardstartin), [Rion Williams](https://github.com/rionmonster).
 
 ## 1.1.0.CR1 (2026-11-24)
 
