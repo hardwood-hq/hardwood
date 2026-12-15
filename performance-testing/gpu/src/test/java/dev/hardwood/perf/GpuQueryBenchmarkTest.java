@@ -15,6 +15,8 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -29,6 +31,7 @@ import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.RowGroup;
+import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
@@ -81,6 +84,8 @@ class GpuQueryBenchmarkTest {
         Path file = Path.of(System.getProperty("perf.scanFile"));
         long filtered = time("cpu   Q6, Hardwood filtered ColumnReaders", () -> cpuFiltered(file));
         long looped = time("cpu   Q6, unfiltered ColumnReaders + loop", () -> cpuLoop(file));
+        long fanned = time("cpu   Q6, one reader, " + THREADS + " consumer workers", () -> cpuFanOut(file, Q6,
+                List.of("l_extendedprice", "l_discount"), GpuQueryBenchmarkTest::q6Partial)[0]);
         long split = 0;
         for (int splits : SPLITS) {
             split = time("cpu   Q6, " + splits + " row-group splits, a consumer each", () -> cpuSplits(file, splits, Q6,
@@ -92,7 +97,7 @@ class GpuQueryBenchmarkTest {
         long preparedKernels = prepared(file, GpuScanOptions.Decoder.KERNELS, "gpu   Q6 prepared, staging + kernels");
         long preparedCudf = prepared(file, GpuScanOptions.Decoder.CUDF, "gpu   Q6 prepared, cuDF read + kernels");
         System.out.printf("revenue (scale 4): %d%n", cudf);
-        assertThat(filtered).isEqualTo(looped).isEqualTo(split).isEqualTo(kernels).isEqualTo(cudf).isEqualTo(preparedKernels)
+        assertThat(filtered).isEqualTo(looped).isEqualTo(fanned).isEqualTo(split).isEqualTo(kernels).isEqualTo(cudf).isEqualTo(preparedKernels)
                 .isEqualTo(preparedCudf);
     }
 
@@ -109,6 +114,10 @@ class GpuQueryBenchmarkTest {
     void wideAggregate() throws IOException {
         Path file = Path.of(System.getProperty("perf.scanFile"));
         long cpu = time("cpu   wide, Hardwood filtered ColumnReaders", () -> cpuWide(file));
+        long fanned = time("cpu   wide, one reader, " + THREADS + " consumer workers", () -> checksum(cpuFanOut(file,
+                WIDE, List.of("l_quantity", "l_extendedprice", "l_discount", "l_tax", "l_shipdate"),
+                GpuQueryBenchmarkTest::widePartial)));
+        assertThat(fanned).isEqualTo(cpu);
         for (int splits : SPLITS) {
             long split = time("cpu   wide, " + splits + " row-group splits, a consumer each", () -> checksum(cpuSplits(file,
                     splits, WIDE, List.of("l_quantity", "l_extendedprice", "l_discount", "l_tax", "l_shipdate"),
@@ -258,16 +267,43 @@ class GpuQueryBenchmarkTest {
     private static final int[] SPLITS = Arrays.stream(System.getProperty("perf.splits", "8,16,32").split(","))
             .mapToInt(Integer::parseInt).toArray();
 
-    /// Folds one batch of a split's readers into the split's partial values.
+    /// Folds one batch into a consumer's partial values.
     @FunctionalInterface
     private interface Partial {
-        void add(ColumnReaders readers, long[] values);
+        void add(Batch batch, long[] values);
     }
 
-    private static void q6Partial(ColumnReaders readers, long[] values) {
-        long[] price = readers.getColumnReader(0).getLongs();
-        long[] discount = readers.getColumnReader(1).getLongs();
-        int n = readers.getColumnReader(0).getValueCount();
+    /// One batch's arrays, in projection order, taken from the readers so that another thread
+    /// can fold them: the arrays a reader returns are the batch's own.
+    private record Batch(int rows, Object[] columns) {
+
+        static final Batch END = new Batch(0, new Object[0]);
+
+        static Batch of(ColumnReaders readers) {
+            Object[] columns = new Object[readers.getColumnCount()];
+            for (int c = 0; c < columns.length; c++) {
+                ColumnReader column = readers.getColumnReader(c);
+                columns[c] = switch (column.getColumnSchema().type()) {
+                    case INT32 -> column.getInts();
+                    default -> column.getLongs();
+                };
+            }
+            return new Batch(readers.getColumnReader(0).getValueCount(), columns);
+        }
+
+        long[] longs(int column) {
+            return (long[]) columns[column];
+        }
+
+        int[] ints(int column) {
+            return (int[]) columns[column];
+        }
+    }
+
+    private static void q6Partial(Batch batch, long[] values) {
+        long[] price = batch.longs(0);
+        long[] discount = batch.longs(1);
+        int n = batch.rows();
         long revenue = 0;
         for (int i = 0; i < n; i++) {
             revenue += price[i] * discount[i];
@@ -276,13 +312,13 @@ class GpuQueryBenchmarkTest {
     }
 
     /// The wide aggregates' partials: count, the four sums, the sum of products, min and max date.
-    private static void widePartial(ColumnReaders readers, long[] values) {
-        long[] q = readers.getColumnReader(0).getLongs();
-        long[] p = readers.getColumnReader(1).getLongs();
-        long[] d = readers.getColumnReader(2).getLongs();
-        long[] t = readers.getColumnReader(3).getLongs();
-        int[] date = readers.getColumnReader(4).getInts();
-        int n = readers.getColumnReader(0).getValueCount();
+    private static void widePartial(Batch batch, long[] values) {
+        long[] q = batch.longs(0);
+        long[] p = batch.longs(1);
+        long[] d = batch.longs(2);
+        long[] t = batch.longs(3);
+        int[] date = batch.ints(4);
+        int n = batch.rows();
         for (int i = 0; i < n; i++) {
             values[1] += q[i];
             values[2] += p[i];
@@ -320,22 +356,78 @@ class GpuQueryBenchmarkTest {
                                  columns.toArray(String[]::new))).filter(filter)
                                  .filter(RowGroupPredicate.byteRange(range[0], range[1])).build()) {
                         while (readers.nextBatch()) {
-                            partial.add(readers, values);
+                            partial.add(Batch.of(readers), values);
                         }
                     }
                     return values;
                 }));
             }
             for (Future<long[]> part : parts) {
-                long[] values = join(part);
-                for (int i = 0; i < 6; i++) {
-                    total[i] += values[i];
-                }
-                total[6] = Math.min(total[6], values[6]);
-                total[7] = Math.max(total[7], values[7]);
+                merge(total, join(part));
             }
         }
         return total;
+    }
+
+    /// Reads `file` through one filtered `ColumnReaders` whose batches a pool of [#THREADS]
+    /// consumer workers folds into partials of their own, as hardwood-benchmarks' `fanOut` does:
+    /// this thread advances the reader and hands each batch's arrays to a queue, which the
+    /// workers drain. A batch's arrays are its own, so handing them to another thread is safe.
+    private static long[] cpuFanOut(Path file, FilterPredicate filter, List<String> columns, Partial partial)
+            throws IOException {
+        long[] total = { 0, 0, 0, 0, 0, 0, Long.MAX_VALUE, Long.MIN_VALUE };
+        try (HardwoodContext context = HardwoodContext.create(THREADS);
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
+             ExecutorService workers = Executors.newFixedThreadPool(THREADS);
+             ColumnReaders readers = reader.buildColumnReaders(ColumnProjection.columns(columns.toArray(String[]::new)))
+                     .filter(filter).build()) {
+            BlockingQueue<Batch> queue = new ArrayBlockingQueue<>(4 * THREADS);
+            List<Future<long[]>> parts = new ArrayList<>();
+            for (int w = 0; w < THREADS; w++) {
+                parts.add(workers.submit(() -> {
+                    long[] values = { 0, 0, 0, 0, 0, 0, Long.MAX_VALUE, Long.MIN_VALUE };
+                    for (Batch batch = queue.take(); batch != Batch.END; batch = queue.take()) {
+                        partial.add(batch, values);
+                    }
+                    return values;
+                }));
+            }
+            try {
+                while (readers.nextBatch()) {
+                    queue.put(Batch.of(readers));
+                }
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while handing a batch to the workers", e);
+            }
+            finally {
+                for (int w = 0; w < THREADS; w++) {
+                    putQuietly(queue, Batch.END);
+                }
+            }
+            for (Future<long[]> part : parts) {
+                merge(total, join(part));
+            }
+        }
+        return total;
+    }
+
+    private static void putQuietly(BlockingQueue<Batch> queue, Batch batch) {
+        try {
+            queue.put(batch);
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void merge(long[] total, long[] values) {
+        for (int i = 0; i < 6; i++) {
+            total[i] += values[i];
+        }
+        total[6] = Math.min(total[6], values[6]);
+        total[7] = Math.max(total[7], values[7]);
     }
 
     /// `splits` contiguous byte ranges, each holding a run of whole row groups: a row group
