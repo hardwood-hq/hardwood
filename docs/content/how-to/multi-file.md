@@ -12,7 +12,7 @@
 # Reading Multiple Files
 
 When processing multiple Parquet files, use the `Hardwood` class to share a thread pool across readers.
-`Hardwood.openAll(List<InputFile>)` returns a `ParquetFileReader` over many files. Read it through `rowReader()` and `columnReaders(projection)`, as a single file. `columnReader(String)` and `columnReader(int)` read a single file only and throw `UnsupportedOperationException` on a multi-file reader; take one column through `columnReaders(ColumnProjection.columns(name))`. A `RowGroupPredicate` filter names byte ranges of one file and is rejected the same way.
+`hardwood.openAll(files)`, called on a `Hardwood` instance with a `List<InputFile>`, returns a `ParquetFileReader` over many files. Read it through `rowReader()` and `columnReaders(projection)`, as a single file. `columnReader(String)` and `columnReader(int)` read a single file only and throw `UnsupportedOperationException` on a multi-file reader; take one column through `columnReaders(ColumnProjection.columns(name))`. A `RowGroupPredicate` filter names byte ranges of one file and is rejected the same way.
 
 !!! example "Try it yourself"
     Want to run it or explore the capabilities yourself? [**Multi-File**](https://github.com/hardwood-hq/hardwood-examples/tree/main/multi-file) reads three months of data as one dataset, and [**Byte Buffer Source**](https://github.com/hardwood-hq/hardwood-examples/tree/main/byte-buffer-source) reads several in-memory `ByteBuffer`s as one dataset.

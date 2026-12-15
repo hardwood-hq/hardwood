@@ -36,7 +36,10 @@ public record ColumnChunk(
         filePath = filePath == null ? "" : filePath;
     }
 
-    /// Computes the absolute file offset where a column chunk's data starts.
+    /// Computes the absolute file offset where a column chunk's data starts: the dictionary
+    /// page offset when the chunk has one, otherwise the first data page's offset. A
+    /// `dictionaryPageOffset` of `0` counts as absent, since offset `0` holds the file's
+    /// leading magic number.
     public long chunkStartOffset() {
         Long dictOffset = metaData().dictionaryPageOffset();
         return (dictOffset != null && dictOffset > 0)

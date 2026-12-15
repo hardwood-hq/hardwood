@@ -271,8 +271,7 @@ public final class S3Source implements Closeable {
         /// Sets the range-caching strategy for files opened from this
         /// source. Default is [RangeBacking#NONE] (every `readRange`
         /// is a network GET). Opt in to [RangeBacking#SPARSE_TEMPFILE]
-        /// for interactive workloads that re-read the same byte ranges
-        /// — `dive` is the canonical opt-in caller.
+        /// for workloads that re-read the same byte ranges.
         public Builder rangeBacking(RangeBacking rangeBacking) {
             this.rangeBacking = Objects.requireNonNull(rangeBacking, "rangeBacking must not be null");
             return this;

@@ -88,6 +88,8 @@ try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path))) {
 
 The map `keyValueMetadata()` returns can be handed to `ParquetFileWriter.keyValueMetadata(Map)` to stamp the same entries on a file being written; see [File Metadata](../reference/writer.md#file-metadata).
 
+`ColumnMetaData.encodingStats()` returns a list of `PageEncodingStats`, each counting the pages of one `PageType` (`DATA_PAGE`, `DATA_PAGE_V2`, `DICTIONARY_PAGE`, `INDEX_PAGE`, or `UNKNOWN` for a type the reader does not recognize) that the writer produced with one `Encoding`. A non-empty list accounts for every page in the chunk. The list is empty when the file omits the field or does not encode it as the format defines.
+
 A column's or field's field id comes from `ColumnSchema.fieldId()` or `SchemaNode.fieldId()`; see [Field ids](../reference/writer.md#field-ids).
 
 ## Reuse a parsed footer across readers
@@ -260,3 +262,5 @@ if (sizeStats != null && sizeStats.definitionLevelHistogram() != null) {
 ```
 
 `Statistics.nanCount()` reports how many NaN values a `FLOAT`, `DOUBLE` or `FLOAT16` chunk holds. NaN sits outside the ordering of `minValue()`/`maxValue()`, so those bounds say nothing about it. A `null` count means the writer recorded none; only a recorded `0` establishes that a chunk holds no NaN.
+
+`Statistics.minValue()` and `maxValue()` are plain-encoded bytes. `isMinValueExact()` and `isMaxValueExact()` report whether they are the chunk's exact minimum and maximum. A writer may truncate the bound of a long `BYTE_ARRAY` value; the flag is then `false` and the bound only brackets the extreme: a truncated `minValue()` is less than or equal to every value, a truncated `maxValue()` greater than or equal to every value. A fixed-width bound is always exact, and a file that does not record the flags reads as exact.

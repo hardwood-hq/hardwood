@@ -326,7 +326,8 @@ public final class ColumnBatch {
         return group;
     }
 
-    /// Adds the values for a `REQUIRED INT32` column, addressed by index.
+    /// Adds the values for a `REQUIRED INT32` column, or an `OPTIONAL` one without nulls,
+    /// addressed by index.
     ///
     /// The array is referenced, not copied, so it must not be mutated until the batch
     /// has been written. Every physical type has the same setter shapes (`longs`, `floats`,
@@ -348,7 +349,8 @@ public final class ColumnBatch {
         return this;
     }
 
-    /// Adds the values for a `REQUIRED INT32` column, addressed by name.
+    /// Adds the values for a `REQUIRED INT32` column, or an `OPTIONAL` one without nulls,
+    /// addressed by name.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch ints(String columnName, int[] values) {
@@ -414,7 +416,8 @@ public final class ColumnBatch {
         return ints(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
 
-    /// Adds the values for a `REQUIRED INT64` column, addressed by index.
+    /// Adds the values for a `REQUIRED INT64` column, or an `OPTIONAL` one without nulls,
+    /// addressed by index.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch longs(int columnIndex, long[] values) {
@@ -425,7 +428,8 @@ public final class ColumnBatch {
         return this;
     }
 
-    /// Adds the values for a `REQUIRED INT64` column, addressed by name.
+    /// Adds the values for a `REQUIRED INT64` column, or an `OPTIONAL` one without nulls,
+    /// addressed by name.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch longs(String columnName, long[] values) {
@@ -473,7 +477,8 @@ public final class ColumnBatch {
         return longs(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
 
-    /// Adds the values for a `REQUIRED FLOAT` column, addressed by index.
+    /// Adds the values for a `REQUIRED FLOAT` column, or an `OPTIONAL` one without nulls,
+    /// addressed by index.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch floats(int columnIndex, float[] values) {
@@ -484,7 +489,8 @@ public final class ColumnBatch {
         return this;
     }
 
-    /// Adds the values for a `REQUIRED FLOAT` column, addressed by name.
+    /// Adds the values for a `REQUIRED FLOAT` column, or an `OPTIONAL` one without nulls,
+    /// addressed by name.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch floats(String columnName, float[] values) {
@@ -530,7 +536,8 @@ public final class ColumnBatch {
         return floats(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
 
-    /// Adds the values for a `REQUIRED DOUBLE` column, addressed by index.
+    /// Adds the values for a `REQUIRED DOUBLE` column, or an `OPTIONAL` one without nulls,
+    /// addressed by index.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch doubles(int columnIndex, double[] values) {
@@ -541,7 +548,8 @@ public final class ColumnBatch {
         return this;
     }
 
-    /// Adds the values for a `REQUIRED DOUBLE` column, addressed by name.
+    /// Adds the values for a `REQUIRED DOUBLE` column, or an `OPTIONAL` one without nulls,
+    /// addressed by name.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch doubles(String columnName, double[] values) {
@@ -587,7 +595,8 @@ public final class ColumnBatch {
         return doubles(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
 
-    /// Adds the values for a `REQUIRED BOOLEAN` column, addressed by index.
+    /// Adds the values for a `REQUIRED BOOLEAN` column, or an `OPTIONAL` one without nulls,
+    /// addressed by index.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch booleans(int columnIndex, boolean[] values) {
@@ -597,7 +606,8 @@ public final class ColumnBatch {
         return this;
     }
 
-    /// Adds the values for a `REQUIRED BOOLEAN` column, addressed by name.
+    /// Adds the values for a `REQUIRED BOOLEAN` column, or an `OPTIONAL` one without nulls,
+    /// addressed by name.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch booleans(String columnName, boolean[] values) {
@@ -643,7 +653,8 @@ public final class ColumnBatch {
         return booleans(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
 
-    /// Adds the values for a `REQUIRED BYTE_ARRAY` column, addressed by index. Each value is a
+    /// Adds the values for a `REQUIRED BYTE_ARRAY` column, or an `OPTIONAL` one without nulls,
+    /// addressed by index. Each value is a
     /// `byte[]`; the arrays are referenced, not copied.
     ///
     /// @see #ints(int, int[])
@@ -655,7 +666,8 @@ public final class ColumnBatch {
         return this;
     }
 
-    /// Adds the values for a `REQUIRED BYTE_ARRAY` column, addressed by name.
+    /// Adds the values for a `REQUIRED BYTE_ARRAY` column, or an `OPTIONAL` one without nulls,
+    /// addressed by name.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch bytes(String columnName, byte[][] values) {
@@ -703,7 +715,8 @@ public final class ColumnBatch {
         return bytes(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
 
-    /// Adds the values for a `REQUIRED FIXED_LEN_BYTE_ARRAY` column, addressed by index. Every
+    /// Adds the values for a `REQUIRED FIXED_LEN_BYTE_ARRAY` column, or an `OPTIONAL` one without nulls,
+    /// addressed by index. Every
     /// present value must be exactly the column's declared type length.
     ///
     /// @see #ints(int, int[])
@@ -715,7 +728,8 @@ public final class ColumnBatch {
         return this;
     }
 
-    /// Adds the values for a `REQUIRED FIXED_LEN_BYTE_ARRAY` column, addressed by name.
+    /// Adds the values for a `REQUIRED FIXED_LEN_BYTE_ARRAY` column, or an `OPTIONAL` one without nulls,
+    /// addressed by name.
     ///
     /// @see #ints(int, int[])
     public ColumnBatch fixed(String columnName, byte[][] values) {

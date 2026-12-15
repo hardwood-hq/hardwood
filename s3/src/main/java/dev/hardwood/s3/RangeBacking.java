@@ -7,14 +7,13 @@
  */
 package dev.hardwood.s3;
 
-/// How an [S3InputFile] caches fetched byte ranges. See #373 and the
-/// `_designs/S3_STORAGE.md#range-backing` design doc.
+/// How an [S3InputFile] caches fetched byte ranges.
 public enum RangeBacking {
 
     /// No range cache. Every [S3InputFile#readRange] call issues an
     /// HTTP `GET` (the tail-cache from `open()` still applies). This is
-    /// the default — no behaviour change for existing callers and no
-    /// new failure modes (writeable temp dir, disk capacity).
+    /// the default; it needs no writeable temp directory and no disk
+    /// capacity.
     NONE,
 
     /// Whole-file cache backed by a sparse temp file mmapped into the
@@ -26,7 +25,6 @@ public enum RangeBacking {
     /// Inherits the 2 GB cap from `MappedByteBuffer.slice(int, int)`;
     /// not usable for files larger than `Integer.MAX_VALUE` bytes.
     /// Opt in via [S3Source.Builder#rangeBacking] when the workload
-    /// re-reads byte ranges (interactive `dive` is the canonical
-    /// caller).
+    /// re-reads byte ranges.
     SPARSE_TEMPFILE
 }

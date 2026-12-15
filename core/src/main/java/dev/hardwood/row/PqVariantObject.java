@@ -24,6 +24,9 @@ package dev.hardwood.row;
 /// `getBoolean`) throw [NullPointerException], and the other typed getters, [#getObject(String)]
 /// and [#getArray(String)] included, return `null`.
 ///
+/// [#getInterval(String)] always throws [UnsupportedOperationException], since the Variant
+/// encoding has no `INTERVAL` type.
+///
 /// Variant-specific complex navigation uses [#getObject(String)] and
 /// [#getArray(String)], not the Parquet-schema-typed `getStruct` / `getList` /
 /// `getMap` (which are not exposed here).

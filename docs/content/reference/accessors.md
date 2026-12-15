@@ -82,7 +82,7 @@ their logical-type representation:
   `PqList` / `PqMap`, as a value is.
 - `PqList.get(index)` / `PqList.values()`: same decoded mapping for list elements.
 
-The generic accessors, `PqList.iterator` included, return an un-annotated `BYTE_ARRAY` as
+The generic accessors, `PqList.get` and `PqList.values()` included, return an un-annotated `BYTE_ARRAY` as
 `byte[]`, since it may hold arbitrary binary payloads (Protobuf, WKB, custom encodings); call
 `getString` when the column is known to hold UTF-8 text from an older writer that omitted the
 `STRING` annotation.
@@ -257,8 +257,9 @@ such a name selects all of them ([Column projection forms](query-controls.md#col
 
 Primitive accessors (`getInt`, `getLong`, `getFloat`, `getDouble`, `getBoolean`) throw
 `NullPointerException` if the field is null — always check `isNull()` first. Object accessors
-(`getString`, `getDate`, `getTimestamp`, `getLocalTimestamp`, `getDecimal`, `getUuid`,
-`getInterval`, `getStruct`, `getList`, `getMap`) return `null` for null fields.
+(`getString`, `getBinary`, `getDate`, `getTime`, `getTimestamp`, `getLocalTimestamp`, `getDecimal`,
+`getUuid`, `getInterval`, `getVariant`, `getStruct`, `getList`, `getMap`, `getFile`, `getValue`,
+`getRawValue`) return `null` for null fields.
 
 A column annotated with the `UNKNOWN` logical type (e.g. PyArrow's `pa.null()`) holds a null value at
 every row: `column.logicalType()` returns `LogicalType.NullType`, `isNull(name)` is always `true`,
