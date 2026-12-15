@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.io.CountingInputFile;
+import dev.hardwood.internal.predicate.BloomFilterProbes;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.RowGroup;
@@ -110,7 +111,7 @@ class IndexWindowTest {
         List<IndexWindow.Member> members = new ArrayList<>(rowGroups.size());
         for (int i = 0; i < rowGroups.size(); i++) {
             members.add(new IndexWindow.Member(rowGroups.get(i), i, offsetIndexColumns, columnIndexColumns,
-                    new BitSet()));
+                    BloomFilterProbes.NONE));
         }
         return members;
     }

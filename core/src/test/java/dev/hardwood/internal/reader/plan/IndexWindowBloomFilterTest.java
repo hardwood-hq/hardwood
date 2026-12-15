@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.bloomfilter.BloomFilter;
 import dev.hardwood.internal.io.CountingInputFile;
+import dev.hardwood.internal.predicate.BloomFilterProbes;
 import dev.hardwood.internal.predicate.RowGroupBloomFilterSource;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader;
 import dev.hardwood.internal.reader.step.ByteSource;
@@ -123,7 +124,8 @@ class IndexWindowBloomFilterTest {
     private static List<IndexWindow.Member> members(List<RowGroup> rowGroups, BitSet[] bloomFilterColumns) {
         List<IndexWindow.Member> members = new ArrayList<>(rowGroups.size());
         for (int i = 0; i < rowGroups.size(); i++) {
-            members.add(new IndexWindow.Member(rowGroups.get(i), i, new BitSet(), new BitSet(), bloomFilterColumns[i]));
+            members.add(new IndexWindow.Member(rowGroups.get(i), i, new BitSet(), new BitSet(),
+                    BloomFilterProbes.whole(bloomFilterColumns[i])));
         }
         return members;
     }

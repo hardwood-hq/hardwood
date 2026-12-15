@@ -7,11 +7,11 @@
  */
 package dev.hardwood.internal.reader.plan;
 
-import java.util.BitSet;
 import java.util.List;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.predicate.BloomFilterProbes;
 import dev.hardwood.internal.predicate.RowGroupFilterEvaluator;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
 import dev.hardwood.internal.reader.select.RowRanges;
@@ -29,15 +29,15 @@ import dev.hardwood.schema.FileSchema;
 /// @param alwaysMatches whether statistics proved every row of it matches the filter
 /// @param leafDecisions what statistics decided for each leaf of the filter, for its Bloom filters
 ///        and dictionaries to sharpen once the read reaches it; `null` without metadata filtering
-/// @param bloomFilterColumns the file ordinals of the columns whose Bloom filter a leaf would
-///        consult
+/// @param bloomFilters the Bloom filters a leaf would probe, by file ordinal, and the blocks of
+///        each it probes
 /// @param chunks per decoded column, its chunk in the file; not written once listed
 /// @param rows the rows of the row group the read takes before its filter: from the first its
 ///        skip's mask leaves to the last its row limit reaches, leading skipped rows the plan
 ///        cannot mask included; [RowRanges#ALL] where that is every row
 public record UnitListing(InputFile file, int fileIndex, FileSchema fileSchema, FileColumnOrdinals columnOrdinals,
                    RowGroup metaData, int rowGroup, int index, long base, boolean alwaysMatches,
-                   RowGroupFilterEvaluator.LeafDecisions leafDecisions, BitSet bloomFilterColumns,
+                   RowGroupFilterEvaluator.LeafDecisions leafDecisions, BloomFilterProbes bloomFilters,
                    ColumnChunk[] chunks, RowRanges rows) {
 
     /// Fails unless each of [#chunks] stores its data in the file being read. It precedes every

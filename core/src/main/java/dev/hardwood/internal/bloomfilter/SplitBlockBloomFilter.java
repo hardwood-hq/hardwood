@@ -17,7 +17,7 @@ import java.nio.ByteBuffer;
 /// any clear bit proves it's absent.
 public final class SplitBlockBloomFilter {
 
-    static final int BYTES_PER_BLOCK = 32;
+    public static final int BYTES_PER_BLOCK = 32;
     static final int WORDS_PER_BLOCK = 8;
 
     /// One odd multiplier per word, used to derive eight independent bit positions from the low
@@ -33,16 +33,23 @@ public final class SplitBlockBloomFilter {
     /// the buffer's position is neither used nor modified.
     public static boolean mightContain(ByteBuffer bitset, long hash) {
         int numBlocks = bitset.capacity() / BYTES_PER_BLOCK;
-        int targetBlock = (int) (((hash >>> 32) * numBlocks) >>> 32);
-        int blockOffset = targetBlock * BYTES_PER_BLOCK;
+        return blockMightContain(bitset, targetBlock(numBlocks, hash) * BYTES_PER_BLOCK, hash);
+    }
 
+    /// The block of a filter of `numBlocks` blocks that `hash` selects, from its high 32 bits.
+    public static int targetBlock(int numBlocks, long hash) {
+        return (int) (((hash >>> 32) * numBlocks) >>> 32);
+    }
+
+    /// Probes the block at `blockOffset` of `blocks` for `hash`, from its low 32 bits.
+    static boolean blockMightContain(ByteBuffer blocks, int blockOffset, long hash) {
         int key = (int) hash; // low 32 bits drive the per-word bit positions
 
         // Equivalent to the spec's mask()/block_check(): word i's bit is (key * salt[i]) >>> 27.
         // Computed inline (rather than building a mask block) to avoid a per-call allocation.
         for (int i = 0; i < WORDS_PER_BLOCK; i++) {
             int mask = 1 << ((key * SALT[i]) >>> 27);
-            int word = bitset.getInt(blockOffset + i * Integer.BYTES);
+            int word = blocks.getInt(blockOffset + i * Integer.BYTES);
             if ((word & mask) == 0) {
                 return false;
             }

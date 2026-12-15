@@ -13,8 +13,10 @@ import java.util.BitSet;
 import java.util.List;
 
 import dev.hardwood.InputFile;
+import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilter;
 import dev.hardwood.internal.io.HeldBytes;
 import dev.hardwood.internal.io.ReadRanges;
+import dev.hardwood.internal.predicate.BloomFilterProbes;
 import dev.hardwood.internal.predicate.RowGroupBloomFilterSource;
 import dev.hardwood.internal.reader.fetch.CoalescedRequests;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
@@ -39,9 +41,9 @@ public final class IndexWindow {
     /// @param rowGroupIndex the row group's index in the file, for the fetch reason
     /// @param offsetIndexColumns the columns whose OffsetIndex it needs
     /// @param columnIndexColumns the columns whose ColumnIndex it needs
-    /// @param bloomFilterColumns the columns whose bloom filter it may consult
+    /// @param bloomFilters the Bloom filters it may probe, and the blocks of each it probes
     public record Member(RowGroup rowGroup, int rowGroupIndex, BitSet offsetIndexColumns, BitSet columnIndexColumns,
-                  BitSet bloomFilterColumns) {
+                  BloomFilterProbes bloomFilters) {
     }
 
     private final List<Member> members;
@@ -49,6 +51,7 @@ public final class IndexWindow {
     private final CoalescedRequests offsetIndexes;
     private final CoalescedRequests columnIndexes;
     private final CoalescedRequests bloomFilters;
+    private final CoalescedRequests bloomFilterBlocks;
     private IndexWindow(InputFile inputFile, List<Member> members) {
         this.members = members;
         int first = members.getFirst().rowGroupIndex();
@@ -58,16 +61,19 @@ public final class IndexWindow {
         CoalescedRequests.Builder offsetIndexBuilder = CoalescedRequests.builder();
         CoalescedRequests.Builder columnIndexBuilder = CoalescedRequests.builder();
         CoalescedRequests.Builder bloomFilterBuilder = CoalescedRequests.builder();
+        CoalescedRequests.Builder bloomFilterBlockBuilder = CoalescedRequests.builder();
         for (Member member : members) {
             RowGroupIndexBuffers.addRanges(member.rowGroup(), member.offsetIndexColumns(),
                     member.columnIndexColumns(), offsetIndexBuilder, columnIndexBuilder);
-            addBloomFilterRanges(member.rowGroup(), member.bloomFilterColumns(), bloomFilterBuilder);
+            addBloomFilterRanges(member.rowGroup(), member.bloomFilters(), bloomFilterBuilder,
+                    bloomFilterBlockBuilder);
         }
         long cut = HeldBytes.heldFrom(inputFile);
         int maxSpan = CoalescingPolicy.maxSpanBytes();
         this.offsetIndexes = offsetIndexBuilder.build(cut, maxSpan);
         this.columnIndexes = columnIndexBuilder.build(cut, maxSpan);
         this.bloomFilters = bloomFilterBuilder.build(cut, maxSpan);
+        this.bloomFilterBlocks = bloomFilterBlockBuilder.build(cut, maxSpan, CoalescingPolicy.bloomBlockGapBytes());
     }
 
     /// Splits one file's row groups into consecutive windows. Each window takes as many of the
@@ -100,7 +106,7 @@ public final class IndexWindow {
             List<ColumnChunk> chunks = member.rowGroup().columns();
             BitSet columns = (BitSet) member.offsetIndexColumns().clone();
             columns.or(member.columnIndexColumns());
-            columns.or(member.bloomFilterColumns());
+            columns.or(member.bloomFilters().columns());
             for (int c = columns.nextSetBit(0); c >= 0; c = columns.nextSetBit(c + 1)) {
                 ColumnChunk chunk = chunks.get(c);
                 ColumnMetaData metaData = chunk.metaData();
@@ -115,7 +121,7 @@ public final class IndexWindow {
                             chunk.columnIndexOffset(), chunk.columnIndexOffset() + chunk.columnIndexLength(),
                             fileLength);
                 }
-                if (member.bloomFilterColumns().get(c) && RowGroupBloomFilterSource.hasKnownExtent(metaData)) {
+                if (member.bloomFilters().probes(c) && RowGroupBloomFilterSource.hasKnownExtent(metaData)) {
                     ReadRanges.requireInFile(inputFile.name(), member.rowGroupIndex(), column, "bloom filter",
                             metaData.bloomFilterOffset(), metaData.bloomFilterOffset() + metaData.bloomFilterLength(),
                             fileLength);
@@ -162,15 +168,30 @@ public final class IndexWindow {
         return new IndexWindow(inputFile, members.subList(from, from + count));
     }
 
-    /// Adds the bloom-filter slices of `columns` whose extent the footer gives. A filter without
-    /// one is read by [RowGroupBloomFilterSource] if Bloom-filter pruning reaches it.
-    private static void addBloomFilterRanges(RowGroup rowGroup, BitSet columns,
-            CoalescedRequests.Builder bloomFilters) {
+    /// Adds the slices of the Bloom filters `probes` names whose extent the footer gives: the
+    /// header and the blocks the hashes select of a filter only equalities probe, to
+    /// `bloomFilterBlocks`, and any other filter whole, to `bloomFilters`. A filter without an
+    /// extent is read by [RowGroupBloomFilterSource] if Bloom-filter pruning reaches it.
+    private static void addBloomFilterRanges(RowGroup rowGroup, BloomFilterProbes probes,
+            CoalescedRequests.Builder bloomFilters, CoalescedRequests.Builder bloomFilterBlocks) {
         List<ColumnChunk> chunks = rowGroup.columns();
-        for (int c = columns.nextSetBit(0); c >= 0; c = columns.nextSetBit(c + 1)) {
+        for (int c = probes.nextColumn(0); c >= 0; c = probes.nextColumn(c + 1)) {
             ColumnMetaData metaData = chunks.get(c).metaData();
-            if (RowGroupBloomFilterSource.hasKnownExtent(metaData)) {
-                bloomFilters.add(metaData.bloomFilterOffset(), metaData.bloomFilterLength());
+            if (!RowGroupBloomFilterSource.hasKnownExtent(metaData)) {
+                continue;
+            }
+            long offset = metaData.bloomFilterOffset();
+            long[] hashes = probes.hashes(c);
+            int headerLength = RowGroupBloomFilterSource.blockReadHeaderLength(metaData, hashes);
+            if (headerLength < 0) {
+                bloomFilters.add(offset, metaData.bloomFilterLength());
+                continue;
+            }
+            bloomFilterBlocks.add(offset, headerLength);
+            int numBlocks = (metaData.bloomFilterLength() - headerLength) / SplitBlockBloomFilter.BYTES_PER_BLOCK;
+            for (int block : RowGroupBloomFilterSource.blocks(numBlocks, hashes)) {
+                bloomFilterBlocks.add(offset + headerLength + (long) block * SplitBlockBloomFilter.BYTES_PER_BLOCK,
+                        SplitBlockBloomFilter.BYTES_PER_BLOCK);
             }
         }
     }
@@ -179,7 +200,7 @@ public final class IndexWindow {
     /// merges bridge between them.
     long fetchedBytes() {
         return offsetIndexes.fetchedBytes() + columnIndexes.fetchedBytes()
-                + bloomFilters.fetchedBytes();
+                + bloomFilters.fetchedBytes() + bloomFilterBlocks.fetchedBytes();
     }
 
     public int memberCount() {
@@ -199,7 +220,7 @@ public final class IndexWindow {
 
     /// The window's bloom-filter requests, each held by every member.
     public List<FileRange> bloomFilterRanges() {
-        return ranges("pruning", bloomFilters);
+        return ranges("pruning", bloomFilters, bloomFilterBlocks);
     }
 
     private List<FileRange> ranges(String reason, CoalescedRequests... structures) {

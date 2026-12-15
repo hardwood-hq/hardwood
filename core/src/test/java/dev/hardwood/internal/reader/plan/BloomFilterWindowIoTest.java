@@ -14,7 +14,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import dev.hardwood.InputFile;
+import dev.hardwood.internal.bloomfilter.SplitBlockBloomFilter;
+import dev.hardwood.internal.bloomfilter.XxHash64;
 import dev.hardwood.internal.io.CountingInputFile;
+import dev.hardwood.internal.predicate.RowGroupBloomFilterSource;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.FileMetaData;
 import dev.hardwood.reader.FilterPredicate;
@@ -24,7 +27,9 @@ import dev.hardwood.schema.ColumnProjection;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The bloom-filter requests of whole reads: a window's filters are fetched together, when the
-/// read reaches the window, never while the file is planned.
+/// read reaches the window, never while the file is planned. Of a filter only equalities probe,
+/// the header and the block each selects are fetched; of one a membership test probes, the whole
+/// filter.
 ///
 /// Uses bloom_filter_multi_rg_test.parquet: five row groups of 200 rows, `id` counting 0..999,
 /// `code` cycling 0, 3, 6, 9 within every row group, bloom filters on `id`, `name` and `code`, no
@@ -41,24 +46,55 @@ class BloomFilterWindowIoTest {
 
     @ParameterizedTest
     @EnumSource(ReadKind.class)
-    void aWindowsBloomFiltersAreFetchedInOneRequest(ReadKind kind) throws Exception {
+    void aWindowsBloomFilterBlocksAreFetchedInOneRequest(ReadKind kind) throws Exception {
         FileMetaData metaData = metaData();
         CountingInputFile file = countingFile();
 
         // Between the statistics' 0 and 9, but in no row group: every row group is a candidate,
-        // and its bloom filter drops it.
+        // and its bloom filter drops it. The filters lie close together, so the headers and
+        // blocks of all five are one request, from the first header to the last block.
         long rows = count(kind, file, FilterPredicate.eq("code", 5));
 
         assertThat(rows).isZero();
-        long start = Long.MAX_VALUE;
-        long end = 0;
-        for (int rg = 0; rg < ROW_GROUPS; rg++) {
-            ColumnMetaData code = metaData.rowGroups().get(rg).columns().get(CODE).metaData();
-            start = Math.min(start, code.bloomFilterOffset());
-            end = Math.max(end, code.bloomFilterOffset() + code.bloomFilterLength());
-        }
-        assertThat(pruningReads(file)).containsExactly(
-                new CountingInputFile.Read(start, Math.toIntExact(end - start), "rg=0-4 pruning"));
+        ColumnMetaData first = metaData.rowGroups().getFirst().columns().get(CODE).metaData();
+        ColumnMetaData last = metaData.rowGroups().get(ROW_GROUPS - 1).columns().get(CODE).metaData();
+        long end = blockEnd(last, XxHash64.hash(5));
+        assertThat(pruningReads(file)).containsExactly(new CountingInputFile.Read(first.bloomFilterOffset(),
+                Math.toIntExact(end - first.bloomFilterOffset()), "rg=0-4 pruning"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadKind.class)
+    void aWindowsBloomFiltersAMembershipTestProbesAreFetchedWholeInOneRequest(ReadKind kind) throws Exception {
+        FileMetaData metaData = metaData();
+        CountingInputFile file = countingFile();
+
+        long rows = count(kind, file, FilterPredicate.in("code", 5, 7));
+
+        assertThat(rows).isZero();
+        ColumnMetaData first = metaData.rowGroups().getFirst().columns().get(CODE).metaData();
+        ColumnMetaData last = metaData.rowGroups().get(ROW_GROUPS - 1).columns().get(CODE).metaData();
+        long end = last.bloomFilterOffset() + last.bloomFilterLength();
+        assertThat(pruningReads(file)).containsExactly(new CountingInputFile.Read(first.bloomFilterOffset(),
+                Math.toIntExact(end - first.bloomFilterOffset()), "rg=0-4 pruning"));
+    }
+
+    /// Every probe the evaluation makes once the filters have arrived finds its block read:
+    /// several equalities on one column, an equality and a membership test on one column, and
+    /// filters that decide a leaf before another is reached.
+    @ParameterizedTest
+    @EnumSource(ReadKind.class)
+    void everyProbeFindsItsBlock(ReadKind kind) throws Exception {
+        // `code` cycles 0, 3, 6, 9 in every row group of 200 rows, so 50 rows of each hold 3.
+        assertThat(count(kind, countingFile(), FilterPredicate.or(FilterPredicate.eq("code", 5),
+                FilterPredicate.eq("code", 7), FilterPredicate.eq("code", 3)))).isEqualTo(250);
+        assertThat(count(kind, countingFile(), FilterPredicate.or(FilterPredicate.eq("code", 5),
+                FilterPredicate.in("code", 7, 3)))).isEqualTo(250);
+        assertThat(count(kind, countingFile(), FilterPredicate.and(FilterPredicate.eq("code", 5),
+                FilterPredicate.eq("id", 450L)))).isZero();
+        assertThat(count(kind, countingFile(), FilterPredicate.or(
+                FilterPredicate.and(FilterPredicate.eq("code", 5), FilterPredicate.eq("id", 10L)),
+                FilterPredicate.eq("id", 450L)))).isEqualTo(1);
     }
 
     @ParameterizedTest
@@ -72,8 +108,8 @@ class BloomFilterWindowIoTest {
 
         assertThat(rows).isEqualTo(1);
         ColumnMetaData id = metaData.rowGroups().get(2).columns().get(0).metaData();
-        assertThat(pruningReads(file)).containsExactly(new CountingInputFile.Read(
-                id.bloomFilterOffset(), id.bloomFilterLength(), "rg=2 pruning"));
+        assertThat(pruningReads(file)).containsExactly(new CountingInputFile.Read(id.bloomFilterOffset(),
+                Math.toIntExact(blockEnd(id, XxHash64.hash(450L)) - id.bloomFilterOffset()), "rg=2 pruning"));
     }
 
     @ParameterizedTest
@@ -90,7 +126,7 @@ class BloomFilterWindowIoTest {
         assertThat(rows).isEqualTo(200);
         ColumnMetaData first = metaData.rowGroups().get(1).columns().get(CODE).metaData();
         ColumnMetaData last = metaData.rowGroups().get(ROW_GROUPS - 1).columns().get(CODE).metaData();
-        long end = last.bloomFilterOffset() + last.bloomFilterLength();
+        long end = blockEnd(last, XxHash64.hash(5));
         assertThat(pruningReads(file)).containsExactly(new CountingInputFile.Read(first.bloomFilterOffset(),
                 Math.toIntExact(end - first.bloomFilterOffset()), "rg=0-4 pruning"));
     }
@@ -119,6 +155,16 @@ class BloomFilterWindowIoTest {
         try (ParquetFileReader reader = ParquetFileReader.open(file)) {
             return kind.count(reader, ColumnProjection.all(), filter);
         }
+    }
+
+    /// The end of the block of `metaData`'s filter that `hash` selects, which a read probing the
+    /// filter with `hash` alone fetches up to.
+    private static long blockEnd(ColumnMetaData metaData, long hash) {
+        int headerLength = RowGroupBloomFilterSource.blockReadHeaderLength(metaData, new long[] { hash });
+        assertThat(headerLength).as("a filter whose blocks are read").isPositive();
+        int numBlocks = (metaData.bloomFilterLength() - headerLength) / SplitBlockBloomFilter.BYTES_PER_BLOCK;
+        int block = SplitBlockBloomFilter.targetBlock(numBlocks, hash);
+        return metaData.bloomFilterOffset() + headerLength + (long) (block + 1) * SplitBlockBloomFilter.BYTES_PER_BLOCK;
     }
 
     private static List<CountingInputFile.Read> pruningReads(CountingInputFile file) {
