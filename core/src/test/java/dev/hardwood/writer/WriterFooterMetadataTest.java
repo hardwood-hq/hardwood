@@ -49,6 +49,7 @@ class WriterFooterMetadataTest {
 
         FileMetaData written = writer.getFileMetaData();
         FileMetaData read = readFooter(out);
+        assertThat(out.length()).isEqualTo(out.buffer().remaining());
         assertThat(written.numRows()).isEqualTo(3);
         assertThat(written.numRows()).isEqualTo(read.numRows());
         assertThat(written.keyValueMetadata()).isEqualTo(read.keyValueMetadata());

@@ -87,6 +87,11 @@ class AbstractOutputFileTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("Output for out.parquet is not open; it " + state);
         }
+        if (!state.equals("is closed")) {
+            assertThatThrownBy(out::length)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Output for out.parquet is not closed; it " + state);
+        }
     }
 
     /// `position()` counts the bytes `doWrite` accepted, leaving out a write that failed.
@@ -123,6 +128,17 @@ class AbstractOutputFileTest {
 
         assertThat(out.calls).containsExactly("create", "close");
         assertRejected(out, "is closed");
+    }
+
+    /// `length()` reports the bytes written once the file is published.
+    @Test
+    void aPublishedFileReportsItsLength() throws IOException {
+        Recording out = open();
+        out.write(ByteBuffer.allocate(3));
+        out.write(ByteBuffer.allocate(4));
+        out.close();
+
+        assertThat(out.length()).isEqualTo(7);
     }
 
     @Test

@@ -17,7 +17,8 @@ import dev.hardwood.internal.Failures;
 ///
 /// The public methods are final: each checks the state the lifecycle table in [OutputFile]
 /// allows it in, throws `IllegalStateException` otherwise, and calls the protected `do` method
-/// that does the work. [#position()] counts the bytes [#doWrite(ByteBuffer)] accepted. A
+/// that does the work. [#position()] counts the bytes [#doWrite(ByteBuffer)] accepted, and
+/// [#length()] returns that count once the file is published. A
 /// subclass implements `doWrite` and overrides the others it needs; they do nothing by default:
 ///
 /// | Method | Called by, while the file is open | Does |
@@ -91,6 +92,12 @@ public abstract class AbstractOutputFile implements OutputFile {
     @Override
     public final long position() {
         requireOpen();
+        return position;
+    }
+
+    @Override
+    public final long length() {
+        requireClosed();
         return position;
     }
 

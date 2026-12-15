@@ -41,7 +41,7 @@ The buffer grows with the file, so no size has to be given up front; the length 
 
 The file is complete only after the writer is closed, and `buffer()` throws `IllegalStateException` before that, or if the destination was discarded.
 
-To write anywhere else, extend `AbstractOutputFile` (`@Experimental`). Its public methods are final: each rejects a call the file's state does not allow with `IllegalStateException`, then calls the protected method that does the work. `position()` counts the bytes `doWrite` accepted. A subclass implements `doWrite` and overrides the other methods it needs; they do nothing by default.
+To write anywhere else, extend `AbstractOutputFile` (`@Experimental`). Its public methods are final: each rejects a call the file's state does not allow with `IllegalStateException`, then calls the protected method that does the work. `position()` counts the bytes `doWrite` accepted, and `length()` returns that count once the file is published. A subclass implements `doWrite` and overrides the other methods it needs; they do nothing by default.
 
 | Method | Called by, while the file is open | Does |
 |---|---|---|
@@ -522,7 +522,7 @@ Reading the field back is covered in [Read File Metadata](../how-to/metadata.md)
 
 ### The written footer
 
-After `close()` has published the file, `getFileMetaData()` returns the `FileMetaData` it wrote: the row count, the row groups with their column chunks' offsets, sizes and statistics, the schema and the key-value metadata, as a reader of the file sees them. Before `close()`, and after a failed write, a failed `close()` or `abort()`, `getFileMetaData()` throws `IllegalStateException`.
+After `close()` has published the file, `getFileMetaData()` returns the `FileMetaData` it wrote: the row count, the row groups with their column chunks' offsets, sizes and statistics, the schema and the key-value metadata, as a reader of the file sees them. Before `close()`, and after a failed write, a failed `close()` or `abort()`, `getFileMetaData()` throws `IllegalStateException`. The file's length in bytes is the destination's `OutputFile.length()`, which likewise throws until the file is published.
 
 ```java
 ParquetFileWriter writer = ParquetFileWriter.create(out, schema);
@@ -531,6 +531,7 @@ try (writer) {
 }
 FileMetaData written = writer.getFileMetaData();
 long rows = written.numRows();
+long bytes = out.length();
 ```
 
 ### `created_by`

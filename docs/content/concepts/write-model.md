@@ -25,7 +25,7 @@ The `FileMetaData` footer carries the schema and every page and column-chunk off
 
 - **A file is valid only after `close()` returns.** Before that, the destination holds pages without a footer, and no reader can open it. A writer abandoned mid-way leaves nothing readable.
 - **A failure leaves nothing behind.** When the writer cannot finish, it discards what it has written; see [Handle Write Failures](../how-to/write-failures.md). `RowWriter.tryWriteRow` rejects a record without failing the writer. The local backend writes to a temporary sibling path and renames atomically on close, so a reader never observes a half-written file at the target path.
-- **The destination is a sequential sink.** `OutputFile` is `create` / `write` / `position` / `close` / `discard`, with no seeking and no size known ahead of time. `close()` publishes the file and `discard()` throws it away; the writer calls exactly one of them.
+- **The destination is a sequential sink.** `OutputFile` is `create` / `write` / `position` / `close` / `discard`, with no seeking and no size known ahead of time. `close()` publishes the file and `discard()` throws it away; the writer calls exactly one of them. Once the file is published, `length()` returns its size.
 
 ## Memory bounds
 

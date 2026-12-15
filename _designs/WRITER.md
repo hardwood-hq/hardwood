@@ -57,6 +57,7 @@ Tests: `WriterLayoutTest`, `RowWriterEquivalenceTest`, `WriterNestedRoundTripTes
 | `create()` | Acquires the destination's resources. Must be called before `write` or `position`; the writer calls it. |
 | `write(ByteBuffer)` | Appends the buffer's remaining bytes and consumes it (position advances to limit). |
 | `position()` | The number of bytes written so far, which is the offset of the next `write`. |
+| `length()` | The length of the published file, which is the final `position()`; available once `close()` has published the file. A table-format sink reads it beside `ParquetFileWriter.getFileMetaData()` instead of asking the destination for the size. |
 | `close()` | Finalizes (publishes) the file. The file is valid at the destination only after this returns. A `close()` that fails before publishing releases its resources and discards what was written, then throws. |
 | `discard()` | Throws everything written away and releases resources without publishing; the destination is left as if nothing was written. |
 
@@ -68,12 +69,13 @@ An output is used for one file, through four states:
 |---|---|---|---|---|
 | `create()` | `OPEN` | throws | throws | throws |
 | `write`, `position` | throws | allowed | throws | throws |
+| `length` | throws | throws | allowed | throws |
 | `close()` | `DISCARDED` | publishes: `CLOSED`, or `DISCARDED` and throws | nothing | nothing |
 | `discard()` | `DISCARDED` | `DISCARDED` | nothing | nothing |
 
 The end states are final because an output handed to a second writer must not reopen: a local file would publish over the first. `close()` on a `DISCARDED` output does nothing because, when a failed `close()` discarded it, that failure was already thrown; and `close()` on a `NEW` output is what try-with-resources does when the writer fails validation before calling `create()`.
 
-`AbstractOutputFile` implements the table as a public skeletal implementation: its public methods are final and call protected hooks (`doCreate`, `doWrite`, `doClose`, `doDiscard`), of which only `doWrite` is abstract, and it counts `position()` itself. All bundled outputs extend it; a user's `OutputFile` that implements the interface directly is expected to honour the table. Tests: `AbstractOutputFileTest`.
+`AbstractOutputFile` implements the table as a public skeletal implementation: its public methods are final and call protected hooks (`doCreate`, `doWrite`, `doClose`, `doDiscard`), of which only `doWrite` is abstract, and it counts `position()` itself and reports the final count from `length()`. All bundled outputs extend it; a user's `OutputFile` that implements the interface directly is expected to honour the table. Tests: `AbstractOutputFileTest`.
 
 | Backend | Where | Behaviour |
 |---|---|---|
