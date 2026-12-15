@@ -643,6 +643,11 @@ class WriterSchemaShapeTest {
         }
 
         @Override
+        public long length() {
+            return delegate.length();
+        }
+
+        @Override
         public void close() throws IOException {
             delegate.close();
         }

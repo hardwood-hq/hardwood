@@ -23,7 +23,8 @@ import dev.hardwood.internal.writer.ChannelOutputFile;
 ///
 /// An `OutputFile` is used for one file. It starts uncreated; [#create()] opens it,
 /// and the writer framework ([dev.hardwood.writer.ParquetFileWriter]) calls it
-/// automatically. [#write] and [#position] are allowed only while the file is open.
+/// automatically. [#write] and [#position] are allowed only while the file is open, and
+/// [#length] only once [#close()] has published it.
 /// The file ends either published by [#close()] or thrown away by [#discard()], and
 /// an ended file cannot be created again:
 ///
@@ -31,6 +32,7 @@ import dev.hardwood.internal.writer.ChannelOutputFile;
 /// |---|---|---|---|---|
 /// | `create()` | opens the file | throws | throws | throws |
 /// | `write`, `position` | throws | allowed | throws | throws |
+/// | `length` | throws | throws | the file's length | throws |
 /// | `close()` | discards | publishes, or discards and throws | nothing | nothing |
 /// | `discard()` | discards | discards | nothing | nothing |
 ///
@@ -64,6 +66,13 @@ public interface OutputFile extends Closeable {
     /// @return the running byte offset
     /// @throws IllegalStateException if the file is not open
     long position();
+
+    /// Returns the length in bytes of the file [#close()] published: every byte written, which
+    /// is the [#position()] the file was closed at.
+    ///
+    /// @return the published file's length
+    /// @throws IllegalStateException if the file has not been published
+    long length();
 
     /// Finalizes the file and publishes it at the destination.
     ///
