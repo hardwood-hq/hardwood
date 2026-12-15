@@ -46,6 +46,7 @@ Highlights of this release:
 - `LogicalType` permits the new `FiniteVectorType`; an exhaustive `switch` over it needs a case for it ([#1804](https://github.com/hardwood-hq/hardwood/issues/1804))
 - `PqList.floats()` returns a `PqFloatList` and `PqList.booleans()` a `PqBooleanList` instead of a `List<Float>` / `List<Boolean>`, reading the elements without boxing ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
 - `get(int)` and `toArray()` of `PqList.floats()` and `booleans()` throw `NullPointerException` on a null element, which the boxed `List` returned as `null`; `PqList.values()` still returns `null` for it ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
+- A Variant `NULL` field of a `PqVariantObject` reads as a value or as null consistently: `getVariant`, `getValue` and `getRawValue` return it as a `PqVariant` of type `NULL`, as an array element already was, instead of `null`; the primitive getters (`getInt`, `getLong`, `getFloat`, `getDouble`, `getBoolean`) throw `NullPointerException`, as `FieldAccessor` documents, instead of `VariantTypeException` ([#2169](https://github.com/hardwood-hq/hardwood/issues/2169))
 - The typed views of a `PqList` throw `IllegalArgumentException` for an element they do not read: the primitive views for an element of another physical type, and every leaf view for a group element, where `ints()`, `longs()`, `doubles()` and `binaries()` on a list of lists or of structs returned wrong values ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
 
 **Changes to 1.1 preview API:**

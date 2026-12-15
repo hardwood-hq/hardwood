@@ -49,6 +49,35 @@ class PqVariantInvalidInputTest {
     }
 
     @Test
+    void primitiveGetterOnNullFieldThrowsNullPointerException() {
+        // {"a": null}: object header, one element, field id 0, offsets [0, 1], then a NULL primitive.
+        byte[] value = { 0x02, 0x01, 0x00, 0x00, 0x01, 0x00 };
+        PqVariantObject obj = new PqVariantImpl(SINGLE_FIELD_METADATA, value).asObject();
+
+        assertThat(obj.isNull("a")).isTrue();
+        assertThatThrownBy(() -> obj.getInt("a"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("Field 'a' is null");
+        assertThatThrownBy(() -> obj.getLong("a"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("Field 'a' is null");
+        assertThatThrownBy(() -> obj.getFloat("a"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("Field 'a' is null");
+        assertThatThrownBy(() -> obj.getDouble("a"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("Field 'a' is null");
+        assertThatThrownBy(() -> obj.getBoolean("a"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("Field 'a' is null");
+        assertThat(obj.getString("a")).isNull();
+        assertThat(obj.getObject("a")).isNull();
+        assertThat(obj.getVariant("a").type()).isEqualTo(VariantType.NULL);
+        assertThat(((PqVariant) obj.getValue("a")).type()).isEqualTo(VariantType.NULL);
+        assertThat(((PqVariant) obj.getRawValue("a")).type()).isEqualTo(VariantType.NULL);
+    }
+
+    @Test
     void objectIsNullOnMissingFieldThrows() throws IOException {
         PqVariantObject obj = load("object_primitive").asObject();
         assertThatThrownBy(() -> obj.isNull("no_such_field"))

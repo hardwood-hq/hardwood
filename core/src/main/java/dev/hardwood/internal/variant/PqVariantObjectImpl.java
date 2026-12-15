@@ -94,6 +94,17 @@ final class PqVariantObjectImpl implements PqVariantObject {
         return VariantValueDecoder.objectValueOffset(valueBuf, layout, i);
     }
 
+    /// The offset of the named field's value for a primitive getter, which has no `null` to
+    /// return: a Variant `NULL` raises [NullPointerException], as [dev.hardwood.row.FieldAccessor]
+    /// documents for a null field.
+    private int nonNullOffsetFor(String name) {
+        int off = valueOffsetFor(name);
+        if (VariantValueDecoder.type(valueBuf, off) == VariantType.NULL) {
+            throw new NullPointerException("Field '" + name + "' is null");
+        }
+        return off;
+    }
+
     private PqVariant wrap(int valueOffset) {
         return new PqVariantImpl(metadata, valueBuf, valueOffset, VariantValueDecoder.descend(depth));
     }
@@ -125,28 +136,27 @@ final class PqVariantObjectImpl implements PqVariantObject {
 
     @Override
     public int getInt(String name) {
-        int off = valueOffsetFor(name);
-        return VariantValueDecoder.asInt(valueBuf, off);
+        return VariantValueDecoder.asInt(valueBuf, nonNullOffsetFor(name));
     }
 
     @Override
     public long getLong(String name) {
-        return VariantValueDecoder.asLong(valueBuf, valueOffsetFor(name));
+        return VariantValueDecoder.asLong(valueBuf, nonNullOffsetFor(name));
     }
 
     @Override
     public float getFloat(String name) {
-        return VariantValueDecoder.asFloat(valueBuf, valueOffsetFor(name));
+        return VariantValueDecoder.asFloat(valueBuf, nonNullOffsetFor(name));
     }
 
     @Override
     public double getDouble(String name) {
-        return VariantValueDecoder.asDouble(valueBuf, valueOffsetFor(name));
+        return VariantValueDecoder.asDouble(valueBuf, nonNullOffsetFor(name));
     }
 
     @Override
     public boolean getBoolean(String name) {
-        return VariantValueDecoder.asBoolean(valueBuf, valueOffsetFor(name));
+        return VariantValueDecoder.asBoolean(valueBuf, nonNullOffsetFor(name));
     }
 
     @Override
@@ -228,11 +238,7 @@ final class PqVariantObjectImpl implements PqVariantObject {
 
     @Override
     public PqVariant getVariant(String name) {
-        int off = valueOffsetFor(name);
-        if (VariantValueDecoder.type(valueBuf, off) == VariantType.NULL) {
-            return null;
-        }
-        return wrap(off);
+        return wrap(valueOffsetFor(name));
     }
 
     // ==================== Variant complex types ====================
@@ -265,11 +271,7 @@ final class PqVariantObjectImpl implements PqVariantObject {
 
     @Override
     public Object getValue(String name) {
-        int off = valueOffsetFor(name);
-        if (VariantValueDecoder.type(valueBuf, off) == VariantType.NULL) {
-            return null;
-        }
-        return wrap(off);
+        return wrap(valueOffsetFor(name));
     }
 
     @Override
