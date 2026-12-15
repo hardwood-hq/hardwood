@@ -33,7 +33,7 @@ trap 'rm -rf "${WORK}"' EXIT
 
 case "$(basename "${ARCHIVE}")" in
   "hardwood-cli-${VERSION}-"*.tar.gz) tar -xzf "${ARCHIVE}" -C "${WORK}" ;;
-  "hardwood-cli-${VERSION}-"*.zip)    unzip -q "${ARCHIVE}" -d "${WORK}" ;;
+  "hardwood-cli-${VERSION}-"*.zip)    (cd "${WORK}" && jar xf "${ARCHIVE}") ;;
   *) echo "Error: $(basename "${ARCHIVE}") is not a CLI archive of ${VERSION}"; exit 1 ;;
 esac
 BINARY="$(find "${WORK}" -path '*/bin/hardwood' -o -path '*/bin/hardwood.exe' | head -n 1)"
