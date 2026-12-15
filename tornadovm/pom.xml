@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+     SPDX-License-Identifier: Apache-2.0
+
+     Copyright The original authors
+
+     Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
+
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>dev.hardwood</groupId>
+    <artifactId>hardwood-parent</artifactId>
+    <version>1.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>hardwood-tornadovm</artifactId>
+
+  <name>Hardwood TornadoVM</name>
+  <description>GPU scans of Parquet files read by Hardwood, decoded and computed on through TornadoVM</description>
+  <url>https://hardwood.dev/</url>
+
+  <scm>
+    <connection>scm:git:git://github.com/hardwood-hq/hardwood.git</connection>
+    <developerConnection>scm:git:git@github.com:hardwood-hq/hardwood.git</developerConnection>
+    <url>https://github.com/hardwood-hq/hardwood/</url>
+    <tag>HEAD</tag>
+  </scm>
+
+  <properties>
+    <!-- TornadoVM's jdk22plus artifacts are Java 22 class files -->
+    <maven.compiler.release>22</maven.compiler.release>
+    <tornadovm.version>8.3.1-jdk22plus-dev</tornadovm.version>
+    <tornadovm.home>${env.TORNADOVM_HOME}</tornadovm.home>
+    <!-- The SDK's argument file template is expanded against a copy of its module directory
+         without the JUnit jars of its own test suite: on the module path they would be bound as
+         service providers next to the JUnit the tests run on. Named as the template names it. -->
+    <TORNADOVM_HOME>${project.build.directory}/tornado-sdk</TORNADOVM_HOME>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>dev.hardwood</groupId>
+        <artifactId>hardwood-bom</artifactId>
+        <version>${project.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>dev.hardwood</groupId>
+        <artifactId>hardwood-test-bom</artifactId>
+        <version>${project.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <dependencies>
+    <!-- Orders the Error Prone checks ahead of this module in the reactor; see hardwood-avro. -->
+    <dependency>
+      <groupId>dev.hardwood</groupId>
+      <artifactId>hardwood-error-prone-checks</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>dev.hardwood</groupId>
+      <artifactId>hardwood-core</artifactId>
+    </dependency>
+    <!-- Provided by the TornadoVM SDK the application runs on, whose module path holds it -->
+    <dependency>
+      <groupId>io.github.beehive-lab</groupId>
+      <artifactId>tornado-api</artifactId>
+      <version>${tornadovm.version}</version>
+      <scope>provided</scope>
+    </dependency>
+
+    <!-- Test dependencies -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.github.luben</groupId>
+      <artifactId>zstd-jni</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.xerial.snappy</groupId>
+      <artifactId>snappy-java</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>tornado-argfile</id>
+            <phase>process-test-resources</phase>
+            <goals>
+              <goal>copy-resources</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/tornado</outputDirectory>
+              <resources>
+                <resource>
+                  <directory>${tornadovm.home}</directory>
+                  <includes>
+                    <include>tornado-argfile.template</include>
+                  </includes>
+                  <filtering>true</filtering>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+          <execution>
+            <id>tornado-modules</id>
+            <phase>process-test-resources</phase>
+            <goals>
+              <goal>copy-resources</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/tornado-sdk/share/java/tornado</outputDirectory>
+              <resources>
+                <resource>
+                  <directory>${tornadovm.home}/share/java/tornado</directory>
+                  <excludes>
+                    <exclude>tornado-unittests-*.jar</exclude>
+                    <exclude>junit-*.jar</exclude>
+                    <exclude>opentest4j-*.jar</exclude>
+                    <exclude>open-test-reporting-*.jar</exclude>
+                    <exclude>apiguardian-*.jar</exclude>
+                  </excludes>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- The tests run on the TornadoVM SDK named by TORNADOVM_HOME: its argument file puts
+               TornadoVM on the module path, so the API jar leaves the class path -->
+          <argLine>${test.argLine} -Djava.library.path=${tornadovm.home}/lib @${project.build.directory}/tornado/tornado-argfile.template</argLine>
+          <classpathDependencyExcludes>
+            <classpathDependencyExclude>io.github.beehive-lab:tornado-api</classpathDependencyExclude>
+          </classpathDependencyExcludes>
+          <!-- The argument file's module path starts with the working directory: an empty one -->
+          <workingDirectory>${project.build.directory}/tornado-cwd</workingDirectory>
+          <!-- One JVM: the tests share the device, and forks would race on the working directory -->
+          <forkCount>1</forkCount>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifestEntries combine.children="append">
+              <Automatic-Module-Name>dev.hardwood.tornadovm</Automatic-Module-Name>
+            </manifestEntries>
+          </archive>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

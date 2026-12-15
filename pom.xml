@@ -638,6 +638,12 @@
       </modules>
     </profile>
     <profile>
+      <id>tornadovm</id>
+      <modules>
+        <module>tornadovm</module>
+      </modules>
+    </profile>
+    <profile>
       <id>performance-test</id>
       <modules>
         <module>performance-testing</module>
