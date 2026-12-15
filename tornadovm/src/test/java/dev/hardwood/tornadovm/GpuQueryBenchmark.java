@@ -1,0 +1,131 @@
+/*
+ *  SPDX-License-Identifier: Apache-2.0
+ *
+ *  Copyright The original authors
+ *
+ *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
+ */
+package dev.hardwood.tornadovm;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+
+import dev.hardwood.HardwoodContext;
+import dev.hardwood.InputFile;
+import dev.hardwood.reader.ColumnReaders;
+import dev.hardwood.reader.FilterPredicate;
+import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.schema.ColumnProjection;
+
+import static dev.hardwood.reader.FilterPredicate.and;
+import static dev.hardwood.reader.FilterPredicate.gtEq;
+import static dev.hardwood.reader.FilterPredicate.lt;
+import static dev.hardwood.reader.FilterPredicate.ltEq;
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Times TPC-H Q6 over the `lineitem` file named by `hardwood.gpu.bench.file` (DECIMAL columns of
+/// scale 2, as DuckDB writes them): on the CPU through Hardwood's filtered [ColumnReaders], on the
+/// CPU over unfiltered readers with the filter in a loop, and on the device through
+/// [GpuAggregation]. The three revenues must agree.
+@EnabledIfSystemProperty(named = "hardwood.gpu.bench.file", matches = ".+")
+class GpuQueryBenchmark {
+
+    private static final int WARMUP = 2;
+    private static final int RUNS = 5;
+    private static final int FROM = (int) LocalDate.of(1994, 1, 1).toEpochDay();
+    private static final int TO = (int) LocalDate.of(1995, 1, 1).toEpochDay();
+
+    private static final FilterPredicate Q6 = and(
+            gtEq("l_shipdate", LocalDate.of(1994, 1, 1)), lt("l_shipdate", LocalDate.of(1995, 1, 1)),
+            gtEq("l_discount", new BigDecimal("0.05")), ltEq("l_discount", new BigDecimal("0.07")),
+            lt("l_quantity", new BigDecimal("24")));
+
+    @Test
+    void q6() throws IOException {
+        Path file = Path.of(System.getProperty("hardwood.gpu.bench.file"));
+        long filtered = time("cpu   Q6, Hardwood filtered ColumnReaders", () -> cpuFiltered(file));
+        long looped = time("cpu   Q6, unfiltered ColumnReaders + loop", () -> cpuLoop(file));
+        long gpu = time("gpu   Q6, GpuAggregation", () -> gpu(file));
+        System.out.printf("revenue (scale 4): %d%n", gpu);
+        assertThat(filtered).isEqualTo(looped).isEqualTo(gpu);
+    }
+
+    @FunctionalInterface
+    private interface Query {
+        long run() throws IOException;
+    }
+
+    private static long time(String label, Query query) throws IOException {
+        long result = 0;
+        long[] nanos = new long[RUNS];
+        for (int i = 0; i < WARMUP + RUNS; i++) {
+            long start = System.nanoTime();
+            result = query.run();
+            long elapsed = System.nanoTime() - start;
+            if (i >= WARMUP) {
+                nanos[i - WARMUP] = elapsed;
+            }
+        }
+        Arrays.sort(nanos);
+        System.out.printf("%-48s median %8.1f ms  (min %8.1f, max %8.1f)%n", label, nanos[RUNS / 2] / 1e6,
+                nanos[0] / 1e6, nanos[RUNS - 1] / 1e6);
+        return result;
+    }
+
+    private static long cpuFiltered(Path file) throws IOException {
+        long revenue = 0;
+        try (HardwoodContext context = HardwoodContext.create();
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
+             ColumnReaders readers = reader.buildColumnReaders(ColumnProjection.columns("l_extendedprice", "l_discount"))
+                     .filter(Q6).build()) {
+            while (readers.nextBatch()) {
+                long[] price = readers.getColumnReader(0).getLongs();
+                long[] discount = readers.getColumnReader(1).getLongs();
+                int n = readers.getColumnReader(0).getValueCount();
+                for (int i = 0; i < n; i++) {
+                    revenue += price[i] * discount[i];
+                }
+            }
+        }
+        return revenue;
+    }
+
+    private static long cpuLoop(Path file) throws IOException {
+        long revenue = 0;
+        try (HardwoodContext context = HardwoodContext.create();
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
+             ColumnReaders readers = reader.columnReaders(ColumnProjection.columns("l_shipdate", "l_discount",
+                     "l_quantity", "l_extendedprice"))) {
+            while (readers.nextBatch()) {
+                int[] shipdate = readers.getColumnReader(0).getInts();
+                long[] discount = readers.getColumnReader(1).getLongs();
+                long[] quantity = readers.getColumnReader(2).getLongs();
+                long[] price = readers.getColumnReader(3).getLongs();
+                int n = readers.getColumnReader(0).getValueCount();
+                for (int i = 0; i < n; i++) {
+                    if (shipdate[i] >= FROM && shipdate[i] < TO && discount[i] >= 5 && discount[i] <= 7
+                            && quantity[i] < 2400) {
+                        revenue += price[i] * discount[i];
+                    }
+                }
+            }
+        }
+        return revenue;
+    }
+
+    private static long gpu(Path file) throws IOException {
+        try (HardwoodContext context = HardwoodContext.create()) {
+            AggregateResult result = GpuAggregation.run(context, List.of(InputFile.of(file)), Q6,
+                    List.of(Aggregate.sumOfProducts("l_extendedprice", "l_discount")), GpuScanOptions.defaults());
+            assertThat(result.hostRowGroups()).isZero();
+            return result.getLong(0);
+        }
+    }
+}

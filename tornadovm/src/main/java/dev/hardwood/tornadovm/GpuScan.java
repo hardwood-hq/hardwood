@@ -8,6 +8,7 @@
 package dev.hardwood.tornadovm;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -15,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Function;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
@@ -27,8 +29,12 @@ import dev.hardwood.internal.scan.ScanPlanner;
 import dev.hardwood.internal.scan.StagedChunk;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.schema.ColumnSchema;
+import dev.hardwood.schema.FileSchema;
+import dev.hardwood.tornadovm.internal.Accumulator;
 import dev.hardwood.tornadovm.internal.DecodeGraph;
 import dev.hardwood.tornadovm.internal.PageTable;
+import dev.hardwood.tornadovm.internal.QueryExtension;
+import dev.hardwood.tornadovm.internal.QueryPlan;
 
 /// A scan of flat fixed-width columns of Parquet files that decodes each row group on a TornadoVM
 /// device. Hardwood plans the scan, drops the row groups the filter's statistics rule out, reads
@@ -57,20 +63,29 @@ public final class GpuScan implements AutoCloseable {
     private final GpuScanOptions options;
     private final DecodeGraph graph;
     private final ExecutorService staging = Executors.newVirtualThreadPerTaskExecutor();
-    private CompletableFuture<Staged> ahead;
+    /// The row groups being staged ahead of the one decoded, in plan order
+    private final ArrayDeque<CompletableFuture<Staged>> ahead = new ArrayDeque<>();
+    /// How many row groups are staged ahead: enough chunks to keep every thread of the pool busy
+    private final int depth;
+    /// The next row group to start staging
+    private int nextStaged;
     private int next;
     private DeviceTable table;
     private boolean closed;
+    /// Nanoseconds spent waiting for staging, laying out and decoding on the device, and on the host
+    private final long[] nanos = new long[3];
 
     private GpuScan(HardwoodContextImpl context, List<InputFile> files, FileMetadataCache metadata, ScanPlan plan,
-                    GpuScanOptions options) {
+                    GpuScanOptions options, DecodeGraph.Extension extension) {
         this.context = context;
         this.files = files;
         this.metadata = metadata;
         this.plan = plan;
         this.options = options;
+        this.depth = Math.max(1, (context.threads() + plan.columns().size() - 1) / plan.columns().size());
         List<ColumnSchema> deviceColumns = deviceColumns(plan);
-        this.graph = deviceColumns.isEmpty() ? null : new DecodeGraph(deviceColumns, options.device());
+        this.graph = deviceColumns.isEmpty() ? null : new DecodeGraph(deviceColumns, options.device(),
+                task -> context.execute(buffers -> task.run()), extension);
     }
 
     /// Opens a scan of `columns` over `files`, which it closes when it is closed.
@@ -86,12 +101,38 @@ public final class GpuScan implements AutoCloseable {
         FileMetadataCache metadata = new FileMetadataCache(inputs, impl);
         try {
             ScanPlan plan = ScanPlanner.plan(impl, metadata, columns, filter);
-            return new GpuScan(impl, inputs, metadata, plan, options);
+            return new GpuScan(impl, inputs, metadata, plan, options, null);
         }
         catch (IOException | RuntimeException e) {
             closeQuietly(metadata, inputs, e);
             throw e;
         }
+    }
+
+    /// A scan of the columns of the query `queries` compiles against the first file's schema, whose
+    /// decode graph computes the query ([QueryExtension]) on every row group decoded on the device.
+    static Query openQuery(HardwoodContext context, List<? extends InputFile> files, FilterPredicate filter,
+                           Function<FileSchema, QueryPlan> queries, GpuScanOptions options) throws IOException {
+        Objects.requireNonNull(context, "context");
+        Objects.requireNonNull(options, "options");
+        HardwoodContextImpl impl = (HardwoodContextImpl) context;
+        List<InputFile> inputs = List.copyOf(files);
+        FileMetadataCache metadata = new FileMetadataCache(inputs, impl);
+        try {
+            QueryPlan query = queries.apply(metadata.getFile(0).schema());
+            ScanPlan plan = ScanPlanner.plan(impl, metadata, query.columns(), filter);
+            Accumulator accumulator = new Accumulator(query.aggregates());
+            GpuScan scan = new GpuScan(impl, inputs, metadata, plan, options, new QueryExtension(query, accumulator));
+            return new Query(scan, query, accumulator);
+        }
+        catch (IOException | RuntimeException e) {
+            closeQuietly(metadata, inputs, e);
+            throw e;
+        }
+    }
+
+    /// A scan computing a query, and the query's running aggregates.
+    record Query(GpuScan scan, QueryPlan plan, Accumulator accumulator) {
     }
 
     /// The row groups the scan reads.
@@ -113,10 +154,14 @@ public final class GpuScan implements AutoCloseable {
             table = null;
             return false;
         }
-        Staged staged = ahead != null ? join(ahead) : stage(plan.units().get(next));
+        while (nextStaged < plan.units().size() && nextStaged <= next + depth) {
+            ScanPlan.Unit unit = plan.units().get(nextStaged++);
+            ahead.add(CompletableFuture.supplyAsync(() -> stage(unit), staging));
+        }
+        long start = System.nanoTime();
+        Staged staged = join(ahead.poll());
+        nanos[0] += System.nanoTime() - start;
         next++;
-        ahead = next < plan.units().size() ? CompletableFuture.supplyAsync(() -> stage(plan.units().get(next)), staging)
-                : null;
         table = decode(staged);
         return true;
     }
@@ -137,6 +182,10 @@ public final class GpuScan implements AutoCloseable {
             return;
         }
         closed = true;
+        if (Boolean.getBoolean("hardwood.gpu.verbose")) {
+            System.err.printf("GpuScan: %d row groups, waited for staging %.1f ms, device decode %.1f ms%n",
+                    next, nanos[0] / 1e6, nanos[1] / 1e6);
+        }
         staging.shutdownNow();
         if (graph != null) {
             graph.close();
@@ -174,7 +223,9 @@ public final class GpuScan implements AutoCloseable {
                 ? PageTable.of(staged.device())
                 : null;
         if (table != null) {
+            long start = System.nanoTime();
             graph.decode(table);
+            nanos[1] += System.nanoTime() - start;
         }
         List<DeviceColumn> columns = new ArrayList<>(plan.columns().size());
         int deviceIndex = 0;

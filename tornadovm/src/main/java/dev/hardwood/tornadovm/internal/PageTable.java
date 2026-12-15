@@ -13,6 +13,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
 
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.scan.StagedChunk;
@@ -139,14 +142,27 @@ public final class PageTable {
         return columns.get(index).hasNulls;
     }
 
-    /// Writes the layout into device buffers at least as large as it needs.
-    public void write(ByteArray data, IntArray pages, IntArray runs, IntArray vmap) {
+    /// Writes the layout into device buffers at least as large as it needs, one column per task of
+    /// `executor`, and waits for them. The columns write disjoint ranges of each buffer.
+    public void write(ByteArray data, IntArray pages, IntArray runs, IntArray vmap, Executor executor) {
         MemorySegment dataSegment = data.getSegment();
         MemorySegment pageSegment = pages.getSegment();
         MemorySegment runSegment = runs.getSegment();
         MemorySegment vmapSegment = vmap.getSegment();
-        for (ColumnLayout column : columns) {
-            column.write(dataSegment, pageSegment, runSegment, vmapSegment);
+        CompletableFuture<?>[] writes = new CompletableFuture<?>[columns.size()];
+        for (int i = 0; i < writes.length; i++) {
+            ColumnLayout column = columns.get(i);
+            writes[i] = CompletableFuture.runAsync(() -> column.write(dataSegment, pageSegment, runSegment,
+                    vmapSegment), executor);
+        }
+        try {
+            CompletableFuture.allOf(writes).join();
+        }
+        catch (CompletionException e) {
+            if (e.getCause() instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw e;
         }
     }
 

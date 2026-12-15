@@ -8,6 +8,7 @@
 package dev.hardwood.tornadovm.internal;
 
 import java.util.List;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.hardwood.metadata.PhysicalType;
@@ -38,20 +39,60 @@ import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 /// overwritten by the next [#decode].
 public final class DecodeGraph implements AutoCloseable {
 
+    /// Tasks appended to the decode graph, which compute on the decoded columns where they are.
+    public interface Extension {
+
+        /// Appends the extension's tasks to `graph` and registers their worker grids, over the
+        /// decoded columns of `columns`. Called each time the buffers are (re)built.
+        void append(GraphContext columns);
+
+        /// Readies the extension's inputs for a row group of `rows` rows, before the graph runs.
+        void prepare(int rows);
+
+        /// Takes the extension's outputs for a row group of `rows` rows, after the graph ran.
+        void collect(int rows);
+    }
+
+    /// What an [Extension] builds its tasks on.
+    ///
+    /// @param graph the decode graph, its decode tasks added
+    /// @param scheduler the graph's grid scheduler
+    /// @param name the graph's name, which prefixes its tasks' names in `scheduler`
+    /// @param kernelContext the kernel context the tasks share
+    /// @param values the decoded values of each column
+    /// @param validity the validity of each column
+    /// @param meta each column's decode metadata ([DeviceKernels]), whose validity flag says
+    ///        whether `validity` was written for the row group
+    /// @param capacity the rows the buffers hold
+    public record GraphContext(TaskGraph graph, GridScheduler scheduler, String name, KernelContext kernelContext,
+                               TornadoNativeArray[] values, ByteArray[] validity, IntArray[] meta, int capacity) {
+    }
+
     private static final int BLOCK = 256;
     /// Task graph names are unique within the JVM.
     private static final AtomicInteger GRAPHS = new AtomicInteger();
+    private static final boolean VERBOSE = Boolean.getBoolean("hardwood.gpu.verbose");
 
     private final List<ColumnSchema> columns;
     private final TornadoDevice device;
+    private final Executor executor;
+    private final Extension extension;
     private Buffers buffers;
 
-    public DecodeGraph(List<ColumnSchema> columns, TornadoDevice device) {
+    /// @param executor runs the host's writes of the columns into the device buffers
+    public DecodeGraph(List<ColumnSchema> columns, TornadoDevice device, Executor executor) {
+        this(columns, device, executor, null);
+    }
+
+    /// @param extension tasks to run on the decoded columns, `null` for none
+    public DecodeGraph(List<ColumnSchema> columns, TornadoDevice device, Executor executor, Extension extension) {
         if (columns.isEmpty()) {
             throw new IllegalArgumentException("A decode graph decodes at least one column");
         }
         this.columns = List.copyOf(columns);
         this.device = device;
+        this.executor = executor;
+        this.extension = extension;
     }
 
     /// Decodes `table` on the device, growing the buffers first where it does not fit.
@@ -59,13 +100,14 @@ public final class DecodeGraph implements AutoCloseable {
     /// @throws ParquetReadException if a dictionary id names no entry of its dictionary
     public void decode(PageTable table) {
         if (buffers == null || !buffers.fits(table)) {
-            Buffers grown = Buffers.allocate(columns, table, buffers, device, "hardwoodScan" + GRAPHS.getAndIncrement());
+            Buffers grown = Buffers.allocate(columns, table, buffers, device, "hardwoodScan" + GRAPHS.getAndIncrement(),
+                    extension);
             if (buffers != null) {
                 buffers.close();
             }
             buffers = grown;
         }
-        buffers.run(table, columns);
+        buffers.run(table, columns, executor, extension);
     }
 
     /// The decoded values of column `index`: an [IntArray], [LongArray], [FloatArray] or
@@ -115,7 +157,7 @@ public final class DecodeGraph implements AutoCloseable {
         TornadoExecutionResult result;
 
         private Buffers(int rowCapacity, long dataBytes, int pageInts, int runInts, int vmapInts, List<ColumnSchema> columns,
-                        TornadoDevice device, String name) {
+                        TornadoDevice device, String name, Extension extension) {
             this.rowCapacity = rowCapacity;
             this.data = new ByteArray(dataBytes);
             this.pages = new IntArray(pageInts);
@@ -140,6 +182,9 @@ public final class DecodeGraph implements AutoCloseable {
                 grids[i] = new WorkerGrid1D(roundUp(rowCapacity));
                 grids[i].setLocalWork(BLOCK, 1, 1);
                 scheduler.addWorkerGrid(name + "." + task, grids[i]);
+            }
+            if (extension != null) {
+                extension.append(new GraphContext(graph, scheduler, name, context, out, valid, meta, rowCapacity));
             }
             graph.transferToHost(DataTransferMode.EVERY_EXECUTION, errors);
             ImmutableTaskGraph snapshot = graph.snapshot();
@@ -182,7 +227,7 @@ public final class DecodeGraph implements AutoCloseable {
         }
 
         static Buffers allocate(List<ColumnSchema> columns, PageTable table, Buffers previous, TornadoDevice device,
-                                String name) {
+                                String name, Extension extension) {
             int rows = Math.max(table.rows(), 1);
             long data = Math.max(table.dataBytes(), 8);
             int pageInts = Math.max(table.pageCount() * DeviceKernels.PAGE_INTS, DeviceKernels.PAGE_INTS);
@@ -195,7 +240,7 @@ public final class DecodeGraph implements AutoCloseable {
                 runInts = grown(previous.runs.getSize(), runInts);
                 vmapInts = grown(previous.vmap.getSize(), vmapInts);
             }
-            return new Buffers(rows, data, pageInts, runInts, vmapInts, columns, device, name);
+            return new Buffers(rows, data, pageInts, runInts, vmapInts, columns, device, name, extension);
         }
 
         private static int grown(int capacity, int need) {
@@ -212,8 +257,10 @@ public final class DecodeGraph implements AutoCloseable {
                     && table.runInts() <= runs.getSize() && table.vmapInts() <= vmap.getSize();
         }
 
-        void run(PageTable table, List<ColumnSchema> columns) {
-            table.write(data, pages, runs, vmap);
+        void run(PageTable table, List<ColumnSchema> columns, Executor executor, Extension extension) {
+            long start = System.nanoTime();
+            table.write(data, pages, runs, vmap, executor);
+            long written = System.nanoTime();
             errors.set(0, 0);
             for (int i = 0; i < meta.length; i++) {
                 meta[i].set(DeviceKernels.M_ROWS, table.rows());
@@ -224,11 +271,21 @@ public final class DecodeGraph implements AutoCloseable {
                 meta[i].set(DeviceKernels.M_VALIDITY, table.hasNulls(i) ? 1 : 0);
                 grids[i].setGlobalWork(roundUp(Math.max(table.rows(), 1)), 1, 1);
             }
+            if (extension != null) {
+                extension.prepare(table.rows());
+            }
             result = plan.execute();
+            if (VERBOSE) {
+                System.err.printf("DecodeGraph: %d rows, %d data bytes: write %.2f ms, execute %.2f ms%n", table.rows(),
+                        table.dataBytes(), (written - start) / 1e6, (System.nanoTime() - written) / 1e6);
+            }
             int bad = errors.get(0);
             if (bad != 0) {
                 throw new ParquetReadException("A dictionary id of row " + (bad - 1)
                         + " of the row group is outside its dictionary");
+            }
+            if (extension != null) {
+                extension.collect(table.rows());
             }
         }
 
