@@ -25,7 +25,7 @@ gpg --export <FINGERPRINT> | curl -T - https://keys.openpgp.org
 
 ## Preparing the release notes
 
-Land the version's section of `docs/content/release-notes.md` on the branch to release from, with the milestone link and the contributor line, which `tools/release/contributors.py <since-tag> [<until-tag>]` produces from the commit authors and `Co-authored-by` trailers (it needs an authenticated `gh`).
+Land the version's section of `docs/content/release-notes.md` on the branch to release from: `### <VERSION> (<date>)` under its minor's `## <major>.<minor>` heading, opening with the `[API changes](/api-changes/<VERSION>/)` link, with the milestone link and the contributor line, which `tools/release/contributors.py <since-tag> [<until-tag>]` produces from the commit authors and `Co-authored-by` trailers (it needs an authenticated `gh`).
 
 ## Running the Release
 

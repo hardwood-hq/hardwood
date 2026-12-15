@@ -13,7 +13,11 @@
 
 See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for downloads and more information.
 
-## 1.1.0.CR2 (unreleased)
+## 1.1
+
+### 1.1.0.CR2 (2026-12-15)
+
+[API changes](/api-changes/1.1.0.CR2/)
 
 Highlights of this release:
 
@@ -71,7 +75,7 @@ See the [1.1.0.CR2 milestone](https://github.com/hardwood-hq/hardwood/milestone/
 
 Thank you to all contributors to this release: [Cody Dudley](https://github.com/CodyD604), [Eshwar Chowdary T](https://github.com/Eshwar-Tamminidi), [Fawzi Essam](https://github.com/iifawzi), [Gunnar Morling](https://github.com/gunnarmorling), [Jeronimo López](https://github.com/jerolba), [Mingjie Zhao](https://github.com/ZhaoMJ), [pkq403](https://github.com/pkq403), [Richard Startin](https://github.com/richardstartin), [Rion Williams](https://github.com/rionmonster).
 
-## 1.1.0.CR1 (2026-11-24)
+### 1.1.0.CR1 (2026-11-24)
 
 [Announcement blog post](https://www.morling.dev/blog/s3-writes-parallel-encoding-alp-hardwood-1-1-0-cr1/) ·
 [API changes](/api-changes/1.1.0.CR1/)
@@ -151,13 +155,13 @@ See the [1.1.0.CR1 milestone](https://github.com/hardwood-hq/hardwood/milestone/
 
 Thank you to all contributors to this release: [Alex Petrov](https://github.com/ifesdjeen), [Alex Sorokoumov](https://github.com/Gerrrr), [André Rouél](https://github.com/arouel), [Arnab Nandy](https://github.com/arnabnandy7), [Chandan Dhamande](https://github.com/nitrogen404), [Fawzi Essam](https://github.com/iifawzi), [Gunnar Morling](https://github.com/gunnarmorling), [Jeronimo López](https://github.com/jerolba), [Manish](https://github.com/mghildiy), [Matt Van Horn](https://github.com/mvanhorn), [Matthew Mullett](https://github.com/25mattm), [Omar Abdelmawgoud](https://github.com/OmarAbdelmawgoud5), [ommkd](https://github.com/ommkd), [Perfloop Agent](https://github.com/perfloop-agent), [Rion Williams](https://github.com/rionmonster).
 
-## 1.1.0.Beta3 (2026-10-21)
+### 1.1.0.Beta3 (2026-10-21)
 
 **Bug fixes:**
 
 - The native CLI rejects TLS certificates issued under intermediate CAs whose private keys have been compromised, including with a trust store passed via `-Djavax.net.ssl.trustStore` ([#1604](https://github.com/hardwood-hq/hardwood/issues/1604))
 
-## 1.1.0.Beta2 (2026-10-11)
+### 1.1.0.Beta2 (2026-10-11)
 
 [Announcement blog post](https://www.morling.dev/blog/row-group-control-faster-s3-reads-footer-caching-hardwood-1-1-0-beta2/) ·
 [API changes](/api-changes/1.1.0.Beta2/)
@@ -223,7 +227,7 @@ See the [1.1.0.Beta2 milestone](https://github.com/hardwood-hq/hardwood/mileston
 
 Thank you to all contributors to this release: [Arnab Nandy](https://github.com/arnabnandy7), [Chandan Dhamande](https://github.com/nitrogen404), [Doug Hoard](https://github.com/dhoard), [Fawzi Essam](https://github.com/iifawzi), [Fhatuwani Sikhwari](https://github.com/Fhatu12), [Gunnar Morling](https://github.com/gunnarmorling), [Kohinoor Gupta](https://github.com/kogupta), [Mingjie Zhao](https://github.com/ZhaoMJ), [Mohamed Ibrahim Elsawy](https://github.com/mohamedibrahim54), [Movindu Jayathilake](https://github.com/MovinduJay), [Shril Kumar](https://github.com/shril).
 
-## 1.1.0.Beta1 (2026-08-31)
+### 1.1.0.Beta1 (2026-08-31)
 
 [Announcement blog post](https://www.morling.dev/blog/parquet-file-write-support-bloom-filters-improved-performance-hardwood-1-1-0-beta1/) ·
 [API changes](/api-changes/1.1.0.Beta1/)
@@ -267,13 +271,15 @@ See the [1.1.0.Beta1 milestone](https://github.com/hardwood-hq/hardwood/mileston
 
 Thank you to all contributors to this release: [Arnab Nandy](https://github.com/arnabnandy7), [Chandan Dhamande](https://github.com/nitrogen404), [Fawzi Essam](https://github.com/iifawzi), [Florian Meyer](https://github.com/alloutflo), [Gunnar Morling](https://github.com/gunnarmorling), [Hursh](https://github.com/hurshh), [Hyungun](https://github.com/chlgusrbs0), [Joshua Buss](https://github.com/chicagobuss), [Karen Barseghyan](https://github.com/k-barseghyan), [Kohinoor Gupta](https://github.com/kogupta), [Mehmet Turac](https://github.com/mturac), [Mingjie Zhao](https://github.com/ZhaoMJ), [Morax](https://github.com/fzlzjerry), [Nikulin Nikita](https://github.com/w3lld1), [Rion Williams](https://github.com/rionmonster), [Sebastian Legarraga](https://github.com/slegarraga), [Semyon Sinchenko](https://github.com/SemyonSinchenko), [Shaik Sameer](https://github.com/samsameer2804-cloud), [Shril Kumar](https://github.com/shril), [Ståle Pedersen](https://github.com/stalep).
 
-## 1.0.1.Final (2026-10-21)
+## 1.0
+
+### 1.0.1.Final (2026-10-21)
 
 **Bug fixes:**
 
 - The native CLI rejects TLS certificates issued under intermediate CAs whose private keys have been compromised, including with a trust store passed via `-Djavax.net.ssl.trustStore` ([#1604](https://github.com/hardwood-hq/hardwood/issues/1604))
 
-## 1.0.0.Final (2026-06-25)
+### 1.0.0.Final (2026-06-25)
 
 [Announcement blog post](https://www.morling.dev/blog/hardwood-1-0-fast-lightweight-apache-parquet-reader-for-the-jvm/) · [API changes](/api-changes/1.0.0.Final/)
 
@@ -294,7 +300,7 @@ See the [1.0.0.Final milestone](https://github.com/hardwood-hq/hardwood/mileston
 
 Thank you to all contributors to this release: [Fawzi Essam](https://github.com/iifawzi), [Gunnar Morling](https://github.com/gunnarmorling), [Leo Chashnikov](https://github.com/RayanRal), [Mohamed Ibrahim Elsawy](https://github.com/mohamedibrahim54), [Rion Williams](https://github.com/rionmonster), [Yash Priyadarshan](https://github.com/yashpriyadarshan).
 
-## 1.0.0.CR2 (2026-06-07)
+### 1.0.0.CR2 (2026-06-07)
 
 [API changes](/api-changes/1.0.0.CR2/)
 
@@ -315,7 +321,7 @@ See the [1.0.0.CR2 milestone](https://github.com/hardwood-hq/hardwood/milestone/
 
 Thank you to all contributors to this release: [Alexei Zenin](https://github.com/AlexeiZenin), [Fawzi Essam](https://github.com/iifawzi), [Gunnar Morling](https://github.com/gunnarmorling), [Mohamed Ibrahim Elsawy](https://github.com/mohamedibrahim54).
 
-## 1.0.0.CR1 (2026-05-31)
+### 1.0.0.CR1 (2026-05-31)
 
 [Announcement blog post](https://www.morling.dev/blog/improved-column-reader-api-geospatial-support-hardwood-1-0-0-cr1-available/) · [API changes](/api-changes/1.0.0.CR1/)
 
@@ -335,7 +341,7 @@ See the [1.0.0.CR1 milestone](https://github.com/hardwood-hq/hardwood/milestone/
 
 Thank you to all contributors to this release: [Carlos Sousa](https://github.com/CarlosEduR), [Fawzi Essam](https://github.com/iifawzi), [Gunnar Morling](https://github.com/gunnarmorling), [Manish](https://github.com/mghildiy), [Mohamed Ibrahim Elsawy](https://github.com/mohamedibrahim54), [muhannd Sayed](https://github.com/muhannd2004), [polo](https://github.com/polo7), [Prashant Khanal](https://github.com/prshnt), [Rion Williams](https://github.com/rionmonster), [Said Boudjelda](https://github.com/bmscomp).
 
-## 1.0.0.Beta2 (2026-04-29)
+### 1.0.0.Beta2 (2026-04-29)
 
 [Announcement blog post](https://www.morling.dev/blog/variant-support-interactive-parquet-file-tui-hardwood-1.0.0.beta2-is-out/) · [API changes](/api-changes/1.0.0.Beta2/)
 
@@ -353,7 +359,7 @@ See the [1.0.0.Beta2 milestone](https://github.com/hardwood-hq/hardwood/mileston
 
 Thank you to all contributors to this release: [André Rouél](https://github.com/arouel), [Brandon Brown](https://github.com/brbrown25), [Bruno Borges](https://github.com/brunoborges), [Fawzi Essam](https://github.com/iifawzi), [Gunnar Morling](https://github.com/gunnarmorling), [Manish](https://github.com/mghildiy), [polo](https://github.com/polo7), [Rion Williams](https://github.com/rionmonster), [Sabarish Rajamohan](https://github.com/sabarish98), [Trevin Chow](https://github.com/tmchow).
 
-## 1.0.0.Beta1 (2026-04-02)
+### 1.0.0.Beta1 (2026-04-02)
 
 [Announcement blog post](https://www.morling.dev/blog/hardwood-reaches-beta-s3-predicate-push-down-cli/) · [API changes](/api-changes/1.0.0.Beta1/)
 
@@ -371,7 +377,7 @@ See the [1.0.0.Beta1 milestone](https://github.com/hardwood-hq/hardwood/mileston
 
 Thank you to all contributors to this release: [Arnav Balyan](https://github.com/ArnavBalyan), [Brandon Brown](https://github.com/brbrown25), [Gunnar Morling](https://github.com/gunnarmorling), [Manish](https://github.com/mghildiy), [Nicolas Grondin](https://github.com/ngrondin), [Rion Williams](https://github.com/rionmonster), [Romain Manni-Bucau](https://github.com/rmannibucau), [Said Boudjelda](https://github.com/bmscomp).
 
-## 1.0.0.Alpha1 (2026-02-26)
+### 1.0.0.Alpha1 (2026-02-26)
 
 [Announcement blog post](https://www.morling.dev/blog/hardwood-new-parser-for-apache-parquet/)
 
