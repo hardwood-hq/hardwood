@@ -12,8 +12,13 @@ import java.lang.management.ManagementFactory;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -22,9 +27,12 @@ import com.sun.management.OperatingSystemMXBean;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
+import dev.hardwood.metadata.ColumnChunk;
+import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.RowGroupPredicate;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.tornadovm.Aggregate;
@@ -43,8 +51,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// scale 2, as DuckDB writes them): on the CPU through Hardwood's filtered [ColumnReaders], on the
 /// CPU over unfiltered readers with the filter in a loop, and on the device through
 /// [GpuAggregation], staging with Hardwood and reading with cuDF, each also prepared once. The
-/// revenues must agree. `perf.threads` sets the threads of the Hardwood context (the processors by
-/// default). Runs only when `perf.scanFile` is set, on the TornadoVM SDK named by `TORNADOVM_HOME`:
+/// revenues must agree. Hardwood's own readers run three ways: one filtered reader, one unfiltered
+/// reader with the filter in a loop, and `perf.splits` (8, 16 and 32 by default) row-group splits
+/// read by child readers of one reader, a consumer thread each. `perf.threads` sets the threads of
+/// the Hardwood context (the processors by default). `generate_lineitem.py` writes the files, and
+/// `duckdb_reference.py` times the same queries in DuckDB. Runs only when `perf.scanFile` is set,
+/// on the TornadoVM SDK named by `TORNADOVM_HOME`:
 ///
 /// ```shell
 /// ./mvnw test -Pperformance-test,tornadovm -pl performance-testing/gpu -am \
@@ -69,13 +81,18 @@ class GpuQueryBenchmarkTest {
         Path file = Path.of(System.getProperty("perf.scanFile"));
         long filtered = time("cpu   Q6, Hardwood filtered ColumnReaders", () -> cpuFiltered(file));
         long looped = time("cpu   Q6, unfiltered ColumnReaders + loop", () -> cpuLoop(file));
+        long split = 0;
+        for (int splits : SPLITS) {
+            split = time("cpu   Q6, " + splits + " row-group splits, a consumer each", () -> cpuSplits(file, splits, Q6,
+                    List.of("l_extendedprice", "l_discount"), GpuQueryBenchmarkTest::q6Partial)[0]);
+        }
         long kernels = time("gpu   Q6, Hardwood staging + TornadoVM kernels",
                 () -> gpu(file, GpuScanOptions.Decoder.KERNELS));
         long cudf = time("gpu   Q6, cuDF read + TornadoVM kernels", () -> gpu(file, GpuScanOptions.Decoder.CUDF));
         long preparedKernels = prepared(file, GpuScanOptions.Decoder.KERNELS, "gpu   Q6 prepared, staging + kernels");
         long preparedCudf = prepared(file, GpuScanOptions.Decoder.CUDF, "gpu   Q6 prepared, cuDF read + kernels");
         System.out.printf("revenue (scale 4): %d%n", cudf);
-        assertThat(filtered).isEqualTo(looped).isEqualTo(kernels).isEqualTo(cudf).isEqualTo(preparedKernels)
+        assertThat(filtered).isEqualTo(looped).isEqualTo(split).isEqualTo(kernels).isEqualTo(cudf).isEqualTo(preparedKernels)
                 .isEqualTo(preparedCudf);
     }
 
@@ -92,6 +109,12 @@ class GpuQueryBenchmarkTest {
     void wideAggregate() throws IOException {
         Path file = Path.of(System.getProperty("perf.scanFile"));
         long cpu = time("cpu   wide, Hardwood filtered ColumnReaders", () -> cpuWide(file));
+        for (int splits : SPLITS) {
+            long split = time("cpu   wide, " + splits + " row-group splits, a consumer each", () -> checksum(cpuSplits(file,
+                    splits, WIDE, List.of("l_quantity", "l_extendedprice", "l_discount", "l_tax", "l_shipdate"),
+                    GpuQueryBenchmarkTest::widePartial)));
+            assertThat(split).isEqualTo(cpu);
+        }
         long kernels = preparedWide(file, GpuScanOptions.Decoder.KERNELS, "gpu   wide prepared, staging + kernels");
         long cudf = preparedWide(file, GpuScanOptions.Decoder.CUDF, "gpu   wide prepared, cuDF read + kernels");
         assertThat(kernels).isEqualTo(cpu).isEqualTo(cudf);
@@ -159,6 +182,125 @@ class GpuQueryBenchmarkTest {
             sum = sum * 1_000_003L + value;
         }
         return sum;
+    }
+
+    /// How many row-group splits the split contenders read in parallel, each with a reader and a
+    /// consumer thread of its own; `perf.splits` sets them, comma-separated.
+    private static final int[] SPLITS = Arrays.stream(System.getProperty("perf.splits", "8,16,32").split(","))
+            .mapToInt(Integer::parseInt).toArray();
+
+    /// Folds one batch of a split's readers into the split's partial values.
+    @FunctionalInterface
+    private interface Partial {
+        void add(ColumnReaders readers, long[] values);
+    }
+
+    private static void q6Partial(ColumnReaders readers, long[] values) {
+        long[] price = readers.getColumnReader(0).getLongs();
+        long[] discount = readers.getColumnReader(1).getLongs();
+        int n = readers.getColumnReader(0).getValueCount();
+        long revenue = 0;
+        for (int i = 0; i < n; i++) {
+            revenue += price[i] * discount[i];
+        }
+        values[0] += revenue;
+    }
+
+    /// The wide aggregates' partials: count, the four sums, the sum of products, min and max date.
+    private static void widePartial(ColumnReaders readers, long[] values) {
+        long[] q = readers.getColumnReader(0).getLongs();
+        long[] p = readers.getColumnReader(1).getLongs();
+        long[] d = readers.getColumnReader(2).getLongs();
+        long[] t = readers.getColumnReader(3).getLongs();
+        int[] date = readers.getColumnReader(4).getInts();
+        int n = readers.getColumnReader(0).getValueCount();
+        for (int i = 0; i < n; i++) {
+            values[1] += q[i];
+            values[2] += p[i];
+            values[3] += d[i];
+            values[4] += t[i];
+            values[5] += p[i] * d[i];
+            values[6] = Math.min(values[6], date[i]);
+            values[7] = Math.max(values[7], date[i]);
+        }
+        values[0] += n;
+    }
+
+    /// Reads `file` in `splits` contiguous runs of row groups, each through filtered
+    /// `ColumnReaders` over its byte range (`RowGroupPredicate.byteRange`) with a consumer thread
+    /// of its own, all children of one reader on one context, and merges the splits' partials: Q6's revenue in
+    /// `[0]`, or the wide aggregates (min in `[6]`, max in `[7]`).
+    private static long[] cpuSplits(Path file, int splits, FilterPredicate filter, List<String> columns,
+                                    Partial partial) throws IOException {
+        long[] total = { 0, 0, 0, 0, 0, 0, Long.MAX_VALUE, Long.MIN_VALUE };
+        try (HardwoodContext context = HardwoodContext.create(THREADS);
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
+             ExecutorService consumers = Executors.newFixedThreadPool(splits)) {
+            List<long[]> ranges = ranges(file, splits);
+            List<Future<long[]>> parts = new ArrayList<>();
+            for (long[] range : ranges) {
+                parts.add(consumers.submit(() -> {
+                    long[] values = { 0, 0, 0, 0, 0, 0, Long.MAX_VALUE, Long.MIN_VALUE };
+                    try (ColumnReaders readers = reader.buildColumnReaders(ColumnProjection.columns(
+                                 columns.toArray(String[]::new))).filter(filter)
+                                 .filter(RowGroupPredicate.byteRange(range[0], range[1])).build()) {
+                        while (readers.nextBatch()) {
+                            partial.add(readers, values);
+                        }
+                    }
+                    return values;
+                }));
+            }
+            for (Future<long[]> part : parts) {
+                long[] values = join(part);
+                for (int i = 0; i < 6; i++) {
+                    total[i] += values[i];
+                }
+                total[6] = Math.min(total[6], values[6]);
+                total[7] = Math.max(total[7], values[7]);
+            }
+        }
+        return total;
+    }
+
+    /// `splits` contiguous byte ranges, each holding a run of whole row groups: a row group
+    /// belongs to the range holding its midpoint, and row groups follow one another in the file.
+    private static List<long[]> ranges(Path file, int splits) throws IOException {
+        List<Long> starts = new ArrayList<>();
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
+            for (RowGroup group : reader.getFileMetaData().rowGroups()) {
+                long start = Long.MAX_VALUE;
+                for (ColumnChunk chunk : group.columns()) {
+                    start = Math.min(start, chunk.chunkStartOffset());
+                }
+                starts.add(start);
+            }
+        }
+        int groups = starts.size();
+        int n = Math.min(splits, groups);
+        List<long[]> ranges = new ArrayList<>(n);
+        for (int s = 0; s < n; s++) {
+            int first = s * groups / n;
+            int next = (s + 1) * groups / n;
+            ranges.add(new long[] { starts.get(first), next < groups ? starts.get(next) : Long.MAX_VALUE });
+        }
+        return ranges;
+    }
+
+    private static long[] join(Future<long[]> part) throws IOException {
+        try {
+            return part.get();
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for a split", e);
+        }
+        catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException io) {
+                throw io;
+            }
+            throw new IllegalStateException("A split failed", e.getCause());
+        }
     }
 
     @FunctionalInterface

@@ -146,9 +146,10 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <!-- The tests run on the TornadoVM SDK named by TORNADOVM_HOME: its argument file puts
+          <!-- -Xmx20g as the end-to-end benchmarks take; a later -Xmx overrides the shared default's.
+               The tests run on the TornadoVM SDK named by TORNADOVM_HOME: its argument file puts
                TornadoVM on the module path, so the API jar leaves the class path -->
-          <argLine>${test.argLine} -XX:MaxDirectMemorySize=16g -Djava.library.path=${tornadovm.home}/lib @${project.build.directory}/tornado/tornado-argfile.template</argLine>
+          <argLine>${test.argLine} -Xmx20g -XX:MaxDirectMemorySize=16g -Djava.library.path=${tornadovm.home}/lib @${project.build.directory}/tornado/tornado-argfile.template</argLine>
           <classpathDependencyExcludes>
             <classpathDependencyExclude>io.github.beehive-lab:tornado-api</classpathDependencyExclude>
             <classpathDependencyExclude>io.github.beehive-lab:tornado-cudf</classpathDependencyExclude>
