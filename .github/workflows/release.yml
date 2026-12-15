@@ -19,6 +19,7 @@ on:
       - 'v*'
       # Documentation tags (RELEASING.md).
       - '!v*-docs'
+      - '!v*-cli'
 
 permissions:
   contents: read

@@ -41,8 +41,8 @@ jobs:
         env:
           REF: ${{ github.ref }}
         run: |
-          if [[ ! "${REF}" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+\.((Alpha|Beta|CR)[0-9]+|Final))$ ]]; then
-            echo "Error: run this workflow on a release tag such as v1.1.0.CR2, not ${REF}"
+          if [[ ! "${REF}" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+\.((Alpha|Beta|CR)[0-9]+|Final))(-cli)?$ ]]; then
+            echo "Error: run this workflow on a release tag such as v1.1.0.CR2, or a v1.1.0.CR2-cli tag, not ${REF}"
             exit 1
           fi
           echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
