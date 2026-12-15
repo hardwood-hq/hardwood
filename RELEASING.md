@@ -35,7 +35,8 @@ Land the version's section of `docs/content/release-notes.md` on the branch to r
 | 2. Follow the `Release` run; once it has passed, this prints the commands for the next steps and for running the smoke test locally | `tools/release/await.sh <VERSION> --latest <true\|false>` (`release.sh` prints it) |
 | 3. Publish the deployment, or drop it | https://central.sonatype.com/publishing/deployments |
 | 4. Release the CLI: GitHub release with the archives and the release notes, the milestone, the image | `gh workflow run release-cli.yml --ref v<VERSION> -f latest=<true\|false>` |
-| 5. Merge the pull request against `main` | |
+| 5. Install the released CLI in the dev container: checks the Linux archives against `checksums_sha256.txt` and their attestations, sets the `Dockerfile`'s `HARDWOOD_CLI_*` build args to the version and the archives' SHA-256 sums, and pushes the commit to the pull request (latest release only, since only it opens one) | `tools/release/update-dev-container.sh <VERSION>` |
+| 6. Merge the pull request against `main` | |
 
 A failed job can be re-run, except `stage` once it has uploaded: drop that deployment first, since a re-run uploads again. Before the deployment is published nothing is public; to redo a release, drop the deployment, delete the tag (`git push origin :refs/tags/v<VERSION>`), close the pull request and delete its branch `release-<VERSION>`, fix the cause and start again. Once published, the libraries are final; `release-cli.yml` can be re-run, and a GitHub release or image tag it created can be deleted by hand.
 

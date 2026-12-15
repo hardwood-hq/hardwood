@@ -13,8 +13,9 @@ set -euo pipefail
 #
 # Follows the Release run that the tag v<VERSION> started (tools/release/release.sh prints
 # this command) and, once it has passed, prints the next steps: running the smoke test
-# locally on what the run resolved, publishing in the Central Portal, and releasing the
-# CLI. Needs an authenticated `gh`.
+# locally on what the run resolved, publishing in the Central Portal, releasing the CLI
+# and, for the latest release, installing it in the dev container. Needs an authenticated
+# `gh`.
 
 usage() {
   echo "Usage: $0 <VERSION> --latest true|false" >&2
@@ -83,3 +84,12 @@ and release the CLI with:
 
   gh workflow run release-cli.yml -R ${REPO} --ref v${VERSION} -f latest=${LATEST}
 EOF
+
+if [[ "${LATEST}" == true ]]; then
+  cat <<EOF
+
+Once that run has passed, install the released CLI in the dev container with:
+
+  tools/release/update-dev-container.sh ${VERSION}
+EOF
+fi
