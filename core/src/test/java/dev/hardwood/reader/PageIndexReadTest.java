@@ -68,7 +68,7 @@ class PageIndexReadTest {
             RowGroup rowGroup = reader.getFileMetaData().rowGroups().get(0);
             ColumnChunk id = rowGroup.columns().get(0);
 
-            RowGroupIndexes indexes = reader.getRowGroupIndexes(0);
+            RowGroupIndexes indexes = reader.getRowGroupIndexes(0, 0);
             ColumnIndex columnIndex = indexes.getColumnIndex(0);
             OffsetIndex offsetIndex = indexes.getOffsetIndex(0);
 
@@ -101,7 +101,7 @@ class PageIndexReadTest {
     @Test
     void aChunkWithoutAPageIndexReadsAsNull() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(NO_INDEX))) {
-            RowGroupIndexes indexes = reader.getRowGroupIndexes(0);
+            RowGroupIndexes indexes = reader.getRowGroupIndexes(0, 0);
             assertThat(indexes.getColumnIndex(0)).isNull();
             assertThat(indexes.getOffsetIndex(0)).isNull();
         }
@@ -116,7 +116,7 @@ class PageIndexReadTest {
             ColumnChunk chunk = reader.getFileMetaData().rowGroups().get(1).columns().get(0);
             int footerReads = file.readCount();
 
-            RowGroupIndexes indexes = reader.getRowGroupIndexes(1);
+            RowGroupIndexes indexes = reader.getRowGroupIndexes(0, 1);
             assertThat(file.readCount()).as("obtaining the handle").isEqualTo(footerReads);
 
             ColumnIndex columnIndex = indexes.getColumnIndex(0);
@@ -135,10 +135,10 @@ class PageIndexReadTest {
     void aNewHandleReadsAgain() throws Exception {
         CountingInputFile file = new CountingInputFile(InputFile.of(MULTI_ROW_GROUP));
         try (ParquetFileReader reader = ParquetFileReader.open(file)) {
-            reader.getRowGroupIndexes(1).getColumnIndex(0);
+            reader.getRowGroupIndexes(0, 1).getColumnIndex(0);
             int reads = file.readCount();
 
-            reader.getRowGroupIndexes(1).getColumnIndex(0);
+            reader.getRowGroupIndexes(0, 1).getColumnIndex(0);
 
             assertThat(file.readCount()).isEqualTo(reads + 1);
         }
@@ -149,7 +149,7 @@ class PageIndexReadTest {
     void concurrentFirstRequestsGetOneIndex() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(PAGE_INDEX));
                 ExecutorService executor = Executors.newFixedThreadPool(8)) {
-            RowGroupIndexes indexes = reader.getRowGroupIndexes(0);
+            RowGroupIndexes indexes = reader.getRowGroupIndexes(0, 0);
             CountDownLatch start = new CountDownLatch(1);
             List<Future<OffsetIndex>> results = new ArrayList<>();
             for (int i = 0; i < 8; i++) {
@@ -172,7 +172,7 @@ class PageIndexReadTest {
     @Test
     void afterTheReaderClosesIndexesStayValidAndTheHandleRefusesAccess() throws Exception {
         ParquetFileReader reader = ParquetFileReader.open(InputFile.of(PAGE_INDEX));
-        RowGroupIndexes indexes = reader.getRowGroupIndexes(0);
+        RowGroupIndexes indexes = reader.getRowGroupIndexes(0, 0);
         OffsetIndex offsetIndex = indexes.getOffsetIndex(0);
         reader.close();
 
@@ -222,7 +222,7 @@ class PageIndexReadTest {
     void theOneIndexFormReadsTheFirstFile() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.openAll(
                 List.of(InputFile.of(MULTI_ROW_GROUP), InputFile.of(PAGE_INDEX)))) {
-            RowGroupIndexes indexes = reader.getRowGroupIndexes(2);
+            RowGroupIndexes indexes = reader.getRowGroupIndexes(0, 2);
             assertThat(int64(indexes.getColumnIndex(0).minValues().get(0))).isEqualTo(2000L);
             assertThat(indexes.getOffsetIndex(0).pageLocations()).containsExactly(new PageLocation(32108, 8026, 0));
         }
@@ -251,7 +251,7 @@ class PageIndexReadTest {
                 ColumnReader column = reader.columnReader("id")) {
             assertThat(column.nextBatch()).isTrue();
 
-            RowGroupIndexes indexes = reader.getRowGroupIndexes(0);
+            RowGroupIndexes indexes = reader.getRowGroupIndexes(0, 0);
             assertThat(int64(indexes.getColumnIndex(1).minValues().get(0))).isEqualTo(7L);
             assertThat(indexes.getOffsetIndex(1).pageLocations()).hasSize(10);
         }
@@ -273,7 +273,7 @@ class PageIndexReadTest {
             assertThatThrownBy(() -> reader.getRowGroupIndexes(1, 0).getOffsetIndex(2))
                     .isInstanceOf(IndexOutOfBoundsException.class)
                     .hasMessage("[multi_row_group_page_index.parquet] No column 2: the row group has 2 columns");
-            assertThatThrownBy(() -> reader.getRowGroupIndexes(-1).getOffsetIndex(0))
+            assertThatThrownBy(() -> reader.getRowGroupIndexes(0, -1).getOffsetIndex(0))
                     .isInstanceOf(IndexOutOfBoundsException.class)
                     .hasMessage("[page_index_test.parquet] No row group -1: the file has 1 row group");
         }
@@ -284,7 +284,7 @@ class PageIndexReadTest {
         ParquetFileReader reader = ParquetFileReader.open(InputFile.of(PAGE_INDEX));
         reader.close();
 
-        assertThatThrownBy(() -> reader.getRowGroupIndexes(0).getColumnIndex(0))
+        assertThatThrownBy(() -> reader.getRowGroupIndexes(0, 0).getColumnIndex(0))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("ParquetFileReader is closed");
     }
@@ -297,7 +297,7 @@ class PageIndexReadTest {
                 null, null, null, null, "part-1.parquet"));
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)))) {
-            assertThatThrownBy(() -> reader.getRowGroupIndexes(0).getColumnIndex(0))
+            assertThatThrownBy(() -> reader.getRowGroupIndexes(0, 0).getColumnIndex(0))
                     .isInstanceOf(UnsupportedOperationException.class)
                     .hasMessage("[<memory>: row group 0, column 'id'] Column chunk stores its data in a separate"
                             + " file ('part-1.parquet'); the split-file layout is not supported");
@@ -324,7 +324,7 @@ class PageIndexReadTest {
         };
 
         try (ParquetFileReader reader = ParquetFileReader.open(failing)) {
-            assertThatThrownBy(() -> reader.getRowGroupIndexes(0).getColumnIndex(0))
+            assertThatThrownBy(() -> reader.getRowGroupIndexes(0, 0).getColumnIndex(0))
                     .isInstanceOf(UncheckedIOException.class)
                     .hasMessage("[page_index_test.parquet: row group 0, column 'id'] java.io.IOException: connection reset");
         }
@@ -348,7 +348,7 @@ class PageIndexReadTest {
         };
 
         try (ParquetFileReader reader = ParquetFileReader.open(interrupted)) {
-            assertThatThrownBy(() -> reader.getRowGroupIndexes(0).getColumnIndex(0))
+            assertThatThrownBy(() -> reader.getRowGroupIndexes(0, 0).getColumnIndex(0))
                     .isInstanceOf(InterruptedIOException.class)
                     .hasMessage("interrupted");
         }
@@ -357,7 +357,7 @@ class PageIndexReadTest {
     @Test
     void aMalformedColumnIndexFailsNamingTheChunk() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(withMalformedColumnIndex()))) {
-            assertThatThrownBy(() -> reader.getRowGroupIndexes(0).getColumnIndex(0))
+            assertThatThrownBy(() -> reader.getRowGroupIndexes(0, 0).getColumnIndex(0))
                     .isInstanceOf(ParquetReadException.class)
                     .hasMessage("[<memory>: row group 0, column 'id'] Failed to parse the page index: "
                             + "ColumnIndex is missing required fields: min_values, max_values, boundary_order");
@@ -375,7 +375,7 @@ class PageIndexReadTest {
         }
         try (HardwoodContext context = HardwoodContext.builder().metadataSource(file -> footer).build();
                 ParquetFileReader reader = ParquetFileReader.open(InputFile.of(bytes.duplicate()), context)) {
-            assertThatThrownBy(() -> reader.getRowGroupIndexes(0).getColumnIndex(0))
+            assertThatThrownBy(() -> reader.getRowGroupIndexes(0, 0).getColumnIndex(0))
                     .isInstanceOf(ParquetReadException.class)
                     .hasMessage("[<memory>: row group 0, column 'id'] Failed to parse the page index: "
                             + "ColumnIndex is missing required fields: min_values, max_values, boundary_order"
@@ -392,7 +392,7 @@ class PageIndexReadTest {
         ByteBuffer file = withIndexBytes(MULTI_ROW_GROUP, ColumnChunk::offsetIndexOffset, offsetIndex);
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
-            assertThatThrownBy(() -> reader.getRowGroupIndexes(0).getOffsetIndex(0))
+            assertThatThrownBy(() -> reader.getRowGroupIndexes(0, 0).getOffsetIndex(0))
                     .isInstanceOf(ParquetReadException.class)
                     .hasMessage("[<memory>: row group 0, column 'id'] Failed to parse the page index:"
                             + " Malformed Parquet metadata: OffsetIndex.page_locations is empty"
@@ -406,7 +406,7 @@ class PageIndexReadTest {
                 chunk.offsetIndexOffset(), 3, chunk.columnIndexOffset(), chunk.columnIndexLength(), ""));
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)))) {
-            assertThatThrownBy(() -> reader.getRowGroupIndexes(0).getOffsetIndex(0))
+            assertThatThrownBy(() -> reader.getRowGroupIndexes(0, 0).getOffsetIndex(0))
                     .isInstanceOf(ParquetReadException.class)
                     .hasMessage("[<memory>: row group 0, column 'id'] Failed to parse the page index: "
                             + "Unexpected EOF while reading varint");
@@ -422,7 +422,7 @@ class PageIndexReadTest {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)))) {
             long start = reader.getFileMetaData().rowGroups().get(0).columns().get(0).columnIndexOffset();
 
-            assertThatThrownBy(() -> reader.getRowGroupIndexes(0).getColumnIndex(0))
+            assertThatThrownBy(() -> reader.getRowGroupIndexes(0, 0).getColumnIndex(0))
                     .isInstanceOf(ParquetReadException.class)
                     .hasMessage("[<memory>: row group 0, column 'id'] The column index [" + start + ", "
                             + (start + bytes.length) + ") lies outside the file of " + file.length + " bytes");

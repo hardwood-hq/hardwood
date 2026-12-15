@@ -12,6 +12,7 @@ import java.util.List;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.internal.predicate.RowGroupFilterEvaluator;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
 import dev.hardwood.internal.reader.select.RowRanges;
@@ -48,7 +49,7 @@ public record UnitListing(InputFile file, int fileIndex, FileSchema fileSchema, 
     public void requireSameFile() {
         for (ColumnChunk chunk : chunks) {
             try {
-                chunk.requireSameFile();
+                ColumnChunks.requireSameFile(chunk);
             }
             catch (UnsupportedOperationException e) {
                 throw new UnsupportedOperationException(ExceptionContext.filePrefix(file.name())

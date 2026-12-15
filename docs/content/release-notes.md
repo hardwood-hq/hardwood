@@ -60,6 +60,10 @@ Code written against 1.1.0.CR1 needs the following changes in addition to the Br
 - A read touching a `FIXED_LEN_BYTE_ARRAY` column without a positive width, or a row group whose column chunks disagree with the schema, raises `ParquetReadException` instead of its subclass `SchemaIncompatibleException`, which a multi-file read now raises only for a file whose schema differs from the first file's ([#2008](https://github.com/hardwood-hq/hardwood/issues/2008))
 - `ParquetFileWriter.create(out, schema, config, context)` takes its arguments as `create(out, schema, context, config)`, the order of `ParquetFileReader.open(file, context, config)` ([#2168](https://github.com/hardwood-hq/hardwood/issues/2168))
 - `OutputFile` declares `length()`, the size of the published file; an `OutputFile` that does not extend `AbstractOutputFile` implements it ([#2170](https://github.com/hardwood-hq/hardwood/issues/2170))
+- `ParquetFileReader.getRowGroupIndexes(int)` is removed; `getRowGroupIndexes(fileIndex, rowGroupIndex)` addresses a row group of any file ([#2171](https://github.com/hardwood-hq/hardwood/issues/2171))
+- `WriterConfig.Builder.encoding(ColumnEncoding)` and `encoding(String, ColumnEncoding)` are renamed to `defaultEncoding(...)` and `columnEncoding(...)`, matching the `defaultEncoding()` and `columnEncodings()` getters ([#2171](https://github.com/hardwood-hq/hardwood/issues/2171))
+- `S3Source.Builder.anonymous()` takes a flag, `anonymous(true)` ([#2171](https://github.com/hardwood-hq/hardwood/issues/2171))
+- `ColumnChunk.requireSameFile()` and `FileSchema.toSchemaElements()` are no longer public API ([#2171](https://github.com/hardwood-hq/hardwood/issues/2171))
 - The fixed-size `LIST` fast path is always on, and the `hardwood.fixed-list-fast-path` reader option is removed ([#2030](https://github.com/hardwood-hq/hardwood/issues/2030))
 
 See the [1.1.0.CR2 milestone](https://github.com/hardwood-hq/hardwood/milestone/14?closed=1) on GitHub for the full list of resolved issues.

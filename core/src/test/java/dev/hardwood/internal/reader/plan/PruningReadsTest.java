@@ -127,7 +127,7 @@ class PruningReadsTest {
                 .primitive("f16", LogicalType.float16(), RepetitionType.REQUIRED,
                         col -> col.typeLength(2))
                 .build();
-        WriterConfig config = WriterConfig.builder().rowGroupTargetRows(1_000).bloomFilter("f16").encoding(encoding)
+        WriterConfig config = WriterConfig.builder().rowGroupTargetRows(1_000).bloomFilter("f16").defaultEncoding(encoding)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {

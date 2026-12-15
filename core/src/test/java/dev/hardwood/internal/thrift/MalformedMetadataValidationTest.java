@@ -15,6 +15,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.EncryptedFileException;
+import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.internal.thrift.ThriftCompactConstants.FieldType;
@@ -207,7 +208,7 @@ class MalformedMetadataValidationTest {
                 .stop().build();
         ColumnChunk columnChunk = assertDoesNotThrow(() -> ColumnChunkReader.read(reader(chunk)));
         assertThat(columnChunk.filePath()).isEqualTo("data-2.parquet");
-        assertThatThrownBy(columnChunk::requireSameFile)
+        assertThatThrownBy(() -> ColumnChunks.requireSameFile(columnChunk))
                 .isInstanceOf(UnsupportedOperationException.class)
                 .hasMessage("Column chunk stores its data in a separate file ('data-2.parquet'); the "
                          + "split-file layout is not supported")
@@ -282,7 +283,7 @@ class MalformedMetadataValidationTest {
                 .stop().build();
         ColumnChunk columnChunk = assertDoesNotThrow(() -> ColumnChunkReader.read(reader(chunk)));
         assertThat(columnChunk.offsetIndexLength()).isEqualTo(64);
-        assertDoesNotThrow(columnChunk::requireSameFile);
+        assertDoesNotThrow(() -> ColumnChunks.requireSameFile(columnChunk));
     }
 
     @Test
@@ -296,7 +297,7 @@ class MalformedMetadataValidationTest {
                 .stop().build();
         ColumnChunk columnChunk = assertDoesNotThrow(() -> ColumnChunkReader.read(reader(chunk)));
         assertThat(columnChunk.filePath()).isEmpty();
-        assertDoesNotThrow(columnChunk::requireSameFile);
+        assertDoesNotThrow(() -> ColumnChunks.requireSameFile(columnChunk));
     }
 
     @Test

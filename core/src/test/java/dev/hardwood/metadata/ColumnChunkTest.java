@@ -9,6 +9,8 @@ package dev.hardwood.metadata;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.internal.metadata.ColumnChunks;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -19,13 +21,13 @@ class ColumnChunkTest {
     void nullFilePathIsNormalisedToThisFile() {
         ColumnChunk chunk = new ColumnChunk(null, null, null, null, null, null);
         assertThat(chunk.filePath()).isEmpty();
-        assertDoesNotThrow(chunk::requireSameFile);
+        assertDoesNotThrow(() -> ColumnChunks.requireSameFile(chunk));
     }
 
     @Test
     void aChunkInAnotherFileCannotBeRead() {
         ColumnChunk chunk = new ColumnChunk(null, null, null, null, null, "part-1.parquet");
-        assertThatThrownBy(chunk::requireSameFile)
+        assertThatThrownBy(() -> ColumnChunks.requireSameFile(chunk))
                 .isInstanceOf(UnsupportedOperationException.class)
                 .hasMessage("Column chunk stores its data in a separate file ('part-1.parquet'); the "
                          + "split-file layout is not supported")

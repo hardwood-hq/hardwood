@@ -28,7 +28,7 @@ class S3SourceOutputTest {
 
     @Test
     void rejectsAnOutputOnAnAnonymousSource() {
-        try (S3Source source = S3Source.builder().region("us-east-1").anonymous().build()) {
+        try (S3Source source = S3Source.builder().region("us-east-1").anonymous(true).build()) {
             assertThatThrownBy(() -> source.outputFile("bucket", "file.parquet"))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("Cannot write s3://bucket/file.parquet through an anonymous source");

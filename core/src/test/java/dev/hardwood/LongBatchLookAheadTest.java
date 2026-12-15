@@ -70,7 +70,7 @@ class LongBatchLookAheadTest {
             values[i] = new byte[WIDTH];
             Arrays.fill(values[i], (byte) ('a' + i % 26));
         }
-        WriterConfig config = WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {
             writer.columnWriter().writeBatch(batch -> batch.bytes("s", values));

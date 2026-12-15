@@ -44,7 +44,7 @@ class S3OutputFileIT {
     /// several parts and the first part is uploaded before the file is closed.
     private static final WriterConfig CONFIG = WriterConfig.builder()
             .compression(Compression.uncompressed())
-            .encoding(ColumnEncoding.PLAIN)
+            .defaultEncoding(ColumnEncoding.PLAIN)
             .rowGroupTargetRows(500_000)
             .build();
     /// Bytes standing in for a checked-in fixture, which `withObject(Path)` hard-links into the

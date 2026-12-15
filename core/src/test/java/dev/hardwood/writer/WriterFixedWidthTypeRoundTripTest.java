@@ -180,7 +180,7 @@ class WriterFixedWidthTypeRoundTripTest {
     void disablingDictionaryWritesPlainDoubles() throws Exception {
         double[] values = { 1.0, 1.0, 2.0, 2.0 };
         FileSchema schema = oneColumn("v", PhysicalType.DOUBLE, RepetitionType.REQUIRED);
-        WriterConfig config = WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {

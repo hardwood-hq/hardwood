@@ -14,6 +14,7 @@ import java.util.function.Predicate;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.HardwoodContextImpl;
+import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.internal.predicate.DictionarySource;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.DataPage;
@@ -261,7 +262,7 @@ public final class RowGroupDictionaryFilterSource implements DictionarySource {
     /// split-file layout.
     private void requireSameFile(ColumnChunk columnChunk) {
         try {
-            columnChunk.requireSameFile();
+            ColumnChunks.requireSameFile(columnChunk);
         }
         catch (UnsupportedOperationException e) {
             throw new UnsupportedOperationException(

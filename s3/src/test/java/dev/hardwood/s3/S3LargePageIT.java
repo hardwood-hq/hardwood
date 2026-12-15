@@ -59,7 +59,7 @@ class S3LargePageIT {
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {

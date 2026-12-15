@@ -116,7 +116,7 @@ class ConcurrentPlainBinaryFillTest {
             values[i] = value(i).getBytes(StandardCharsets.UTF_8);
         }
         WriterConfig config = WriterConfig.builder()
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .compression(Compression.gzip())
                 .pageTargetRows(pageRows)
                 .build();

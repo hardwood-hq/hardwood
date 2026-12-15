@@ -314,7 +314,7 @@ class ReadRequestsTest {
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .rowGroupTargetRows(largeRows + smallRows)
                 .pageTargetRows(100)
                 .build();
@@ -338,7 +338,7 @@ class ReadRequestsTest {
         }
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .rowGroupTargetRows(rowsPerRowGroup)
                 .pageTargetRows(10_000)
                 .build();

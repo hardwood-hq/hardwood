@@ -82,8 +82,8 @@ Tests: `WriterLayoutTest`, `WriterDictionaryTest`, `WriterEncodingPolicyTest`, `
 
 Every leaf column carries an **encoding policy**, a `ColumnEncoding`, resolved at writer creation from the most specific setting that names it:
 
-1. the policy configured for that column's leaf path (`WriterConfig.Builder.encoding(String, ColumnEncoding)`), else
-2. the file-wide default (`WriterConfig.Builder.encoding(ColumnEncoding)`), else
+1. the policy configured for that column's leaf path (`WriterConfig.Builder.columnEncoding(String, ColumnEncoding)`), else
+2. the file-wide default (`WriterConfig.Builder.defaultEncoding(ColumnEncoding)`), else
 3. `AUTO` (`WriterConfig.DEFAULT_ENCODING`).
 
 `AUTO` is the writer's decision between `RLE_DICTIONARY` and `PLAIN`, taken per chunk ([Dictionary decision](#dictionary-decision)). Every other policy names an encoding outright, and a column that names one builds no dictionary: its chunks carry that encoding in every row group of the file. There is no separate dictionary switch. Dictionary-or-`PLAIN` is the whole of what `AUTO` decides, so declining a dictionary is naming `PLAIN`, file-wide or for one column.

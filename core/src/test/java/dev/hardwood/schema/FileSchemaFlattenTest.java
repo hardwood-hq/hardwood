@@ -11,6 +11,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.SchemaElement;
@@ -21,7 +22,7 @@ import static dev.hardwood.internal.metadata.SchemaElements.root;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// Characterization test for [FileSchema#toSchemaElements], the footer-write path
+/// Characterization test for [SchemaElements#fromSchema(FileSchema)], the footer-write path
 /// [dev.hardwood.writer.ParquetFileWriter] calls: pins what survives a round trip
 /// through [FileSchema#fromSchemaElements] and back.
 ///
@@ -33,7 +34,7 @@ class FileSchemaFlattenTest {
 
     private static SchemaElement onlyColumnOf(SchemaElement column) {
         FileSchema schema = FileSchema.fromSchemaElements(List.of(root("schema", 1), column));
-        List<SchemaElement> flattened = schema.toSchemaElements();
+        List<SchemaElement> flattened = SchemaElements.fromSchema(schema);
         assertThat(flattened).hasSize(2);
         return flattened.get(1);
     }

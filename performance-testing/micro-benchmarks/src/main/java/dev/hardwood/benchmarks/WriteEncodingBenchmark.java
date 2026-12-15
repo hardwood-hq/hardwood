@@ -299,7 +299,7 @@ public class WriteEncodingBenchmark {
                 .pageTargetBytes(PAGE_TARGET_BYTES)
                 .rowGroupBufferTargetBytes(ROW_GROUP_TARGET_BYTES)
                 .compression(Compression.of(CompressionCodec.valueOf(codec)));
-        encodingCase.columns().forEach(builder::encoding);
+        encodingCase.columns().forEach(builder::columnEncoding);
         return builder.build();
     }
 

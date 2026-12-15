@@ -559,7 +559,7 @@ class WriterDifferentialTest {
                 .primitive("v", PhysicalType.INT64, RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding("v", encoding)
+                .columnEncoding("v", encoding)
                 .pageTargetBytes(4096)
                 .build();
         Path file = dir.resolve("encoded.parquet");
@@ -610,9 +610,9 @@ class WriterDifferentialTest {
                 .primitive("v", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding("i32", ColumnEncoding.BYTE_STREAM_SPLIT)
-                .encoding("i64", ColumnEncoding.BYTE_STREAM_SPLIT)
-                .encoding("v", ColumnEncoding.BYTE_STREAM_SPLIT)
+                .columnEncoding("i32", ColumnEncoding.BYTE_STREAM_SPLIT)
+                .columnEncoding("i64", ColumnEncoding.BYTE_STREAM_SPLIT)
+                .columnEncoding("v", ColumnEncoding.BYTE_STREAM_SPLIT)
                 .pageTargetBytes(4096)
                 .build();
         Path file = dir.resolve("split.parquet");
@@ -666,7 +666,7 @@ class WriterDifferentialTest {
                 .primitive("v", LogicalType.string(), RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding("v", encoding)
+                .columnEncoding("v", encoding)
                 .pageTargetBytes(4096)
                 .build();
         Path file = dir.resolve("encoded.parquet");
@@ -698,7 +698,7 @@ class WriterDifferentialTest {
         // DuckDB shares no code with hardwood's compressors, so its agreement proves the
         // compressed bytes are the codec's own form rather than merely one hardwood's reader
         // accepts — the framing question every one of these codecs poses.
-        assertDuckDbReadsCompressed(WriterConfig.builder().encoding(ColumnEncoding.PLAIN).compression(Compression.of(codec)).build(),
+        assertDuckDbReadsCompressed(WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).compression(Compression.of(codec)).build(),
                 codec.toString(), dir);
     }
 
@@ -733,7 +733,7 @@ class WriterDifferentialTest {
                 .primitive("e", PhysicalType.INT32, RepetitionType.OPTIONAL)
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .dataPageVersion(DataPageVersion.V2)
                 .compression(Compression.of(codec))
                 .pageTargetRows(2_000)
@@ -765,7 +765,7 @@ class WriterDifferentialTest {
         // The one independent reader of BROTLI here, parquet-java lacking the codec; a level
         // changes which of a codec's block forms the body is made of.
         assertDuckDbReadsCompressed(
-                WriterConfig.builder().encoding(ColumnEncoding.PLAIN)
+                WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN)
                         .compression(((Compression.Leveled) Compression.of(codec)).level(level)).build(),
                 codec + " level " + level, dir);
     }

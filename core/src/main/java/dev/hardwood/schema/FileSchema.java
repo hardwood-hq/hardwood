@@ -249,39 +249,6 @@ public class FileSchema {
         return builder;
     }
 
-    /// Flattens this schema back into the depth-first [SchemaElement] list written
-    /// to the file footer, the inverse of [#fromSchemaElements]: the root element
-    /// followed by each node in pre-order, groups carrying their child count.
-    public List<SchemaElement> toSchemaElements() {
-        List<SchemaElement> elements = new ArrayList<>(columns.size() + 1);
-        elements.add(new SchemaElement(name, null, null, rootNode.repetitionType(), rootNode.children().size(),
-                null, null, null, rootNode.fieldId(), null));
-        appendElements(rootNode.children(), elements);
-        return elements;
-    }
-
-    private void appendElements(List<SchemaNode> nodes, List<SchemaElement> out) {
-        for (SchemaNode node : nodes) {
-            switch (node) {
-                case SchemaNode.PrimitiveNode leaf -> {
-                    LogicalTypeAnnotations annotations = LogicalTypeAnnotations.of(leaf.type(), leaf.logicalType());
-                    out.add(new SchemaElement(leaf.name(), leaf.type(),
-                            columns.get(leaf.columnIndex()).typeLength(), leaf.repetitionType(), null,
-                            annotations.convertedType(), annotations.scale(), annotations.precision(),
-                            leaf.fieldId(), annotations.union()));
-                }
-                case SchemaNode.GroupNode group -> {
-                    LogicalTypeAnnotations annotations =
-                            LogicalTypeAnnotations.ofGroup(group.convertedType(), group.logicalType());
-                    out.add(new SchemaElement(group.name(), null, null, group.repetitionType(),
-                            group.children().size(), annotations.convertedType(), annotations.scale(),
-                            annotations.precision(), group.fieldId(), annotations.union()));
-                    appendElements(group.children(), out);
-                }
-            }
-        }
-    }
-
     /// Reconstructs a schema from the depth-first [SchemaElement] list a footer carries: the root,
     /// then each group followed by as many descendants as its `numChildren` counts. An element
     /// without a repetition is read as `REQUIRED` at the root and `OPTIONAL` elsewhere.

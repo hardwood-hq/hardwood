@@ -282,7 +282,7 @@ class PageHeaderParseTest {
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .pageTargetRows(PAGE_ROWS)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();

@@ -221,8 +221,8 @@ class EncodingRoundTripTest {
         }
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding(encoding)
-                .encoding("id", ColumnEncoding.PLAIN)
+                .defaultEncoding(encoding)
+                .columnEncoding("id", ColumnEncoding.PLAIN)
                 .pageTargetRows(5)
                 .rowGroupTargetRows(100)
                 .build();

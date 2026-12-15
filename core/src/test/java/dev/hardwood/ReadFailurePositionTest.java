@@ -374,7 +374,7 @@ class ReadFailurePositionTest {
             throws Exception {
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding(encoding)
+                .defaultEncoding(encoding)
                 .pageTargetRows(20)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();

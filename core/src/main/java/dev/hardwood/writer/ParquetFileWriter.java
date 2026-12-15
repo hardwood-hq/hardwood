@@ -30,6 +30,7 @@ import dev.hardwood.internal.BuildInfo;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.compression.Compressor;
 import dev.hardwood.internal.compression.CompressorFactory;
+import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.internal.metadata.SortingColumnIndex;
 import dev.hardwood.internal.schema.AnnotationKind;
 import dev.hardwood.internal.schema.FiniteVectors;
@@ -960,7 +961,7 @@ public final class ParquetFileWriter implements Closeable {
         List<RowGroup> written = writePageIndex(writeBloomFilters());
         FileMetaData metaData = new FileMetaData(
                 FORMAT_VERSION,
-                schema.toSchemaElements(),
+                SchemaElements.fromSchema(schema),
                 numRows,
                 List.copyOf(written),
                 Collections.unmodifiableMap(new LinkedHashMap<>(keyValueMetadata)),

@@ -46,7 +46,7 @@ class S3AnonymousIT {
         source = S3Source.builder()
                 .endpoint(bucket.endpoint())
                 .pathStyle(true)
-                .anonymous()
+                .anonymous(true)
                 .build();
     }
 

@@ -67,7 +67,7 @@ class OverstatedPageBodyTest {
     }
 
     private static WriterConfig plain() {
-        return WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build();
+        return WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).build();
     }
 
     /// Raises the `compressed_page_size` of the file's first data page by one, which keeps the

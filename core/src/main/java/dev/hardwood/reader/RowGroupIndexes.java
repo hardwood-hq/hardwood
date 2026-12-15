@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 import dev.hardwood.Experimental;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnIndex;
 import dev.hardwood.metadata.ColumnMetaData;
@@ -108,7 +109,7 @@ public final class RowGroupIndexes {
         ColumnChunk chunk = rowGroup.columns().get(ParquetFileReader.checkIndex(input.name(), "row group", "column",
                 column, rowGroup.columns().size()));
         try {
-            chunk.requireSameFile();
+            ColumnChunks.requireSameFile(chunk);
         }
         catch (UnsupportedOperationException e) {
             throw ExceptionContext.addReadContext(input.name(), rowGroupIndex, chunk.metaData().pathInSchema().toString(),

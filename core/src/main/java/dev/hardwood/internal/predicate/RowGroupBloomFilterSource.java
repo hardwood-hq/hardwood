@@ -15,6 +15,7 @@ import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.bloomfilter.BloomFilter;
 import dev.hardwood.internal.bloomfilter.BloomFilterHeader;
 import dev.hardwood.internal.io.ReadRanges;
+import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.internal.reader.step.ByteSource;
 import dev.hardwood.internal.reader.step.Parsed;
 import dev.hardwood.internal.thrift.BloomFilterHeaderReader;
@@ -217,7 +218,7 @@ public final class RowGroupBloomFilterSource implements BloomFilterSource {
     /// split-file layout.
     private void requireSameFile(ColumnChunk columnChunk) {
         try {
-            columnChunk.requireSameFile();
+            ColumnChunks.requireSameFile(columnChunk);
         }
         catch (UnsupportedOperationException e) {
             throw new UnsupportedOperationException(

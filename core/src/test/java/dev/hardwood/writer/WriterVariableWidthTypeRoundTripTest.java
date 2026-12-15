@@ -196,7 +196,7 @@ class WriterVariableWidthTypeRoundTripTest {
             values[i] = bytes(("value-" + i + "-").repeat(10));
         }
         FileSchema schema = oneColumn("v", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED, null);
-        WriterConfig config = WriterConfig.builder().rowGroupBufferTargetBytes(8192).encoding(ColumnEncoding.PLAIN).build();
+        WriterConfig config = WriterConfig.builder().rowGroupBufferTargetBytes(8192).defaultEncoding(ColumnEncoding.PLAIN).build();
 
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {

@@ -69,7 +69,7 @@ class BatchAboveLookAheadTest {
                 WriterConfig.builder()
                         .pageTargetRows(100)
                         .pageTargetBytes(64 << 20)
-                        .encoding("l.list.element", ColumnEncoding.PLAIN)
+                        .columnEncoding("l.list.element", ColumnEncoding.PLAIN)
                         .build())) {
             writer.columnWriter().writeBatch(batch -> batch
                     .longs("id", ids)

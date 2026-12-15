@@ -171,7 +171,7 @@ class CrossColumnCoalesceTest {
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding("b", ColumnEncoding.PLAIN)
+                .columnEncoding("b", ColumnEncoding.PLAIN)
                 .rowGroupTargetRows(rows)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();

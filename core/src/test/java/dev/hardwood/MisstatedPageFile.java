@@ -47,7 +47,7 @@ public final class MisstatedPageFile {
         }
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.of(codec))
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {

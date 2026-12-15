@@ -217,7 +217,7 @@ Write-time behaviour is configured with an immutable `WriterConfig`, passed to `
 WriterConfig config = WriterConfig.builder()
         .compression(Compression.zstd())
         .rowGroupBufferTargetBytes(64L << 20)
-        .encoding("temperature", ColumnEncoding.BYTE_STREAM_SPLIT)
+        .columnEncoding("temperature", ColumnEncoding.BYTE_STREAM_SPLIT)
         .build();
 ```
 
@@ -229,8 +229,8 @@ WriterConfig config = WriterConfig.builder()
 | `rowGroupBufferTargetBytes(long)` | `128 MiB` | Bytes the writer holds for the open row group before cutting it: level streams, dictionary indices, value stores and dictionaries. A row group passes it by at most one record. A row group is also cut before a repeated column's chunk would reach `Integer.MAX_VALUE - 8` values and nulls, or before any column chunk would pass `Integer.MAX_VALUE - 8` bytes of `BYTE_ARRAY` / `FIXED_LEN_BYTE_ARRAY` values, so a target above 2 GiB can yield smaller row groups. See [The Write Model](../concepts/write-model.md#memory-bounds). Must be positive. |
 | `compression(Compression)` | `Compression.zstd()`, or `Compression.uncompressed()` when the ZSTD library is absent | Codec each page body is compressed with, and its level. See [Compression Codecs](#compression-codecs). |
 | `dataPageVersion(DataPageVersion)` | `V1` | Header and layout of every data page. `V1` writes `DATA_PAGE`s, each body compressed whole. `V2` writes `DATA_PAGE_V2`s, which store the repetition and definition levels uncompressed ahead of the values, compress the values only where that makes them smaller, and state each page's row and null counts in its header. Dictionary pages are the same under either. |
-| `encoding(ColumnEncoding)` | `AUTO` | Encoding policy for every column without an override of its own. |
-| `encoding(String, ColumnEncoding)` | — | Encoding policy for one leaf column, overriding the file-wide default. |
+| `defaultEncoding(ColumnEncoding)` | `AUTO` | Encoding policy for every column without an override of its own. |
+| `columnEncoding(String, ColumnEncoding)` | — | Encoding policy for one leaf column, overriding the file-wide default. |
 | `bloomFilter(String)` | — | Writes a Bloom filter for one leaf column at a false-positive probability of `0.01`. A path naming no leaf column, or a `BOOLEAN` column, fails when the writer is created. See [Bloom filters](#bloom-filters). |
 | `bloomFilter(String, double)` | — | Writes a Bloom filter for one leaf column at the given false-positive probability. Must be strictly between 0 and 1. |
 | `statisticsTruncationLength(int)` | `64` | Longest `BYTE_ARRAY` `min` / `max` statistics bound. A longer bound is truncated and flagged inexact. Must be positive. |
@@ -260,7 +260,7 @@ WriterConfig config = WriterConfig.builder()
 | `SortingColumn.ascending(String columnPath, NullOrder nullOrder)` | Least to greatest |
 | `SortingColumn.descending(String columnPath, NullOrder nullOrder)` | Greatest to least |
 
-`NullOrder` is `NULLS_FIRST` or `NULLS_LAST`. A column is named by its dotted leaf path, as for `encoding(String, ColumnEncoding)`.
+`NullOrder` is `NULLS_FIRST` or `NULLS_LAST`. A column is named by its dotted leaf path, as for `columnEncoding(String, ColumnEncoding)`.
 
 Values compare in their column's order, the order its statistics use:
 

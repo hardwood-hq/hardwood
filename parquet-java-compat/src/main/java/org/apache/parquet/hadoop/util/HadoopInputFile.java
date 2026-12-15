@@ -140,9 +140,9 @@ public final class HadoopInputFile implements InputFile {
                 pathStyleMethod.invoke(builder, true);
             }
 
-            // .anonymous() or .credentials(credentials)
+            // .anonymous(true) or .credentials(credentials)
             if (anonymous) {
-                builderClass.getMethod("anonymous").invoke(builder);
+                builderClass.getMethod("anonymous", boolean.class).invoke(builder, true);
             }
             else if (credentials != null) {
                 Method credsMethod = builderClass.getMethod("credentials", awsCredsClass);

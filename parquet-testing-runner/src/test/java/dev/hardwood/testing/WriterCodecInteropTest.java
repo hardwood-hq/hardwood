@@ -104,7 +104,7 @@ class WriterCodecInteropTest {
                                         axis.encoding() + " under " + codec, axis.type(),
                                         nullability, 64, FEW_ROWS,
                                         WriterConfig.builder()
-                                                .encoding(axis.encoding())
+                                                .defaultEncoding(axis.encoding())
                                                 .compression(Compression.of(codec))
                                                 .build()))));
     }

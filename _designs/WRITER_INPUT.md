@@ -17,7 +17,7 @@ The writer reuses the immutable `FileSchema` / `SchemaNode` model the reader bui
 
 The root's fields are declared on the same `StructBuilder` a nested `struct` gets, either through the `Builder`'s own verbs or through `FileSchema.builder(name, fields)`, which hands the root's `StructBuilder` to a lambda so a converter from another schema model recurses with one method.
 
-Each `SchemaNode` and `ColumnSchema` carries the `field_id` of its schema element, and `FileSchema.toSchemaElements` writes it back, so a schema read from a file and passed to the writer keeps the field ids that table formats such as Iceberg use to identify columns.
+Each `SchemaNode` and `ColumnSchema` carries the `field_id` of its schema element, and `SchemaElements.fromSchema` (`internal.metadata`) writes it back, so a schema read from a file and passed to the writer keeps the field ids that table formats such as Iceberg use to identify columns.
 
 The builder emits the **canonical** physical layout only: a `LIST` expands to `group (LIST) { repeated group list { element } }`, a `MAP` to `group (MAP) { repeated group key_value { key, value } }`. The builder verbs are `struct` / `list` / `map`, not a bare `group`. In the schema model `group` is the abstract super-type, a `SchemaNode.GroupNode` carrying an annotation (`LIST` / `MAP` / none) from which the reader resolves the concrete shape. Construction cannot leave that abstract: the concrete shape dictates the physical bytes emitted, so there is no byte layout for an unspecialized group to build. The builder offers only the concrete shapes, and they share the `struct` / `list` / `map` vocabulary with the batch setters.
 

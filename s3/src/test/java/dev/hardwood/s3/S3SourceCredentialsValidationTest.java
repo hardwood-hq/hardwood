@@ -28,14 +28,23 @@ class S3SourceCredentialsValidationTest {
 
     @Test
     void rejectsCredentialsAndAnonymous() {
-        assertThatThrownBy(() -> builder().credentials(S3Credentials.of("access", "secret")).anonymous().build())
+        assertThatThrownBy(() -> builder().credentials(S3Credentials.of("access", "secret")).anonymous(true).build())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("anonymous access and credentials are mutually exclusive");
     }
 
     @Test
+    void anonymousFalseRequiresCredentials() {
+        assertThatThrownBy(() -> builder().anonymous(false).build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("credentials or anonymous access must be set");
+        assertThatNoException().isThrownBy(() -> builder()
+                .anonymous(false).credentials(S3Credentials.of("access", "secret")).build().close());
+    }
+
+    @Test
     void acceptsAnonymous() {
-        assertThatNoException().isThrownBy(() -> builder().anonymous().build().close());
+        assertThatNoException().isThrownBy(() -> builder().anonymous(true).build().close());
     }
 
     @Test

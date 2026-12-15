@@ -31,31 +31,9 @@ public record ColumnChunk(
 
     /// A `null` `filePath` is normalised to the empty string, so the two ways of saying "this
     /// file" — the field absent and the field set to the empty string the spec allows — have one
-    /// representation, and [#requireSameFile] has nothing to guard against.
+    /// representation.
     public ColumnChunk {
         filePath = filePath == null ? "" : filePath;
-    }
-
-    /// Fails unless this chunk's data sits in the file being read.
-    ///
-    /// A non-empty [#filePath] puts the data in a different file — the legacy split-file layout,
-    /// which Hardwood does not read. Every offset in the chunk's metadata then addresses that
-    /// other file, so following `data_page_offset` here would decode whatever happens to sit at
-    /// that offset in this one and hand it back as data.
-    ///
-    /// This is checked where the data is about to be read rather than while parsing the footer,
-    /// so that the metadata of such a file stays inspectable.
-    ///
-    /// The file is correct — the split-file layout is legal Parquet — and this reader does not
-    /// read it, which is a limit of this library rather than a fault in the file.
-    ///
-    /// @throws UnsupportedOperationException if this chunk's data lives in another file
-    public void requireSameFile() {
-        if (!filePath.isEmpty()) {
-            throw new UnsupportedOperationException(
-                    "Column chunk stores its data in a separate file ('" + filePath
-                    + "'); the split-file layout is not supported");
-        }
     }
 
     /// Computes the absolute file offset where a column chunk's data starts.

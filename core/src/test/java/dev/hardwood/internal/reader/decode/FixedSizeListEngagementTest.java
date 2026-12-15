@@ -151,7 +151,7 @@ class FixedSizeListEngagementTest {
             offsets[r] = r * 4;
         }
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema,
-                WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build())) {
+                WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).build())) {
             writer.columnWriter().writeBatch(batch -> batch.list("v", offsets).fixed("v.list.element", elements));
         }
         assertThat(firstPageFixedListK(file, true, BatchValueForm.FLOAT)).as("held as floats").isEqualTo(4);

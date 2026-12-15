@@ -140,7 +140,7 @@ class WriterSizeStatisticsTest {
             pageBytes[r / 100] += nulls[r] ? 0 : strings[r].length;
         }
         WriterConfig config = WriterConfig.builder().compression(Compression.uncompressed())
-                .pageTargetRows(100).encoding("s", encoding).build();
+                .pageTargetRows(100).columnEncoding("s", encoding).build();
         byte[] file = write(schema, config, batch -> batch.bytes(0, strings, nulls).fixed(1, fixed));
 
         Index s = index(file, 0, 0);

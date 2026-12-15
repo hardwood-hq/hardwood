@@ -91,7 +91,7 @@ class WriterEncodingPolicyTest {
         // whose pages each carry the encoding's own header rather than one page that could lean
         // on state from the whole chunk.
         WriterConfig config = WriterConfig.builder()
-                .encoding(encoding)
+                .defaultEncoding(encoding)
                 .pageTargetBytes(1024)
                 .build();
 
@@ -111,7 +111,7 @@ class WriterEncodingPolicyTest {
             nulls[i] = i % 5 == 0;
         }
         WriterConfig config = WriterConfig.builder()
-                .encoding(encoding)
+                .defaultEncoding(encoding)
                 .pageTargetBytes(1024)
                 .build();
 
@@ -129,7 +129,7 @@ class WriterEncodingPolicyTest {
         // it takes for that column to cross the target, and every wider type crosses it sooner.
         int rows = 40_000;
         WriterConfig config = WriterConfig.builder()
-                .encoding(encoding)
+                .defaultEncoding(encoding)
                 .pageTargetBytes(512)
                 .rowGroupBufferTargetBytes(1024)
                 .build();
@@ -153,7 +153,7 @@ class WriterEncodingPolicyTest {
         boolean[] nulls = new boolean[ROWS];
         Arrays.fill(nulls, true);
         WriterConfig config = WriterConfig.builder()
-                .encoding(encoding)
+                .defaultEncoding(encoding)
                 .pageTargetBytes(1024)
                 .build();
 
@@ -178,7 +178,7 @@ class WriterEncodingPolicyTest {
                 .list("v", RepetitionType.OPTIONAL, element -> declareElement(element, type))
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding("v.list.element", encoding)
+                .columnEncoding("v.list.element", encoding)
                 .pageTargetBytes(512)
                 .build();
 
@@ -209,7 +209,7 @@ class WriterEncodingPolicyTest {
     @ParameterizedTest(name = "{0} / {1}")
     @MethodSource("legalPairs")
     void declaresTheEncodingItActuallyWrote(ColumnEncoding encoding, PhysicalType type) throws Exception {
-        WriterConfig config = WriterConfig.builder().encoding(encoding).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(encoding).build();
 
         byte[] file = write(type, RepetitionType.REQUIRED, config, null);
 
@@ -233,7 +233,7 @@ class WriterEncodingPolicyTest {
         // The chunk encodings list is what the chunk uses, not a superset. PLAIN used to be
         // listed unconditionally, which was true only while a chunk was either PLAIN or a
         // dictionary whose body is.
-        WriterConfig config = WriterConfig.builder().encoding(ColumnEncoding.DELTA_BINARY_PACKED).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.DELTA_BINARY_PACKED).build();
 
         byte[] file = write(PhysicalType.INT32, RepetitionType.REQUIRED, config, null);
 
@@ -244,7 +244,7 @@ class WriterEncodingPolicyTest {
 
     @Test
     void aLevelledChunkStillDeclaresRleForItsLevels() throws Exception {
-        WriterConfig config = WriterConfig.builder().encoding(ColumnEncoding.DELTA_BYTE_ARRAY).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.DELTA_BYTE_ARRAY).build();
         boolean[] nulls = new boolean[ROWS];
         nulls[0] = true;
 
@@ -260,7 +260,7 @@ class WriterEncodingPolicyTest {
     void aNamedPolicyStatesNoDistinctCount() throws Exception {
         // The count comes from the dictionary the chunk interned into, and a named policy builds
         // none — so the field is left out rather than guessed at.
-        WriterConfig config = WriterConfig.builder().encoding(ColumnEncoding.DELTA_BINARY_PACKED).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.DELTA_BINARY_PACKED).build();
 
         byte[] file = write(PhysicalType.INT64, RepetitionType.REQUIRED, config, null);
 
@@ -273,8 +273,8 @@ class WriterEncodingPolicyTest {
     void statisticsSurviveANamedPolicy() throws Exception {
         // Bounds and null counts are accumulated from the values, independently of how they are
         // then encoded, so an encoding change must not disturb them.
-        WriterConfig plain = WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build();
-        WriterConfig delta = WriterConfig.builder().encoding(ColumnEncoding.DELTA_BINARY_PACKED).build();
+        WriterConfig plain = WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).build();
+        WriterConfig delta = WriterConfig.builder().defaultEncoding(ColumnEncoding.DELTA_BINARY_PACKED).build();
         boolean[] nulls = new boolean[ROWS];
         for (int i = 0; i < ROWS; i++) {
             nulls[i] = i % 5 == 0;
@@ -366,8 +366,8 @@ class WriterEncodingPolicyTest {
                 .primitive("b", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding(ColumnEncoding.PLAIN)
-                .encoding("b", ColumnEncoding.DELTA_BINARY_PACKED)
+                .defaultEncoding(ColumnEncoding.PLAIN)
+                .columnEncoding("b", ColumnEncoding.DELTA_BINARY_PACKED)
                 .build();
 
         byte[] file = writeTwoIntColumns(schema, config);
@@ -389,7 +389,7 @@ class WriterEncodingPolicyTest {
                 .primitive("b", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding("b", ColumnEncoding.DELTA_BINARY_PACKED)
+                .columnEncoding("b", ColumnEncoding.DELTA_BINARY_PACKED)
                 .build();
 
         byte[] file = writeTwoIntColumns(schema, config);
@@ -410,7 +410,7 @@ class WriterEncodingPolicyTest {
                         .primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding("readings.list.element", ColumnEncoding.DELTA_BINARY_PACKED)
+                .columnEncoding("readings.list.element", ColumnEncoding.DELTA_BINARY_PACKED)
                 .build();
 
         int[] offsets = new int[ROWS + 1];
@@ -442,7 +442,7 @@ class WriterEncodingPolicyTest {
 
     @Test
     void exposesItsColumnEncodingsUnmodifiably() {
-        WriterConfig config = WriterConfig.builder().encoding("v", ColumnEncoding.PLAIN).build();
+        WriterConfig config = WriterConfig.builder().columnEncoding("v", ColumnEncoding.PLAIN).build();
 
         assertThatThrownBy(() -> config.columnEncodings().put("other", ColumnEncoding.PLAIN))
                 .isInstanceOf(UnsupportedOperationException.class);
@@ -460,7 +460,7 @@ class WriterEncodingPolicyTest {
                         .primitive("b", PhysicalType.INT32, RepetitionType.REQUIRED))
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding("a.b", ColumnEncoding.PLAIN)
+                .columnEncoding("a.b", ColumnEncoding.PLAIN)
                 .build();
 
         assertThatThrownBy(() -> ParquetFileWriter.create(OutputFile.inMemory(), schema, config))
@@ -476,7 +476,7 @@ class WriterEncodingPolicyTest {
                 .primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding("typo", ColumnEncoding.PLAIN)
+                .columnEncoding("typo", ColumnEncoding.PLAIN)
                 .build();
 
         assertThatThrownBy(() -> ParquetFileWriter.create(OutputFile.inMemory(), schema, config))
@@ -492,7 +492,7 @@ class WriterEncodingPolicyTest {
                 .primitive("v", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding("v", ColumnEncoding.DELTA_BINARY_PACKED)
+                .columnEncoding("v", ColumnEncoding.DELTA_BINARY_PACKED)
                 .build();
 
         assertThatThrownBy(() -> ParquetFileWriter.create(OutputFile.inMemory(), schema, config))
@@ -511,7 +511,7 @@ class WriterEncodingPolicyTest {
                 .primitive("n", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
                 .primitive("s", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
                 .build();
-        WriterConfig config = WriterConfig.builder().encoding(ColumnEncoding.BYTE_STREAM_SPLIT).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.BYTE_STREAM_SPLIT).build();
 
         assertThatThrownBy(() -> ParquetFileWriter.create(OutputFile.inMemory(), schema, config))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -527,7 +527,7 @@ class WriterEncodingPolicyTest {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("v", PhysicalType.BOOLEAN, RepetitionType.REQUIRED)
                 .build();
-        WriterConfig config = WriterConfig.builder().encoding(ColumnEncoding.BYTE_STREAM_SPLIT).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.BYTE_STREAM_SPLIT).build();
         Path file = dir.resolve("rejected.parquet");
 
         assertThatThrownBy(() -> ParquetFileWriter.create(OutputFile.of(file), schema, config))
@@ -538,11 +538,11 @@ class WriterEncodingPolicyTest {
 
     @Test
     void rejectsNullArguments() {
-        assertThatThrownBy(() -> WriterConfig.builder().encoding((ColumnEncoding) null))
+        assertThatThrownBy(() -> WriterConfig.builder().defaultEncoding((ColumnEncoding) null))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> WriterConfig.builder().encoding(null, ColumnEncoding.PLAIN))
+        assertThatThrownBy(() -> WriterConfig.builder().columnEncoding(null, ColumnEncoding.PLAIN))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> WriterConfig.builder().encoding("v", null))
+        assertThatThrownBy(() -> WriterConfig.builder().columnEncoding("v", null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -808,7 +808,7 @@ class WriterEncodingPolicyTest {
 
     private static byte[] writeLongs(FileSchema schema, long[] values, ColumnEncoding encoding) throws Exception {
         WriterConfig config = WriterConfig.builder()
-                .encoding(encoding)
+                .defaultEncoding(encoding)
                 .compression(Compression.uncompressed())
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -820,7 +820,7 @@ class WriterEncodingPolicyTest {
 
     private static byte[] writeDoubles(FileSchema schema, double[] values, ColumnEncoding encoding,
             CompressionCodec codec) throws Exception {
-        WriterConfig config = WriterConfig.builder().encoding(encoding).compression(Compression.of(codec)).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(encoding).compression(Compression.of(codec)).build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {
             writer.columnWriter().writeBatch(batch -> batch.doubles("v", values));

@@ -214,7 +214,7 @@ class ShuffledTaskOrderTest {
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding("plain", ColumnEncoding.PLAIN)
+                .columnEncoding("plain", ColumnEncoding.PLAIN)
                 .pageTargetRows(5)
                 .rowGroupTargetRows(150)
                 .build();
@@ -256,7 +256,7 @@ class ShuffledTaskOrderTest {
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .pageTargetRows(3)
                 .rowGroupTargetRows(150)
                 .build();

@@ -319,7 +319,7 @@ public final class WriterConfig {
         /// A default that no column of the schema can carry is rejected when the writer is
         /// created, so a file-wide `BYTE_STREAM_SPLIT` over a schema holding a `BYTE_ARRAY`
         /// column fails rather than quietly resolving that column to something else.
-        public Builder encoding(ColumnEncoding encoding) {
+        public Builder defaultEncoding(ColumnEncoding encoding) {
             if (encoding == null) {
                 throw new IllegalArgumentException("encoding must not be null");
             }
@@ -334,7 +334,7 @@ public final class WriterConfig {
         /// `list.element` and `key_value.key` segments included — `readings.list.element`, not
         /// `readings`. A path matching no leaf column of the schema, or a policy its physical
         /// type cannot carry, is rejected when the writer is created.
-        public Builder encoding(String columnPath, ColumnEncoding encoding) {
+        public Builder columnEncoding(String columnPath, ColumnEncoding encoding) {
             if (columnPath == null) {
                 throw new IllegalArgumentException("columnPath must not be null");
             }
@@ -359,7 +359,7 @@ public final class WriterConfig {
         /// probability costs bytes in proportion to the chunk's distinct values. Naming the
         /// column again replaces the probability.
         ///
-        /// The column is named by its dotted leaf path, as for [#encoding(String, ColumnEncoding)].
+        /// The column is named by its dotted leaf path, as for [#columnEncoding(String, ColumnEncoding)].
         /// A path matching no leaf column of the schema, or naming a `BOOLEAN` column, is
         /// rejected when the writer is created.
         public Builder bloomFilter(String columnPath, double fpp) {
@@ -440,7 +440,7 @@ public final class WriterConfig {
         /// column's values compare.
         ///
         /// A column is named by its dotted leaf path, as for
-        /// [#encoding(String, ColumnEncoding)]. A path matching no leaf column, a column that is
+        /// [#columnEncoding(String, ColumnEncoding)]. A path matching no leaf column, a column that is
         /// repeated or sits inside a list or map, and a column whose type has no defined order
         /// (`INTERVAL`, `GEOMETRY`, `GEOGRAPHY`, `UNKNOWN`) are rejected when the
         /// writer is created.
