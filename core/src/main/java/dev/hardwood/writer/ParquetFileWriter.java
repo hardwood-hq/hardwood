@@ -56,6 +56,7 @@ import dev.hardwood.metadata.FileMetaData;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.metadata.SortingColumn;
+import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 
@@ -156,6 +157,8 @@ public final class ParquetFileWriter implements Closeable {
     private enum State { OPEN, FAILED, CLOSED }
 
     private State state = State.OPEN;
+    /// The footer [#close()] published, `null` until it has.
+    private FileMetaData writtenMetaData;
 
     /// Which of the two write APIs this file is being written through. A file is written
     /// through one or the other: rows and batches would otherwise interleave two independent
@@ -696,9 +699,10 @@ public final class ParquetFileWriter implements Closeable {
         }
         state = State.CLOSED;
         try {
+            FileMetaData metaData;
             try {
                 closeRowGroup();
-                writeFooter();
+                metaData = writeFooter();
             }
             catch (Throwable t) {
                 // The footer is incomplete, so the file is not valid. Discard it rather than
@@ -712,10 +716,25 @@ public final class ParquetFileWriter implements Closeable {
                 throw t;
             }
             out.close();
+            writtenMetaData = metaData;
         }
         finally {
             releaseContext();
         }
+    }
+
+    /// Returns the metadata [#close()] wrote to the file's footer: the row count, the row groups
+    /// with their column chunks' sizes, offsets and statistics, the schema and the key-value
+    /// metadata, as [ParquetFileReader#getFileMetaData()] returns them when the file is read.
+    ///
+    /// @return the written footer
+    /// @throws IllegalStateException if `close()` has not published the file: before it was
+    ///         called, and after a failed write, a failed `close()` or [#abort()]
+    public FileMetaData getFileMetaData() {
+        if (writtenMetaData == null) {
+            throw new IllegalStateException("The file metadata is available once close() has published the file");
+        }
+        return writtenMetaData;
     }
 
     /// Discards the output without publishing a file, leaving nothing at the destination, and
@@ -937,7 +956,7 @@ public final class ParquetFileWriter implements Closeable {
         return bytes.length;
     }
 
-    private void writeFooter() throws IOException {
+    private FileMetaData writeFooter() throws IOException {
         List<RowGroup> written = writePageIndex(writeBloomFilters());
         FileMetaData metaData = new FileMetaData(
                 FORMAT_VERSION,
@@ -955,6 +974,7 @@ public final class ParquetFileWriter implements Closeable {
         out.write(ByteBuffer.wrap(footerBytes));
         out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(footerBytes.length).flip());
         out.write(ByteBuffer.wrap(MAGIC));
+        return metaData;
     }
 
     /// Assembles this build's `created_by` identifier from [BuildInfo].

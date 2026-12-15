@@ -18,7 +18,9 @@ import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.BuildInfo;
+import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.FileMetaData;
+import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ParquetFileReader;
 
 import static dev.hardwood.writer.WriterTestSupport.oneColumn;
@@ -34,6 +36,74 @@ class WriterFooterMetadataTest {
     /// `VersionParser.FORMAT`: application, optional version, optional build hash.
     private static final Pattern VERSION_PARSER_FORMAT =
             Pattern.compile("(.*?)\\s+version\\s*(?:([^(]*?)\\s*(?:\\(\\s*build\\s*([^)]*?)\\s*\\))?)?");
+
+    @Test
+    void getFileMetaDataReturnsTheWrittenFooter() throws Exception {
+        InMemoryOutputFile out = OutputFile.inMemory();
+        ParquetFileWriter writer = ParquetFileWriter.create(out, oneColumn());
+        writer.keyValueMetadata("owner", "analytics");
+        writer.columnWriter().writeBatch(batch -> batch.ints(0, new int[]{ 1, 2 }));
+        writer.endRowGroup();
+        writer.columnWriter().writeBatch(batch -> batch.ints(0, new int[]{ 3 }));
+        writer.close();
+
+        FileMetaData written = writer.getFileMetaData();
+        FileMetaData read = readFooter(out);
+        assertThat(written.numRows()).isEqualTo(3);
+        assertThat(written.numRows()).isEqualTo(read.numRows());
+        assertThat(written.keyValueMetadata()).isEqualTo(read.keyValueMetadata());
+        assertThat(written.createdBy()).isEqualTo(read.createdBy());
+        assertThat(written.rowGroups()).hasSameSizeAs(read.rowGroups()).hasSize(2);
+        for (int g = 0; g < read.rowGroups().size(); g++) {
+            RowGroup w = written.rowGroups().get(g);
+            RowGroup r = read.rowGroups().get(g);
+            assertThat(w.numRows()).isEqualTo(r.numRows());
+            assertThat(w.totalByteSize()).isEqualTo(r.totalByteSize());
+            ColumnMetaData wc = w.columns().get(0).metaData();
+            ColumnMetaData rc = r.columns().get(0).metaData();
+            assertThat(wc.dataPageOffset()).isEqualTo(rc.dataPageOffset());
+            assertThat(wc.totalCompressedSize()).isEqualTo(rc.totalCompressedSize());
+            assertThat(wc.statistics().minValue()).isEqualTo(rc.statistics().minValue());
+            assertThat(wc.statistics().maxValue()).isEqualTo(rc.statistics().maxValue());
+            assertThat(w.columns().get(0).offsetIndexOffset()).isEqualTo(r.columns().get(0).offsetIndexOffset());
+        }
+    }
+
+    @Test
+    void getFileMetaDataBeforeCloseThrows() throws Exception {
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), oneColumn())) {
+            writer.columnWriter().writeBatch(batch -> batch.ints(0, new int[]{ 1 }));
+
+            assertThatThrownBy(writer::getFileMetaData)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("The file metadata is available once close() has published the file");
+        }
+    }
+
+    @Test
+    void getFileMetaDataAfterAFailedWriteThrows() throws Exception {
+        ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), oneColumn());
+        writer.columnWriter().writeBatch(batch -> batch.ints(0, new int[]{ 1 }));
+        assertThatThrownBy(() -> writer.columnWriter().writeBatch(batch -> {
+            throw new IllegalStateException("producer failed");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("producer failed");
+        writer.close();
+
+        assertThatThrownBy(writer::getFileMetaData)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("The file metadata is available once close() has published the file");
+    }
+
+    @Test
+    void getFileMetaDataAfterAbortThrows() throws Exception {
+        ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), oneColumn());
+        writer.columnWriter().writeBatch(batch -> batch.ints(0, new int[]{ 1 }));
+        writer.abort();
+
+        assertThatThrownBy(writer::getFileMetaData)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("The file metadata is available once close() has published the file");
+    }
 
     @Test
     void writesNoMetadataByDefault() throws Exception {

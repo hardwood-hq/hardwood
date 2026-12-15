@@ -520,6 +520,19 @@ Entries reach the file in the order they were added. A `null` value writes a key
 
 Reading the field back is covered in [Read File Metadata](../how-to/metadata.md).
 
+### The written footer
+
+After `close()` has published the file, `getFileMetaData()` returns the `FileMetaData` it wrote: the row count, the row groups with their column chunks' offsets, sizes and statistics, the schema and the key-value metadata, as a reader of the file sees them. Before `close()`, and after a failed write, a failed `close()` or `abort()`, `getFileMetaData()` throws `IllegalStateException`.
+
+```java
+ParquetFileWriter writer = ParquetFileWriter.create(out, schema);
+try (writer) {
+    writer.columnWriter().writeBatch(batch -> batch.ints(0, values));
+}
+FileMetaData written = writer.getFileMetaData();
+long rows = written.numRows();
+```
+
 ### `created_by`
 
 The default identifier follows the convention Parquet readers parse, naming the library, its version and the build it came from:

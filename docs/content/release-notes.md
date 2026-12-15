@@ -23,6 +23,7 @@ Highlights of this release:
     - `ParquetFileReader.getRowGroupIndexes(...)` returns a row group's column and offset indexes ([#554](https://github.com/hardwood-hq/hardwood/issues/554))
     - The column reader builders take `head(...)` and `skip(...)` ([#433](https://github.com/hardwood-hq/hardwood/issues/433))
     - `ParquetFileReader.open(file, config)` and `openAll(files, config)`, `Hardwood.open(file, config)` and `openAll(files, config)` take a `ReaderConfig` without a context, and `ParquetFileWriter.create(out, schema, context)` takes a context without a `WriterConfig` ([#2168](https://github.com/hardwood-hq/hardwood/issues/2168))
+    - `ParquetFileWriter.getFileMetaData()` returns the footer `close()` wrote ([#2170](https://github.com/hardwood-hq/hardwood/issues/2170))
     - `ListBuilder` appends a primitive array in one call (`addInts`, `addFloats`, …) and takes `addValue(Object)` ([#2014](https://github.com/hardwood-hq/hardwood/issues/2014), [#2015](https://github.com/hardwood-hq/hardwood/issues/2015))
 - Faster reads
     - A read of top-level columns together with a struct's leaf or a list chooses the flat or nested path per column, taking up to 70 % less time ([#1169](https://github.com/hardwood-hq/hardwood/issues/1169), [#1903](https://github.com/hardwood-hq/hardwood/issues/1903))
