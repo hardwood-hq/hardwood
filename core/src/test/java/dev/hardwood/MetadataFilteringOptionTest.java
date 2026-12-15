@@ -9,6 +9,7 @@ package dev.hardwood;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -106,6 +107,40 @@ class MetadataFilteringOptionTest extends AbstractJfrRecorderTest {
             assertThat(expected)
                     .as("ignoring the falsified statistics evaluates every row")
                     .isEqualTo(201);
+        }
+    }
+
+    @Test
+    void configOnlyOverloadsApplyTheConfig() throws Exception {
+        // ltEq(200) over the falsified statistics returns 300 rows when they are trusted and
+        // 200 when metadata filtering is off, so the count shows which config each entry
+        // point applied.
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(LYING_STATS_FIXTURE), STATS_OFF)) {
+            assertThat(countAtMost200(reader)).as("open(file, config)").isEqualTo(200);
+        }
+        try (ParquetFileReader reader = ParquetFileReader.openAll(List.of(InputFile.of(LYING_STATS_FIXTURE)), STATS_OFF)) {
+            assertThat(countAtMost200(reader)).as("openAll(files, config)").isEqualTo(200);
+        }
+        try (Hardwood hardwood = Hardwood.create()) {
+            try (ParquetFileReader reader = hardwood.open(InputFile.of(LYING_STATS_FIXTURE), STATS_OFF)) {
+                assertThat(countAtMost200(reader)).as("Hardwood.open(file, config)").isEqualTo(200);
+            }
+            try (ParquetFileReader reader = hardwood.openAll(List.of(InputFile.of(LYING_STATS_FIXTURE)), STATS_OFF)) {
+                assertThat(countAtMost200(reader)).as("Hardwood.openAll(files, config)").isEqualTo(200);
+            }
+        }
+    }
+
+    private static long countAtMost200(ParquetFileReader reader) throws Exception {
+        try (RowReader rows = reader.buildRowReader()
+                .filter(FilterPredicate.ltEq("id", 200L))
+                .build()) {
+            long count = 0;
+            while (rows.hasNext()) {
+                rows.next();
+                count++;
+            }
+            return count;
         }
     }
 

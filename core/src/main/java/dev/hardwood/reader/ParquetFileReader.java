@@ -14,6 +14,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
@@ -259,6 +260,14 @@ public class ParquetFileReader implements Closeable {
         return openAll(List.of(inputFile), context);
     }
 
+    /// Open a single Parquet file with a dedicated context and an explicit [ReaderConfig].
+    ///
+    /// Calls [InputFile#open()] and takes ownership of the file (see
+    /// **Ownership** above).
+    public static ParquetFileReader open(InputFile inputFile, ReaderConfig readerConfig) throws IOException {
+        return openAll(List.of(inputFile), readerConfig);
+    }
+
     /// Open a single Parquet file with a shared context and an explicit
     /// [ReaderConfig]. The context (shared runtime resources) and the config
     /// (per-read behaviour) are independent, so one context can back reads with
@@ -281,7 +290,15 @@ public class ParquetFileReader implements Closeable {
     ///
     /// Takes ownership of all files (see **Ownership** above).
     public static ParquetFileReader openAll(List<? extends InputFile> inputFiles) throws IOException {
-        return openInternal(inputFiles, HardwoodContextImpl.create(), ReaderConfig.defaults(), true);
+        return openAll(inputFiles, ReaderConfig.defaults());
+    }
+
+    /// Open multiple Parquet files with a dedicated context and an explicit
+    /// [ReaderConfig]. Files are opened as [#openAll(List)] opens them. Takes ownership of
+    /// all files (see **Ownership** above).
+    public static ParquetFileReader openAll(List<? extends InputFile> inputFiles, ReaderConfig readerConfig)
+            throws IOException {
+        return openInternal(inputFiles, HardwoodContextImpl.create(), readerConfig, true);
     }
 
     /// Open multiple Parquet files with a shared context. Takes ownership of
@@ -304,6 +321,7 @@ public class ParquetFileReader implements Closeable {
     static ParquetFileReader openInternal(List<? extends InputFile> inputFiles, HardwoodContextImpl context,
                                           ReaderConfig readerConfig, boolean ownsContext) throws IOException {
         try {
+            Objects.requireNonNull(readerConfig, "readerConfig");
             return openFirstFile(inputFiles, context, readerConfig, ownsContext);
         }
         catch (Exception e) {

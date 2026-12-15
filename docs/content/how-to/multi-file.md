@@ -73,3 +73,5 @@ try (HardwoodContext context = HardwoodContext.create(4);  // 4 threads
 ```
 
 The caller owns the supplied context: it is not closed when the `Hardwood` instance is closed, so the same context — and its thread pool — can be reused across later reads and shared with single-file reads via `ParquetFileReader.open(InputFile, HardwoodContext)`.
+
+`hardwood.open(file, config)` and `hardwood.openAll(files, config)` apply a `ReaderConfig` ([Reader Options](../reference/reader.md#reader-options)).

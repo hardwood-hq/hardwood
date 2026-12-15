@@ -12,6 +12,7 @@ import java.util.List;
 
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.ReaderConfig;
 
 /// Entry point for reading Parquet files with a shared thread pool.
 ///
@@ -74,6 +75,11 @@ public class Hardwood implements AutoCloseable {
         return ParquetFileReader.open(inputFile, context);
     }
 
+    /// Open a single Parquet file with an explicit [ReaderConfig], as [#open(InputFile)] opens it.
+    public ParquetFileReader open(InputFile inputFile, ReaderConfig readerConfig) throws IOException {
+        return ParquetFileReader.open(inputFile, context, readerConfig);
+    }
+
     /// Open multiple Parquet files for reading with cross-file prefetching.
     /// The schema is read from the first file. Files are opened on demand
     /// as the read reaches them. All files are closed when the returned reader is closed,
@@ -84,6 +90,17 @@ public class Hardwood implements AutoCloseable {
     /// @throws IllegalArgumentException if the list is empty
     public ParquetFileReader openAll(List<? extends InputFile> inputFiles) throws IOException {
         return ParquetFileReader.openAll(inputFiles, context);
+    }
+
+    /// Open multiple Parquet files with an explicit [ReaderConfig], as [#openAll(List)] opens them.
+    ///
+    /// @param inputFiles the input files to read (must not be empty)
+    /// @param readerConfig the read-time behaviour
+    /// @throws IOException if the first file cannot be opened or read
+    /// @throws IllegalArgumentException if the list is empty
+    public ParquetFileReader openAll(List<? extends InputFile> inputFiles, ReaderConfig readerConfig)
+            throws IOException {
+        return ParquetFileReader.openAll(inputFiles, context, readerConfig);
     }
 
     @Override

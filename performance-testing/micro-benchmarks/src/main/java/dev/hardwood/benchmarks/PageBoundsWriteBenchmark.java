@@ -174,7 +174,7 @@ public class PageBoundsWriteBenchmark {
     @Benchmark
     public InMemoryOutputFile write() throws IOException {
         InMemoryOutputFile out = OutputFile.inMemory();
-        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, CONFIG, context)) {
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, context, CONFIG)) {
             ColumnWriter columns = writer.columnWriter();
             for (int g = 0; g < ROW_GROUPS; g++) {
                 switch (type) {

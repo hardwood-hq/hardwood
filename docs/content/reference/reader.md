@@ -16,7 +16,6 @@
 Read-time behaviour is configured with an immutable `ReaderConfig`, passed to `ParquetFileReader.open(...)`. It is separate from `HardwoodContext`, which holds the shared runtime resources (the decode thread pool and native decompression pools): a single context can back reads with different `ReaderConfig`s.
 
 ```java
-import dev.hardwood.HardwoodContext;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ReaderConfig;
 
@@ -24,13 +23,12 @@ ReaderConfig config = ReaderConfig.builder()
         .option("hardwood.metadata-filtering", "false")
         .build();
 
-try (HardwoodContext context = HardwoodContext.create();
-     ParquetFileReader reader = ParquetFileReader.open(inputFile, context, config)) {
+try (ParquetFileReader reader = ParquetFileReader.open(inputFile, config)) {
     // ...
 }
 ```
 
-Obtain the defaults with `ReaderConfig.defaults()`. The `open(inputFile)` and `open(inputFile, context)` overloads use the defaults.
+`open(inputFile, context, config)` takes a shared context as well, and `openAll` and `Hardwood.open` / `openAll` take a `ReaderConfig` the same way. Obtain the defaults with `ReaderConfig.defaults()`. The `open(inputFile)` and `open(inputFile, context)` overloads use the defaults.
 
 Options are string-keyed and keys are matched case-sensitively; boolean option values are compared case-insensitively. An unrecognised key is ignored, so a retired option does not break callers, and is reported in the log.
 

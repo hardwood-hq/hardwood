@@ -206,7 +206,7 @@ public class DictionaryStringLookupBenchmark {
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (HardwoodContext writeContext = HardwoodContext.create(0);
-                ParquetFileWriter writer = ParquetFileWriter.create(out, schema, CONFIG, writeContext)) {
+                ParquetFileWriter writer = ParquetFileWriter.create(out, schema, writeContext, CONFIG)) {
             ColumnWriter columns = writer.columnWriter();
             for (int g = 0; g < ROW_GROUPS; g++) {
                 for (int from = 0; from < ROWS_PER_ROW_GROUP; from += BATCH_ROWS) {
