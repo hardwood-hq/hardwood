@@ -28,6 +28,7 @@ Highlights of this release:
     - Reads of wide schemas and many small row groups are no longer quadratic in the column or row-group count ([#1974](https://github.com/hardwood-hq/hardwood/issues/1974), [#1976](https://github.com/hardwood-hq/hardwood/issues/1976), [#1977](https://github.com/hardwood-hq/hardwood/issues/1977), [#1979](https://github.com/hardwood-hq/hardwood/issues/1979))
     - Faster decoding of bit-packed, `DELTA_BINARY_PACKED`, `BYTE_STREAM_SPLIT` and `ALP` values and of pages with nulls ([#1998](https://github.com/hardwood-hq/hardwood/issues/1998), [#2002](https://github.com/hardwood-hq/hardwood/issues/2002), [#2124](https://github.com/hardwood-hq/hardwood/issues/2124), [#2003](https://github.com/hardwood-hq/hardwood/issues/2003), [#2006](https://github.com/hardwood-hq/hardwood/issues/2006), [#2127](https://github.com/hardwood-hq/hardwood/issues/2127))
     - A dictionary-encoded `FLOAT16` vector column reads about three times as fast through the row readers ([#2053](https://github.com/hardwood-hq/hardwood/issues/2053))
+    - Strings of a dictionary-encoded column are looked up faster, for dictionaries of up to 131,065 entries ([#2152](https://github.com/hardwood-hq/hardwood/issues/2152))
     - An integer `IN` filter covering a row group's whole range skips the per-row checks ([#1748](https://github.com/hardwood-hq/hardwood/issues/1748))
 - Writing numeric and string columns takes up to 11 % less time, and the row writer does less work per record ([#1787](https://github.com/hardwood-hq/hardwood/issues/1787), [#2093](https://github.com/hardwood-hq/hardwood/issues/2093), [#1514](https://github.com/hardwood-hq/hardwood/issues/1514), [#1045](https://github.com/hardwood-hq/hardwood/issues/1045))
 - Correctness fixes
@@ -57,7 +58,7 @@ Code written against 1.1.0.CR1 needs the following changes in addition to the Br
 
 See the [1.1.0.CR2 milestone](https://github.com/hardwood-hq/hardwood/milestone/14?closed=1) on GitHub for the full list of resolved issues.
 
-Thank you to all contributors to this release: [Cody Dudley](https://github.com/CodyD604), [Fawzi Essam](https://github.com/iifawzi), [Gunnar Morling](https://github.com/gunnarmorling), [Mingjie Zhao](https://github.com/ZhaoMJ), [pkq403](https://github.com/pkq403), [Richard Startin](https://github.com/richardstartin), [Rion Williams](https://github.com/rionmonster).
+Thank you to all contributors to this release: [Cody Dudley](https://github.com/CodyD604), [Eshwar Chowdary T](https://github.com/Eshwar-Tamminidi), [Fawzi Essam](https://github.com/iifawzi), [Gunnar Morling](https://github.com/gunnarmorling), [Jeronimo López](https://github.com/jerolba), [Mingjie Zhao](https://github.com/ZhaoMJ), [pkq403](https://github.com/pkq403), [Richard Startin](https://github.com/richardstartin), [Rion Williams](https://github.com/rionmonster).
 
 ## 1.1.0.CR1 (2026-11-24)
 
