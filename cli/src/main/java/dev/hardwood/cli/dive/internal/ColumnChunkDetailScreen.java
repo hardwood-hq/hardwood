@@ -9,7 +9,6 @@ package dev.hardwood.cli.dive.internal;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 import dev.hardwood.cli.dive.NavigationStack;
 import dev.hardwood.cli.dive.ParquetModel;
@@ -265,24 +264,19 @@ public final class ColumnChunkDetailScreen {
                 + compressionQualifier(cmd)));
         lines.row(fact("Uncompressed", Sizes.format(cmd.totalUncompressedSize())));
         lines.row(fact("Codec", cmd.codec().name()));
-        // What the data pages actually use, which is the same figure
-        // `hardwood inspect columns` prints. The chunk's declared list follows
-        // only where `encoding_stats` made the two say different things: it
-        // carries the dictionary page and the RLE level streams as well, so on
-        // its own it cannot show a dictionary abandoned partway through.
+        // What the data pages actually use, one line per encoding. `hardwood
+        // inspect columns` prints the same encodings, abbreviated and joined into
+        // one table cell. The chunk's declared list is not shown: beyond these
+        // lines it holds only the RLE level streams and the dictionary page's own
+        // encoding, neither of which says how the values are stored.
+        List<String> encodingLines = Encodings.dataPageLines(cmd);
+        for (int i = 0; i < encodingLines.size(); i++) {
+            lines.row(fact(i == 0 ? "Encoding" : "", encodingLines.get(i)));
+        }
         long dictionaryEntries = model.dictionaryEntries(state.rowGroupIndex(), state.columnIndex());
         long dictionaryValues = summary.hasPresentValues() ? summary.presentValues() : cmd.numValues();
-        lines.row(fact("Encoding",
-                Encodings.label(Encodings.dataPages(cmd), dictionaryEntries, dictionaryValues)
-                        + dictionaryQualifier(dictionaryEntries, dictionaryValues)));
-        List<Encodings.EncodingBreakdown> encodingMix = Encodings.pageMix(cmd);
-        if (!encodingMix.isEmpty()) {
-            lines.row(fact("Encoding mix", Encodings.formatMix(encodingMix)));
-        }
-        if (Encodings.hasEncodingStats(cmd)) {
-            lines.row(fact("Chunk encodings", cmd.encodings().stream()
-                    .map(Enum::name)
-                    .collect(Collectors.joining(", "))));
+        if (dictionaryEntries >= 0 && dictionaryValues > 0) {
+            lines.row(fact("Dictionary", Encodings.cardinality(dictionaryEntries, dictionaryValues)));
         }
         appendStorageStatistics(lines, summary, cmd, model, state);
 
@@ -467,16 +461,6 @@ public final class ColumnChunkDetailScreen {
                 : "";
     }
 
-    /// The counts behind the percentage the `Encoding` label carries. `dive`
-    /// has the width for them and the tables do not, and a reader who has
-    /// drilled this far is the one who wants to see the arithmetic rather than
-    /// take the share on trust.
-    private static String dictionaryQualifier(long entries, long values) {
-        if (entries < 0 || values <= 0) {
-            return "";
-        }
-        return qualifier(Fmt.fmt("%,d entries for %,d values", entries, values));
-    }
 
     /// A section caption. Tier 2 of the `_designs/DIVE_UI_RULES.md` visual
     /// hierarchy: structural, so the eye can find the group holding the fact

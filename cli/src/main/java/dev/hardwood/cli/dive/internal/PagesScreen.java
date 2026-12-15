@@ -14,7 +14,6 @@ import java.util.List;
 import dev.hardwood.cli.dive.NavigationStack;
 import dev.hardwood.cli.dive.ParquetModel;
 import dev.hardwood.cli.dive.ScreenState;
-import dev.hardwood.cli.internal.Encodings;
 import dev.hardwood.cli.internal.Fmt;
 import dev.hardwood.cli.internal.Sizes;
 import dev.hardwood.cli.internal.Strings;
@@ -31,17 +30,14 @@ import dev.hardwood.metadata.Statistics;
 import dev.hardwood.schema.ColumnSchema;
 import dev.tamboui.buffer.Buffer;
 import dev.tamboui.layout.Constraint;
-import dev.tamboui.layout.Layout;
 import dev.tamboui.layout.Rect;
 import dev.tamboui.style.Style;
 import dev.tamboui.text.Line;
 import dev.tamboui.text.Span;
-import dev.tamboui.text.Text;
 import dev.tamboui.tui.event.KeyEvent;
 import dev.tamboui.widgets.block.Block;
 import dev.tamboui.widgets.block.BorderType;
 import dev.tamboui.widgets.block.Borders;
-import dev.tamboui.widgets.paragraph.Paragraph;
 import dev.tamboui.widgets.table.Row;
 import dev.tamboui.widgets.table.Table;
 import dev.tamboui.widgets.table.TableState;
@@ -150,22 +146,11 @@ public final class PagesScreen {
         // The first rows come from the offset index as the file stores it.
         Rect area = OffsetIndexFlag.above(buffer, screenArea,
                 model.offsetIndexViolation(state.rowGroupIndex(), state.columnIndex()));
+        Keys.observeViewport(area.height() - 3);
         List<PageHeader> headers = model.pageHeaders(state.rowGroupIndex(), state.columnIndex());
         ColumnIndex columnIndex = model.columnIndex(state.rowGroupIndex(), state.columnIndex());
         OffsetIndex offsetIndex = model.offsetIndex(state.rowGroupIndex(), state.columnIndex());
         ColumnSchema col = model.schema().getColumn(state.columnIndex());
-
-        List<Encodings.EncodingBreakdown> encodingMix = Encodings.pageMix(headers);
-        Rect tableArea = area;
-        Rect mixArea = null;
-        if (!encodingMix.isEmpty() && area.height() > 4) {
-            List<Rect> split = Layout.vertical()
-                    .constraints(new Constraint.Fill(1), new Constraint.Length(1))
-                    .split(area);
-            tableArea = split.get(0);
-            mixArea = split.get(1);
-        }
-        Keys.observeViewport(tableArea.height() - 3);
 
         // Hide Min / Max columns entirely when no page-level stats are available
         // anywhere (no ColumnIndex AND no inline statistics on any page). Every
@@ -174,7 +159,7 @@ public final class PagesScreen {
                 .anyMatch(h -> h.type() != PageType.DICTIONARY_PAGE && inlineStats(h) != null);
         // Build Row objects only for the visible window — see RowWindow.
         RowWindow window = RowWindow.from(state.scrollTop(), state.selection(),
-                headers.size(), tableArea.height() - 3);
+                headers.size(), area.height() - 3);
         // Per-data-page stats are addressed by `dataPageIdx`, which advances
         // only on non-dictionary pages. Recover its value at window.start()
         // by counting non-dict pages in the skipped prefix.
@@ -185,7 +170,7 @@ public final class PagesScreen {
             }
         }
         List<Row> rows = new ArrayList<>(window.size());
-        int statBudget = statBudget(tableArea.width());
+        int statBudget = statBudget(area.width());
         for (int i = window.start(); i < window.end(); i++) {
             PageHeader h = headers.get(i);
             String firstRow = Strings.ABSENT_VALUE;
@@ -272,21 +257,7 @@ public final class PagesScreen {
         if (!headers.isEmpty()) {
             tableState.select(window.selectionInWindow());
         }
-        table.render(tableArea, buffer, tableState);
-
-        if (mixArea != null) {
-            String mixLabel = " Encoding mix  ";
-            String mixText = Strings.truncateRight(
-                    Encodings.formatMix(encodingMix),
-                    Math.max(1, mixArea.width() - mixLabel.length()));
-            Paragraph.builder()
-                    .text(Text.from(Line.from(
-                            new Span(mixLabel, Theme.primary()),
-                            new Span(mixText, Style.EMPTY))))
-                    .left()
-                    .build()
-                    .render(mixArea, buffer);
-        }
+        table.render(area, buffer, tableState);
 
         if (state.modalOpen() && !headers.isEmpty()) {
             buffer.setStyle(area, Theme.dim());
