@@ -37,6 +37,7 @@ Highlights of this release:
     - A column without an offset index no longer misaligns rows when a page index or skip trims its row group ([#2080](https://github.com/hardwood-hq/hardwood/issues/2080))
     - `getFileMetaData(int)` no longer hangs on a context of zero threads while a read has claimed that file's footer ([#2040](https://github.com/hardwood-hq/hardwood/issues/2040))
     - A legacy `MAP_KEY_VALUE` annotation on a map's outer group is read as a `MAP` ([#2013](https://github.com/hardwood-hq/hardwood/issues/2013))
+- `S3Credentials.toString()` masks the secret access key and the session token, and `S3Credentials.of(accessKeyId, secretAccessKey, sessionToken)` creates temporary credentials ([#2167](https://github.com/hardwood-hq/hardwood/issues/2167))
 - A release's artifacts on Maven Central can be [verified](how-to/verify-a-release.md) to rebuild from its tag ([#2125](https://github.com/hardwood-hq/hardwood/issues/2125))
 
 **Breaking Changes:**

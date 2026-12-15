@@ -42,7 +42,7 @@ public final class SdkCredentialsProviders {
 
     private static S3Credentials toHardwood(AwsCredentials sdkCreds) {
         if (sdkCreds instanceof AwsSessionCredentials session) {
-            return new S3Credentials(session.accessKeyId(), session.secretAccessKey(), session.sessionToken());
+            return S3Credentials.of(session.accessKeyId(), session.secretAccessKey(), session.sessionToken());
         }
         return S3Credentials.of(sdkCreds.accessKeyId(), sdkCreds.secretAccessKey());
     }
