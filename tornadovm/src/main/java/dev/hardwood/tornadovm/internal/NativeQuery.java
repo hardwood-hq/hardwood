@@ -44,9 +44,8 @@ public final class NativeQuery implements AutoCloseable {
 
     /// The bytes of output buffers a window takes at most, unless a single row group needs more: a
     /// cuDF read has a fixed cost of its own, so a window is as large as the device affords.
-    private static final long WINDOW_BYTES = Long.getLong("hardwood.gpu.cudf.windowBytes", 2L << 30);
+    private static final long WINDOW_BYTES = 2L << 30;
     private static final AtomicInteger GRAPHS = new AtomicInteger();
-    private static final boolean VERBOSE = Boolean.getBoolean("hardwood.gpu.verbose");
 
     private final List<ColumnSchema> columns;
     private final QueryExtension extension;
@@ -145,9 +144,8 @@ public final class NativeQuery implements AutoCloseable {
 
     /// Reads and aggregates every window of `scan`, whose files lie at `paths`.
     ///
-    /// @return the row groups read
     /// @throws IllegalArgumentException if this read does not [fit][#fits] `scan`
-    public int run(ScanPlan scan, List<Path> paths) {
+    public void run(ScanPlan scan, List<Path> paths) {
         if (!fits(scan)) {
             throw new IllegalArgumentException("This read takes the columns " + columns + " in windows of " + stride
                     + " rows, not the scan of " + scan.columns());
@@ -167,7 +165,6 @@ public final class NativeQuery implements AutoCloseable {
             read(paths.get(first.fileIndex()), first.rowGroupIndex(), j - i, Math.toIntExact(rows));
             i = j;
         }
-        return units.size();
     }
 
     private void read(Path path, int rowGroupStart, int rowGroupCount, int rows) {
@@ -180,15 +177,16 @@ public final class NativeQuery implements AutoCloseable {
             m.set(DeviceKernels.M_ROWS, rows);
         }
         extension.prepare(rows);
-        long start = System.nanoTime();
+        GpuRowGroupsEvent event = new GpuRowGroupsEvent();
+        event.begin();
         plan.execute();
-        long executed = System.nanoTime();
         extension.collect(rows);
-        if (VERBOSE) {
-            System.err.printf("NativeQuery: %s row groups %d+%d, %d rows (stride %d): execute %.1f ms, collect %.1f ms%n",
-                    path.getFileName(), rowGroupStart, rowGroupCount, rows, stride,
-                    (executed - start) / 1e6, (System.nanoTime() - executed) / 1e6);
-        }
+        event.file = path.getFileName().toString();
+        event.firstRowGroup = rowGroupStart;
+        event.rowGroups = rowGroupCount;
+        event.rows = rows;
+        event.decoder = GpuRowGroupsEvent.DECODER_CUDF;
+        event.commit();
     }
 
     @Override

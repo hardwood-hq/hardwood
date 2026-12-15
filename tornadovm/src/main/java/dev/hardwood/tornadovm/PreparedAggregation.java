@@ -97,35 +97,26 @@ public final class PreparedAggregation implements AutoCloseable {
         }
         Accumulator accumulator = new Accumulator(query.aggregates());
         if (useCudf) {
-            int rowGroups;
             try {
-                rowGroups = cudfFor(plan, accumulator).run(plan, NativeQuery.paths(inputs));
+                cudfFor(plan, accumulator).run(plan, NativeQuery.paths(inputs));
             }
             catch (RuntimeException e) {
                 GpuScan.closeAfterFailure(metadata, inputs, e);
                 throw e;
             }
             GpuScan.close(metadata, inputs);
-            return result(accumulator, rowGroups, 0, GpuScanOptions.Decoder.CUDF);
+            return result(accumulator);
         }
-        int device = 0;
-        int host = 0;
         try (GpuScan scan = GpuScan.withQuery(context, inputs, metadata, plan, options,
                 new QueryExtension(query, accumulator))) {
             while (scan.next()) {
                 DeviceTable table = scan.table();
-                if (table.columns().get(0).decodedOnDevice()) {
-                    device++;
-                }
-                else {
+                if (!table.columns().get(0).decodedOnDevice()) {
                     HostAggregates.aggregate(query, table.columns(), table.rows(), accumulator);
-                    host++;
                 }
             }
         }
-        return result(accumulator, device, host, options.decoder() == GpuScanOptions.Decoder.HOST
-                ? GpuScanOptions.Decoder.HOST
-                : GpuScanOptions.Decoder.KERNELS);
+        return result(accumulator);
     }
 
     @Override
@@ -186,7 +177,7 @@ public final class PreparedAggregation implements AutoCloseable {
         }
     }
 
-    private AggregateResult result(Accumulator accumulator, int device, int host, GpuScanOptions.Decoder decoder) {
+    private AggregateResult result(Accumulator accumulator) {
         int n = aggregates.size();
         long[] longs = new long[n];
         double[] doubles = new double[n];
@@ -202,6 +193,6 @@ public final class PreparedAggregation implements AutoCloseable {
                 longs[i] = accumulator.longValue(i);
             }
         }
-        return new AggregateResult(aggregates, longs, doubles, floating, counts, device, host, decoder);
+        return new AggregateResult(aggregates, longs, doubles, floating, counts);
     }
 }

@@ -23,17 +23,20 @@ import org.junit.jupiter.params.provider.MethodSource;
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
+import dev.hardwood.jfr.AbstractJfrRecorderTest;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.schema.FileSchema;
+import dev.hardwood.tornadovm.internal.GpuRowGroupsEvent;
 import dev.hardwood.writer.ColumnEncoding;
 import dev.hardwood.writer.Compression;
 import dev.hardwood.writer.DataPageVersion;
 import dev.hardwood.writer.ParquetFileWriter;
 import dev.hardwood.writer.WriterConfig;
+import jdk.jfr.consumer.RecordedEvent;
 
 import static dev.hardwood.reader.FilterPredicate.and;
 import static dev.hardwood.reader.FilterPredicate.eq;
@@ -53,7 +56,7 @@ import static org.assertj.core.data.Offset.offset;
 
 /// Computes aggregates under filters on the device and on the host, and checks them against the
 /// rows Hardwood's own filtered [RowReader] returns.
-class GpuAggregationTest {
+class GpuAggregationTest extends AbstractJfrRecorderTest {
 
     private static final int ROWS = 60_000;
     private static final List<String> COLUMNS = List.of("a", "b", "c", "d");
@@ -86,34 +89,40 @@ class GpuAggregationTest {
         for (Compression compression : List.of(Compression.snappy(), Compression.zstd())) {
             for (ColumnEncoding encoding : List.of(ColumnEncoding.AUTO, ColumnEncoding.BYTE_STREAM_SPLIT)) {
                 for (int f = 0; f < filters.size(); f++) {
-                    queries.add(Arguments.of(compression, encoding, f, filters.get(f)));
+                    for (GpuScanOptions.Decoder decoder : GpuScanOptions.Decoder.values()) {
+                        queries.add(Arguments.of(compression, encoding, f, filters.get(f), decoder));
+                    }
                 }
             }
         }
         return queries.stream();
     }
 
-    @ParameterizedTest(name = "{0} {1} filter {2}")
+    @ParameterizedTest(name = "{0} {1} filter {2} {4}")
     @MethodSource("queries")
     void matchesTheFilteredRowReader(Compression compression, ColumnEncoding encoding, int index,
-                                     FilterPredicate filter) throws IOException {
+                                     FilterPredicate filter, GpuScanOptions.Decoder decoder) throws IOException {
         Path file = write(compression, encoding);
         Expected expected = Expected.of(file, filter);
-        for (GpuScanOptions.Decoder decoder : GpuScanOptions.Decoder.values()) {
-            AggregateResult result;
-            try (HardwoodContext context = HardwoodContext.create()) {
-                result = GpuAggregation.run(context, List.of(InputFile.of(file)), filter, EVERYTHING,
-                        GpuScanOptions.defaults().withDecoder(decoder));
-            }
-            expected.check(result, decoder + " " + filter);
-            // cuDF decodes every encoding; the kernels leave BYTE_STREAM_SPLIT to the host
-            boolean cudf = decoder == GpuScanOptions.Decoder.AUTO || decoder == GpuScanOptions.Decoder.CUDF;
-            boolean kernels = decoder == GpuScanOptions.Decoder.KERNELS && encoding != ColumnEncoding.BYTE_STREAM_SPLIT;
-            assertThat(result.decoder()).as("decoder").isEqualTo(cudf ? GpuScanOptions.Decoder.CUDF
-                    : decoder == GpuScanOptions.Decoder.HOST ? GpuScanOptions.Decoder.HOST : GpuScanOptions.Decoder.KERNELS);
-            assertThat(result.deviceRowGroups() > 0).as("row groups on the device").isEqualTo(cudf || kernels);
-            assertThat(result.hostRowGroups() > 0).as("row groups on the host").isEqualTo(!cudf && !kernels);
+        AggregateResult result;
+        try (HardwoodContext context = HardwoodContext.create()) {
+            result = GpuAggregation.run(context, List.of(InputFile.of(file)), filter, EVERYTHING,
+                    GpuScanOptions.defaults().withDecoder(decoder));
         }
+        expected.check(result, decoder + " " + filter);
+
+        // cuDF decodes every encoding; the kernels leave BYTE_STREAM_SPLIT to the host
+        String reader = switch (decoder) {
+            case AUTO, CUDF -> GpuRowGroupsEvent.DECODER_CUDF;
+            case KERNELS -> encoding == ColumnEncoding.BYTE_STREAM_SPLIT ? GpuRowGroupsEvent.DECODER_HOST
+                    : GpuRowGroupsEvent.DECODER_KERNELS;
+            case HOST -> GpuRowGroupsEvent.DECODER_HOST;
+        };
+        awaitEvents();
+        List<RecordedEvent> reads = events("dev.hardwood.GpuRowGroups").toList();
+        assertThat(reads).isNotEmpty();
+        assertThat(reads).extracting(e -> e.getString("decoder")).containsOnly(reader);
+        assertThat(reads.stream().mapToLong(e -> e.getLong("rows")).sum()).isPositive();
     }
 
     @Test
@@ -190,7 +199,7 @@ class GpuAggregationTest {
             assertThat(result.isNull(1)).isTrue();
             assertThat(result.isNull(2)).isTrue();
             assertThatThrownBy(() -> result.getLong(1)).isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Aggregate 1 (Aggregate[kind=SUM, column=a, other=null]) saw no value");
+                    .hasMessage("Aggregate 1 (SUM(a)) saw no value");
         }
     }
 

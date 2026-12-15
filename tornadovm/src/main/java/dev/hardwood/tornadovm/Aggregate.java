@@ -22,21 +22,31 @@ import java.util.Objects;
 ///
 /// A sum, minimum or maximum over no values is null ([AggregateResult#isNull(int)]). A `double` sum
 /// adds its values in an order of its own, so it may differ from a sequential sum in its last bits.
-///
-/// @param kind what the aggregate computes
-/// @param column the column it aggregates, `null` for [Kind#COUNT]
-/// @param other the second column of a sum of products, `null` otherwise
-public record Aggregate(Kind kind, String column, String other) {
+public final class Aggregate {
 
-    public Aggregate {
-        Objects.requireNonNull(kind, "kind");
-        if ((kind == Kind.COUNT) != (column == null)) {
-            throw new IllegalArgumentException(kind == Kind.COUNT ? "COUNT takes no column" : kind + " takes a column");
-        }
-        if ((kind == Kind.SUM_OF_PRODUCTS) != (other != null)) {
-            throw new IllegalArgumentException(kind == Kind.SUM_OF_PRODUCTS ? "SUM_OF_PRODUCTS takes two columns"
-                    : kind + " takes one column");
-        }
+    private final Kind kind;
+    private final String column;
+    private final String other;
+
+    private Aggregate(Kind kind, String column, String other) {
+        this.kind = kind;
+        this.column = column;
+        this.other = other;
+    }
+
+    /// What the aggregate computes.
+    public Kind kind() {
+        return kind;
+    }
+
+    /// The column the aggregate takes, `null` for [Kind#COUNT].
+    public String column() {
+        return column;
+    }
+
+    /// The second column of a sum of products, `null` otherwise.
+    public String other() {
+        return other;
     }
 
     /// What an aggregate computes.
@@ -47,6 +57,11 @@ public record Aggregate(Kind kind, String column, String other) {
     /// The count of the selected rows.
     public static Aggregate count() {
         return new Aggregate(Kind.COUNT, null, null);
+    }
+
+    @Override
+    public String toString() {
+        return kind == Kind.COUNT ? "COUNT(*)" : kind + "(" + column + (other == null ? "" : ", " + other) + ")";
     }
 
     /// The sum of `column`'s values.

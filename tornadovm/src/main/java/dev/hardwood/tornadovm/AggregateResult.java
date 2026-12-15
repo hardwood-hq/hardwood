@@ -9,8 +9,7 @@ package dev.hardwood.tornadovm;
 
 import java.util.List;
 
-/// The values of a [GpuAggregation]'s aggregates, in the order they were asked for, and how its
-/// row groups were computed.
+/// The values of a [GpuAggregation]'s aggregates, in the order they were asked for.
 public final class AggregateResult {
 
     private final List<Aggregate> aggregates;
@@ -18,27 +17,15 @@ public final class AggregateResult {
     private final double[] doubles;
     private final boolean[] floating;
     private final long[] counts;
-    private final int deviceRowGroups;
-    private final int hostRowGroups;
-    private final GpuScanOptions.Decoder decoder;
 
-    AggregateResult(List<Aggregate> aggregates, long[] longs, double[] doubles, boolean[] floating, long[] counts,
-                    int deviceRowGroups, int hostRowGroups, GpuScanOptions.Decoder decoder) {
+    AggregateResult(List<Aggregate> aggregates, long[] longs, double[] doubles, boolean[] floating, long[] counts) {
         this.aggregates = List.copyOf(aggregates);
         this.longs = longs;
         this.doubles = doubles;
         this.floating = floating;
         this.counts = counts;
-        this.deviceRowGroups = deviceRowGroups;
-        this.hostRowGroups = hostRowGroups;
-        this.decoder = decoder;
     }
 
-    /// How the row groups on the device were read: [GpuScanOptions.Decoder#CUDF],
-    /// [GpuScanOptions.Decoder#KERNELS], or [GpuScanOptions.Decoder#HOST] when none were.
-    public GpuScanOptions.Decoder decoder() {
-        return decoder;
-    }
 
     /// The aggregates, in the order they were asked for.
     public List<Aggregate> aggregates() {
@@ -72,15 +59,7 @@ public final class AggregateResult {
         return doubles[index];
     }
 
-    /// The row groups computed on the device.
-    public int deviceRowGroups() {
-        return deviceRowGroups;
-    }
 
-    /// The row groups computed on the host, whose columns the device could not decode.
-    public int hostRowGroups() {
-        return hostRowGroups;
-    }
 
     private void requireNotNull(int index) {
         if (isNull(index)) {

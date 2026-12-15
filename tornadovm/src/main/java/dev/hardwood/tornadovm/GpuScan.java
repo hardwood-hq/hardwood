@@ -29,6 +29,7 @@ import dev.hardwood.internal.scan.StagedChunk;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.tornadovm.internal.DecodeGraph;
+import dev.hardwood.tornadovm.internal.GpuRowGroupsEvent;
 import dev.hardwood.tornadovm.internal.PageTable;
 import dev.hardwood.tornadovm.internal.QueryExtension;
 
@@ -68,8 +69,6 @@ public final class GpuScan implements AutoCloseable {
     private int next;
     private DeviceTable table;
     private boolean closed;
-    /// Nanoseconds spent waiting for staging, laying out and decoding on the device, and on the host
-    private final long[] nanos = new long[3];
 
     private GpuScan(HardwoodContextImpl context, List<InputFile> files, FileMetadataCache metadata, ScanPlan plan,
                     GpuScanOptions options, DecodeGraph.Extension extension) {
@@ -130,11 +129,6 @@ public final class GpuScan implements AutoCloseable {
         }
     }
 
-    /// The row groups the scan reads.
-    public int rowGroups() {
-        return plan.units().size();
-    }
-
     /// The rows the scan reads.
     public long rows() {
         return plan.rows();
@@ -153,9 +147,7 @@ public final class GpuScan implements AutoCloseable {
             ScanPlan.Unit unit = plan.units().get(nextStaged++);
             ahead.add(CompletableFuture.supplyAsync(() -> stage(unit), staging));
         }
-        long start = System.nanoTime();
         Staged staged = join(ahead.poll());
-        nanos[0] += System.nanoTime() - start;
         next++;
         table = decode(staged);
         return true;
@@ -177,10 +169,6 @@ public final class GpuScan implements AutoCloseable {
             return;
         }
         closed = true;
-        if (Boolean.getBoolean("hardwood.gpu.verbose")) {
-            System.err.printf("GpuScan: %d row groups, waited for staging %.1f ms, device decode %.1f ms%n",
-                    next, nanos[0] / 1e6, nanos[1] / 1e6);
-        }
         staging.shutdownNow();
         if (graph != null) {
             graph.close();
@@ -217,10 +205,10 @@ public final class GpuScan implements AutoCloseable {
         PageTable table = !deviceColumns.isEmpty() && staged.device().size() == deviceColumns.size()
                 ? PageTable.of(staged.device())
                 : null;
+        GpuRowGroupsEvent event = new GpuRowGroupsEvent();
+        event.begin();
         if (table != null) {
-            long start = System.nanoTime();
             graph.decode(table);
-            nanos[1] += System.nanoTime() - start;
         }
         List<DeviceColumn> columns = new ArrayList<>(plan.columns().size());
         int deviceIndex = 0;
@@ -240,8 +228,13 @@ public final class GpuScan implements AutoCloseable {
                 deviceIndex++;
             }
         }
-        return new DeviceTable(staged.unit().fileIndex(), staged.unit().rowGroupIndex(), rows,
-                staged.unit().alwaysMatches(), columns);
+        event.file = staged.unit().file().name();
+        event.firstRowGroup = staged.unit().rowGroupIndex();
+        event.rowGroups = 1;
+        event.rows = rows;
+        event.decoder = table != null ? GpuRowGroupsEvent.DECODER_KERNELS : GpuRowGroupsEvent.DECODER_HOST;
+        event.commit();
+        return new DeviceTable(rows, columns);
     }
 
     private boolean onDevice(ColumnSchema column) {

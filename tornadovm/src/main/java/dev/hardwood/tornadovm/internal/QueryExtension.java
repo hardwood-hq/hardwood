@@ -98,13 +98,13 @@ public final class QueryExtension implements DecodeGraph.Extension {
         switch (c.type()) {
             case INT32 -> scheduled(context, task, graph.task(task, QueryKernels::compareInts, kc,
                     (IntArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), leaf.op(), unsigned,
-                    (int) leaf.longLiteral(), masks, slot, capacity));
+                    leaf.intLiteral(), masks, slot, capacity));
             case INT64 -> scheduled(context, task, graph.task(task, QueryKernels::compareLongs, kc,
                     (LongArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), leaf.op(), unsigned,
                     leaf.longLiteral(), masks, slot, capacity));
             case FLOAT -> scheduled(context, task, graph.task(task, QueryKernels::compareFloats, kc,
                     (FloatArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), leaf.op(),
-                    (float) leaf.doubleLiteral(), masks, slot, capacity));
+                    leaf.floatLiteral(), masks, slot, capacity));
             default -> scheduled(context, task, graph.task(task, QueryKernels::compareDoubles, kc,
                     (DoubleArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), leaf.op(),
                     leaf.doubleLiteral(), masks, slot, capacity));
@@ -260,7 +260,11 @@ public final class QueryExtension implements DecodeGraph.Extension {
     private static int[] floatKeys(double[] values) {
         int[] keys = new int[values.length];
         for (int i = 0; i < values.length; i++) {
-            keys[i] = QueryKernels.floatKey((float) values[i]);
+            float value = (float) values[i];
+            if (Double.compare(value, values[i]) != 0) {
+                throw new IllegalStateException("Member " + values[i] + " of an IN over a FLOAT column is not a float");
+            }
+            keys[i] = QueryKernels.floatKey(value);
         }
         return keys;
     }

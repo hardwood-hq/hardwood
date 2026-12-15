@@ -69,7 +69,6 @@ public final class DecodeGraph implements AutoCloseable {
     private static final int BLOCK = 256;
     /// Task graph names are unique within the JVM.
     private static final AtomicInteger GRAPHS = new AtomicInteger();
-    private static final boolean VERBOSE = Boolean.getBoolean("hardwood.gpu.verbose");
 
     private final List<ColumnSchema> columns;
     private final TornadoDevice device;
@@ -260,9 +259,7 @@ public final class DecodeGraph implements AutoCloseable {
         }
 
         void run(PageTable table, List<ColumnSchema> columns, Executor executor, Extension extension) {
-            long start = System.nanoTime();
             table.write(data, pages, runs, vmap, executor);
-            long written = System.nanoTime();
             errors.set(0, 0);
             for (int i = 0; i < meta.length; i++) {
                 meta[i].set(DeviceKernels.M_ROWS, table.rows());
@@ -277,10 +274,6 @@ public final class DecodeGraph implements AutoCloseable {
                 extension.prepare(table.rows());
             }
             result = plan.execute();
-            if (VERBOSE) {
-                System.err.printf("DecodeGraph: %d rows, %d data bytes: write %.2f ms, execute %.2f ms%n", table.rows(),
-                        table.dataBytes(), (written - start) / 1e6, (System.nanoTime() - written) / 1e6);
-            }
             int bad = errors.get(0);
             if (bad != 0) {
                 throw new ParquetReadException("A dictionary id of row " + (bad - 1)

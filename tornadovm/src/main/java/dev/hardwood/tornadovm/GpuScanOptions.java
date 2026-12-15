@@ -11,14 +11,27 @@ import java.util.Objects;
 
 import uk.ac.manchester.tornado.api.common.TornadoDevice;
 
-/// How a [GpuScan] decodes its columns.
-///
-/// @param device the device to decode on, `null` for TornadoVM's default device
-/// @param decoder where the columns are decoded
-public record GpuScanOptions(TornadoDevice device, Decoder decoder) {
+/// Where a [GpuScan] or a [GpuAggregation] decodes its columns, and on which device.
+public final class GpuScanOptions {
 
-    public GpuScanOptions {
-        Objects.requireNonNull(decoder, "decoder");
+    private static final GpuScanOptions DEFAULTS = new GpuScanOptions(null, Decoder.AUTO);
+
+    private final TornadoDevice device;
+    private final Decoder decoder;
+
+    private GpuScanOptions(TornadoDevice device, Decoder decoder) {
+        this.device = device;
+        this.decoder = Objects.requireNonNull(decoder, "decoder");
+    }
+
+    /// The device to decode on, `null` for TornadoVM's default device.
+    public TornadoDevice device() {
+        return device;
+    }
+
+    /// Where the columns are decoded.
+    public Decoder decoder() {
+        return decoder;
     }
 
     /// Where a scan decodes its columns.
@@ -42,7 +55,7 @@ public record GpuScanOptions(TornadoDevice device, Decoder decoder) {
 
     /// TornadoVM's default device, decoding with [Decoder#AUTO].
     public static GpuScanOptions defaults() {
-        return new GpuScanOptions(null, Decoder.AUTO);
+        return DEFAULTS;
     }
 
     /// These options, decoding on `device`.

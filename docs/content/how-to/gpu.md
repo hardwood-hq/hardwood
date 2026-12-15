@@ -64,4 +64,4 @@ try (PreparedAggregation query = GpuAggregation.prepare(context, reader.getFileS
 | `CUDF` | read, decompressed and decoded by cuDF on the GPU |
 | `HOST` | decoded by Hardwood on the CPU, and computed there |
 
-`AggregateResult.decoder()` reports which one ran. `GpuScan` decodes columns on the GPU without aggregating them; its values stay on the device (`DeviceColumn.deviceValues()`) or are copied back on request (`DeviceColumn.longs()` and the other accessors).
+Each read of row groups emits a `dev.hardwood.GpuRowGroups` JFR event naming the file, the row groups, their rows and the decoder that read them. `GpuScan` decodes columns on the GPU without aggregating them; its values stay on the device (`DeviceColumn.deviceValues()`) or are copied back on request (`DeviceColumn.longs()` and the other accessors).

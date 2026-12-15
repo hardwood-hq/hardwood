@@ -61,11 +61,6 @@ public final class DeviceColumn {
         return graph != null;
     }
 
-    /// Whether a row of the column is null.
-    public boolean hasNulls() {
-        return hasNulls;
-    }
-
     /// The column's values on the device: an `IntArray`, `LongArray`, `FloatArray` or `DoubleArray`
     /// whose first [#rows()] elements hold them. It is overwritten when the scan moves to its next
     /// row group.

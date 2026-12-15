@@ -89,8 +89,8 @@ public final class HostAggregates {
     private static int compare(QueryPlan.Leaf leaf, Column column, int row) {
         return switch (leaf.type()) {
             case INT32 -> {
-                int v = (int) column.bits(row);
-                int literal = (int) leaf.longLiteral();
+                int v = Math.toIntExact(column.bits(row));
+                int literal = leaf.intLiteral();
                 yield leaf.unsigned() ? QueryKernels.compareLongs(v ^ Integer.MIN_VALUE, literal ^ Integer.MIN_VALUE)
                         : QueryKernels.compareLongs(v, literal);
             }

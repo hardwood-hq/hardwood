@@ -8,6 +8,7 @@
 package dev.hardwood.tornadovm.internal;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
@@ -40,6 +41,20 @@ public final class QueryPlan {
     /// @param doubleSet the members of an `IN` over a floating-point column, widened to `double`
     public record Leaf(LeafKind kind, int column, PhysicalType type, int op, boolean unsigned, long longLiteral,
                        double doubleLiteral, long[] longSet, double[] doubleSet) {
+
+        /// The literal of an `INT32` comparison.
+        public int intLiteral() {
+            return Math.toIntExact(longLiteral);
+        }
+
+        /// The literal of a `FLOAT` comparison, which a `FLOAT` predicate gave as a `float`.
+        public float floatLiteral() {
+            float value = (float) doubleLiteral;
+            if (Double.compare(value, doubleLiteral) != 0 && !Double.isNaN(doubleLiteral)) {
+                throw new IllegalStateException("Literal " + doubleLiteral + " of a FLOAT comparison is not a float");
+            }
+            return value;
+        }
     }
 
     /// An aggregate over columns `column` and `other` (indexes into [#columns()], -1 for none).
@@ -75,7 +90,7 @@ public final class QueryPlan {
         }
         List<String> columns = new ArrayList<>();
         List<Leaf> leaves = new ArrayList<>();
-        List<Integer> program = new ArrayList<>();
+        Program program = new Program();
         if (filter != null) {
             SchemaPathResolver paths = SchemaPathResolver.of(schema);
             ResolvedPredicate resolved = FilterPredicateResolver.resolve(filter, paths);
@@ -86,11 +101,7 @@ public final class QueryPlan {
         for (Aggregate aggregate : aggregates) {
             specs.add(spec(aggregate, schema, columns));
         }
-        int[] instructions = new int[program.size()];
-        for (int i = 0; i < instructions.length; i++) {
-            instructions[i] = program.get(i);
-        }
-        return new QueryPlan(List.copyOf(columns), List.copyOf(leaves), instructions, List.copyOf(specs));
+        return new QueryPlan(List.copyOf(columns), List.copyOf(leaves), program.toArray(), List.copyOf(specs));
     }
 
     /// The columns the query reads, in the order its leaves and aggregates index them.
@@ -113,25 +124,23 @@ public final class QueryPlan {
     }
 
     private static void compile(ResolvedPredicate predicate, FileSchema schema, List<String> columns,
-                                List<Leaf> leaves, List<Integer> program) {
+                                List<Leaf> leaves, Program program) {
         switch (predicate) {
             case ResolvedPredicate.And and -> combine(and.children(), QueryKernels.AND, schema, columns, leaves, program);
             case ResolvedPredicate.Or or -> combine(or.children(), QueryKernels.OR, schema, columns, leaves, program);
             default -> {
-                program.add(QueryKernels.PUSH);
-                program.add(leaves.size());
+                program.add(QueryKernels.PUSH, leaves.size());
                 leaves.add(leaf(predicate, schema, columns));
             }
         }
     }
 
     private static void combine(List<ResolvedPredicate> children, int instruction, FileSchema schema,
-                                List<String> columns, List<Leaf> leaves, List<Integer> program) {
+                                List<String> columns, List<Leaf> leaves, Program program) {
         for (ResolvedPredicate child : children) {
             compile(child, schema, columns, leaves, program);
         }
-        program.add(instruction);
-        program.add(children.size());
+        program.add(instruction, children.size());
     }
 
     private static Leaf leaf(ResolvedPredicate predicate, FileSchema schema, List<String> columns) {
@@ -201,6 +210,25 @@ public final class QueryPlan {
                     + "the minimum and maximum of signed columns only");
         }
         return new AggregateSpec(aggregate.kind(), slot(column, columns), other, column.type());
+    }
+
+    /// A selection program being compiled, two ints an instruction.
+    private static final class Program {
+
+        private int[] ints = new int[16];
+        private int size;
+
+        void add(int instruction, int argument) {
+            if (size + 2 > ints.length) {
+                ints = Arrays.copyOf(ints, ints.length * 2);
+            }
+            ints[size++] = instruction;
+            ints[size++] = argument;
+        }
+
+        int[] toArray() {
+            return Arrays.copyOf(ints, size);
+        }
     }
 
     private static ColumnSchema flat(ColumnSchema column) {

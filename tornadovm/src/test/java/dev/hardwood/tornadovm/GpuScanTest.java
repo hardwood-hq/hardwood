@@ -104,22 +104,18 @@ class GpuScanTest {
         try (HardwoodContext context = HardwoodContext.create();
              GpuScan scan = GpuScan.open(context, List.of(InputFile.of(first), InputFile.of(second)), COLUMNS, null,
                      GpuScanOptions.defaults())) {
+            assertThat(scan.rows()).isEqualTo(ROWS + ROWS / 2);
+            // the first file's rows come first, its row groups ending where it ends
             int at = 0;
-            int file = 0;
             while (scan.next()) {
                 DeviceTable table = scan.table();
-                if (table.fileIndex() != file) {
-                    assertThat(at).isEqualTo(ROWS);
-                    file = table.fileIndex();
-                    at = 0;
-                }
+                boolean inFirst = at < ROWS;
                 for (int c = 0; c < COLUMNS.size(); c++) {
-                    (file == 0 ? one : two).check(c, table.columns().get(c), at);
+                    (inFirst ? one : two).check(c, table.columns().get(c), inFirst ? at : at - ROWS);
                 }
                 at += table.rows();
             }
-            assertThat(file).isEqualTo(1);
-            assertThat(at).isEqualTo(ROWS / 2);
+            assertThat(at).isEqualTo(ROWS + ROWS / 2);
         }
     }
 
@@ -129,9 +125,10 @@ class GpuScanTest {
         try (HardwoodContext context = HardwoodContext.create();
              GpuScan scan = GpuScan.open(context, List.of(InputFile.of(file)), List.of("a", "d"),
                      FilterPredicate.lt("d", 10.0), GpuScanOptions.defaults())) {
-            assertThat(scan.rowGroups()).isEqualTo(1);
+            // d = row * 1.25 rises with the row, so only the first row group of 12,500 holds d < 10
+            assertThat(scan.rows()).isEqualTo(12_500);
             assertThat(scan.next()).isTrue();
-            assertThat(scan.table().rowGroupIndex()).isZero();
+            assertThat(scan.table().rows()).isEqualTo(12_500);
             assertThat(scan.next()).isFalse();
             assertThatThrownBy(scan::table).isInstanceOf(IllegalStateException.class)
                     .hasMessage("No row group: call next() first");

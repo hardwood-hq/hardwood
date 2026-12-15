@@ -52,7 +52,7 @@ final class IdRuns {
                 runs = Arrays.copyOf(runs, runs.length * 2);
             }
             if ((header & 1) == 0) {
-                int count = (int) Math.min(header >>> 1, values - filled);
+                int count = Math.toIntExact(Math.min(header >>> 1, values - filled));
                 if (count <= 0 || pos + valueBytes > end) {
                     throw truncated(column, values, filled);
                 }
@@ -73,7 +73,7 @@ final class IdRuns {
             }
             else {
                 long groups = header >>> 1;
-                int count = (int) Math.min(groups * 8, values - filled);
+                int count = Math.toIntExact(Math.min(groups * 8, values - filled));
                 if (count <= 0 || groups * bitWidth > end - pos) {
                     throw truncated(column, values, filled);
                 }

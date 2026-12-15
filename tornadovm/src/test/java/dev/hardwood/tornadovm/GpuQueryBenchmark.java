@@ -158,8 +158,6 @@ class GpuQueryBenchmark {
             AggregateResult result = GpuAggregation.run(context, List.of(InputFile.of(file)), Q6,
                     List.of(Aggregate.sumOfProducts("l_extendedprice", "l_discount")),
                     GpuScanOptions.defaults().withDecoder(decoder));
-            assertThat(result.hostRowGroups()).isZero();
-            assertThat(result.decoder()).isEqualTo(decoder);
             return result.getLong(0);
         }
     }

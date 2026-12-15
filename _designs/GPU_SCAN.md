@@ -46,6 +46,8 @@ A column is read where its `DeviceColumnLayout` says: its own array on the kerne
 
 Tests: `GpuScanTest` (every codec, page version and encoding against `ColumnReader`), `GpuAggregationTest` (filters and aggregates on every decoder against the filtered `RowReader`).
 
+Each read of row groups, a staged row group or a cuDF window, commits a `GpuRowGroupsEvent` (`dev.hardwood.GpuRowGroups`) naming its file, row groups, rows and decoder, its duration the device's work on them; the tests assert through it which decoder read a row group.
+
 ## Preparing
 
 A `PreparedAggregation` compiles its query for a schema once and keeps its device code, and its cuDF plan and buffers, between runs; a run over files whose query columns differ from that schema is refused. A cuDF plan is rebuilt only when a scan would be given larger windows than it holds.
