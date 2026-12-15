@@ -22,7 +22,7 @@ fi
 RELEASE_VERSION="$1"
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
-notes="$(awk -v version="${RELEASE_VERSION}" '/^## / { in_section = ($2 == version); next } in_section { print }' \
+notes="$(awk -v version="${RELEASE_VERSION}" '/^##+ / { in_section = ($2 == version); next } in_section { print }' \
     docs/content/release-notes.md \
   | sed -E \
       -e "s#\]\(/(api|api-changes)/latest/#](/\1/${RELEASE_VERSION}/#g" \

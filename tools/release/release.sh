@@ -140,8 +140,8 @@ fi
 git cat-file -e "origin/${BASE}:tools/release/jreleaser.yml" 2> /dev/null \
   || fail "${BASE} lacks the release tooling (tools/release/, the release workflows); see RELEASING.md"
 git show "origin/${BASE}:docs/content/release-notes.md" \
-  | awk -v version="${VERSION}" '/^## / && $2 == version { found = 1 } END { exit !found }' \
-  || fail "docs/content/release-notes.md on ${BASE} has no section '## ${VERSION}'; land the release notes first"
+  | awk -v version="${VERSION}" '/^##+ / && $2 == version { found = 1 } END { exit !found }' \
+  || fail "docs/content/release-notes.md on ${BASE} has no section '### ${VERSION}'; land the release notes first"
 
 BASE_COMMIT="$(git rev-parse "origin/${BASE}")"
 if [[ "${BASE}" == main ]]; then
