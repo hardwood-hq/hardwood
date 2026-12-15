@@ -235,7 +235,7 @@ Tests: `WriterRetentionTest`, `WriterSizingMatrixTest`.
 | Field | Written |
 |---|---|
 | `version` | `1` |
-| `schema` | `FileSchema.toSchemaElements()`, with the logical-type annotations `LogicalTypeWriter` serializes ([WRITER_INPUT.md](WRITER_INPUT.md)) |
+| `schema` | `SchemaElements.fromSchema(FileSchema)`, with the logical-type annotations `LogicalTypeWriter` serializes ([WRITER_INPUT.md](WRITER_INPUT.md)) |
 | `num_rows` | the sum over row groups |
 | `row_groups` | one per flushed row group, each column chunk's `ColumnMetaData` as its buffer produced it ([WRITER_ENCODING.md](WRITER_ENCODING.md)), with the offset and length of its `OffsetIndex`, and where it has them, its `ColumnIndex` and its Bloom filter |
 | `key_value_metadata` | the entries set on the writer, in insertion order; omitted when there are none |

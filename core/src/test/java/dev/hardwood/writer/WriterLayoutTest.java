@@ -215,7 +215,7 @@ class WriterLayoutTest {
                 .primitive("v", type, repetition)
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding(ColumnEncoding.ALP)
+                .defaultEncoding(ColumnEncoding.ALP)
                 .pageTargetBytes(pageTarget)
                 .compression(Compression.uncompressed())
                 .build();
@@ -283,7 +283,7 @@ class WriterLayoutTest {
                 .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL)
                 .build();
         WriterConfig config = WriterConfig.builder()
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .pageTargetBytes(8 << 10)
                 .pageTargetRows(100_000)       // so the byte target alone cuts
                 .compression(Compression.uncompressed())
@@ -683,7 +683,7 @@ class WriterLayoutTest {
         WriterConfig config = WriterConfig.builder()
                 .pageTargetBytes(pageTarget)
                 .compression(Compression.uncompressed())
-                .encoding(encoding)
+                .defaultEncoding(encoding)
                 .pageTargetRows(Integer.MAX_VALUE)
                 // The chunk has to outlast several pages for the cut to be observable at all.
                 .rowGroupTargetRows(Long.MAX_VALUE)

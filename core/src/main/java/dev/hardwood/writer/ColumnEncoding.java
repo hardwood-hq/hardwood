@@ -11,7 +11,7 @@ import dev.hardwood.internal.writer.EncodingSupport;
 import dev.hardwood.metadata.PhysicalType;
 
 /// How a column's values are encoded, set file-wide or per leaf column through
-/// [WriterConfig.Builder#encoding(ColumnEncoding)].
+/// [WriterConfig.Builder#defaultEncoding(ColumnEncoding)].
 ///
 /// [#AUTO] leaves the choice to the writer, which measures it per column chunk. Every other
 /// member names an encoding outright, and a column that names one builds no dictionary: its

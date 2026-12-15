@@ -85,7 +85,7 @@ public class PageBoundsWriteBenchmark {
 
     private static final WriterConfig CONFIG = WriterConfig.builder()
             .compression(Compression.uncompressed())
-            .encoding("payload", ColumnEncoding.PLAIN)
+            .columnEncoding("payload", ColumnEncoding.PLAIN)
             .build();
 
     @Param({ "INT32", "INT64", "FLOAT", "DOUBLE" })

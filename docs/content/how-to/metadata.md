@@ -186,7 +186,7 @@ file unchanged until the parent reader is closed.
 !!! warning "Experimental API"
     `ParquetFileReader.getRowGroupIndexes(...)` and `RowGroupIndexes` are annotated `@Experimental`: their shape may change in a future release.
 
-`getRowGroupIndexes(rowGroupIndex)` returns a handle on a row group's page index. `getColumnIndex(column)` returns a chunk's `ColumnIndex`: each page's `min` / `max` (plain-encoded bytes, like `Statistics`), whether it holds only nulls, and its null count. `getOffsetIndex(column)` returns its `OffsetIndex`: each data page's location in the file and the first row it holds. Both return `null` for a chunk without that index.
+`getRowGroupIndexes(fileIndex, rowGroupIndex)` returns a handle on a row group's page index, the file numbered as `getFileMetaData(int)` numbers files (`0` for a single-file reader). `getColumnIndex(column)` returns a chunk's `ColumnIndex`: each page's `min` / `max` (plain-encoded bytes, like `Statistics`), whether it holds only nulls, and its null count. `getOffsetIndex(column)` returns its `OffsetIndex`: each data page's location in the file and the first row it holds. Both return `null` for a chunk without that index.
 
 `column` is the chunk's position in the row group's `columns()`, which for the first file is the column's `ColumnSchema.columnIndex()`:
 
@@ -203,7 +203,7 @@ import java.nio.ByteOrder;
 
 try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path))) {
     int column = reader.getFileSchema().getColumn("id").columnIndex(); // an INT64 column
-    RowGroupIndexes indexes = reader.getRowGroupIndexes(0);
+    RowGroupIndexes indexes = reader.getRowGroupIndexes(0, 0);
     ColumnIndex columnIndex = indexes.getColumnIndex(column);
     OffsetIndex offsetIndex = indexes.getOffsetIndex(column);
     if (columnIndex != null && offsetIndex != null
@@ -225,7 +225,7 @@ try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path))) {
 
 A page that holds only nulls has empty `min` / `max` bytes, so check `nullPages()` before decoding them. The two structures are checked separately; compare their page counts, as above, before walking them together.
 
-On a multi-file reader, `getRowGroupIndexes(fileIndex, rowGroupIndex)` addresses a row group of any file, numbered as `getFileMetaData(int)` numbers them; `getRowGroupIndexes(rowGroupIndex)` addresses the first file. The files may order their columns differently, so find a column of a later file by its chunk's path in that file's row group, not by `getFileSchema()`:
+On a multi-file reader, the files may order their columns differently, so find a column of a later file by its chunk's path in that file's row group, not by `getFileSchema()`:
 
 ```java
 List<ColumnChunk> chunks = reader.getFileMetaData(fileIndex).rowGroups().get(rowGroupIndex).columns();

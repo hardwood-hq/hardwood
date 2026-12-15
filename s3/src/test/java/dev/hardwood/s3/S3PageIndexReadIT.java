@@ -22,7 +22,7 @@ import dev.hardwood.reader.ParquetFileReader;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// A chunk's page index read through [ParquetFileReader#getRowGroupIndexes(int)] from an S3 object:
+/// A chunk's page index read through [ParquetFileReader#getRowGroupIndexes(int, int)] from an S3 object:
 /// one range request per structure, or none where the structure lies in the tail the reader's open
 /// took.
 class S3PageIndexReadIT {
@@ -73,8 +73,8 @@ class S3PageIndexReadIT {
                 ParquetFileReader local = ParquetFileReader.open(InputFile.of(TEST_RESOURCES.resolve(FILE)))) {
             long opened = file.networkRequestCount();
 
-            ColumnIndex columnIndex = reader.getRowGroupIndexes(0).getColumnIndex(0);
-            OffsetIndex offsetIndex = reader.getRowGroupIndexes(0).getOffsetIndex(0);
+            ColumnIndex columnIndex = reader.getRowGroupIndexes(0, 0).getColumnIndex(0);
+            OffsetIndex offsetIndex = reader.getRowGroupIndexes(0, 0).getOffsetIndex(0);
 
             assertThat(file.networkRequestCount()).isEqualTo(opened + 2);
             assertSameIndexes(columnIndex, offsetIndex, local);
@@ -89,8 +89,8 @@ class S3PageIndexReadIT {
         S3InputFile file = source.inputFile(bucket.name(), FILE);
         try (ParquetFileReader reader = ParquetFileReader.open(file);
                 ParquetFileReader local = ParquetFileReader.open(InputFile.of(TEST_RESOURCES.resolve(FILE)))) {
-            ColumnIndex columnIndex = reader.getRowGroupIndexes(0).getColumnIndex(0);
-            OffsetIndex offsetIndex = reader.getRowGroupIndexes(0).getOffsetIndex(0);
+            ColumnIndex columnIndex = reader.getRowGroupIndexes(0, 0).getColumnIndex(0);
+            OffsetIndex offsetIndex = reader.getRowGroupIndexes(0, 0).getOffsetIndex(0);
 
             assertThat(file.networkRequestCount()).isEqualTo(1);
             assertSameIndexes(columnIndex, offsetIndex, local);
@@ -99,9 +99,9 @@ class S3PageIndexReadIT {
 
     private static void assertSameIndexes(ColumnIndex columnIndex, OffsetIndex offsetIndex, ParquetFileReader local)
             throws Exception {
-        ColumnIndex expectedColumnIndex = local.getRowGroupIndexes(0).getColumnIndex(0);
+        ColumnIndex expectedColumnIndex = local.getRowGroupIndexes(0, 0).getColumnIndex(0);
         assertThat(columnIndex.minValues()).containsExactlyElementsOf(expectedColumnIndex.minValues());
         assertThat(columnIndex.maxValues()).containsExactlyElementsOf(expectedColumnIndex.maxValues());
-        assertThat(offsetIndex.pageLocations()).isEqualTo(local.getRowGroupIndexes(0).getOffsetIndex(0).pageLocations());
+        assertThat(offsetIndex.pageLocations()).isEqualTo(local.getRowGroupIndexes(0, 0).getOffsetIndex(0).pageLocations());
     }
 }

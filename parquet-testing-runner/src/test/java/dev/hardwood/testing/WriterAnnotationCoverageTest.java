@@ -331,7 +331,7 @@ class WriterAnnotationCoverageTest {
     private static WriterConfig configFor(StorageForm form) {
         return form == StorageForm.DICTIONARY
                 ? WriterConfig.defaults()
-                : WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build();
+                : WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).build();
     }
 
     /// Writes a one-column file holding `values` through the columnar API.

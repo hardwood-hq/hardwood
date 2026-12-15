@@ -138,8 +138,8 @@ class NestedColumnTest {
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding(ColumnEncoding.ALP)
-                .encoding("id", ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.ALP)
+                .columnEncoding("id", ColumnEncoding.PLAIN)
                 .pageTargetRows(5)
                 .rowGroupTargetRows(100)
                 .build();

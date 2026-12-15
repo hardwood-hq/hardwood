@@ -103,7 +103,7 @@ class WriterDataPageV2Test {
             nulls[i] = i % 5 == 1;
         }
         WriterConfig v1 = WriterConfig.builder()
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .pageTargetRows(PAGE_ROWS)
                 .compression(Compression.uncompressed())
                 .build();
@@ -319,7 +319,7 @@ class WriterDataPageV2Test {
         }
         WriterConfig config = WriterConfig.builder()
                 .dataPageVersion(DataPageVersion.V2)
-                .encoding(ColumnEncoding.ALP)
+                .defaultEncoding(ColumnEncoding.ALP)
                 .pageTargetRows(PAGE_ROWS)
                 .compression(Compression.zstd())
                 .build();
@@ -370,7 +370,7 @@ class WriterDataPageV2Test {
     private static WriterConfig v2(CompressionCodec codec) {
         return WriterConfig.builder()
                 .dataPageVersion(DataPageVersion.V2)
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .pageTargetRows(PAGE_ROWS)
                 .compression(Compression.of(codec))
                 .build();

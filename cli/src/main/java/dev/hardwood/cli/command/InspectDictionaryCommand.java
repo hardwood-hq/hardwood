@@ -27,6 +27,7 @@ import dev.hardwood.cli.internal.ValueFormatter;
 import dev.hardwood.cli.internal.table.RowTable;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.HardwoodContextImpl;
+import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.DictionaryParser;
@@ -137,7 +138,7 @@ public class InspectDictionaryCommand implements Command<CommandInvocation> {
             RowGroup rg = rowGroups.get(rgIdx);
             ColumnChunk chunk = rg.columns().get(columnSchema.columnIndex());
 
-            chunk.requireSameFile();
+            ColumnChunks.requireSameFile(chunk);
             Dictionary dictionary = readDictionary(columnSchema, chunk, context, inputFile, rgIdx);
 
             if (dictionary == null) {

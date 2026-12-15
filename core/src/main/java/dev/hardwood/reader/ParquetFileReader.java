@@ -32,6 +32,7 @@ import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.InputFileCloser;
 import dev.hardwood.internal.io.ReadRanges;
+import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
 import dev.hardwood.internal.predicate.PageFilterEvaluator;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
@@ -419,20 +420,6 @@ public class ParquetFileReader implements Closeable {
     // ============================================================
     // Row-group indexes
     // ============================================================
-
-    /// Returns a handle on the indexes of a row group of the first file, the one
-    /// [#getRowGroupIndexes(int, int)] returns for file `0`.
-    ///
-    /// @param rowGroupIndex the row group's index in [FileMetaData#rowGroups()] of
-    ///        [#getFileMetaData()]
-    /// @return a handle on the row group's indexes
-    /// @throws IndexOutOfBoundsException if `rowGroupIndex` is out of range
-    /// @throws IllegalStateException if this reader is closed
-    /// @throws IOException if the file cannot be opened or its footer cannot be read
-    @Experimental
-    public RowGroupIndexes getRowGroupIndexes(int rowGroupIndex) throws IOException {
-        return getRowGroupIndexes(0, rowGroupIndex);
-    }
 
     /// Returns a handle on the indexes a file stores for the column chunks of one of its row
     /// groups: each chunk's [ColumnIndex] and [OffsetIndex].
@@ -1091,7 +1078,7 @@ public class ParquetFileReader implements Closeable {
         long compressed = 0;
         for (ColumnChunk chunk : columns) {
             try {
-                chunk.requireSameFile();
+                ColumnChunks.requireSameFile(chunk);
             }
             catch (UnsupportedOperationException e) {
                 throw new UnsupportedOperationException(ExceptionContext.filePrefix(fileName)

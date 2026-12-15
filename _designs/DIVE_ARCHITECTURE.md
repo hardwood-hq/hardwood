@@ -120,7 +120,7 @@ The dictionary entry count is asked for only by Column chunk detail. The list sc
 
 `dictionary` refuses a chunk whose dictionary page's compressed size exceeds the read cap (`--max-dict-bytes`) and returns `null`; the Dictionary screen then shows a confirm prompt naming that size, and `dictionaryForced` loads it once the reader opts in. The size is what the load reads and decompresses, so it comes from the page's own header (`dictionaryPageBytes`), not from the footer's chunk size.
 
-A chunk whose `file_path` names another file is refused (`ColumnChunk.requireSameFile`) before its page headers or dictionary are read from its offsets.
+A chunk whose `file_path` names another file is refused (`ColumnChunks.requireSameFile`) before its page headers or dictionary are read from its offsets.
 
 Data preview rows go through the read pipeline, not through the byte-level reads above. `readPreviewPage(firstRow, count, consumer)` builds a fresh `RowReader` with `skip(firstRow).head(count)`, hands each row to the consumer and closes the reader before returning. The `head` bound is part of the contract: an unbounded reader lets the pipeline's columns read ahead of the rows asked for, and that queued read-ahead is fetched later, when some other event unblocks the columns, as I/O the reader did not ask for. `skip` is the row-based seek of [ROW_READER.md](ROW_READER.md#skip), so a jump deep into the file reads only the row groups it lands in.
 

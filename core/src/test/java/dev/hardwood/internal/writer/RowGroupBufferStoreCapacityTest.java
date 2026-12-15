@@ -25,6 +25,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.Validity;
 import dev.hardwood.internal.compression.CompressorFactory;
+import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.internal.thrift.FileMetaDataWriter;
 import dev.hardwood.internal.thrift.ThriftCompactWriter;
 import dev.hardwood.metadata.ColumnMetaData;
@@ -290,7 +291,7 @@ class RowGroupBufferStoreCapacityTest {
         private ParquetFileReader open() throws IOException {
             flush();
             long numRows = rowGroups.stream().mapToLong(RowGroup::numRows).sum();
-            FileMetaData metaData = new FileMetaData(1, schema.toSchemaElements(), numRows, List.copyOf(rowGroups),
+            FileMetaData metaData = new FileMetaData(1, SchemaElements.fromSchema(schema), numRows, List.copyOf(rowGroups),
                     Map.of(), "test", Collections.nCopies(schema.getColumnCount(), ColumnOrder.TYPE_DEFINED_ORDER));
             ThriftCompactWriter footer = new ThriftCompactWriter();
             FileMetaDataWriter.write(footer, metaData);

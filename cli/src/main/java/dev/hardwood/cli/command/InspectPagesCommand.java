@@ -28,6 +28,7 @@ import dev.hardwood.cli.internal.Strings;
 import dev.hardwood.cli.internal.ValueFormatter;
 import dev.hardwood.cli.internal.table.RowTable;
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.internal.metadata.DataPageHeader;
 import dev.hardwood.internal.metadata.DataPageHeaderV2;
 import dev.hardwood.internal.metadata.PageHeader;
@@ -474,7 +475,7 @@ public class InspectPagesCommand implements Command<CommandInvocation> {
     private List<PageInfo> walkPageHeaders(ColumnChunk chunk, InputFile inputFile, boolean trackRowIndex) throws IOException {
         // Under the split-file layout the offsets below address a different file, so scanning
         // this one at them would print page headers decoded from unrelated bytes.
-        chunk.requireSameFile();
+        ColumnChunks.requireSameFile(chunk);
         ColumnMetaData cmd = chunk.metaData();
         PageRows rows = new PageRows(trackRowIndex, cmd.numValues());
         PageHeaderWalk.walk(inputFile, chunk.chunkStartOffset(), cmd.totalCompressedSize(), PageHeaderWalk.WINDOW_BYTES,

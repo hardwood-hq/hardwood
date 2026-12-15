@@ -233,7 +233,7 @@ class BatchSizingTest {
             values[i] = String.valueOf((char) ('a' + i % 10)).repeat(100).getBytes(StandardCharsets.UTF_8);
         }
         WriterConfig config = WriterConfig.builder()
-                .encoding(encoding)
+                .defaultEncoding(encoding)
                 .compression(Compression.uncompressed())
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();

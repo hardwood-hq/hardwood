@@ -194,7 +194,7 @@ public class FixedWidthDecodeBenchmark {
         WriterConfig config = WriterConfig.builder()
                 .pageTargetBytes(PAGE_TARGET_BYTES)
                 .compression(Compression.of(CompressionCodec.UNCOMPRESSED))
-                .encoding(COLUMN, columnEncoding)
+                .columnEncoding(COLUMN, columnEncoding)
                 .build();
 
         SplittableRandom random = new SplittableRandom(42);

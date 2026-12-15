@@ -665,7 +665,7 @@ class WriterPageIndexTest {
             WriterConfig.Builder config = WriterConfig.builder()
                     .compression(Compression.uncompressed())
                     .pageTargetRows(PAGE_ROWS);
-            return chunk == ChunkEncoding.PLAIN ? config.encoding("v", ColumnEncoding.PLAIN).build() : config.build();
+            return chunk == ChunkEncoding.PLAIN ? config.columnEncoding("v", ColumnEncoding.PLAIN).build() : config.build();
         }
 
         /// A null every seventh row, except in the first and last row of a page, and in every row

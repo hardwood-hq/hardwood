@@ -20,6 +20,7 @@ import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.Validity;
+import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.metadata.ConvertedType;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
@@ -59,7 +60,7 @@ class FiniteVectorWriteTest {
                                 vectorElement -> vectorElement.primitive(PhysicalType.DOUBLE)))
                 .build();
 
-        assertThat(schema.toSchemaElements()).containsExactly(
+        assertThat(SchemaElements.fromSchema(schema)).containsExactly(
                 new SchemaElement("schema", null, null, RepetitionType.REQUIRED, 4, null, null, null, null, null),
                 vectorGroup("embedding", RepetitionType.OPTIONAL, 768, null),
                 repeatedList(),
@@ -610,7 +611,7 @@ class FiniteVectorWriteTest {
         }
         assertThat(((SchemaNode.GroupNode) read.getField("embedding")).logicalType())
                 .isEqualTo(LogicalType.finiteVector(3));
-        assertThat(read.toSchemaElements()).isEqualTo(EMBEDDINGS.toSchemaElements());
+        assertThat(SchemaElements.fromSchema(read)).isEqualTo(SchemaElements.fromSchema(EMBEDDINGS));
     }
 
     private static SchemaElement vectorGroup(String name, RepetitionType repetition, int length, Integer fieldId) {

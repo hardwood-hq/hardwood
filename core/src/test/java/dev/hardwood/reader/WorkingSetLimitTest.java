@@ -329,7 +329,7 @@ class WorkingSetLimitTest {
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, WriterConfig.builder()
                 .compression(Compression.of(CompressionCodec.GZIP))
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .build())) {
             writer.columnWriter().writeBatch(batch -> batch.list("values", offsets)
                     .longs("values.list.element", new long[8_000]));
@@ -423,7 +423,7 @@ class WorkingSetLimitTest {
                 .build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding(encoding)
+                .defaultEncoding(encoding)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {

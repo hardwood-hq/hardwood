@@ -103,7 +103,7 @@ class WriterLargeFileTest {
         Path file = dir.resolve("large.parquet");
 
         WriterConfig config = WriterConfig.builder()
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .compression(Compression.uncompressed())
                 .rowGroupBufferTargetBytes(128L << 20)
                 .build();

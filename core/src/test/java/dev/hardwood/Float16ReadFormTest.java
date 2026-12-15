@@ -314,7 +314,7 @@ class Float16ReadFormTest {
     private static WriterConfig config(ColumnEncoding encoding, String column) {
         return WriterConfig.builder()
                 .compression(Compression.uncompressed())
-                .encoding(column, encoding)
+                .columnEncoding(column, encoding)
                 .pageTargetRows(40)
                 .rowGroupTargetRows(120)
                 .build();

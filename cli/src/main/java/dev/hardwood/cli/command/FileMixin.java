@@ -116,7 +116,7 @@ public class FileMixin {
                 System.err.println(e.getMessage());
                 return null;
             }
-            builder.anonymous();
+            builder.anonymous(true);
         }
 
         return builder.build();

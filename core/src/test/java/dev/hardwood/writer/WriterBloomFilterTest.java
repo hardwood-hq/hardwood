@@ -136,7 +136,7 @@ class WriterBloomFilterTest {
         for (int r = 0; r < ROWS; r++) {
             values[r] = r % 100;
         }
-        WriterConfig config = config().encoding("v", ColumnEncoding.DELTA_BINARY_PACKED).bloomFilter("v").build();
+        WriterConfig config = config().columnEncoding("v", ColumnEncoding.DELTA_BINARY_PACKED).bloomFilter("v").build();
         byte[] file = write(ints(), config, batch -> batch.ints(0, values));
 
         BloomFilter filter = filter(file, 0, 0);
@@ -266,7 +266,7 @@ class WriterBloomFilterTest {
             values[r] = (r % rowGroupRows) * 3;
         }
         WriterConfig config = config().rowGroupTargetRows(rowGroupRows)
-                .encoding("v", ColumnEncoding.PLAIN).bloomFilter("v").build();
+                .columnEncoding("v", ColumnEncoding.PLAIN).bloomFilter("v").build();
         byte[] file = write(ints(), config, batch -> batch.ints(0, values));
         List<RowGroup> rowGroups = rowGroups(file);
 

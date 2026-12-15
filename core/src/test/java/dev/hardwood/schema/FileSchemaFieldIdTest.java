@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// `SchemaElement.field_id` on the schema model: read from a footer, written back by
-/// [FileSchema#toSchemaElements], and declared through [FileSchema.Builder].
+/// [SchemaElements#fromSchema(FileSchema)], and declared through [FileSchema.Builder].
 class FileSchemaFieldIdTest {
 
     /// PyArrow writes field ids 1-10 on every declared field of the fixture; the root and the
@@ -48,7 +48,7 @@ class FileSchemaFieldIdTest {
         List<SchemaElement> elements = footerSchema(InputFile.of(FIXTURE));
         assertThat(fieldIds(elements)).isEqualTo(FIXTURE_FIELD_IDS);
 
-        List<SchemaElement> flattened = FileSchema.fromSchemaElements(elements).toSchemaElements();
+        List<SchemaElement> flattened = SchemaElements.fromSchema(FileSchema.fromSchemaElements(elements));
 
         assertThat(fieldIds(flattened)).isEqualTo(FIXTURE_FIELD_IDS);
     }
@@ -107,7 +107,7 @@ class FileSchemaFieldIdTest {
                         value -> value.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL, col -> col.fieldId(10)))
                 .build();
 
-        assertThat(fieldIds(schema.toSchemaElements())).isEqualTo(FIXTURE_FIELD_IDS);
+        assertThat(fieldIds(SchemaElements.fromSchema(schema))).isEqualTo(FIXTURE_FIELD_IDS);
         assertThat(fieldIds(footerSchema(write(schema)))).isEqualTo(FIXTURE_FIELD_IDS);
     }
 
@@ -124,7 +124,7 @@ class FileSchemaFieldIdTest {
                 .build();
 
         // matrix, list, element (inner list), list, element (struct), v
-        assertThat(fieldIds(schema.toSchemaElements())).isEqualTo(Arrays.asList(null, 1, null, 2, null, 3, 4));
+        assertThat(fieldIds(SchemaElements.fromSchema(schema))).isEqualTo(Arrays.asList(null, 1, null, 2, null, 3, 4));
     }
 
     @Test
@@ -135,7 +135,7 @@ class FileSchemaFieldIdTest {
 
         assertThat(schema.getColumn("id").fieldId()).isNull();
         assertThat(schema.getField("id").fieldId()).isNull();
-        assertThat(fieldIds(schema.toSchemaElements())).isEqualTo(Arrays.asList(null, null));
+        assertThat(fieldIds(SchemaElements.fromSchema(schema))).isEqualTo(Arrays.asList(null, null));
     }
 
     @Test
@@ -229,7 +229,7 @@ class FileSchemaFieldIdTest {
                 .build();
 
         // root, s, m, key_value, key, value, l, list, element (map), key_value, key, value
-        assertThat(fieldIds(schema.toSchemaElements()))
+        assertThat(fieldIds(SchemaElements.fromSchema(schema)))
                 .isEqualTo(Arrays.asList(null, 1, 2, null, 3, 4, 5, null, 6, null, 7, 8));
     }
 
@@ -250,7 +250,7 @@ class FileSchemaFieldIdTest {
                 null, 2, null, null, null, null, null, null,
                 null, null, 3, null, null, null, null, null, null);
 
-        assertThat(fieldIds(schema.toSchemaElements())).isEqualTo(expected);
+        assertThat(fieldIds(SchemaElements.fromSchema(schema))).isEqualTo(expected);
         assertThat(fieldIds(footerSchema(write(schema)))).isEqualTo(expected);
         assertThat(schema.getField("top").fieldId()).isEqualTo(1);
     }
@@ -283,7 +283,7 @@ class FileSchemaFieldIdTest {
         FileSchema schema = FileSchema.fromSchemaElements(BareRepeatedGroups.dropAnnotations(elements));
 
         assertThat(schema.getField("r").fieldId()).isEqualTo(5);
-        assertThat(fieldIds(schema.toSchemaElements())).isEqualTo(Arrays.asList(null, 5, 6));
+        assertThat(fieldIds(SchemaElements.fromSchema(schema))).isEqualTo(Arrays.asList(null, 5, 6));
     }
 
     private static List<Integer> fieldIds(List<SchemaElement> elements) {

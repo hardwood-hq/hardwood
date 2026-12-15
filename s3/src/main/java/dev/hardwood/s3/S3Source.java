@@ -81,7 +81,7 @@ public final class S3Source implements Closeable {
     /// When close fails after its final request reached S3 but its response was lost, the
     /// object may have been published although close throws.
     ///
-    /// @throws IllegalStateException if the source sends requests unsigned ([Builder#anonymous()])
+    /// @throws IllegalStateException if the source sends requests unsigned ([Builder#anonymous(boolean)])
     public S3OutputFile outputFile(String bucket, String key) {
         Objects.requireNonNull(bucket, "bucket must not be null");
         Objects.requireNonNull(key, "key must not be null");
@@ -225,12 +225,12 @@ public final class S3Source implements Closeable {
             return this;
         }
 
-        /// Sends requests unsigned, for buckets that allow public read access.
+        /// Sends requests unsigned when `anonymous` is `true`, for buckets that allow public read access.
         /// Mutually exclusive with [#credentials(S3CredentialsProvider)]. A source built this
         /// way cannot create output files: [S3Source#outputFile(String, String)] throws
         /// [IllegalStateException].
-        public Builder anonymous() {
-            this.anonymous = true;
+        public Builder anonymous(boolean anonymous) {
+            this.anonymous = anonymous;
             return this;
         }
 

@@ -122,7 +122,7 @@ class SchemaElementsTest {
     }
 
     /// The record accepts a null name, and so does the read path: a footer missing Thrift
-    /// field 4 decodes to a null-named element that `FileSchema.toSchemaElements()` writes
+    /// field 4 decodes to a null-named element that `SchemaElements.fromSchema(FileSchema)` writes
     /// back out. A factory that rejected null would stop that round trip.
     @Test
     void everyFactoryAcceptsANullName() {
@@ -192,7 +192,7 @@ class SchemaElementsTest {
         assertThat(schema.getName()).isEqualTo("root");
         // The root comes back with REQUIRED because fromSchemaElements defaults an absent
         // root repetition; logical annotations also gain their legacy converted-type forms.
-        assertThat(schema.toSchemaElements()).containsExactly(
+        assertThat(SchemaElements.fromSchema(schema)).containsExactly(
                 new SchemaElement("root", null, null, RepetitionType.REQUIRED, 3, null, null, null, null, null),
                 new SchemaElement("items", null, null, RepetitionType.OPTIONAL, 1, ConvertedType.LIST, null, null,
                         null, LogicalType.list()),

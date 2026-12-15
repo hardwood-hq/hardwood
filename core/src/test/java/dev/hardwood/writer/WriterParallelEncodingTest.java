@@ -222,7 +222,7 @@ class WriterParallelEncodingTest {
         // PLAIN pages of a required column are its values alone, so a page body names its column.
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.gzip())
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .build();
         int[] ok = new int[BATCH];
         int[] first = new int[BATCH];
@@ -346,7 +346,7 @@ class WriterParallelEncodingTest {
         return WriterConfig.builder()
                 .dataPageVersion(version)
                 .compression(Compression.gzip())
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .pageTargetRows(BATCH)
                 .build();
     }

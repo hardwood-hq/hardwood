@@ -35,7 +35,7 @@ Every protocol request goes through `S3Api` (`dev.hardwood.s3.internal`): creden
 | `endpoint` | AWS | Base URI of an S3-compatible service. Setting it does not imply path-style. |
 | `pathStyle` | `false` | Selects path-style addressing (below). |
 | `credentials` | none | An `S3CredentialsProvider`, or static `S3Credentials` wrapped as one. Required unless `anonymous` is set; `build()` throws otherwise. |
-| `anonymous` | off | Sends every request unsigned. Mutually exclusive with `credentials`; `build()` throws when both are set. |
+| `anonymous` | off | `true` sends every request unsigned. Mutually exclusive with `credentials`; `build()` throws when both are set. |
 | `connectTimeout` | 10 s | Applied to the `HttpClient` the source builds; ignored with a caller-supplied client. |
 | `requestTimeout` | 30 s | Per HTTP request, applied by `S3Api` to every request: up to the response headers, and then between bytes of the body (see [Errors and retries](#errors-and-retries)). |
 | `maxRetries` | 3 | Retries per request, reads and writes alike (see [Errors and retries](#errors-and-retries)); negative values are rejected. |
@@ -138,7 +138,7 @@ S3 sends a completion's `200` status before the completion is done, and reports 
 
 A write request answered with a status other than the one it expects raises an `IOException` "{request} s3://{bucket}/{key} failed: HTTP {status} {code}: {message}", where `{request}` is `PUT`, `Create multipart upload`, `Upload part {n} of`, `Complete multipart upload` or `Abort multipart upload`, and the code and message come from the `Error` document in the body (`S3Xml.errorSummary`); a body without one adds nothing after the status. `S3OutputFileTest` covers the form.
 
-A source built with `anonymous()` refuses `outputFile(...)` with an `IllegalStateException`, since S3 does not accept unsigned writes to a bucket that is not public-write.
+A source built with `anonymous(true)` refuses `outputFile(...)` with an `IllegalStateException`, since S3 does not accept unsigned writes to a bucket that is not public-write.
 
 Tests: `S3OutputFileTest`, `S3XmlTest`, `S3SourceOutputTest`, `S3OutputFileIT` (s3). The lost-completion case is untested.
 

@@ -74,7 +74,7 @@ class WriterCompressionTest {
         int[] values = new int[n];
         Arrays.fill(values, 42);
 
-        WriterConfig config = WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, oneColumn(), config)) {
             writer.columnWriter().writeBatch(batch -> batch.ints(0, values));
@@ -216,7 +216,7 @@ class WriterCompressionTest {
     /// Writes `values` as one PLAIN column at `level` and returns its chunk metadata, after
     /// checking the values read back.
     private static ColumnMetaData writeAtLevel(CompressionCodec codec, int level, int[] values) throws Exception {
-        WriterConfig config = WriterConfig.builder().encoding(ColumnEncoding.PLAIN)
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN)
                 .compression(((Compression.Leveled) Compression.of(codec)).level(level)).build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, oneColumn(), config)) {

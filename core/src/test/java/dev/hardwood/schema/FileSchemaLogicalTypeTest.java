@@ -15,6 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.metadata.ConvertedType;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.LogicalType.EdgeInterpolationAlgorithm;
@@ -36,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FileSchemaLogicalTypeTest {
 
     private static SchemaElement element(FileSchema schema, String name) {
-        return schema.toSchemaElements().stream()
+        return SchemaElements.fromSchema(schema).stream()
                 .filter(candidate -> candidate.name().equals(name))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No schema element named " + name));
@@ -262,7 +263,7 @@ class FileSchemaLogicalTypeTest {
                 new SchemaElement("amount", PhysicalType.INT64, null, RepetitionType.REQUIRED, null,
                         ConvertedType.DECIMAL, 4, 15, null, null));
 
-        List<SchemaElement> rewritten = FileSchema.fromSchemaElements(legacy).toSchemaElements();
+        List<SchemaElement> rewritten = SchemaElements.fromSchema(FileSchema.fromSchemaElements(legacy));
 
         assertThat(rewritten.get(1).logicalType()).isEqualTo(LogicalType.string());
         assertThat(rewritten.get(1).convertedType()).isEqualTo(ConvertedType.UTF8);
@@ -282,7 +283,7 @@ class FileSchemaLogicalTypeTest {
                 new SchemaElement("element", PhysicalType.INT32, null, RepetitionType.OPTIONAL, null,
                         null, null, null, null, null));
 
-        List<SchemaElement> rewritten = FileSchema.fromSchemaElements(legacy).toSchemaElements();
+        List<SchemaElement> rewritten = SchemaElements.fromSchema(FileSchema.fromSchemaElements(legacy));
 
         assertThat(rewritten.get(1).logicalType()).isEqualTo(LogicalType.list());
         assertThat(rewritten.get(1).convertedType()).isEqualTo(ConvertedType.LIST);
@@ -497,7 +498,7 @@ class FileSchemaLogicalTypeTest {
 
     /// The schema as a reader that ignores the `LogicalType` union would reconstruct it.
     private static FileSchema withoutUnion(PhysicalType type, LogicalType logicalType) {
-        List<SchemaElement> stripped = withColumn(type, logicalType).toSchemaElements().stream()
+        List<SchemaElement> stripped = SchemaElements.fromSchema(withColumn(type, logicalType)).stream()
                 .map(element -> new SchemaElement(element.name(), element.type(), element.typeLength(),
                         element.repetitionType(), element.numChildren(), element.convertedType(),
                         element.scale(), element.precision(), element.fieldId(), null))

@@ -81,7 +81,7 @@ class WriterInteropTest {
                 new EncodingAxis("all-distinct column written PLAIN", FEW_ROWS,
                         WriterConfig.defaults(), true),
                 new EncodingAxis("dictionary disabled", 64,
-                        WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build(), false)),
+                        WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).build(), false)),
                 (type, axis) -> new InteropCase(axis.name(), type, Nullability.OPTIONAL_SOME_NULL,
                         axis.distinct(), FEW_ROWS, axis.config(), axis.plainOnly()));
     }
@@ -103,7 +103,7 @@ class WriterInteropTest {
                 .flatMap(encoding -> Stream.of(Nullability.values())
                         .map(nullability -> InteropCase.of("encoding " + encoding, type,
                                 nullability, 64, FEW_ROWS,
-                                WriterConfig.builder().encoding(encoding).build()))));
+                                WriterConfig.builder().defaultEncoding(encoding).build()))));
     }
 
     /// The legality table the writer itself applies, rather than a copy of it: a pair dropped
@@ -196,7 +196,7 @@ class WriterInteropTest {
                         .filter(encoding -> legal(encoding, type))
                         .flatMap(encoding -> Stream.of(Nullability.values())
                                 .map(nullability -> InteropCase.of("V2 encoding " + encoding, type,
-                                        nullability, 64, FEW_ROWS, v2().encoding(encoding).build())))),
+                                        nullability, 64, FEW_ROWS, v2().defaultEncoding(encoding).build())))),
                 sweep(List.of(Nullability.OPTIONAL_SOME_NULL), (type, nullability) -> InteropCase.of(
                         "V2 across pages and row groups", type, nullability, 64, MANY_ROWS,
                         v2().pageTargetBytes(1024).rowGroupBufferTargetBytes(8192).build())))
@@ -241,7 +241,7 @@ class WriterInteropTest {
                 .primitive(COLUMN, PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.OPTIONAL,
                         col -> col.typeLength(testCase.typeLength()))
                 .build();
-        WriterConfig config = WriterConfig.builder().encoding(testCase.policy()).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(testCase.policy()).build();
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema, config)) {
             writer.columnWriter().writeBatch(batch -> batch.fixed(COLUMN, values));
         }

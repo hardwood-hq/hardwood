@@ -14,6 +14,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.LogicalType.EdgeInterpolationAlgorithm;
 import dev.hardwood.metadata.LogicalType.TimeUnit;
@@ -161,7 +162,7 @@ class FileSchemaAnnotatedPrimitiveTest {
                 .primitive("id", LogicalType.uuid(), RepetitionType.REQUIRED)
                 .build();
 
-        assertThat(restated.toSchemaElements()).isEqualTo(implied.toSchemaElements());
+        assertThat(SchemaElements.fromSchema(restated)).isEqualTo(SchemaElements.fromSchema(implied));
     }
 
     @Test

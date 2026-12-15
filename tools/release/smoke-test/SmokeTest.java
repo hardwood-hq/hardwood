@@ -54,7 +54,7 @@ public class SmokeTest {
 
     /// Builds what a read from S3 starts with; `open()` would send the first request.
     private static void s3() {
-        try (S3Source source = S3Source.builder().region("us-east-1").anonymous().build()) {
+        try (S3Source source = S3Source.builder().region("us-east-1").anonymous(true).build()) {
             S3InputFile file = source.inputFile("s3://hardwood-smoke-test/smoke.parquet");
             check(file.name().contains("smoke.parquet"), "the S3 file is named " + file.name());
         }

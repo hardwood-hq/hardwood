@@ -24,6 +24,7 @@ import dev.hardwood.cli.internal.OffsetIndexCheck;
 import dev.hardwood.cli.internal.PageHeaderWalk;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.HardwoodContextImpl;
+import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.DataPage;
@@ -335,7 +336,7 @@ public final class ParquetModel implements AutoCloseable {
         try {
             // The offsets address the file named by file_path, not this one; the pages this
             // would walk are whatever happens to sit there.
-            cc.requireSameFile();
+            ColumnChunks.requireSameFile(cc);
             List<PageHeader> headers = new ArrayList<>();
             PageHeaderWalk.walk(inputFile, cc.chunkStartOffset(), cmd.totalCompressedSize(), PageHeaderWalk.WINDOW_BYTES,
                     headers::add);
@@ -383,7 +384,7 @@ public final class ParquetModel implements AutoCloseable {
     private long readDictionaryPageBytes(int rowGroupIndex, int columnIndex) {
         ColumnChunk cc = chunk(rowGroupIndex, columnIndex);
         try {
-            cc.requireSameFile();
+            ColumnChunks.requireSameFile(cc);
             PageHeader header = DictionaryParser.readPageHeader(inputFile, cc, "");
             return header != null ? header.compressedPageSize() : 0;
         }
@@ -414,7 +415,7 @@ public final class ParquetModel implements AutoCloseable {
         }
         ColumnChunk cc = chunk(rowGroupIndex, columnIndex);
         try (HardwoodContextImpl context = HardwoodContextImpl.create(1)) {
-            cc.requireSameFile();
+            ColumnChunks.requireSameFile(cc);
             DataPage page = DictionaryParser.readPage(inputFile, cc, "");
             if (page == null) {
                 return null;

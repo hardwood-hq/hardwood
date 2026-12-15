@@ -128,7 +128,7 @@ class WriterDictionaryTest {
                 .as("dictionary-encoded chunk").isEqualTo(8L);
         assertThat(distinctCountOf(allDistinct, WriterConfig.defaults()))
                 .as("chunk the comparison sent to PLAIN").isEqualTo((long) n);
-        assertThat(distinctCountOf(repeating, WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build()))
+        assertThat(distinctCountOf(repeating, WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).build()))
                 .as("chunk that never built a dictionary").isNull();
 
         // A BOOLEAN column is never dictionary-encoded and still knows its cardinality: at most
@@ -268,7 +268,7 @@ class WriterDictionaryTest {
             values[i] = i % 3;
         }
 
-        WriterConfig config = WriterConfig.builder().encoding(ColumnEncoding.PLAIN).build();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN).build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, oneColumn(), config)) {
             writer.columnWriter().writeBatch(batch -> batch.ints(0, values));

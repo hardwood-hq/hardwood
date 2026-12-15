@@ -90,7 +90,7 @@ class WriterBloomFilterInteropTest {
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
                 .rowGroupTargetRows(ROW_GROUP_ROWS)
-                .encoding("delta", ColumnEncoding.DELTA_BINARY_PACKED)
+                .columnEncoding("delta", ColumnEncoding.DELTA_BINARY_PACKED)
                 .bloomFilter("i").bloomFilter("l").bloomFilter("f").bloomFilter("d")
                 .bloomFilter("s").bloomFilter("x").bloomFilter("delta")
                 .build();

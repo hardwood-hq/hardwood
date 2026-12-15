@@ -82,7 +82,7 @@ public final class WideSchemaFileGenerator {
         WriterConfig config = WriterConfig.builder()
                 .pageTargetBytes(ROWS_PER_ROW_GROUP * VALUE_BYTES)
                 .rowGroupBufferTargetBytes(rowGroupBufferTargetBytes)
-                .encoding(ColumnEncoding.PLAIN)
+                .defaultEncoding(ColumnEncoding.PLAIN)
                 .compression(Compression.uncompressed())
                 .build();
 

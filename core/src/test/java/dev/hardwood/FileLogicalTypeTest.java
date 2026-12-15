@@ -108,7 +108,7 @@ class FileLogicalTypeTest {
                             tuple("uri", RepetitionType.OPTIONAL), tuple("offset", RepetitionType.OPTIONAL),
                             tuple("size", RepetitionType.OPTIONAL), tuple("content_type", RepetitionType.OPTIONAL),
                             tuple("checksum", RepetitionType.OPTIONAL), tuple("inline", RepetitionType.OPTIONAL));
-            assertThat(reader.getFileSchema().toSchemaElements())
+            assertThat(SchemaElements.fromSchema(reader.getFileSchema()))
                     .filteredOn(element -> element.name().equals("photo"))
                     .extracting(SchemaElement::logicalType, SchemaElement::convertedType)
                     .containsExactly(tuple(LogicalType.file(), null));
