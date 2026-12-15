@@ -245,6 +245,28 @@ public final class ParquetFileWriter implements Closeable {
         return create(out, schema, config, null, () -> new CompressorFactory().getCompressor(config.compression().codec(), config.compression().level()));
     }
 
+    /// Opens a writer with the default [WriterConfig] that appends and encodes column chunks on
+    /// the thread pool of `context`, writing the leading magic bytes.
+    ///
+    /// The caller keeps ownership of `context` and closes it after the writer. Several writers,
+    /// and readers, may share one context.
+    ///
+    /// @param out the destination
+    /// @param schema the schema to write
+    /// @param context the context whose threads append and encode column chunks
+    /// @return an open writer
+    /// @throws IOException if the destination cannot be opened
+    /// @throws UnsupportedOperationException if the schema declares no columns, or has a column
+    ///         of an unsupported physical type or a shape the writer cannot produce
+    /// @throws IllegalArgumentException if the schema has a shape the format does not allow, such
+    ///         as a `MAP` whose key is not `REQUIRED`, or a column the writer cannot write: a `FIXED_LEN_BYTE_ARRAY` without a positive length, or an annotation
+    ///         its physical type cannot carry or no value can be written for
+    /// @throws NullPointerException if `context` is `null`
+    public static ParquetFileWriter create(OutputFile out, FileSchema schema, HardwoodContext context)
+            throws IOException {
+        return create(out, schema, context, WriterConfig.defaults());
+    }
+
     /// Opens a writer that appends and encodes column chunks on the thread pool of `context`,
     /// writing the leading magic bytes.
     ///
@@ -253,8 +275,8 @@ public final class ParquetFileWriter implements Closeable {
     ///
     /// @param out the destination
     /// @param schema the schema to write
-    /// @param config the writer configuration
     /// @param context the context whose threads append and encode column chunks
+    /// @param config the writer configuration
     /// @return an open writer
     /// @throws IOException if the destination cannot be opened
     /// @throws UnsupportedOperationException if the schema declares no columns, or has a column
@@ -266,8 +288,8 @@ public final class ParquetFileWriter implements Closeable {
     ///         policy names a column the schema does not have, or one its physical type cannot carry;
     ///         or a Bloom filter names a column the schema does not have, or a `BOOLEAN` column
     /// @throws NullPointerException if `context` is `null`
-    public static ParquetFileWriter create(OutputFile out, FileSchema schema, WriterConfig config,
-            HardwoodContext context) throws IOException {
+    public static ParquetFileWriter create(OutputFile out, FileSchema schema, HardwoodContext context,
+            WriterConfig config) throws IOException {
         HardwoodContextImpl impl = (HardwoodContextImpl) Objects.requireNonNull(context, "context");
         return create(out, schema, config, impl, () -> new CompressorFactory().getCompressor(config.compression().codec(), config.compression().level()));
     }
@@ -286,8 +308,8 @@ public final class ParquetFileWriter implements Closeable {
 
     /// Opens a writer over a caller-supplied compressor and `context`, for the tests of a codec
     /// failing on a pool thread.
-    static ParquetFileWriter create(OutputFile out, FileSchema schema, WriterConfig config,
-            HardwoodContext context, Compressor compressor) throws IOException {
+    static ParquetFileWriter create(OutputFile out, FileSchema schema, HardwoodContext context,
+            WriterConfig config, Compressor compressor) throws IOException {
         return create(out, schema, config, (HardwoodContextImpl) context, () -> compressor);
     }
 

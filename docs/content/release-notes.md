@@ -22,6 +22,7 @@ Highlights of this release:
     - A map key can be a group: a `struct`, `LIST`, `MAP` or `FILE` ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
     - `ParquetFileReader.getRowGroupIndexes(...)` returns a row group's column and offset indexes ([#554](https://github.com/hardwood-hq/hardwood/issues/554))
     - The column reader builders take `head(...)` and `skip(...)` ([#433](https://github.com/hardwood-hq/hardwood/issues/433))
+    - `ParquetFileReader.open(file, config)` and `openAll(files, config)`, `Hardwood.open(file, config)` and `openAll(files, config)` take a `ReaderConfig` without a context, and `ParquetFileWriter.create(out, schema, context)` takes a context without a `WriterConfig` ([#2168](https://github.com/hardwood-hq/hardwood/issues/2168))
     - `ListBuilder` appends a primitive array in one call (`addInts`, `addFloats`, …) and takes `addValue(Object)` ([#2014](https://github.com/hardwood-hq/hardwood/issues/2014), [#2015](https://github.com/hardwood-hq/hardwood/issues/2015))
 - Faster reads
     - A read of top-level columns together with a struct's leaf or a list chooses the flat or nested path per column, taking up to 70 % less time ([#1169](https://github.com/hardwood-hq/hardwood/issues/1169), [#1903](https://github.com/hardwood-hq/hardwood/issues/1903))
@@ -55,6 +56,7 @@ Code written against 1.1.0.CR1 needs the following changes in addition to the Br
 - The `map(...)` verbs declare the key in a `KeyBuilder` lambda instead of taking its `PhysicalType`, as in `map("attributes", OPTIONAL, key -> key.primitive(LogicalType.string()), value -> ...)` ([#2022](https://github.com/hardwood-hq/hardwood/issues/2022))
 - `MapBuilder` writes an entry as a typed key and value, as in `addStringKey("region").setStringValue("eu-central-1")`; `addEntry(Consumer<StructBuilder>)` is removed, and a `MAP` whose `key_value` group has more than two fields is refused ([#2012](https://github.com/hardwood-hq/hardwood/issues/2012))
 - A read touching a `FIXED_LEN_BYTE_ARRAY` column without a positive width, or a row group whose column chunks disagree with the schema, raises `ParquetReadException` instead of its subclass `SchemaIncompatibleException`, which a multi-file read now raises only for a file whose schema differs from the first file's ([#2008](https://github.com/hardwood-hq/hardwood/issues/2008))
+- `ParquetFileWriter.create(out, schema, config, context)` takes its arguments as `create(out, schema, context, config)`, the order of `ParquetFileReader.open(file, context, config)` ([#2168](https://github.com/hardwood-hq/hardwood/issues/2168))
 - The fixed-size `LIST` fast path is always on, and the `hardwood.fixed-list-fast-path` reader option is removed ([#2030](https://github.com/hardwood-hq/hardwood/issues/2030))
 
 See the [1.1.0.CR2 milestone](https://github.com/hardwood-hq/hardwood/milestone/14?closed=1) on GitHub for the full list of resolved issues.

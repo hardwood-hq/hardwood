@@ -612,7 +612,7 @@ class ZeroThreadContextTest {
                 .build();
         Path path = dir.resolve("written_on_zero_threads.parquet");
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
-            try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(path), schema, config, context)) {
+            try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(path), schema, context, config)) {
                 for (int i = 0; i < ROWS; i++) {
                     long value = i;
                     writer.rowWriter().writeRow(row -> row.setLong("a", value).setLong("b", -value)

@@ -80,6 +80,20 @@ class WriterParallelEncodingTest {
         assertThat(bytes(out)).as("the writer's own context").isEqualTo(serial);
     }
 
+    @Test
+    void contextOnlyFactoryWritesWithTheDefaultConfig() throws Exception {
+        InMemoryOutputFile reference = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(reference, schema())) {
+            fill(writer);
+        }
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (HardwoodContext context = HardwoodContext.create(2);
+             ParquetFileWriter writer = ParquetFileWriter.create(out, schema(), context)) {
+            fill(writer);
+        }
+        assertThat(bytes(out)).isEqualTo(bytes(reference));
+    }
+
     /// The row layer submits its staged records through the same append and flush.
     @Test
     void writesTheSameRowsWhateverThePoolDoes() throws Exception {
@@ -145,8 +159,8 @@ class WriterParallelEncodingTest {
         };
         for (int run = 0; run < 3; run++) {
             try (HardwoodContext context = HardwoodContext.create(4)) {
-                ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), idSchema(), pagePerBatch(DataPageVersion.V1),
-                        context, failingOnePage);
+                ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), idSchema(), context,
+                        pagePerBatch(DataPageVersion.V1), failingOnePage);
                 fillIds(writer);
 
                 assertTimeoutPreemptively(NO_HANG, () -> assertThatThrownBy(writer::endRowGroup)
@@ -178,7 +192,7 @@ class WriterParallelEncodingTest {
         };
         InMemoryOutputFile out = OutputFile.inMemory();
         try (HardwoodContext context = HardwoodContext.create(4)) {
-            ParquetFileWriter writer = ParquetFileWriter.create(out, schema(), flushPerBatch(), context, failingOnPool);
+            ParquetFileWriter writer = ParquetFileWriter.create(out, schema(), context, flushPerBatch(), failingOnPool);
 
             assertTimeoutPreemptively(NO_HANG, () -> assertThatThrownBy(() -> {
                 caller.set(Thread.currentThread());
@@ -234,7 +248,7 @@ class WriterParallelEncodingTest {
                 }
             };
             try (HardwoodContext context = HardwoodContext.create(1)) {
-                ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema, config, context,
+                ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema, context, config,
                         failingBoth);
                 writer.columnWriter().writeBatch(batch -> batch.ints("ok", ok).ints("first", first).ints("second", second));
 
@@ -278,8 +292,8 @@ class WriterParallelEncodingTest {
             }
         };
         try (HardwoodContext context = HardwoodContext.create(4)) {
-            ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema(), flushPerBatch(),
-                    context, failingOnCaller);
+            ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), schema(), context,
+                    flushPerBatch(), failingOnCaller);
 
             assertTimeoutPreemptively(NO_HANG, () -> assertThatThrownBy(() -> {
                 caller.set(Thread.currentThread());
@@ -302,7 +316,7 @@ class WriterParallelEncodingTest {
                 : schema();
         HardwoodContext context = HardwoodContext.create(2);
         InMemoryOutputFile out = OutputFile.inMemory();
-        ParquetFileWriter writer = ParquetFileWriter.create(out, schema, flushPerBatch(), context);
+        ParquetFileWriter writer = ParquetFileWriter.create(out, schema, context, flushPerBatch());
         context.close();
 
         long[] ids = new long[BATCH];
@@ -340,7 +354,7 @@ class WriterParallelEncodingTest {
     private static byte[] writeIds(HardwoodContext context, Compressor compressor, DataPageVersion version)
             throws IOException {
         InMemoryOutputFile out = OutputFile.inMemory();
-        try (ParquetFileWriter writer = ParquetFileWriter.create(out, idSchema(), pagePerBatch(version), context,
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, idSchema(), context, pagePerBatch(version),
                 compressor)) {
             fillIds(writer);
         }
@@ -406,7 +420,7 @@ class WriterParallelEncodingTest {
             throws IOException {
         Random random = new Random(1523);
         InMemoryOutputFile out = OutputFile.inMemory();
-        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config, context)) {
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, context, config)) {
             RowWriter rows = writer.rowWriter();
             for (int r = 0; r < RECORDS; r++) {
                 long id = r;
@@ -420,7 +434,7 @@ class WriterParallelEncodingTest {
 
     private static byte[] write(WriterConfig config, HardwoodContext context) throws IOException {
         InMemoryOutputFile out = OutputFile.inMemory();
-        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema(), config, context)) {
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema(), context, config)) {
             fill(writer);
         }
         return bytes(out);
