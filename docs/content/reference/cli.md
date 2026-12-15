@@ -439,7 +439,9 @@ and **Dictionary**. **Schema**, **Footer & indexes** and **Data preview** open f
 - **Column chunks** — the chunks of one row group in column order, with type, codec, compressed size and
   dictionary flag
 - **Column chunk detail** — facts pane grouped into Identity, Storage, Content and Layout, whose
-  cursor passes over the group headings, plus drill menu; `l` adds the repetition and definition level histograms, each level named after
+  cursor passes over the group headings, plus drill menu. Under Storage, `Encoding` lists each
+  encoding the data pages use, with its page count and share when the writer recorded
+  `encoding_stats`, and `Dictionary` gives the dictionary's entry count against the column's values; `l` adds the repetition and definition level histograms, each level named after
   the schema node it belongs to
 - **Pages** — `Enter` opens the full page header, including inline statistics when the chunk
   has no column index

@@ -8,7 +8,11 @@
 package dev.hardwood.cli.internal;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -38,8 +42,7 @@ public final class Encodings {
     public static Set<Encoding> dataPages(ColumnMetaData metaData) {
         Set<Encoding> encodings = new TreeSet<>();
         for (PageEncodingStats stat : metaData.encodingStats()) {
-            if (stat.count() > 0
-                    && (stat.pageType() == PageType.DATA_PAGE || stat.pageType() == PageType.DATA_PAGE_V2)) {
+            if (stat.count() > 0 && isDataPage(stat.pageType())) {
                 encodings.add(stat.encoding());
             }
         }
@@ -53,10 +56,126 @@ public final class Encodings {
         return encodings;
     }
 
-    /// Whether the chunk records `encoding_stats`, and so whether
-    /// [#dataPages] says anything the declared list does not.
-    public static boolean hasEncodingStats(ColumnMetaData metaData) {
-        return !metaData.encodingStats().isEmpty();
+    /// One line per encoding the chunk's data pages use, for a reader to see
+    /// how much of the chunk each one covers: with its page count and share
+    /// where the writer recorded `encoding_stats`, by name alone where
+    /// [#dataPages] fell back to the declared list. Dictionary encodings come
+    /// first and the rest follow in enum order. That is the order a writer that
+    /// abandons its dictionary produces, but `encoding_stats` records no page
+    /// order, so the lines claim none. Names are padded to a common width so
+    /// the counts line up.
+    ///
+    /// @return the lines, or a single [Strings#ABSENT_VALUE] for a chunk
+    ///         declaring nothing but the level encodings
+    public static List<String> dataPageLines(ColumnMetaData metaData) {
+        Map<Encoding, Integer> counts = new EnumMap<>(Encoding.class);
+        for (PageEncodingStats stat : metaData.encodingStats()) {
+            if (stat.count() > 0 && isDataPage(stat.pageType())) {
+                counts.merge(stat.encoding(), stat.count(), Integer::sum);
+            }
+        }
+        if (counts.isEmpty()) {
+            List<Encoding> names = dictionaryFirst(dataPages(metaData));
+            if (names.isEmpty()) {
+                return List.of(Strings.ABSENT_VALUE);
+            }
+            List<String> lines = new ArrayList<>(names.size());
+            for (Encoding encoding : names) {
+                lines.add(encoding.name());
+            }
+            return lines;
+        }
+        List<Encoding> encodings = dictionaryFirst(counts.keySet());
+        int[] pages = new int[encodings.size()];
+        int nameWidth = 0;
+        for (int i = 0; i < encodings.size(); i++) {
+            pages[i] = counts.get(encodings.get(i));
+            nameWidth = Math.max(nameWidth, encodings.get(i).name().length());
+        }
+        int[] shares = shares(pages);
+        List<String> lines = new ArrayList<>(encodings.size());
+        for (int i = 0; i < encodings.size(); i++) {
+            lines.add(Strings.padRight(encodings.get(i).name(), nameWidth)
+                    + Fmt.fmt("  %,d ", pages[i])
+                    + (pages[i] == 1 ? "page" : "pages")
+                    + "  (" + (shares[i] == 0 ? "<1" : String.valueOf(shares[i])) + "%)");
+        }
+        return lines;
+    }
+
+    /// The dictionary's cardinality: its entry count against the values it
+    /// could hold an entry for, and the share that makes.
+    ///
+    /// The share separates a dictionary that pays for itself from one that is a
+    /// verbatim second copy of the column. At 100% every value is distinct, so
+    /// the values are stored once in the dictionary page and once more as a
+    /// stream of distinct indices, and no codec undoes the second copy — the
+    /// indices are high-entropy by construction.
+    ///
+    /// @param entries distinct values the dictionary holds; not negative
+    /// @param values values it could hold an entry for — the present-value
+    ///        count where that is known, since nulls never reach a dictionary;
+    ///        greater than zero
+    public static String cardinality(long entries, long values) {
+        if (entries < 0 || values <= 0) {
+            throw new IllegalArgumentException(
+                    "Cardinality needs a known entry count and at least one value, got " + entries + " entries for " + values + " values");
+        }
+        return Fmt.fmt("%,d %s for %,d values  (%s)", entries, entries == 1 ? "entry" : "entries", values,
+                percentage(entries, values));
+    }
+
+    private static List<Encoding> dictionaryFirst(Collection<Encoding> encodings) {
+        List<Encoding> ordered = new ArrayList<>(encodings.size());
+        for (Encoding encoding : new TreeSet<>(encodings)) {
+            if (isDictionary(encoding)) {
+                ordered.add(encoding);
+            }
+        }
+        for (Encoding encoding : new TreeSet<>(encodings)) {
+            if (!isDictionary(encoding)) {
+                ordered.add(encoding);
+            }
+        }
+        return ordered;
+    }
+
+    private static boolean isDictionary(Encoding encoding) {
+        return encoding == Encoding.PLAIN_DICTIONARY || encoding == Encoding.RLE_DICTIONARY;
+    }
+
+    /// Whole-percent shares of the total by largest remainder, so that they
+    /// add up to 100 where rounding each on its own could give 99 or 101. A tie
+    /// goes to the entry listed first.
+    private static int[] shares(int[] pages) {
+        long total = 0;
+        for (int count : pages) {
+            total += count;
+        }
+        int[] shares = new int[pages.length];
+        long[] remainders = new long[pages.length];
+        long assigned = 0;
+        for (int i = 0; i < pages.length; i++) {
+            long scaled = 100L * pages[i];
+            shares[i] = Math.toIntExact(scaled / total);
+            remainders[i] = scaled % total;
+            assigned += shares[i];
+        }
+        for (long left = 100 - assigned; left > 0; left--) {
+            int largest = 0;
+            for (int i = 1; i < pages.length; i++) {
+                if (remainders[i] > remainders[largest]) {
+                    largest = i;
+                }
+            }
+            shares[largest]++;
+            remainders[largest] = -1;
+        }
+        return shares;
+    }
+
+    private static boolean isDataPage(PageType pageType) {
+        return pageType == PageType.DATA_PAGE || pageType == PageType.DATA_PAGE_V2;
     }
 
     /// How many distinct values the chunk's dictionary holds, or -1 when the

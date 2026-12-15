@@ -22,6 +22,7 @@ import dev.hardwood.metadata.PageType;
 import dev.hardwood.metadata.PhysicalType;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// Built from hand-assembled `encoding_stats` rather than a fixture: the
 /// interesting shapes — a dictionary abandoned mid-chunk, a chunk with no page
@@ -60,9 +61,6 @@ class EncodingsTest {
                 List.of(Encoding.RLE, Encoding.PLAIN, Encoding.RLE_DICTIONARY));
 
         assertThat(label(chunk)).isEqualTo("PLAIN+DICT");
-        // Nothing to add: the declared list is where the label came from, so
-        // `dive` has no second row to show beside it.
-        assertThat(Encodings.hasEncodingStats(chunk)).isFalse();
     }
 
     /// A chunk declaring nothing but the level encodings leaves the set empty,
@@ -83,12 +81,6 @@ class EncodingsTest {
                 stat(PageType.DATA_PAGE, Encoding.RLE_DICTIONARY, 10),
                 stat(PageType.DATA_PAGE, Encoding.BYTE_STREAM_SPLIT, 0))))
                 .isEqualTo("DICT");
-    }
-
-    @Test
-    void encodingStatsArePresentWhenTheWriterRecordedThem() {
-        assertThat(Encodings.hasEncodingStats(
-                chunkEncodedAs(stat(PageType.DATA_PAGE, Encoding.PLAIN, 1)))).isTrue();
     }
 
     /// The whole point of the figure: `DICT` alone reads the same for a
@@ -141,6 +133,65 @@ class EncodingsTest {
                 .isEqualTo("PLAIN+DICT");
         assertThat(Encodings.label(List.of(Encoding.PLAIN, Encoding.RLE_DICTIONARY)))
                 .isEqualTo("PLAIN+DICT");
+    }
+
+    @Test
+    void dataPageLinesPutTheDictionaryFirstWithPageCountsAndShares() {
+        ColumnMetaData chunk = chunkEncodedAs(
+                stat(PageType.DICTIONARY_PAGE, Encoding.PLAIN, 1),
+                stat(PageType.DATA_PAGE, Encoding.PLAIN, 2),
+                stat(PageType.DATA_PAGE, Encoding.RLE_DICTIONARY, 5),
+                stat(PageType.DATA_PAGE_V2, Encoding.PLAIN, 1),
+                stat(PageType.DATA_PAGE, Encoding.DELTA_BINARY_PACKED, 0));
+
+        assertThat(Encodings.dataPageLines(chunk)).containsExactly(
+                "RLE_DICTIONARY  5 pages  (63%)",
+                "PLAIN           3 pages  (37%)");
+    }
+
+    @Test
+    void dataPageLinesMarkATinyShareAsBelowOnePercent() {
+        ColumnMetaData chunk = chunkEncodedAs(
+                stat(PageType.DATA_PAGE, Encoding.RLE_DICTIONARY, 999),
+                stat(PageType.DATA_PAGE, Encoding.PLAIN, 1));
+
+        assertThat(Encodings.dataPageLines(chunk)).containsExactly(
+                "RLE_DICTIONARY  999 pages  (100%)",
+                "PLAIN           1 page  (<1%)");
+    }
+
+    @Test
+    void dataPageLineSharesAddUpToOneHundredPercent() {
+        ColumnMetaData chunk = chunkEncodedAs(
+                stat(PageType.DATA_PAGE, Encoding.PLAIN, 1),
+                stat(PageType.DATA_PAGE, Encoding.DELTA_BYTE_ARRAY, 1),
+                stat(PageType.DATA_PAGE, Encoding.RLE_DICTIONARY, 1));
+
+        assertThat(Encodings.dataPageLines(chunk)).containsExactly(
+                "RLE_DICTIONARY    1 page  (34%)",
+                "PLAIN             1 page  (33%)",
+                "DELTA_BYTE_ARRAY  1 page  (33%)");
+    }
+
+    @Test
+    void dataPageLinesWithoutEncodingStatsNameTheDeclaredEncodings() {
+        assertThat(Encodings.dataPageLines(chunkDeclaring(List.of(Encoding.PLAIN, Encoding.RLE, Encoding.RLE_DICTIONARY))))
+                .containsExactly("RLE_DICTIONARY", "PLAIN");
+        assertThat(Encodings.dataPageLines(chunkDeclaring(List.of(Encoding.RLE)))).containsExactly("—");
+    }
+
+    @Test
+    void cardinalityGivesTheCountsAndTheirShare() {
+        assertThat(Encodings.cardinality(503, 4_000)).isEqualTo("503 entries for 4,000 values  (13%)");
+        assertThat(Encodings.cardinality(150, 150)).isEqualTo("150 entries for 150 values  (100%)");
+        assertThat(Encodings.cardinality(1, 1_000)).isEqualTo("1 entry for 1,000 values  (<1%)");
+    }
+
+    @Test
+    void cardinalityRejectsAnUnknownEntryCount() {
+        assertThatThrownBy(() -> Encodings.cardinality(-1, 10))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Cardinality needs a known entry count and at least one value, got -1 entries for 10 values");
     }
 
     private static String label(ColumnMetaData chunk) {

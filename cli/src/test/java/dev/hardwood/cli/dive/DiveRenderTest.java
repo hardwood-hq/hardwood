@@ -966,34 +966,57 @@ class DiveRenderTest {
         assertThat(frame.contains("Records")).isFalse();
     }
 
-    /// `dive` and `hardwood inspect columns` must name the same encoding for
-    /// the same chunk. Both read `encoding_stats`, so both say what the data
-    /// pages use rather than repeating the flat list, which carries the
-    /// dictionary page and the RLE level streams too.
+    /// The encoding row names what the data pages use, read from
+    /// `encoding_stats`, and the dictionary row carries the cardinality: every
+    /// value distinct, so the dictionary is a second copy of the column, which
+    /// the encoding on its own cannot say. The declared list is not repeated.
     @Test
-    void columnChunkDetailNamesTheDataPageEncodingAndTheDeclaredList() throws Exception {
+    void columnChunkDetailNamesTheDataPageEncodingAndTheDictionary() throws Exception {
         RenderHarness.RenderedFrame frame = renderSizeStatistics("names.primary", false);
 
         assertThat(frame.contains("Encoding")).isTrue();
-        // Every value distinct, so the dictionary is a second copy of the
-        // column — the one thing `DICT` on its own cannot say.
-        assertThat(frame.contains("DICT 100%")).isTrue();
-        assertThat(frame.contains("150 entries for 150 values")).isTrue();
-        assertThat(frame.contains("Chunk encodings")).isTrue();
+        assertThat(frame.contains("150 entries for 150 values  (100%)")).isTrue();
+        assertThat(frame.contains("Chunk encodings")).isFalse();
     }
 
-    /// Without `encoding_stats` the declared list is where the label came
-    /// from, so showing it a second time would restate the row above it.
+    /// Without `encoding_stats` the encoding row names the declared encodings,
+    /// with no page counts to give.
     @Test
-    void columnChunkDetailDropsTheDeclaredListWithoutEncodingStats() throws Exception {
+    void columnChunkDetailNamesTheDeclaredEncodingsWithoutEncodingStats() throws Exception {
         Path path = TestResources.path("/geospatial_e2e_test.parquet");
         try (ParquetModel plainModel = ParquetModel.open(InputFile.of(path), path.toString())) {
             RenderHarness.RenderedFrame frame = RenderHarness.render(AREA,
                     new ScreenState.ColumnChunkDetail(0, columnIndexOf(plainModel, "city_name"),
                             ScreenState.ColumnChunkDetail.Pane.FACTS, 0, true, false), plainModel);
 
-            assertThat(frame.contains("Encoding")).isTrue();
-            assertThat(frame.contains("Chunk encodings")).isFalse();
+            String encodingLine = frame.firstLineContaining("   Encoding  ");
+            assertThat(encodingLine).isNotNull().doesNotContain("page");
+        }
+    }
+
+    /// A chunk that fell back from dictionary to plain lists each encoding on a
+    /// line of its own with its page count, the dictionary first, and the
+    /// dictionary's cardinality on its own row, all within the facts pane of a
+    /// 120-column terminal. The declared list does not follow.
+    @Test
+    void columnChunkDetailListsTheEncodingsOfAChunkThatFellBack() throws Exception {
+        Path path = TestResources.path("/dict_plain_fallback.parquet");
+        try (ParquetModel fallbackModel = ParquetModel.open(InputFile.of(path), path.toString())) {
+            int labelCol = columnIndexOf(fallbackModel, "label");
+            RenderHarness.RenderedFrame frame = RenderHarness.render(new Rect(0, 0, 120, 34),
+                    new ScreenState.ColumnChunkDetail(0, labelCol,
+                            ScreenState.ColumnChunkDetail.Pane.FACTS, 0, true, false), fallbackModel);
+
+            List<String> facts = frame.lines().stream()
+                    .filter(line -> line.startsWith("│"))
+                    .map(line -> line.substring(1, line.indexOf('│', 1)).stripTrailing())
+                    .toList();
+            assertThat(facts).containsSubsequence(
+                    "   Codec               UNCOMPRESSED",
+                    "   Encoding            RLE_DICTIONARY  5 pages  (63%)",
+                    "                       PLAIN           3 pages  (37%)",
+                    "   Dictionary          503 entries for 4,000 values  (13%)",
+                    "   Size statistics     chunk only");
         }
     }
 
