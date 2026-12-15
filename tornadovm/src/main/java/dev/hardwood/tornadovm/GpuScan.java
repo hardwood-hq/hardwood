@@ -8,6 +8,7 @@
 package dev.hardwood.tornadovm;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -137,7 +138,8 @@ public final class GpuScan implements AutoCloseable {
     /// Moves to the next row group and decodes it.
     ///
     /// @return `false` once every row group has been read
-    public boolean next() {
+    /// @throws IOException if reading a file of the scan fails
+    public boolean next() throws IOException {
         requireOpen();
         if (next >= plan.units().size()) {
             table = null;
@@ -145,7 +147,7 @@ public final class GpuScan implements AutoCloseable {
         }
         while (nextStaged < plan.units().size() && nextStaged <= next + depth) {
             ScanPlan.Unit unit = plan.units().get(nextStaged++);
-            ahead.add(CompletableFuture.supplyAsync(() -> stage(unit), staging));
+            ahead.add(CompletableFuture.supplyAsync(() -> stageUnchecked(unit), staging));
         }
         Staged staged = join(ahead.poll());
         next++;
@@ -180,7 +182,17 @@ public final class GpuScan implements AutoCloseable {
     private record Staged(ScanPlan.Unit unit, List<StagedChunk> device, DecodedChunk[] host) {
     }
 
-    private Staged stage(ScanPlan.Unit unit) {
+    /// [#stage] for a staging task, whose `IOException` [#join] unwraps.
+    private Staged stageUnchecked(ScanPlan.Unit unit) {
+        try {
+            return stage(unit);
+        }
+        catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private Staged stage(ScanPlan.Unit unit) throws IOException {
         List<StagedChunk> chunks = options.decoder() == GpuScanOptions.Decoder.HOST
                 ? List.of()
                 : ChunkStager.stage(context, plan, unit);
@@ -197,7 +209,7 @@ public final class GpuScan implements AutoCloseable {
         return new Staged(unit, device, host);
     }
 
-    private DeviceTable decode(Staged staged) {
+    private DeviceTable decode(Staged staged) throws IOException {
         int rows = Math.toIntExact(staged.unit().rowGroup().numRows());
         List<ColumnSchema> deviceColumns = deviceColumns(plan);
         // a column the device decodes in one row group may need the host in another (its
@@ -258,11 +270,14 @@ public final class GpuScan implements AutoCloseable {
         }
     }
 
-    private static Staged join(CompletableFuture<Staged> future) {
+    private static Staged join(CompletableFuture<Staged> future) throws IOException {
         try {
             return future.join();
         }
         catch (CompletionException e) {
+            if (e.getCause() instanceof UncheckedIOException io) {
+                throw io.getCause();
+            }
             if (e.getCause() instanceof RuntimeException runtime) {
                 throw runtime;
             }

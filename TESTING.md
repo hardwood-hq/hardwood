@@ -27,6 +27,8 @@ Everything else is a unit test. Reading a fixture from `src/test/resources` is n
 
 One set of tests meets one of those prerequisites and is still named `*Test`, because it is separated by module rather than by phase: `integration-test` (`hardwood-integration-test`) tests `hardwood-core` as a dependency. It is part of the default reactor, so `./mvnw verify` runs it on the build JDK. CI runs it on its own, against `hardwood-core` installed from an earlier step, on the Java 21 baseline the JAR claims to support and across libdeflate and Vector API availability. It needs no daemon and no binary, and `-DskipITs` does not skip it.
 
+The tests of `hardwood-tornadovm` need a TornadoVM SDK and a device it drives, and are named `*Test` for the same reason: the module, and with it its tests, is built only under the `tornadovm` profile, which an ordinary build does not activate. `./mvnw verify -Ptornadovm` runs them on the SDK named by `TORNADOVM_HOME`, and the cuDF tests among them need `LD_LIBRARY_PATH` to reach RAPIDS libcudf. The GPU benchmarks in `performance-testing/gpu` are built under `-Pperformance-test,tornadovm`.
+
 ### Build wiring
 
 Failsafe's `integration-test` and `verify` goals are bound once, in the parent POM, so every module runs its ITs without repeating the binding. A module needing more than the defaults contributes only a `<configuration>`: `core` points `classesDirectory` at the built JAR, and `cli` passes the system property `native.image.path` so the native ITs can locate the binary.

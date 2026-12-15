@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.tornadovm;
+package dev.hardwood.perf;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -23,23 +23,31 @@ import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.ColumnSchema;
+import dev.hardwood.tornadovm.DeviceColumn;
+import dev.hardwood.tornadovm.DeviceTable;
+import dev.hardwood.tornadovm.GpuScan;
+import dev.hardwood.tornadovm.GpuScanOptions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Times a full scan of the file named by `hardwood.gpu.bench.file` three ways: Hardwood's
+/// Times a full scan of the file named by `perf.scanFile` three ways: Hardwood's
 /// [ColumnReaders] on the CPU, [GpuScan] leaving the values on the device, and [GpuScan] copying
 /// them back. Each way sums every column, so all three read every value; the sums must agree.
-/// Runs only when the property is set, for example:
-/// `./mvnw -Ptornadovm -pl tornadovm test -Dtest=GpuScanBenchmark -Dhardwood.gpu.bench.file=/data/lineitem.parquet`
-@EnabledIfSystemProperty(named = "hardwood.gpu.bench.file", matches = ".+")
-class GpuScanBenchmark {
+/// Runs only when `perf.scanFile` is set, on the TornadoVM SDK named by `TORNADOVM_HOME`:
+///
+/// ```shell
+/// ./mvnw test -Pperformance-test,tornadovm -pl performance-testing/gpu -am \
+///     -Dtest=GpuScanBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false -Dperf.scanFile=/data/lineitem.parquet
+/// ```
+@EnabledIfSystemProperty(named = "perf.scanFile", matches = ".+")
+class GpuScanBenchmarkTest {
 
     private static final int WARMUP = 2;
     private static final int RUNS = 5;
 
     @Test
     void scan() throws IOException {
-        Path file = Path.of(System.getProperty("hardwood.gpu.bench.file"));
+        Path file = Path.of(System.getProperty("perf.scanFile"));
         List<String> columns = columns(file);
         System.out.printf("file %s, columns %s%n", file, columns);
         long[] cpu = time("cpu   ColumnReaders, sum on host", () -> cpuSums(file, columns));

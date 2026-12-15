@@ -46,7 +46,8 @@ public final class ChunkStager {
     /// for them. Called off the pool.
     ///
     /// @return the staged chunks, in projection order
-    public static List<StagedChunk> stage(HardwoodContextImpl context, ScanPlan plan, ScanPlan.Unit unit) {
+    public static List<StagedChunk> stage(HardwoodContextImpl context, ScanPlan plan, ScanPlan.Unit unit)
+            throws IOException {
         List<CompletableFuture<StagedChunk>> futures = new ArrayList<>(plan.columns().size());
         for (int i = 0; i < plan.columns().size(); i++) {
             ColumnSchema column = plan.columns().get(i);
@@ -89,17 +90,23 @@ public final class ChunkStager {
     /// Decodes column `columnIndex` of `unit` on the host as [#decode(InputFile, ColumnSchema,
     /// ColumnChunk, HardwoodContextImpl, DecodeBuffers)] does, as a task of `context`'s pool, and
     /// waits for it. Called off the pool.
-    public static DecodedChunk decode(HardwoodContextImpl context, ScanPlan plan, ScanPlan.Unit unit, int columnIndex) {
+    public static DecodedChunk decode(HardwoodContextImpl context, ScanPlan plan, ScanPlan.Unit unit, int columnIndex)
+            throws IOException {
         ColumnSchema column = plan.columns().get(columnIndex);
         ColumnChunk chunk = unit.rowGroup().columns().get(unit.columnOrdinals()[columnIndex]);
-        return context.decode(buffers -> {
-            try {
-                return decode(unit.file(), column, chunk, context, buffers);
-            }
-            catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        });
+        try {
+            return context.decode(buffers -> {
+                try {
+                    return decode(unit.file(), column, chunk, context, buffers);
+                }
+                catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        }
+        catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
     }
 
     /// Decodes `chunk`, the chunk of a flat fixed-width or `BOOLEAN` column, on the host as a read
@@ -196,14 +203,14 @@ public final class ChunkStager {
         return dictionary;
     }
 
-    private static StagedChunk join(CompletableFuture<StagedChunk> future) {
+    private static StagedChunk join(CompletableFuture<StagedChunk> future) throws IOException {
         try {
             return future.join();
         }
         catch (CompletionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof IOException io) {
-                throw new UncheckedIOException(io);
+                throw io;
             }
             if (cause instanceof RuntimeException runtime) {
                 throw runtime;

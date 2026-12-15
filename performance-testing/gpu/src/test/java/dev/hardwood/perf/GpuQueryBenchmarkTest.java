@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.tornadovm;
+package dev.hardwood.perf;
 
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
@@ -27,6 +27,11 @@ import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
+import dev.hardwood.tornadovm.Aggregate;
+import dev.hardwood.tornadovm.AggregateResult;
+import dev.hardwood.tornadovm.GpuAggregation;
+import dev.hardwood.tornadovm.GpuScanOptions;
+import dev.hardwood.tornadovm.PreparedAggregation;
 
 import static dev.hardwood.reader.FilterPredicate.and;
 import static dev.hardwood.reader.FilterPredicate.gtEq;
@@ -34,12 +39,19 @@ import static dev.hardwood.reader.FilterPredicate.lt;
 import static dev.hardwood.reader.FilterPredicate.ltEq;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Times TPC-H Q6 over the `lineitem` file named by `hardwood.gpu.bench.file` (DECIMAL columns of
+/// Times TPC-H Q6 over the `lineitem` file named by `perf.scanFile` (DECIMAL columns of
 /// scale 2, as DuckDB writes them): on the CPU through Hardwood's filtered [ColumnReaders], on the
 /// CPU over unfiltered readers with the filter in a loop, and on the device through
-/// [GpuAggregation]. The three revenues must agree.
-@EnabledIfSystemProperty(named = "hardwood.gpu.bench.file", matches = ".+")
-class GpuQueryBenchmark {
+/// [GpuAggregation], staging with Hardwood and reading with cuDF, each also prepared once. The
+/// revenues must agree. `perf.threads` sets the threads of the Hardwood context (the processors by
+/// default). Runs only when `perf.scanFile` is set, on the TornadoVM SDK named by `TORNADOVM_HOME`:
+///
+/// ```shell
+/// ./mvnw test -Pperformance-test,tornadovm -pl performance-testing/gpu -am \
+///     -Dtest=GpuQueryBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false -Dperf.scanFile=/data/lineitem.parquet
+/// ```
+@EnabledIfSystemProperty(named = "perf.scanFile", matches = ".+")
+class GpuQueryBenchmarkTest {
 
     private static final int WARMUP = 2;
     private static final int RUNS = 5;
@@ -53,7 +65,7 @@ class GpuQueryBenchmark {
 
     @Test
     void q6() throws IOException {
-        Path file = Path.of(System.getProperty("hardwood.gpu.bench.file"));
+        Path file = Path.of(System.getProperty("perf.scanFile"));
         long filtered = time("cpu   Q6, Hardwood filtered ColumnReaders", () -> cpuFiltered(file));
         long looped = time("cpu   Q6, unfiltered ColumnReaders + loop", () -> cpuLoop(file));
         long kernels = time("gpu   Q6, Hardwood staging + TornadoVM kernels",
@@ -72,7 +84,7 @@ class GpuQueryBenchmark {
     }
 
     /// The threads of the Hardwood context each query runs on, the processors by default.
-    private static final int THREADS = Integer.getInteger("hardwood.gpu.bench.threads",
+    private static final int THREADS = Integer.getInteger("perf.threads",
             Runtime.getRuntime().availableProcessors());
 
     private static long time(String label, Query query) throws IOException {

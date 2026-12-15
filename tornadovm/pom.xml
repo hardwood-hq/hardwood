@@ -33,7 +33,6 @@
   <properties>
     <!-- TornadoVM's jdk22plus artifacts are Java 22 class files -->
     <maven.compiler.release>22</maven.compiler.release>
-    <tornadovm.version>8.3.1-jdk22plus-dev</tornadovm.version>
     <tornadovm.home>${env.TORNADOVM_HOME}</tornadovm.home>
     <!-- The SDK's argument file template is expanded against a copy of its module directory
          without the JUnit jars of its own test suite: on the module path they would be bound as
@@ -119,6 +118,29 @@
 
   <build>
     <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-clean-plugin</artifactId>
+        <executions>
+          <!-- The copy of the SDK's modules below only adds files, so a build against another SDK
+               would leave two versions of a module on the module path -->
+          <execution>
+            <id>clean-tornado-sdk</id>
+            <phase>process-test-resources</phase>
+            <goals>
+              <goal>clean</goal>
+            </goals>
+            <configuration>
+              <excludeDefaultDirectories>true</excludeDefaultDirectories>
+              <filesets>
+                <fileset>
+                  <directory>${project.build.directory}/tornado-sdk</directory>
+                </fileset>
+              </filesets>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-resources-plugin</artifactId>
