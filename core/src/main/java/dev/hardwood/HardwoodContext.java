@@ -31,6 +31,10 @@ import dev.hardwood.writer.ParquetFileWriter;
 ///
 /// A context created by the caller is closed by the caller, after every reader and writer
 /// using it.
+///
+/// This interface is not meant to be implemented outside Hardwood. Obtain a context from
+/// [#create()], [#create(int)] or [#builder()]; the readers and writers reject any other
+/// implementation with an [IllegalArgumentException].
 public interface HardwoodContext extends AutoCloseable {
 
     /// Get the executor service for parallel operations.
@@ -81,6 +85,8 @@ public interface HardwoodContext extends AutoCloseable {
     }
 
     /// Builder for a [HardwoodContext].
+    ///
+    /// This interface is not meant to be implemented outside Hardwood.
     @Experimental
     interface Builder {
 

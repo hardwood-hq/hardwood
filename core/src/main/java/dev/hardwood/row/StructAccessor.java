@@ -31,6 +31,8 @@ import java.util.UUID;
 /// stateful, mutable view over the current row) and [PqStruct] (a flyweight
 /// over a nested struct position).
 ///
+/// This interface is not meant to be implemented outside Hardwood.
+///
 /// @see PqStruct
 /// @see dev.hardwood.reader.RowReader
 public interface StructAccessor extends FieldAccessor {

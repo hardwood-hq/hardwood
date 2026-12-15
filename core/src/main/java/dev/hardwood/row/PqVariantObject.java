@@ -27,6 +27,8 @@ package dev.hardwood.row;
 /// Variant-specific complex navigation uses [#getObject(String)] and
 /// [#getArray(String)], not the Parquet-schema-typed `getStruct` / `getList` /
 /// `getMap` (which are not exposed here).
+///
+/// This interface is not meant to be implemented outside Hardwood.
 public interface PqVariantObject extends FieldAccessor {
 
     /// Get a field's value as a [PqVariant]. A field holding a Variant `NULL` is returned as a

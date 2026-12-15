@@ -21,6 +21,8 @@ import java.util.NoSuchElementException;
 ///     }
 /// }
 /// ```
+///
+/// This interface is not meant to be implemented outside Hardwood.
 public interface PqVariantArray extends Iterable<PqVariant> {
 
     /// Number of elements in the array.

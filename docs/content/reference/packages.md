@@ -17,6 +17,8 @@ API annotated `@Experimental`, such as `ColumnReader` and `RowWriter`, may chang
 
 Always build values through the provided factory methods and builders; the canonical constructors of public records are not part of the public API. Reading a record through its accessors and matching on its type (`case LogicalType.DecimalType decimal`) are compatible like the rest of the public API. A minor release may add or restructure a record's components, keeping its accessors: code deconstructing a record (`case LogicalType.DecimalType(int precision, int scale)`) may then need adjusting, and what the record's `equals` compares changes with its components.
 
+An interface whose JavaDoc says it is not meant to be implemented outside Hardwood, such as `PqStruct`, `PqMap`, `StructAccessor`, `RowReader` or `HardwoodContext`, may gain methods in a minor release. Obtain its instances from Hardwood; a reader or writer handed a `HardwoodContext` of the caller's own throws `IllegalArgumentException`.
+
 A sealed interface may gain subtypes, and an enum constants, in a minor release. An exhaustive `switch` over one of them without a `default` branch then fails to compile until it handles the new case.
 
 | Package | Visibility | Purpose |

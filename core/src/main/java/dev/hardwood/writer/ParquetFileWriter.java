@@ -18,7 +18,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -266,6 +265,8 @@ public final class ParquetFileWriter implements Closeable {
     ///         as a `MAP` whose key is not `REQUIRED`, or a column the writer cannot write: a `FIXED_LEN_BYTE_ARRAY` without a positive length, or an annotation
     ///         its physical type cannot carry or no value can be written for
     /// @throws NullPointerException if `context` is `null`
+    /// @throws IllegalArgumentException if `context` is not one [HardwoodContext#create()],
+    ///         [HardwoodContext#create(int)] or [HardwoodContext#builder()] made
     public static ParquetFileWriter create(OutputFile out, FileSchema schema, HardwoodContext context)
             throws IOException {
         return create(out, schema, context, WriterConfig.defaults());
@@ -292,9 +293,11 @@ public final class ParquetFileWriter implements Closeable {
     ///         policy names a column the schema does not have, or one its physical type cannot carry;
     ///         or a Bloom filter names a column the schema does not have, or a `BOOLEAN` column
     /// @throws NullPointerException if `context` is `null`
+    /// @throws IllegalArgumentException if `context` is not one [HardwoodContext#create()],
+    ///         [HardwoodContext#create(int)] or [HardwoodContext#builder()] made
     public static ParquetFileWriter create(OutputFile out, FileSchema schema, HardwoodContext context,
             WriterConfig config) throws IOException {
-        HardwoodContextImpl impl = (HardwoodContextImpl) Objects.requireNonNull(context, "context");
+        HardwoodContextImpl impl = HardwoodContextImpl.of(context);
         return create(out, schema, config, impl, () -> new CompressorFactory().getCompressor(config.compression().codec(), config.compression().level()));
     }
 
@@ -314,7 +317,7 @@ public final class ParquetFileWriter implements Closeable {
     /// failing on a pool thread.
     static ParquetFileWriter create(OutputFile out, FileSchema schema, HardwoodContext context,
             WriterConfig config, Compressor compressor) throws IOException {
-        return create(out, schema, config, (HardwoodContextImpl) context, () -> compressor);
+        return create(out, schema, config, HardwoodContextImpl.of(context), () -> compressor);
     }
 
     /// Resolves the compressor through a supplier rather than taking one, so the codec and its

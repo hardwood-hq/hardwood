@@ -306,7 +306,7 @@ public class ParquetFileReader implements Closeable {
     /// all files (see **Ownership** above); the caller retains ownership of the
     /// context.
     public static ParquetFileReader openAll(List<? extends InputFile> inputFiles, HardwoodContext context) throws IOException {
-        return openInternal(inputFiles, (HardwoodContextImpl) context, ReaderConfig.defaults(), false);
+        return openInternal(inputFiles, HardwoodContextImpl.of(context), ReaderConfig.defaults(), false);
     }
 
     /// Open multiple Parquet files with a shared context and an explicit
@@ -314,7 +314,7 @@ public class ParquetFileReader implements Closeable {
     /// the caller retains ownership of the context.
     public static ParquetFileReader openAll(List<? extends InputFile> inputFiles, HardwoodContext context,
                                             ReaderConfig readerConfig) throws IOException {
-        return openInternal(inputFiles, (HardwoodContextImpl) context, readerConfig, false);
+        return openInternal(inputFiles, HardwoodContextImpl.of(context), readerConfig, false);
     }
 
     /// Opens the reader, or closes every input file and an owned context before

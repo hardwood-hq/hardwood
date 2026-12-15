@@ -22,6 +22,8 @@ import java.util.UUID;
 /// Complex Parquet-only accessors (`getStruct` / `getList` / `getMap`) live on
 /// [StructAccessor]. Variant-specific accessors (`getObject` / `getArray`) live
 /// on [PqVariantObject].
+///
+/// This interface is not meant to be implemented outside Hardwood.
 public interface FieldAccessor {
 
     // ==================== Primitive Types ====================
