@@ -61,11 +61,15 @@ public class Hardwood implements AutoCloseable {
     /// this instance is closed, so the same context — and its thread pool — can
     /// be reused for later reads and shared with standalone [ParquetFileReader]s
     /// opened via [ParquetFileReader#open(InputFile, HardwoodContext)].
+    ///
+    /// @throws IllegalArgumentException if `context` is `null`, or is not one
+    ///         [HardwoodContext#create()], [HardwoodContext#create(int)] or
+    ///         [HardwoodContext#builder()] made
     public static Hardwood create(HardwoodContext context) {
         if (context == null) {
             throw new IllegalArgumentException("context must not be null");
         }
-        return new Hardwood((HardwoodContextImpl) context, false);
+        return new Hardwood(HardwoodContextImpl.of(context), false);
     }
 
     /// Open a single Parquet file. The file is opened immediately and

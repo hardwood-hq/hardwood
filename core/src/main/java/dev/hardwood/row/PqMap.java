@@ -33,6 +33,8 @@ import java.util.UUID;
 /// after the reader moves on and keep reading their own row; while one is
 /// reachable, the values of every projected column in that batch stay in memory.
 /// To keep a few maps of many rows, copy their entries out instead.
+///
+/// This interface is not meant to be implemented outside Hardwood.
 public interface PqMap {
 
     /// Get all entries in this map.
@@ -153,6 +155,8 @@ public interface PqMap {
     /// logical types are well-defined as keys but vanishingly rare in
     /// practice — they fall back to [#getKey] (decoded) and [#getRawKey] (raw)
     /// rather than each having a dedicated typed accessor.
+    ///
+    /// This interface is not meant to be implemented outside Hardwood.
     interface Entry {
 
         // ==================== Key Accessors - Primitives ====================

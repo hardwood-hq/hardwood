@@ -34,6 +34,8 @@ import java.util.UUID;
 /// bytes: it can be held after the reader moves on and keeps no other values in
 /// memory.
 ///
+/// This interface is not meant to be implemented outside Hardwood.
+///
 /// @see <a href="https://github.com/apache/parquet-format/blob/master/VariantEncoding.md">Parquet Variant Encoding</a>
 public interface PqVariant {
 

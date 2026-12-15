@@ -33,5 +33,7 @@ package dev.hardwood.row;
 ///     for (PqStruct item : items.structs()) { ... }
 /// }
 /// ```
+///
+/// This interface is not meant to be implemented outside Hardwood.
 public interface PqStruct extends StructAccessor {
 }

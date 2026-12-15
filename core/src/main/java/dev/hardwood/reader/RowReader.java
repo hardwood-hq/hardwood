@@ -36,6 +36,8 @@ import dev.hardwood.row.StructAccessor;
 ///     }
 /// }
 /// ```
+///
+/// This interface is not meant to be implemented outside Hardwood.
 public interface RowReader extends StructAccessor, Closeable {
 
     /// Check if there are more rows to read.

@@ -104,6 +104,20 @@ public class HardwoodContextImpl implements HardwoodContext {
         this.metadataSource = metadataSource;
     }
 
+    /// Returns `context` as the implementation every reader and writer runs on.
+    ///
+    /// @throws NullPointerException if `context` is `null`
+    /// @throws IllegalArgumentException if `context` is a user's own implementation of
+    ///         [HardwoodContext], which no reader or writer can run on
+    public static HardwoodContextImpl of(HardwoodContext context) {
+        Objects.requireNonNull(context, "context");
+        if (context instanceof HardwoodContextImpl impl) {
+            return impl;
+        }
+        throw new IllegalArgumentException("HardwoodContext is not meant to be implemented outside Hardwood; "
+                + "obtain one from HardwoodContext.create() or HardwoodContext.builder()");
+    }
+
     /// Create a new context with a thread pool sized to available processors.
     public static HardwoodContextImpl create() {
         return create(Runtime.getRuntime().availableProcessors());
