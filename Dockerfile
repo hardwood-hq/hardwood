@@ -115,9 +115,9 @@ ENV PATH="$JAVA_HOME/bin:$PATH"
 # native binary alongside a lib/ of codec .so files it resolves relative to its
 # real path, so keep them together under /opt and symlink only the launcher. The archive is pinned
 # by version and SHA-256; tools/release/update-dev-container.sh sets both after each latest release.
-ARG HARDWOOD_CLI_VERSION=1.1.0.CR1
-ARG HARDWOOD_CLI_SHA256_X86_64=cbae1eb81e19076158a0761ac12ed7191634d68d2ba487ae9380823da72b3b4f
-ARG HARDWOOD_CLI_SHA256_AARCH64=8d93281b48b9b85a672f230046f605426576faac89f27fcfa16dfcd3a1b7edb5
+ARG HARDWOOD_CLI_VERSION=1.1.0.CR2
+ARG HARDWOOD_CLI_SHA256_X86_64=03e2acde5a366fa5282a3e0b2b430dce646771e975ac1265e15a93e7288be296
+ARG HARDWOOD_CLI_SHA256_AARCH64=30bf7019235935fdf2677bebbe260710f4d502a29f029337f76e7504e1fa9bbb
 RUN arch="$(uname -m)" \
     && case "$arch" in \
       x86_64) sha256="$HARDWOOD_CLI_SHA256_X86_64" ;; \
