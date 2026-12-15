@@ -114,7 +114,7 @@ ENV PATH="$JAVA_HOME/bin:$PATH"
 # Install the Hardwood CLI from a tagged GitHub release. The tarball ships the
 # native binary alongside a lib/ of codec .so files it resolves relative to its
 # real path, so keep them together under /opt and symlink only the launcher. The archive is pinned
-# by version and SHA-256, the sums taken from the release's checksums_sha256.txt.
+# by version and SHA-256; tools/release/update-dev-container.sh sets both after each latest release.
 ARG HARDWOOD_CLI_VERSION=1.1.0.CR1
 ARG HARDWOOD_CLI_SHA256_X86_64=cbae1eb81e19076158a0761ac12ed7191634d68d2ba487ae9380823da72b3b4f
 ARG HARDWOOD_CLI_SHA256_AARCH64=8d93281b48b9b85a672f230046f605426576faac89f27fcfa16dfcd3a1b7edb5

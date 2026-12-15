@@ -100,6 +100,7 @@ The user checks in the UI:
 The dev container runs agent sessions that hold a GitHub token.
 
 - Hand-pinned tools in the `Dockerfile` (`*_VERSION` build args) are current; Dependabot only updates its `FROM` line.
+- `HARDWOOD_CLI_VERSION` is the latest GitHub release (`gh release view -R hardwood-hq/hardwood --json tagName`); if it is behind and no open pull request against `main` carries the update, step 5 of `RELEASING.md` was skipped: run `tools/release/update-dev-container.sh <VERSION>` with `--branch` naming a branch that has an open pull request against `main`.
 - Every download is verified: a checksum per architecture (as for actionlint) or a package manager. Flag piped installers (`curl … | bash`) and downloads without a checksum.
 - It runs as root (no `USER`); the compose file grants no extra privileges, mounts no Docker socket and nothing from the host beyond the repository. Report a change to any of these.
 
