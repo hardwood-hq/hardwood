@@ -24,11 +24,19 @@ public record GpuScanOptions(TornadoDevice device, Decoder decoder) {
     /// Where a scan decodes its columns.
     public enum Decoder {
 
-        /// On the device, a column the device cannot decode on the host.
+        /// For a [GpuScan], [#KERNELS]. For a [GpuAggregation], [#CUDF] where cuDF reads every
+        /// column of the files, and [#KERNELS] otherwise.
         AUTO,
 
-        /// On the host only, as Hardwood's own readers decode them; the values are uploaded to the
-        /// device only when a device computation asks for them.
+        /// Hardwood stages each row group and TornadoVM kernels decode it on the device; a column
+        /// the kernels cannot decode is decoded on the host.
+        KERNELS,
+
+        /// cuDF reads the row groups Hardwood keeps, decompressing and decoding them on the device
+        /// (a [GpuAggregation] of local files with TornadoVM's cuDF library).
+        CUDF,
+
+        /// On the host only, as Hardwood's own readers decode them.
         HOST
     }
 

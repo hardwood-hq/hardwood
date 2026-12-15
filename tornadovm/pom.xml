@@ -81,6 +81,14 @@
       <scope>provided</scope>
     </dependency>
 
+    <!-- cuDF's Parquet reader, served by the SDK's native shim where it is built -->
+    <dependency>
+      <groupId>io.github.beehive-lab</groupId>
+      <artifactId>tornado-cudf</artifactId>
+      <version>${tornadovm.version}</version>
+      <scope>provided</scope>
+    </dependency>
+
     <!-- Test dependencies -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
@@ -159,9 +167,11 @@
         <configuration>
           <!-- The tests run on the TornadoVM SDK named by TORNADOVM_HOME: its argument file puts
                TornadoVM on the module path, so the API jar leaves the class path -->
-          <argLine>${test.argLine} -Djava.library.path=${tornadovm.home}/lib @${project.build.directory}/tornado/tornado-argfile.template</argLine>
+          <argLine>${test.argLine} -XX:MaxDirectMemorySize=16g -Djava.library.path=${tornadovm.home}/lib @${project.build.directory}/tornado/tornado-argfile.template</argLine>
           <classpathDependencyExcludes>
             <classpathDependencyExclude>io.github.beehive-lab:tornado-api</classpathDependencyExclude>
+            <classpathDependencyExclude>io.github.beehive-lab:tornado-cudf</classpathDependencyExclude>
+            <classpathDependencyExclude>io.github.beehive-lab:tornado-runtime</classpathDependencyExclude>
           </classpathDependencyExcludes>
           <!-- The argument file's module path starts with the working directory: an empty one -->
           <workingDirectory>${project.build.directory}/tornado-cwd</workingDirectory>

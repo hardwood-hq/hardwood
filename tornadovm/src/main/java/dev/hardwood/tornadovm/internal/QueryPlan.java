@@ -36,9 +36,10 @@ public final class QueryPlan {
     /// @param unsigned whether an integer comparison is unsigned
     /// @param longLiteral the literal of an integer comparison
     /// @param doubleLiteral the literal of a floating-point comparison
-    /// @param set the members of an `IN`: integers, or order keys of floating-point values
+    /// @param longSet the members of an `IN` over an integer column
+    /// @param doubleSet the members of an `IN` over a floating-point column, widened to `double`
     public record Leaf(LeafKind kind, int column, PhysicalType type, int op, boolean unsigned, long longLiteral,
-                       double doubleLiteral, long[] set) {
+                       double doubleLiteral, long[] longSet, double[] doubleSet) {
     }
 
     /// An aggregate over columns `column` and `other` (indexes into [#columns()], -1 for none).
@@ -144,10 +145,10 @@ public final class QueryPlan {
             case ResolvedPredicate.FloatPredicate p -> compare(p.columnIndex(), p.op(), false, 0, p.value(), schema, columns);
             case ResolvedPredicate.DoublePredicate p ->
                     compare(p.columnIndex(), p.op(), false, 0, p.value(), schema, columns);
-            case ResolvedPredicate.IntInPredicate p -> in(p.columnIndex(), longs(p.values()), schema, columns);
-            case ResolvedPredicate.LongInPredicate p -> in(p.columnIndex(), p.values().clone(), schema, columns);
-            case ResolvedPredicate.FloatInPredicate p -> in(p.columnIndex(), floatKeys(p.values()), schema, columns);
-            case ResolvedPredicate.DoubleInPredicate p -> in(p.columnIndex(), doubleKeys(p.values()), schema, columns);
+            case ResolvedPredicate.IntInPredicate p -> in(p.columnIndex(), longs(p.values()), null, schema, columns);
+            case ResolvedPredicate.LongInPredicate p -> in(p.columnIndex(), p.values().clone(), null, schema, columns);
+            case ResolvedPredicate.FloatInPredicate p -> in(p.columnIndex(), null, doubles(p.values()), schema, columns);
+            case ResolvedPredicate.DoubleInPredicate p -> in(p.columnIndex(), null, p.values().clone(), schema, columns);
             case ResolvedPredicate.IsNullPredicate p -> nulls(LeafKind.IS_NULL, p.columnIndex(), schema, columns);
             case ResolvedPredicate.IsNotNullPredicate p -> nulls(LeafKind.IS_NOT_NULL, p.columnIndex(), schema, columns);
             case ResolvedPredicate.EveryNonNullRowPredicate p ->
@@ -161,12 +162,13 @@ public final class QueryPlan {
                                 long longLiteral, double doubleLiteral, FileSchema schema, List<String> columns) {
         ColumnSchema column = flat(schema.getColumn(columnIndex));
         return new Leaf(LeafKind.COMPARE, slot(column, columns), column.type(), op.ordinal(), unsigned, longLiteral,
-                doubleLiteral, null);
+                doubleLiteral, null, null);
     }
 
-    private static Leaf in(int columnIndex, long[] set, FileSchema schema, List<String> columns) {
+    private static Leaf in(int columnIndex, long[] longSet, double[] doubleSet, FileSchema schema,
+                           List<String> columns) {
         ColumnSchema column = flat(schema.getColumn(columnIndex));
-        return new Leaf(LeafKind.IN, slot(column, columns), column.type(), 0, false, 0, 0, set);
+        return new Leaf(LeafKind.IN, slot(column, columns), column.type(), 0, false, 0, 0, longSet, doubleSet);
     }
 
     private static Leaf nulls(LeafKind kind, int columnIndex, FileSchema schema, List<String> columns) {
@@ -175,7 +177,7 @@ public final class QueryPlan {
             throw new IllegalArgumentException("Column '" + column.fieldPath() + "' lies in an optional group: the "
                     + "device tests nulls of top-level columns only");
         }
-        return new Leaf(kind, slot(column, columns), column.type(), 0, false, 0, 0, null);
+        return new Leaf(kind, slot(column, columns), column.type(), 0, false, 0, 0, null, null);
     }
 
     private static AggregateSpec spec(Aggregate aggregate, FileSchema schema, List<String> columns) {
@@ -230,19 +232,11 @@ public final class QueryPlan {
         return longs;
     }
 
-    private static long[] floatKeys(float[] values) {
-        long[] keys = new long[values.length];
+    private static double[] doubles(float[] values) {
+        double[] doubles = new double[values.length];
         for (int i = 0; i < values.length; i++) {
-            keys[i] = QueryKernels.floatKey(values[i]);
+            doubles[i] = values[i];
         }
-        return keys;
-    }
-
-    private static long[] doubleKeys(double[] values) {
-        long[] keys = new long[values.length];
-        for (int i = 0; i < values.length; i++) {
-            keys[i] = QueryKernels.doubleKey(values[i]);
-        }
-        return keys;
+        return doubles;
     }
 }

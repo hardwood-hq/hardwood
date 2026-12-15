@@ -9,12 +9,11 @@ package dev.hardwood.tornadovm.internal;
 
 import java.util.List;
 
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.tornadovm.Aggregate;
 
 /// The running values of a query's aggregates, merged a row group's partials at a time from the
 /// device or the host. A minimum or maximum is held as an order key: the value itself for an
-/// integer column, [QueryKernels#floatKey] or [QueryKernels#doubleKey] for a floating-point one.
+/// integer column, [QueryKernels#doubleKey] of the value widened to `double` for a floating-point one.
 public final class Accumulator {
 
     private final List<QueryPlan.AggregateSpec> specs;
@@ -74,10 +73,6 @@ public final class Accumulator {
         QueryPlan.AggregateSpec spec = specs.get(index);
         if (spec.kind() == Aggregate.Kind.MIN || spec.kind() == Aggregate.Kind.MAX) {
             long key = longs[index];
-            if (spec.type() == PhysicalType.FLOAT) {
-                int bits = (int) key;
-                return Float.intBitsToFloat(bits ^ ((bits >> 31) & 0x7fffffff));
-            }
             return Double.longBitsToDouble(key ^ ((key >> 63) & 0x7fffffffffffffffL));
         }
         return doubles[index];

@@ -53,19 +53,17 @@ public final class DecodeGraph implements AutoCloseable {
         void collect(int rows);
     }
 
-    /// What an [Extension] builds its tasks on.
+    /// What an [Extension] builds its tasks on: a graph whose earlier tasks leave each column's
+    /// values on the device.
     ///
-    /// @param graph the decode graph, its decode tasks added
+    /// @param graph the graph, its producing tasks added
     /// @param scheduler the graph's grid scheduler
     /// @param name the graph's name, which prefixes its tasks' names in `scheduler`
     /// @param kernelContext the kernel context the tasks share
-    /// @param values the decoded values of each column
-    /// @param validity the validity of each column
-    /// @param meta each column's decode metadata ([DeviceKernels]), whose validity flag says
-    ///        whether `validity` was written for the row group
+    /// @param columns where each column's values lie
     /// @param capacity the rows the buffers hold
     public record GraphContext(TaskGraph graph, GridScheduler scheduler, String name, KernelContext kernelContext,
-                               TornadoNativeArray[] values, ByteArray[] validity, IntArray[] meta, int capacity) {
+                               DeviceColumnLayout[] columns, int capacity) {
     }
 
     private static final int BLOCK = 256;
@@ -184,7 +182,11 @@ public final class DecodeGraph implements AutoCloseable {
                 scheduler.addWorkerGrid(name + "." + task, grids[i]);
             }
             if (extension != null) {
-                extension.append(new GraphContext(graph, scheduler, name, context, out, valid, meta, rowCapacity));
+                DeviceColumnLayout[] layouts = new DeviceColumnLayout[n];
+                for (int i = 0; i < n; i++) {
+                    layouts[i] = new DeviceColumnLayout(columns.get(i).type(), out[i], 0, valid[i], 0, meta[i]);
+                }
+                extension.append(new GraphContext(graph, scheduler, name, context, layouts, rowCapacity));
             }
             graph.transferToHost(DataTransferMode.EVERY_EXECUTION, errors);
             ImmutableTaskGraph snapshot = graph.snapshot();

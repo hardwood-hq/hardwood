@@ -10,7 +10,6 @@ package dev.hardwood.tornadovm.internal;
 import java.util.ArrayList;
 import java.util.List;
 
-import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.tornadovm.Aggregate;
 import uk.ac.manchester.tornado.api.KernelContext;
 import uk.ac.manchester.tornado.api.TaskGraph;
@@ -21,17 +20,17 @@ import uk.ac.manchester.tornado.api.types.arrays.DoubleArray;
 import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
 import uk.ac.manchester.tornado.api.types.arrays.IntArray;
 import uk.ac.manchester.tornado.api.types.arrays.LongArray;
-import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 
-/// A query's tasks on the decode graph ([QueryKernels]): its leaves into masks, the masks into a
-/// row selection, and each aggregate into block partials, which alone go back to the host, where
-/// [#collect] merges them into the query's [Accumulator].
+/// A query's tasks on a graph that leaves its columns on the device ([QueryKernels]): its leaves
+/// into masks, the masks into a row selection, and each aggregate into block partials, which alone
+/// go back to the host, where [#collect] merges them into the query's [Accumulator].
 ///
-/// The decode graph's columns are the query's columns ([QueryPlan#columns()]), in that order.
+/// The graph's columns are the query's columns ([QueryPlan#columns()]), in that order, each where
+/// its [DeviceColumnLayout] says, held as its own type or a wider one.
 public final class QueryExtension implements DecodeGraph.Extension {
 
     private final QueryPlan plan;
-    private final Accumulator accumulator;
+    private Accumulator accumulator;
     private final List<WorkerGrid1D> grids = new ArrayList<>();
     private LongArray[] longPartials;
     private DoubleArray[] doublePartials;
@@ -42,13 +41,17 @@ public final class QueryExtension implements DecodeGraph.Extension {
         this.accumulator = accumulator;
     }
 
+    /// Merges the partials of the row groups that follow into `target`.
+    public void accumulateInto(Accumulator target) {
+        this.accumulator = target;
+    }
+
     @Override
     public void append(DecodeGraph.GraphContext context) {
         grids.clear();
         int capacity = context.capacity();
         int blocks = Math.toIntExact(((long) capacity + QueryKernels.BLOCK - 1) / QueryKernels.BLOCK);
         TaskGraph graph = context.graph();
-        KernelContext kc = context.kernelContext();
         int leafCount = plan.leaves().size();
         ByteArray masks = new ByteArray(Math.max(1, (long) leafCount * capacity));
         ByteArray selection = new ByteArray(capacity);
@@ -58,9 +61,9 @@ public final class QueryExtension implements DecodeGraph.Extension {
         for (int l = 0; l < leafCount; l++) {
             appendLeaf(context, l, plan.leaves().get(l), masks, capacity);
         }
-        IntArray rowsMeta = context.meta()[0];
-        scheduled(context, "select", graph.task("select", QueryKernels::select, kc, masks, program,
-                instructions.length / 2, rowsMeta, selection, capacity));
+        IntArray rowsMeta = context.columns()[0].meta();
+        scheduled(context, "select", graph.task("select", QueryKernels::select, context.kernelContext(), masks,
+                program, instructions.length / 2, rowsMeta, selection, capacity));
         int n = plan.aggregates().size();
         longPartials = new LongArray[n];
         doublePartials = new DoubleArray[n];
@@ -74,72 +77,68 @@ public final class QueryExtension implements DecodeGraph.Extension {
                             int capacity) {
         TaskGraph graph = context.graph();
         KernelContext kc = context.kernelContext();
-        TornadoNativeArray values = context.values()[leaf.column()];
-        ByteArray valid = context.validity()[leaf.column()];
-        IntArray meta = context.meta()[leaf.column()];
+        DeviceColumnLayout c = context.columns()[leaf.column()];
         String task = "leaf" + slot;
         switch (leaf.kind()) {
-            case IS_NULL, IS_NOT_NULL -> scheduled(context, task, graph.task(task, QueryKernels::nulls, kc, valid, meta,
-                    leaf.kind() == QueryPlan.LeafKind.IS_NULL ? 1 : 0, masks, slot, capacity));
-            case NONE -> scheduled(context, task, graph.task(task, QueryKernels::nothing, kc, meta, masks, slot,
+            case IS_NULL, IS_NOT_NULL -> scheduled(context, task, graph.task(task, QueryKernels::nulls, kc,
+                    c.validity(), c.validBase(), c.meta(), leaf.kind() == QueryPlan.LeafKind.IS_NULL ? 1 : 0, masks,
+                    slot, capacity));
+            case NONE -> scheduled(context, task, graph.task(task, QueryKernels::nothing, kc, c.meta(), masks, slot,
                     capacity));
-            case IN -> appendIn(context, task, leaf, values, valid, meta, masks, slot, capacity);
-            case COMPARE -> appendCompare(context, task, leaf, values, valid, meta, masks, slot, capacity);
+            case IN -> appendIn(context, task, leaf, c, masks, slot, capacity);
+            case COMPARE -> appendCompare(context, task, leaf, c, masks, slot, capacity);
         }
     }
 
     private void appendCompare(DecodeGraph.GraphContext context, String task, QueryPlan.Leaf leaf,
-                               TornadoNativeArray values, ByteArray valid, IntArray meta, ByteArray masks, int slot,
-                               int capacity) {
+                               DeviceColumnLayout c, ByteArray masks, int slot, int capacity) {
         TaskGraph graph = context.graph();
         KernelContext kc = context.kernelContext();
         int unsigned = leaf.unsigned() ? 1 : 0;
-        switch (leaf.type()) {
-            case INT32 -> scheduled(context, task, graph.task(task, QueryKernels::compareInts, kc, (IntArray) values,
-                    valid, meta, leaf.op(), unsigned, (int) leaf.longLiteral(), masks, slot, capacity));
-            case INT64 -> scheduled(context, task, graph.task(task, QueryKernels::compareLongs, kc, (LongArray) values,
-                    valid, meta, leaf.op(), unsigned, leaf.longLiteral(), masks, slot, capacity));
-            case FLOAT -> scheduled(context, task, graph.task(task, QueryKernels::compareFloats, kc, (FloatArray) values,
-                    valid, meta, leaf.op(), (float) leaf.doubleLiteral(), masks, slot, capacity));
+        switch (c.type()) {
+            case INT32 -> scheduled(context, task, graph.task(task, QueryKernels::compareInts, kc,
+                    (IntArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), leaf.op(), unsigned,
+                    (int) leaf.longLiteral(), masks, slot, capacity));
+            case INT64 -> scheduled(context, task, graph.task(task, QueryKernels::compareLongs, kc,
+                    (LongArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), leaf.op(), unsigned,
+                    leaf.longLiteral(), masks, slot, capacity));
+            case FLOAT -> scheduled(context, task, graph.task(task, QueryKernels::compareFloats, kc,
+                    (FloatArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), leaf.op(),
+                    (float) leaf.doubleLiteral(), masks, slot, capacity));
             default -> scheduled(context, task, graph.task(task, QueryKernels::compareDoubles, kc,
-                    (DoubleArray) values, valid, meta, leaf.op(), leaf.doubleLiteral(), masks, slot, capacity));
+                    (DoubleArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), leaf.op(),
+                    leaf.doubleLiteral(), masks, slot, capacity));
         }
     }
 
-    private void appendIn(DecodeGraph.GraphContext context, String task, QueryPlan.Leaf leaf,
-                          TornadoNativeArray values, ByteArray valid, IntArray meta, ByteArray masks, int slot,
-                          int capacity) {
+    private void appendIn(DecodeGraph.GraphContext context, String task, QueryPlan.Leaf leaf, DeviceColumnLayout c,
+                          ByteArray masks, int slot, int capacity) {
         TaskGraph graph = context.graph();
         KernelContext kc = context.kernelContext();
-        long[] set = leaf.set();
-        switch (leaf.type()) {
-            case INT32, FLOAT -> {
-                int[] members = new int[set.length];
-                for (int i = 0; i < set.length; i++) {
-                    members[i] = (int) set[i];
-                }
-                IntArray array = IntArray.fromArray(members);
-                graph.transferToDevice(DataTransferMode.FIRST_EXECUTION, array);
-                if (leaf.type() == PhysicalType.INT32) {
-                    scheduled(context, task, graph.task(task, QueryKernels::inInts, kc, (IntArray) values, valid, meta,
-                            array, set.length, masks, slot, capacity));
-                }
-                else {
-                    scheduled(context, task, graph.task(task, QueryKernels::inFloats, kc, (FloatArray) values, valid,
-                            meta, array, set.length, masks, slot, capacity));
-                }
+        switch (c.type()) {
+            case INT32 -> {
+                IntArray set = IntArray.fromArray(ints(leaf.longSet()));
+                graph.transferToDevice(DataTransferMode.FIRST_EXECUTION, set);
+                scheduled(context, task, graph.task(task, QueryKernels::inInts, kc, (IntArray) c.values(), c.base(),
+                        c.validity(), c.validBase(), c.meta(), set, set.getSize(), masks, slot, capacity));
+            }
+            case INT64 -> {
+                LongArray set = LongArray.fromArray(leaf.longSet());
+                graph.transferToDevice(DataTransferMode.FIRST_EXECUTION, set);
+                scheduled(context, task, graph.task(task, QueryKernels::inLongs, kc, (LongArray) c.values(),
+                        c.base(), c.validity(), c.validBase(), c.meta(), set, set.getSize(), masks, slot, capacity));
+            }
+            case FLOAT -> {
+                IntArray keys = IntArray.fromArray(floatKeys(leaf.doubleSet()));
+                graph.transferToDevice(DataTransferMode.FIRST_EXECUTION, keys);
+                scheduled(context, task, graph.task(task, QueryKernels::inFloats, kc, (FloatArray) c.values(),
+                        c.base(), c.validity(), c.validBase(), c.meta(), keys, keys.getSize(), masks, slot, capacity));
             }
             default -> {
-                LongArray array = LongArray.fromArray(set);
-                graph.transferToDevice(DataTransferMode.FIRST_EXECUTION, array);
-                if (leaf.type() == PhysicalType.INT64) {
-                    scheduled(context, task, graph.task(task, QueryKernels::inLongs, kc, (LongArray) values, valid, meta,
-                            array, set.length, masks, slot, capacity));
-                }
-                else {
-                    scheduled(context, task, graph.task(task, QueryKernels::inDoubles, kc, (DoubleArray) values, valid,
-                            meta, array, set.length, masks, slot, capacity));
-                }
+                LongArray keys = LongArray.fromArray(doubleKeys(leaf.doubleSet()));
+                graph.transferToDevice(DataTransferMode.FIRST_EXECUTION, keys);
+                scheduled(context, task, graph.task(task, QueryKernels::inDoubles, kc, (DoubleArray) c.values(),
+                        c.base(), c.validity(), c.validBase(), c.meta(), keys, keys.getSize(), masks, slot, capacity));
             }
         }
     }
@@ -155,60 +154,66 @@ public final class QueryExtension implements DecodeGraph.Extension {
             graph.transferToHost(DataTransferMode.EVERY_EXECUTION, counts[a]);
             return;
         }
-        TornadoNativeArray values = context.values()[spec.column()];
-        ByteArray valid = context.validity()[spec.column()];
-        IntArray meta = context.meta()[spec.column()];
+        DeviceColumnLayout c = context.columns()[spec.column()];
         int product = spec.other() >= 0 ? 1 : 0;
-        int second = product == 1 ? spec.other() : spec.column();
-        TornadoNativeArray other = context.values()[second];
-        ByteArray otherValid = context.validity()[second];
-        IntArray otherMeta = context.meta()[second];
-        switch (spec.kind()) {
-            case SUM, SUM_OF_PRODUCTS -> {
-                if (spec.floating()) {
-                    doublePartials[a] = new DoubleArray(blocks);
-                    if (spec.type() == PhysicalType.FLOAT) {
-                        scheduled(context, task, graph.task(task, QueryKernels::sumFloats, kc, (FloatArray) values,
-                                valid, meta, (FloatArray) other, otherValid, otherMeta, product, selection,
-                                doublePartials[a], counts[a]));
-                    }
-                    else {
-                        scheduled(context, task, graph.task(task, QueryKernels::sumDoubles, kc, (DoubleArray) values,
-                                valid, meta, (DoubleArray) other, otherValid, otherMeta, product, selection,
-                                doublePartials[a], counts[a]));
-                    }
-                    graph.transferToHost(DataTransferMode.EVERY_EXECUTION, doublePartials[a], counts[a]);
-                }
-                else {
-                    longPartials[a] = new LongArray(blocks);
-                    if (spec.type() == PhysicalType.INT32) {
-                        scheduled(context, task, graph.task(task, QueryKernels::sumInts, kc, (IntArray) values, valid,
-                                meta, (IntArray) other, otherValid, otherMeta, product, selection, longPartials[a],
-                                counts[a]));
-                    }
-                    else {
-                        scheduled(context, task, graph.task(task, QueryKernels::sumLongs, kc, (LongArray) values, valid,
-                                meta, (LongArray) other, otherValid, otherMeta, product, selection, longPartials[a],
-                                counts[a]));
-                    }
-                    graph.transferToHost(DataTransferMode.EVERY_EXECUTION, longPartials[a], counts[a]);
-                }
-            }
-            default -> {
-                int max = spec.kind() == Aggregate.Kind.MAX ? 1 : 0;
-                longPartials[a] = new LongArray(blocks);
-                switch (spec.type()) {
-                    case INT32 -> scheduled(context, task, graph.task(task, QueryKernels::extremeInts, kc,
-                            (IntArray) values, valid, meta, max, selection, longPartials[a], counts[a]));
-                    case INT64 -> scheduled(context, task, graph.task(task, QueryKernels::extremeLongs, kc,
-                            (LongArray) values, valid, meta, max, selection, longPartials[a], counts[a]));
-                    case FLOAT -> scheduled(context, task, graph.task(task, QueryKernels::extremeFloats, kc,
-                            (FloatArray) values, valid, meta, max, selection, longPartials[a], counts[a]));
-                    default -> scheduled(context, task, graph.task(task, QueryKernels::extremeDoubles, kc,
-                            (DoubleArray) values, valid, meta, max, selection, longPartials[a], counts[a]));
-                }
-                graph.transferToHost(DataTransferMode.EVERY_EXECUTION, longPartials[a], counts[a]);
-            }
+        DeviceColumnLayout o = context.columns()[product == 1 ? spec.other() : spec.column()];
+        if (o.type() != c.type()) {
+            throw new IllegalStateException("A sum of products over columns held as " + c.type() + " and " + o.type());
+        }
+        if (spec.kind() == Aggregate.Kind.SUM || spec.kind() == Aggregate.Kind.SUM_OF_PRODUCTS) {
+            appendSum(context, task, a, spec, c, o, product, selection);
+        }
+        else {
+            appendExtreme(context, task, a, spec.kind() == Aggregate.Kind.MAX ? 1 : 0, c, selection);
+        }
+        TornadoArrays.transferToHost(graph, longPartials[a], doublePartials[a], counts[a]);
+    }
+
+    private void appendSum(DecodeGraph.GraphContext context, String task, int a, QueryPlan.AggregateSpec spec,
+                           DeviceColumnLayout c, DeviceColumnLayout o, int product, ByteArray selection) {
+        TaskGraph graph = context.graph();
+        KernelContext kc = context.kernelContext();
+        int blocks = counts[a].getSize();
+        if (spec.floating()) {
+            doublePartials[a] = new DoubleArray(blocks);
+        }
+        else {
+            longPartials[a] = new LongArray(blocks);
+        }
+        switch (c.type()) {
+            case INT32 -> scheduled(context, task, graph.task(task, QueryKernels::sumInts, kc, (IntArray) c.values(),
+                    c.base(), c.validity(), c.validBase(), c.meta(), (IntArray) o.values(), o.base(), o.validity(),
+                    o.validBase(), o.meta(), product, selection, longPartials[a], counts[a]));
+            case INT64 -> scheduled(context, task, graph.task(task, QueryKernels::sumLongs, kc,
+                    (LongArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), (LongArray) o.values(),
+                    o.base(), o.validity(), o.validBase(), o.meta(), product, selection, longPartials[a], counts[a]));
+            case FLOAT -> scheduled(context, task, graph.task(task, QueryKernels::sumFloats, kc,
+                    (FloatArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), (FloatArray) o.values(),
+                    o.base(), o.validity(), o.validBase(), o.meta(), product, selection, doublePartials[a], counts[a]));
+            default -> scheduled(context, task, graph.task(task, QueryKernels::sumDoubles, kc,
+                    (DoubleArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), (DoubleArray) o.values(),
+                    o.base(), o.validity(), o.validBase(), o.meta(), product, selection, doublePartials[a], counts[a]));
+        }
+    }
+
+    private void appendExtreme(DecodeGraph.GraphContext context, String task, int a, int max, DeviceColumnLayout c,
+                               ByteArray selection) {
+        TaskGraph graph = context.graph();
+        KernelContext kc = context.kernelContext();
+        longPartials[a] = new LongArray(counts[a].getSize());
+        switch (c.type()) {
+            case INT32 -> scheduled(context, task, graph.task(task, QueryKernels::extremeInts, kc,
+                    (IntArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), max, selection,
+                    longPartials[a], counts[a]));
+            case INT64 -> scheduled(context, task, graph.task(task, QueryKernels::extremeLongs, kc,
+                    (LongArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), max, selection,
+                    longPartials[a], counts[a]));
+            case FLOAT -> scheduled(context, task, graph.task(task, QueryKernels::extremeFloats, kc,
+                    (FloatArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), max, selection,
+                    longPartials[a], counts[a]));
+            default -> scheduled(context, task, graph.task(task, QueryKernels::extremeDoubles, kc,
+                    (DoubleArray) c.values(), c.base(), c.validity(), c.validBase(), c.meta(), max, selection,
+                    longPartials[a], counts[a]));
         }
     }
 
@@ -237,13 +242,34 @@ public final class QueryExtension implements DecodeGraph.Extension {
             QueryPlan.AggregateSpec spec = specs.get(a);
             for (int b = 0; b < blocks; b++) {
                 long count = counts[a].get(b);
-                switch (spec.kind()) {
-                    case COUNT -> accumulator.merge(a, 0, 0, count);
-                    case SUM, SUM_OF_PRODUCTS -> accumulator.merge(a, spec.floating() ? 0 : longPartials[a].get(b),
-                            spec.floating() ? doublePartials[a].get(b) : 0, count);
-                    default -> accumulator.merge(a, longPartials[a].get(b), 0, count);
-                }
+                long bits = longPartials[a] != null ? longPartials[a].get(b) : 0;
+                double value = doublePartials[a] != null ? doublePartials[a].get(b) : 0;
+                accumulator.merge(a, spec.kind() == Aggregate.Kind.COUNT ? 0 : bits, value, count);
             }
         }
+    }
+
+    private static int[] ints(long[] values) {
+        int[] ints = new int[values.length];
+        for (int i = 0; i < values.length; i++) {
+            ints[i] = Math.toIntExact(values[i]);
+        }
+        return ints;
+    }
+
+    private static int[] floatKeys(double[] values) {
+        int[] keys = new int[values.length];
+        for (int i = 0; i < values.length; i++) {
+            keys[i] = QueryKernels.floatKey((float) values[i]);
+        }
+        return keys;
+    }
+
+    private static long[] doubleKeys(double[] values) {
+        long[] keys = new long[values.length];
+        for (int i = 0; i < values.length; i++) {
+            keys[i] = QueryKernels.doubleKey(values[i]);
+        }
+        return keys;
     }
 }

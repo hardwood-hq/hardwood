@@ -9,19 +9,19 @@ package dev.hardwood.tornadovm;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
 import dev.hardwood.reader.FilterPredicate;
-import dev.hardwood.tornadovm.internal.Accumulator;
-import dev.hardwood.tornadovm.internal.HostAggregates;
-import dev.hardwood.tornadovm.internal.QueryPlan;
+import dev.hardwood.schema.FileSchema;
 
 /// Computes aggregates over the rows of Parquet files that a filter selects, on a TornadoVM device:
 /// each row group is decoded, filtered and aggregated where it lies, and only a partial value per
 /// block of rows goes back to the host. The filter also drops the row groups whose statistics rule
-/// it out. A row group whose columns the device does not decode is computed on the host, with the
-/// same comparisons.
+/// it out. The row groups it keeps are read by cuDF on the device, or staged by Hardwood and decoded
+/// by TornadoVM kernels ([GpuScanOptions.Decoder]); a row group whose columns neither decodes is
+/// computed on the host, with the same comparisons.
 ///
 /// The filter selects rows as Hardwood's readers do: a null never matches a comparison, and
 /// floating-point values compare in the order of `Double.compare`. The columns the filter and the
@@ -33,8 +33,9 @@ import dev.hardwood.tornadovm.internal.QueryPlan;
 ///         FilterPredicate.and(
 ///                 FilterPredicate.gtEq("l_shipdate", LocalDate.of(1994, 1, 1)),
 ///                 FilterPredicate.lt("l_shipdate", LocalDate.of(1995, 1, 1)),
-///                 FilterPredicate.gtEq("l_discount", 5L), FilterPredicate.ltEq("l_discount", 7L),
-///                 FilterPredicate.lt("l_quantity", 2400L)),
+///                 FilterPredicate.gtEq("l_discount", new BigDecimal("0.05")),
+///                 FilterPredicate.ltEq("l_discount", new BigDecimal("0.07")),
+///                 FilterPredicate.lt("l_quantity", new BigDecimal("24"))),
 ///         List.of(Aggregate.sumOfProducts("l_extendedprice", "l_discount")),
 ///         GpuScanOptions.defaults());
 /// ```
@@ -44,49 +45,28 @@ public final class GpuAggregation {
     }
 
     /// Computes `aggregates` over the rows of `files` that `filter` selects, and closes the files.
+    /// The query is compiled for the first file's schema; to run one query over many sets of files,
+    /// [#prepare] it once.
+    ///
+    /// @param filter the rows to aggregate, `null` for every row
+    /// @throws IllegalArgumentException if a column is not a flat `INT32`, `INT64`, `FLOAT` or
+    ///         `DOUBLE` one, the filter tests what the device does not, or [GpuScanOptions.Decoder#CUDF]
+    ///         is asked for files cuDF does not read
+    public static AggregateResult run(HardwoodContext context, List<? extends InputFile> files, FilterPredicate filter,
+                                      List<Aggregate> aggregates, GpuScanOptions options) throws IOException {
+        try (PreparedAggregation prepared = new PreparedAggregation(context, null, filter, aggregates, options)) {
+            return prepared.run(files);
+        }
+    }
+
+    /// Compiles `aggregates` over the rows `filter` selects for files of `schema`, to run over any
+    /// such files ([PreparedAggregation#run]).
     ///
     /// @param filter the rows to aggregate, `null` for every row
     /// @throws IllegalArgumentException if a column is not a flat `INT32`, `INT64`, `FLOAT` or
     ///         `DOUBLE` one, or the filter tests what the device does not
-    public static AggregateResult run(HardwoodContext context, List<? extends InputFile> files, FilterPredicate filter,
-                                      List<Aggregate> aggregates, GpuScanOptions options) throws IOException {
-        List<Aggregate> asked = List.copyOf(aggregates);
-        GpuScan.Query query = GpuScan.openQuery(context, files, filter,
-                schema -> QueryPlan.compile(schema, filter, asked), options);
-        int device = 0;
-        int host = 0;
-        try (GpuScan scan = query.scan()) {
-            while (scan.next()) {
-                DeviceTable table = scan.table();
-                if (table.columns().get(0).decodedOnDevice()) {
-                    device++;
-                }
-                else {
-                    HostAggregates.aggregate(query.plan(), table.columns(), table.rows(), query.accumulator());
-                    host++;
-                }
-            }
-        }
-        return result(asked, query.plan(), query.accumulator(), device, host);
-    }
-
-    private static AggregateResult result(List<Aggregate> aggregates, QueryPlan plan, Accumulator accumulator,
-                                          int device, int host) {
-        int n = aggregates.size();
-        long[] longs = new long[n];
-        double[] doubles = new double[n];
-        boolean[] floating = new boolean[n];
-        long[] counts = new long[n];
-        for (int i = 0; i < n; i++) {
-            floating[i] = plan.aggregates().get(i).floating();
-            counts[i] = accumulator.count(i);
-            if (floating[i]) {
-                doubles[i] = accumulator.doubleValue(i);
-            }
-            else {
-                longs[i] = accumulator.longValue(i);
-            }
-        }
-        return new AggregateResult(aggregates, longs, doubles, floating, counts, device, host);
+    public static PreparedAggregation prepare(HardwoodContext context, FileSchema schema, FilterPredicate filter,
+                                              List<Aggregate> aggregates, GpuScanOptions options) {
+        return new PreparedAggregation(context, Objects.requireNonNull(schema, "schema"), filter, aggregates, options);
     }
 }

@@ -106,11 +106,62 @@ class GpuAggregationTest {
                         GpuScanOptions.defaults().withDecoder(decoder));
             }
             expected.check(result, decoder + " " + filter);
-            boolean device = decoder == GpuScanOptions.Decoder.AUTO && encoding != ColumnEncoding.BYTE_STREAM_SPLIT;
-            assertThat(result.deviceRowGroups() > 0).as("row groups on the device").isEqualTo(device);
-            if (!device) {
-                assertThat(result.deviceRowGroups()).isZero();
+            // cuDF decodes every encoding; the kernels leave BYTE_STREAM_SPLIT to the host
+            boolean cudf = decoder == GpuScanOptions.Decoder.AUTO || decoder == GpuScanOptions.Decoder.CUDF;
+            boolean kernels = decoder == GpuScanOptions.Decoder.KERNELS && encoding != ColumnEncoding.BYTE_STREAM_SPLIT;
+            assertThat(result.decoder()).as("decoder").isEqualTo(cudf ? GpuScanOptions.Decoder.CUDF
+                    : decoder == GpuScanOptions.Decoder.HOST ? GpuScanOptions.Decoder.HOST : GpuScanOptions.Decoder.KERNELS);
+            assertThat(result.deviceRowGroups() > 0).as("row groups on the device").isEqualTo(cudf || kernels);
+            assertThat(result.hostRowGroups() > 0).as("row groups on the host").isEqualTo(!cudf && !kernels);
+        }
+    }
+
+    @Test
+    void aPreparedAggregationRunsOverManyFiles() throws IOException {
+        Path snappy = write(Compression.snappy(), ColumnEncoding.AUTO);
+        Path zstd = write(Compression.zstd(), ColumnEncoding.BYTE_STREAM_SPLIT);
+        FilterPredicate filter = and(gtEq("d", 100.0), isNotNull("a"));
+        List<Aggregate> aggregates = List.of(Aggregate.count(), Aggregate.sum("b"), Aggregate.max("c"));
+        FileSchema schema;
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(snappy))) {
+            schema = reader.getFileSchema();
+        }
+        for (GpuScanOptions.Decoder decoder : GpuScanOptions.Decoder.values()) {
+            try (HardwoodContext context = HardwoodContext.create();
+                 PreparedAggregation prepared = GpuAggregation.prepare(context, schema, filter, aggregates,
+                         GpuScanOptions.defaults().withDecoder(decoder))) {
+                for (Path file : List.of(snappy, zstd, snappy)) {
+                    AggregateResult result = prepared.run(List.of(InputFile.of(file)));
+                    AggregateResult once = GpuAggregation.run(context, List.of(InputFile.of(file)), filter, aggregates,
+                            GpuScanOptions.defaults().withDecoder(GpuScanOptions.Decoder.HOST));
+                    assertThat(result.getLong(0)).as(decoder + " count").isEqualTo(once.getLong(0));
+                    assertThat(result.getLong(1)).as(decoder + " sum").isEqualTo(once.getLong(1));
+                    assertThat(Double.doubleToRawLongBits(result.getDouble(2))).as(decoder + " max")
+                            .isEqualTo(Double.doubleToRawLongBits(once.getDouble(2)));
+                }
+                AggregateResult both = prepared.run(List.of(InputFile.of(snappy), InputFile.of(zstd)));
+                assertThat(both.getLong(0)).isEqualTo(2 * prepared.run(List.of(InputFile.of(snappy))).getLong(0));
             }
+        }
+    }
+
+    @Test
+    void aPreparedAggregationRefusesFilesOfAnotherSchema() throws IOException {
+        Path file = write(Compression.snappy(), ColumnEncoding.AUTO);
+        FileSchema other = FileSchema.builder("other")
+                .primitive("a", PhysicalType.INT64, RepetitionType.OPTIONAL)
+                .build();
+        try (HardwoodContext context = HardwoodContext.create();
+             PreparedAggregation prepared = GpuAggregation.prepare(context, other, null, List.of(Aggregate.sum("a")),
+                     GpuScanOptions.defaults())) {
+            assertThatThrownBy(() -> prepared.run(List.of(InputFile.of(file))))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Column 'a' is INT32 null (max definition level 1), not the INT64 null (max "
+                            + "definition level 1) the aggregation was prepared for");
+            prepared.close();
+            assertThatThrownBy(() -> prepared.run(List.of(InputFile.of(file))))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("The prepared aggregation is closed");
         }
     }
 

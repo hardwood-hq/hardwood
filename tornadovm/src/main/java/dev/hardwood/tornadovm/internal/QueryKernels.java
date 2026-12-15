@@ -83,113 +83,113 @@ public final class QueryKernels {
     }
 
     /// Whether `row` holds a value: the column's `meta` says whether `valid` was written.
-    static boolean present(ByteArray valid, IntArray meta, int row) {
-        return meta.get(DeviceKernels.M_VALIDITY) == 0 || valid.get(row) != 0;
+    static boolean present(ByteArray valid, int validBase, IntArray meta, int row) {
+        return meta.get(DeviceKernels.M_VALIDITY) == 0 || valid.get(validBase + row) != 0;
     }
 
     static void mark(ByteArray masks, int slot, int capacity, int row, boolean match) {
         masks.set(slot * capacity + row, (byte) (match ? 1 : 0));
     }
 
-    public static void compareInts(KernelContext kc, IntArray values, ByteArray valid, IntArray meta, int op,
+    public static void compareInts(KernelContext kc, IntArray values, int base, ByteArray valid, int validBase, IntArray meta, int op,
                                    int unsigned, int literal, ByteArray masks, int slot, int capacity) {
         int row = kc.globalIdx;
         if (row < meta.get(DeviceKernels.M_ROWS)) {
-            int v = values.get(row);
+            int v = values.get(base + row);
             int cmp = unsigned == 1 ? compareLongs(v ^ Integer.MIN_VALUE, literal ^ Integer.MIN_VALUE)
                     : compareLongs(v, literal);
-            mark(masks, slot, capacity, row, present(valid, meta, row) && holds(cmp, op));
+            mark(masks, slot, capacity, row, present(valid, validBase, meta, row) && holds(cmp, op));
         }
     }
 
-    public static void compareLongs(KernelContext kc, LongArray values, ByteArray valid, IntArray meta, int op,
+    public static void compareLongs(KernelContext kc, LongArray values, int base, ByteArray valid, int validBase, IntArray meta, int op,
                                     int unsigned, long literal, ByteArray masks, int slot, int capacity) {
         int row = kc.globalIdx;
         if (row < meta.get(DeviceKernels.M_ROWS)) {
-            long v = values.get(row);
+            long v = values.get(base + row);
             int cmp = unsigned == 1 ? compareLongs(v ^ Long.MIN_VALUE, literal ^ Long.MIN_VALUE)
                     : compareLongs(v, literal);
-            mark(masks, slot, capacity, row, present(valid, meta, row) && holds(cmp, op));
+            mark(masks, slot, capacity, row, present(valid, validBase, meta, row) && holds(cmp, op));
         }
     }
 
-    public static void compareFloats(KernelContext kc, FloatArray values, ByteArray valid, IntArray meta, int op,
+    public static void compareFloats(KernelContext kc, FloatArray values, int base, ByteArray valid, int validBase, IntArray meta, int op,
                                      float literal, ByteArray masks, int slot, int capacity) {
         int row = kc.globalIdx;
         if (row < meta.get(DeviceKernels.M_ROWS)) {
-            int cmp = compareLongs(floatKey(values.get(row)), floatKey(literal));
-            mark(masks, slot, capacity, row, present(valid, meta, row) && holds(cmp, op));
+            int cmp = compareLongs(floatKey(values.get(base + row)), floatKey(literal));
+            mark(masks, slot, capacity, row, present(valid, validBase, meta, row) && holds(cmp, op));
         }
     }
 
-    public static void compareDoubles(KernelContext kc, DoubleArray values, ByteArray valid, IntArray meta, int op,
+    public static void compareDoubles(KernelContext kc, DoubleArray values, int base, ByteArray valid, int validBase, IntArray meta, int op,
                                       double literal, ByteArray masks, int slot, int capacity) {
         int row = kc.globalIdx;
         if (row < meta.get(DeviceKernels.M_ROWS)) {
-            int cmp = compareLongs(doubleKey(values.get(row)), doubleKey(literal));
-            mark(masks, slot, capacity, row, present(valid, meta, row) && holds(cmp, op));
+            int cmp = compareLongs(doubleKey(values.get(base + row)), doubleKey(literal));
+            mark(masks, slot, capacity, row, present(valid, validBase, meta, row) && holds(cmp, op));
         }
     }
 
-    public static void inInts(KernelContext kc, IntArray values, ByteArray valid, IntArray meta, IntArray set, int size,
+    public static void inInts(KernelContext kc, IntArray values, int base, ByteArray valid, int validBase, IntArray meta, IntArray set, int size,
                               ByteArray masks, int slot, int capacity) {
         int row = kc.globalIdx;
         if (row < meta.get(DeviceKernels.M_ROWS)) {
-            int v = values.get(row);
+            int v = values.get(base + row);
             boolean match = false;
             for (int i = 0; i < size; i++) {
                 match = match || set.get(i) == v;
             }
-            mark(masks, slot, capacity, row, present(valid, meta, row) && match);
+            mark(masks, slot, capacity, row, present(valid, validBase, meta, row) && match);
         }
     }
 
-    public static void inLongs(KernelContext kc, LongArray values, ByteArray valid, IntArray meta, LongArray set, int size,
+    public static void inLongs(KernelContext kc, LongArray values, int base, ByteArray valid, int validBase, IntArray meta, LongArray set, int size,
                                ByteArray masks, int slot, int capacity) {
         int row = kc.globalIdx;
         if (row < meta.get(DeviceKernels.M_ROWS)) {
-            long v = values.get(row);
+            long v = values.get(base + row);
             boolean match = false;
             for (int i = 0; i < size; i++) {
                 match = match || set.get(i) == v;
             }
-            mark(masks, slot, capacity, row, present(valid, meta, row) && match);
+            mark(masks, slot, capacity, row, present(valid, validBase, meta, row) && match);
         }
     }
 
     /// `IN` over a `FLOAT` or `DOUBLE` column, whose members the host has turned into order keys.
-    public static void inFloats(KernelContext kc, FloatArray values, ByteArray valid, IntArray meta, IntArray keys, int size,
+    public static void inFloats(KernelContext kc, FloatArray values, int base, ByteArray valid, int validBase, IntArray meta, IntArray keys, int size,
                                 ByteArray masks, int slot, int capacity) {
         int row = kc.globalIdx;
         if (row < meta.get(DeviceKernels.M_ROWS)) {
-            int v = floatKey(values.get(row));
+            int v = floatKey(values.get(base + row));
             boolean match = false;
             for (int i = 0; i < size; i++) {
                 match = match || keys.get(i) == v;
             }
-            mark(masks, slot, capacity, row, present(valid, meta, row) && match);
+            mark(masks, slot, capacity, row, present(valid, validBase, meta, row) && match);
         }
     }
 
-    public static void inDoubles(KernelContext kc, DoubleArray values, ByteArray valid, IntArray meta, LongArray keys, int size,
+    public static void inDoubles(KernelContext kc, DoubleArray values, int base, ByteArray valid, int validBase, IntArray meta, LongArray keys, int size,
                                  ByteArray masks, int slot, int capacity) {
         int row = kc.globalIdx;
         if (row < meta.get(DeviceKernels.M_ROWS)) {
-            long v = doubleKey(values.get(row));
+            long v = doubleKey(values.get(base + row));
             boolean match = false;
             for (int i = 0; i < size; i++) {
                 match = match || keys.get(i) == v;
             }
-            mark(masks, slot, capacity, row, present(valid, meta, row) && match);
+            mark(masks, slot, capacity, row, present(valid, validBase, meta, row) && match);
         }
     }
 
     /// `IS NULL` where `wantNull` is 1, `IS NOT NULL` where it is 0.
-    public static void nulls(KernelContext kc, ByteArray valid, IntArray meta, int wantNull, ByteArray masks, int slot,
+    public static void nulls(KernelContext kc, ByteArray valid, int validBase, IntArray meta, int wantNull, ByteArray masks, int slot,
                              int capacity) {
         int row = kc.globalIdx;
         if (row < meta.get(DeviceKernels.M_ROWS)) {
-            mark(masks, slot, capacity, row, present(valid, meta, row) != (wantNull == 1));
+            mark(masks, slot, capacity, row, present(valid, validBase, meta, row) != (wantNull == 1));
         }
     }
 
@@ -236,8 +236,8 @@ public final class QueryKernels {
     }
 
     /// Whether `row` takes part in an aggregate over a column: selected and not null.
-    static boolean takes(ByteArray selection, ByteArray valid, IntArray meta, int row) {
-        return row < meta.get(DeviceKernels.M_ROWS) && selection.get(row) != 0 && present(valid, meta, row);
+    static boolean takes(ByteArray selection, ByteArray valid, int validBase, IntArray meta, int row) {
+        return row < meta.get(DeviceKernels.M_ROWS) && selection.get(row) != 0 && present(valid, validBase, meta, row);
     }
 
     /// Block partials of the selected rows' count.
@@ -259,8 +259,7 @@ public final class QueryKernels {
 
     /// Block partials of a sum of `INT32` or `INT64` values (or of products of two, `other` set),
     /// as a wrapping `long`, with the count of values summed.
-    public static void sumLongs(KernelContext kc, LongArray values, ByteArray valid, IntArray meta, LongArray other,
-                                ByteArray otherValid, IntArray otherMeta, int product, ByteArray selection,
+    public static void sumLongs(KernelContext kc, LongArray values, int base, ByteArray valid, int validBase, IntArray meta, LongArray other, int otherBase, ByteArray otherValid, int otherValidBase, IntArray otherMeta, int product, ByteArray selection,
                                 LongArray partials, LongArray counts) {
         long[] sums = kc.allocateLongLocalArray(BLOCK);
         long[] taken = kc.allocateLongLocalArray(BLOCK);
@@ -268,8 +267,8 @@ public final class QueryKernels {
         int lane = kc.localIdx;
         sums[lane] = 0L;
         taken[lane] = 0L;
-        if (takes(selection, valid, meta, row) && (product == 0 || present(otherValid, otherMeta, row))) {
-            sums[lane] = product == 1 ? values.get(row) * other.get(row) : values.get(row);
+        if (takes(selection, valid, validBase, meta, row) && (product == 0 || present(otherValid, otherValidBase, otherMeta, row))) {
+            sums[lane] = product == 1 ? values.get(base + row) * other.get(otherBase + row) : values.get(base + row);
             taken[lane] = 1L;
         }
         for (int stride = BLOCK / 2; stride > 0; stride /= 2) {
@@ -286,8 +285,7 @@ public final class QueryKernels {
     }
 
     /// [#sumLongs] over an `INT32` column.
-    public static void sumInts(KernelContext kc, IntArray values, ByteArray valid, IntArray meta, IntArray other,
-                               ByteArray otherValid, IntArray otherMeta, int product, ByteArray selection,
+    public static void sumInts(KernelContext kc, IntArray values, int base, ByteArray valid, int validBase, IntArray meta, IntArray other, int otherBase, ByteArray otherValid, int otherValidBase, IntArray otherMeta, int product, ByteArray selection,
                                LongArray partials, LongArray counts) {
         long[] sums = kc.allocateLongLocalArray(BLOCK);
         long[] taken = kc.allocateLongLocalArray(BLOCK);
@@ -295,9 +293,9 @@ public final class QueryKernels {
         int lane = kc.localIdx;
         sums[lane] = 0L;
         taken[lane] = 0L;
-        if (takes(selection, valid, meta, row) && (product == 0 || present(otherValid, otherMeta, row))) {
-            long v = values.get(row);
-            sums[lane] = product == 1 ? v * other.get(row) : v;
+        if (takes(selection, valid, validBase, meta, row) && (product == 0 || present(otherValid, otherValidBase, otherMeta, row))) {
+            long v = values.get(base + row);
+            sums[lane] = product == 1 ? v * other.get(otherBase + row) : v;
             taken[lane] = 1L;
         }
         for (int stride = BLOCK / 2; stride > 0; stride /= 2) {
@@ -314,8 +312,8 @@ public final class QueryKernels {
     }
 
     /// Block partials of a `double` sum of `DOUBLE` values (or of products of two).
-    public static void sumDoubles(KernelContext kc, DoubleArray values, ByteArray valid, IntArray meta,
-                                  DoubleArray other, ByteArray otherValid, IntArray otherMeta, int product,
+    public static void sumDoubles(KernelContext kc, DoubleArray values, int base, ByteArray valid, int validBase, IntArray meta,
+                                  DoubleArray other, int otherBase, ByteArray otherValid, int otherValidBase, IntArray otherMeta, int product,
                                   ByteArray selection, DoubleArray partials, LongArray counts) {
         double[] sums = kc.allocateDoubleLocalArray(BLOCK);
         long[] taken = kc.allocateLongLocalArray(BLOCK);
@@ -323,8 +321,8 @@ public final class QueryKernels {
         int lane = kc.localIdx;
         sums[lane] = 0.0;
         taken[lane] = 0L;
-        if (takes(selection, valid, meta, row) && (product == 0 || present(otherValid, otherMeta, row))) {
-            sums[lane] = product == 1 ? values.get(row) * other.get(row) : values.get(row);
+        if (takes(selection, valid, validBase, meta, row) && (product == 0 || present(otherValid, otherValidBase, otherMeta, row))) {
+            sums[lane] = product == 1 ? values.get(base + row) * other.get(otherBase + row) : values.get(base + row);
             taken[lane] = 1L;
         }
         for (int stride = BLOCK / 2; stride > 0; stride /= 2) {
@@ -341,8 +339,7 @@ public final class QueryKernels {
     }
 
     /// [#sumDoubles] over a `FLOAT` column, each value widened to `double`.
-    public static void sumFloats(KernelContext kc, FloatArray values, ByteArray valid, IntArray meta, FloatArray other,
-                                 ByteArray otherValid, IntArray otherMeta, int product, ByteArray selection,
+    public static void sumFloats(KernelContext kc, FloatArray values, int base, ByteArray valid, int validBase, IntArray meta, FloatArray other, int otherBase, ByteArray otherValid, int otherValidBase, IntArray otherMeta, int product, ByteArray selection,
                                  DoubleArray partials, LongArray counts) {
         double[] sums = kc.allocateDoubleLocalArray(BLOCK);
         long[] taken = kc.allocateLongLocalArray(BLOCK);
@@ -350,9 +347,9 @@ public final class QueryKernels {
         int lane = kc.localIdx;
         sums[lane] = 0.0;
         taken[lane] = 0L;
-        if (takes(selection, valid, meta, row) && (product == 0 || present(otherValid, otherMeta, row))) {
-            double v = values.get(row);
-            sums[lane] = product == 1 ? v * other.get(row) : v;
+        if (takes(selection, valid, validBase, meta, row) && (product == 0 || present(otherValid, otherValidBase, otherMeta, row))) {
+            double v = values.get(base + row);
+            sums[lane] = product == 1 ? v * other.get(otherBase + row) : v;
             taken[lane] = 1L;
         }
         for (int stride = BLOCK / 2; stride > 0; stride /= 2) {
@@ -370,7 +367,7 @@ public final class QueryKernels {
 
     /// Block partials of the least (`max` 0) or greatest (`max` 1) order key of an integer column's
     /// values, with the count of values seen; signed values are their own keys.
-    public static void extremeLongs(KernelContext kc, LongArray values, ByteArray valid, IntArray meta, int max,
+    public static void extremeLongs(KernelContext kc, LongArray values, int base, ByteArray valid, int validBase, IntArray meta, int max,
                                     ByteArray selection, LongArray partials, LongArray counts) {
         long[] best = kc.allocateLongLocalArray(BLOCK);
         long[] taken = kc.allocateLongLocalArray(BLOCK);
@@ -378,8 +375,8 @@ public final class QueryKernels {
         int lane = kc.localIdx;
         best[lane] = max == 1 ? Long.MIN_VALUE : Long.MAX_VALUE;
         taken[lane] = 0L;
-        if (takes(selection, valid, meta, row)) {
-            best[lane] = values.get(row);
+        if (takes(selection, valid, validBase, meta, row)) {
+            best[lane] = values.get(base + row);
             taken[lane] = 1L;
         }
         reduceExtreme(kc, best, taken, max, lane);
@@ -389,7 +386,7 @@ public final class QueryKernels {
         }
     }
 
-    public static void extremeInts(KernelContext kc, IntArray values, ByteArray valid, IntArray meta, int max,
+    public static void extremeInts(KernelContext kc, IntArray values, int base, ByteArray valid, int validBase, IntArray meta, int max,
                                    ByteArray selection, LongArray partials, LongArray counts) {
         long[] best = kc.allocateLongLocalArray(BLOCK);
         long[] taken = kc.allocateLongLocalArray(BLOCK);
@@ -397,8 +394,8 @@ public final class QueryKernels {
         int lane = kc.localIdx;
         best[lane] = max == 1 ? Long.MIN_VALUE : Long.MAX_VALUE;
         taken[lane] = 0L;
-        if (takes(selection, valid, meta, row)) {
-            best[lane] = values.get(row);
+        if (takes(selection, valid, validBase, meta, row)) {
+            best[lane] = values.get(base + row);
             taken[lane] = 1L;
         }
         reduceExtreme(kc, best, taken, max, lane);
@@ -409,7 +406,7 @@ public final class QueryKernels {
     }
 
     /// [#extremeLongs] over a `DOUBLE` column: the partials are order keys ([#doubleKey]).
-    public static void extremeDoubles(KernelContext kc, DoubleArray values, ByteArray valid, IntArray meta, int max,
+    public static void extremeDoubles(KernelContext kc, DoubleArray values, int base, ByteArray valid, int validBase, IntArray meta, int max,
                                       ByteArray selection, LongArray partials, LongArray counts) {
         long[] best = kc.allocateLongLocalArray(BLOCK);
         long[] taken = kc.allocateLongLocalArray(BLOCK);
@@ -417,8 +414,8 @@ public final class QueryKernels {
         int lane = kc.localIdx;
         best[lane] = max == 1 ? Long.MIN_VALUE : Long.MAX_VALUE;
         taken[lane] = 0L;
-        if (takes(selection, valid, meta, row)) {
-            best[lane] = doubleKey(values.get(row));
+        if (takes(selection, valid, validBase, meta, row)) {
+            best[lane] = doubleKey(values.get(base + row));
             taken[lane] = 1L;
         }
         reduceExtreme(kc, best, taken, max, lane);
@@ -428,8 +425,10 @@ public final class QueryKernels {
         }
     }
 
-    /// [#extremeLongs] over a `FLOAT` column: the partials are order keys ([#floatKey]).
-    public static void extremeFloats(KernelContext kc, FloatArray values, ByteArray valid, IntArray meta, int max,
+    /// [#extremeLongs] over a `FLOAT` column: the partials are order keys of the values widened to
+    /// `double` ([#doubleKey]), whose order is `Float.compare`'s, so they merge with a `DOUBLE`
+    /// read of the column.
+    public static void extremeFloats(KernelContext kc, FloatArray values, int base, ByteArray valid, int validBase, IntArray meta, int max,
                                      ByteArray selection, LongArray partials, LongArray counts) {
         long[] best = kc.allocateLongLocalArray(BLOCK);
         long[] taken = kc.allocateLongLocalArray(BLOCK);
@@ -437,8 +436,8 @@ public final class QueryKernels {
         int lane = kc.localIdx;
         best[lane] = max == 1 ? Long.MIN_VALUE : Long.MAX_VALUE;
         taken[lane] = 0L;
-        if (takes(selection, valid, meta, row)) {
-            best[lane] = floatKey(values.get(row));
+        if (takes(selection, valid, validBase, meta, row)) {
+            best[lane] = doubleKey(values.get(base + row));
             taken[lane] = 1L;
         }
         reduceExtreme(kc, best, taken, max, lane);

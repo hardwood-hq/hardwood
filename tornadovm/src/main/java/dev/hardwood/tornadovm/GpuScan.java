@@ -16,7 +16,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Function;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
@@ -29,12 +28,9 @@ import dev.hardwood.internal.scan.ScanPlanner;
 import dev.hardwood.internal.scan.StagedChunk;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.schema.ColumnSchema;
-import dev.hardwood.schema.FileSchema;
-import dev.hardwood.tornadovm.internal.Accumulator;
 import dev.hardwood.tornadovm.internal.DecodeGraph;
 import dev.hardwood.tornadovm.internal.PageTable;
 import dev.hardwood.tornadovm.internal.QueryExtension;
-import dev.hardwood.tornadovm.internal.QueryPlan;
 
 /// A scan of flat fixed-width columns of Parquet files that decodes each row group on a TornadoVM
 /// device. Hardwood plans the scan, drops the row groups the filter's statistics rule out, reads
@@ -96,6 +92,9 @@ public final class GpuScan implements AutoCloseable {
                                FilterPredicate filter, GpuScanOptions options) throws IOException {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(options, "options");
+        if (options.decoder() == GpuScanOptions.Decoder.CUDF) {
+            throw new IllegalArgumentException("A GpuScan decodes with AUTO, KERNELS or HOST; CUDF serves GpuAggregation");
+        }
         HardwoodContextImpl impl = (HardwoodContextImpl) context;
         List<InputFile> inputs = List.copyOf(files);
         FileMetadataCache metadata = new FileMetadataCache(inputs, impl);
@@ -109,30 +108,26 @@ public final class GpuScan implements AutoCloseable {
         }
     }
 
-    /// A scan of the columns of the query `queries` compiles against the first file's schema, whose
-    /// decode graph computes the query ([QueryExtension]) on every row group decoded on the device.
-    static Query openQuery(HardwoodContext context, List<? extends InputFile> files, FilterPredicate filter,
-                           Function<FileSchema, QueryPlan> queries, GpuScanOptions options) throws IOException {
-        Objects.requireNonNull(context, "context");
-        Objects.requireNonNull(options, "options");
-        HardwoodContextImpl impl = (HardwoodContextImpl) context;
-        List<InputFile> inputs = List.copyOf(files);
-        FileMetadataCache metadata = new FileMetadataCache(inputs, impl);
-        try {
-            QueryPlan query = queries.apply(metadata.getFile(0).schema());
-            ScanPlan plan = ScanPlanner.plan(impl, metadata, query.columns(), filter);
-            Accumulator accumulator = new Accumulator(query.aggregates());
-            GpuScan scan = new GpuScan(impl, inputs, metadata, plan, options, new QueryExtension(query, accumulator));
-            return new Query(scan, query, accumulator);
-        }
-        catch (IOException | RuntimeException e) {
-            closeQuietly(metadata, inputs, e);
-            throw e;
-        }
+    /// A scan of `plan` whose decode graph computes a query ([QueryExtension]) on every row group
+    /// decoded on the device. The scan takes over `metadata` and `files`.
+    static GpuScan withQuery(HardwoodContextImpl context, List<InputFile> files, FileMetadataCache metadata,
+                             ScanPlan plan, GpuScanOptions options, QueryExtension query) {
+        return new GpuScan(context, files, metadata, plan, options, query);
     }
 
-    /// A scan computing a query, and the query's running aggregates.
-    record Query(GpuScan scan, QueryPlan plan, Accumulator accumulator) {
+    /// Closes `metadata` and `files`, throwing the first failure with the later ones suppressed.
+    static void close(FileMetadataCache metadata, List<InputFile> files) throws IOException {
+        closeQuietly(metadata, files, null);
+    }
+
+    /// Closes `metadata` and `files`, adding any failure to `primary`'s suppressed ones.
+    static void closeAfterFailure(FileMetadataCache metadata, List<InputFile> files, Throwable primary) {
+        try {
+            closeQuietly(metadata, files, primary);
+        }
+        catch (IOException e) {
+            primary.addSuppressed(e);
+        }
     }
 
     /// The row groups the scan reads.
@@ -250,7 +245,8 @@ public final class GpuScan implements AutoCloseable {
     }
 
     private boolean onDevice(ColumnSchema column) {
-        return options.decoder() == GpuScanOptions.Decoder.AUTO && DeviceTypes.decodable(column);
+        return (options.decoder() == GpuScanOptions.Decoder.AUTO || options.decoder() == GpuScanOptions.Decoder.KERNELS)
+                && DeviceTypes.decodable(column);
     }
 
     private List<ColumnSchema> deviceColumns(ScanPlan scanPlan) {

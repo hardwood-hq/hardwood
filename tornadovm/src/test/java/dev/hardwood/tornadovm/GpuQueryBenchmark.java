@@ -8,6 +8,7 @@
 package dev.hardwood.tornadovm;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -17,12 +18,15 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
+import com.sun.management.OperatingSystemMXBean;
+
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnProjection;
+import dev.hardwood.schema.FileSchema;
 
 import static dev.hardwood.reader.FilterPredicate.and;
 import static dev.hardwood.reader.FilterPredicate.gtEq;
@@ -52,9 +56,14 @@ class GpuQueryBenchmark {
         Path file = Path.of(System.getProperty("hardwood.gpu.bench.file"));
         long filtered = time("cpu   Q6, Hardwood filtered ColumnReaders", () -> cpuFiltered(file));
         long looped = time("cpu   Q6, unfiltered ColumnReaders + loop", () -> cpuLoop(file));
-        long gpu = time("gpu   Q6, GpuAggregation", () -> gpu(file));
-        System.out.printf("revenue (scale 4): %d%n", gpu);
-        assertThat(filtered).isEqualTo(looped).isEqualTo(gpu);
+        long kernels = time("gpu   Q6, Hardwood staging + TornadoVM kernels",
+                () -> gpu(file, GpuScanOptions.Decoder.KERNELS));
+        long cudf = time("gpu   Q6, cuDF read + TornadoVM kernels", () -> gpu(file, GpuScanOptions.Decoder.CUDF));
+        long preparedKernels = prepared(file, GpuScanOptions.Decoder.KERNELS, "gpu   Q6 prepared, staging + kernels");
+        long preparedCudf = prepared(file, GpuScanOptions.Decoder.CUDF, "gpu   Q6 prepared, cuDF read + kernels");
+        System.out.printf("revenue (scale 4): %d%n", cudf);
+        assertThat(filtered).isEqualTo(looped).isEqualTo(kernels).isEqualTo(cudf).isEqualTo(preparedKernels)
+                .isEqualTo(preparedCudf);
     }
 
     @FunctionalInterface
@@ -62,26 +71,35 @@ class GpuQueryBenchmark {
         long run() throws IOException;
     }
 
+    /// The threads of the Hardwood context each query runs on, the processors by default.
+    private static final int THREADS = Integer.getInteger("hardwood.gpu.bench.threads",
+            Runtime.getRuntime().availableProcessors());
+
     private static long time(String label, Query query) throws IOException {
+        OperatingSystemMXBean os = (OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
         long result = 0;
         long[] nanos = new long[RUNS];
+        long[] cpu = new long[RUNS];
         for (int i = 0; i < WARMUP + RUNS; i++) {
+            long cpuStart = os.getProcessCpuTime();
             long start = System.nanoTime();
             result = query.run();
             long elapsed = System.nanoTime() - start;
             if (i >= WARMUP) {
                 nanos[i - WARMUP] = elapsed;
+                cpu[i - WARMUP] = os.getProcessCpuTime() - cpuStart;
             }
         }
         Arrays.sort(nanos);
-        System.out.printf("%-48s median %8.1f ms  (min %8.1f, max %8.1f)%n", label, nanos[RUNS / 2] / 1e6,
-                nanos[0] / 1e6, nanos[RUNS - 1] / 1e6);
+        Arrays.sort(cpu);
+        System.out.printf("%-44s threads %2d  median %7.1f ms (min %7.1f, max %7.1f)  cpu %8.1f ms%n", label,
+                THREADS, nanos[RUNS / 2] / 1e6, nanos[0] / 1e6, nanos[RUNS - 1] / 1e6, cpu[RUNS / 2] / 1e6);
         return result;
     }
 
     private static long cpuFiltered(Path file) throws IOException {
         long revenue = 0;
-        try (HardwoodContext context = HardwoodContext.create();
+        try (HardwoodContext context = HardwoodContext.create(THREADS);
              ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
              ColumnReaders readers = reader.buildColumnReaders(ColumnProjection.columns("l_extendedprice", "l_discount"))
                      .filter(Q6).build()) {
@@ -99,7 +117,7 @@ class GpuQueryBenchmark {
 
     private static long cpuLoop(Path file) throws IOException {
         long revenue = 0;
-        try (HardwoodContext context = HardwoodContext.create();
+        try (HardwoodContext context = HardwoodContext.create(THREADS);
              ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
              ColumnReaders readers = reader.columnReaders(ColumnProjection.columns("l_shipdate", "l_discount",
                      "l_quantity", "l_extendedprice"))) {
@@ -120,11 +138,28 @@ class GpuQueryBenchmark {
         return revenue;
     }
 
-    private static long gpu(Path file) throws IOException {
-        try (HardwoodContext context = HardwoodContext.create()) {
+    /// Times runs of Q6 prepared once, before the timing.
+    private static long prepared(Path file, GpuScanOptions.Decoder decoder, String label) throws IOException {
+        try (HardwoodContext context = HardwoodContext.create(THREADS)) {
+            FileSchema schema;
+            try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
+                schema = reader.getFileSchema();
+            }
+            try (PreparedAggregation q6 = GpuAggregation.prepare(context, schema, Q6,
+                    List.of(Aggregate.sumOfProducts("l_extendedprice", "l_discount")),
+                    GpuScanOptions.defaults().withDecoder(decoder))) {
+                return time(label, () -> q6.run(List.of(InputFile.of(file))).getLong(0));
+            }
+        }
+    }
+
+    private static long gpu(Path file, GpuScanOptions.Decoder decoder) throws IOException {
+        try (HardwoodContext context = HardwoodContext.create(THREADS)) {
             AggregateResult result = GpuAggregation.run(context, List.of(InputFile.of(file)), Q6,
-                    List.of(Aggregate.sumOfProducts("l_extendedprice", "l_discount")), GpuScanOptions.defaults());
+                    List.of(Aggregate.sumOfProducts("l_extendedprice", "l_discount")),
+                    GpuScanOptions.defaults().withDecoder(decoder));
             assertThat(result.hostRowGroups()).isZero();
+            assertThat(result.decoder()).isEqualTo(decoder);
             return result.getLong(0);
         }
     }

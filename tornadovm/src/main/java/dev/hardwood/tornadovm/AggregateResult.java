@@ -20,9 +20,10 @@ public final class AggregateResult {
     private final long[] counts;
     private final int deviceRowGroups;
     private final int hostRowGroups;
+    private final GpuScanOptions.Decoder decoder;
 
     AggregateResult(List<Aggregate> aggregates, long[] longs, double[] doubles, boolean[] floating, long[] counts,
-                    int deviceRowGroups, int hostRowGroups) {
+                    int deviceRowGroups, int hostRowGroups, GpuScanOptions.Decoder decoder) {
         this.aggregates = List.copyOf(aggregates);
         this.longs = longs;
         this.doubles = doubles;
@@ -30,6 +31,13 @@ public final class AggregateResult {
         this.counts = counts;
         this.deviceRowGroups = deviceRowGroups;
         this.hostRowGroups = hostRowGroups;
+        this.decoder = decoder;
+    }
+
+    /// How the row groups on the device were read: [GpuScanOptions.Decoder#CUDF],
+    /// [GpuScanOptions.Decoder#KERNELS], or [GpuScanOptions.Decoder#HOST] when none were.
+    public GpuScanOptions.Decoder decoder() {
+        return decoder;
     }
 
     /// The aggregates, in the order they were asked for.

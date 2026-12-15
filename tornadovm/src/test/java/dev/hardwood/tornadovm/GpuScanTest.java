@@ -70,7 +70,8 @@ class GpuScanTest {
             throws IOException {
         Path file = write(compression, version, encoding, ROWS);
         Expected expected = Expected.read(file);
-        for (GpuScanOptions.Decoder decoder : GpuScanOptions.Decoder.values()) {
+        for (GpuScanOptions.Decoder decoder : List.of(GpuScanOptions.Decoder.AUTO, GpuScanOptions.Decoder.KERNELS,
+                GpuScanOptions.Decoder.HOST)) {
             try (HardwoodContext context = HardwoodContext.create();
                  GpuScan scan = GpuScan.open(context, List.of(InputFile.of(file)), COLUMNS, null,
                          GpuScanOptions.defaults().withDecoder(decoder))) {
@@ -89,7 +90,7 @@ class GpuScanTest {
                 assertThat(at).isEqualTo(ROWS);
                 // every layout but BYTE_STREAM_SPLIT decodes on the device under AUTO
                 assertThat(onDevice).as("decoded on the device")
-                        .isEqualTo(decoder == GpuScanOptions.Decoder.AUTO && encoding != ColumnEncoding.BYTE_STREAM_SPLIT);
+                        .isEqualTo(decoder != GpuScanOptions.Decoder.HOST && encoding != ColumnEncoding.BYTE_STREAM_SPLIT);
             }
         }
     }

@@ -80,7 +80,8 @@ public final class HostAggregates {
             case IS_NULL -> !present;
             case IS_NOT_NULL -> present;
             case NONE -> false;
-            case IN -> present && contains(leaf.set(), column.key(row));
+            case IN -> present && (leaf.longSet() != null ? contains(leaf.longSet(), column.bits(row))
+                    : containsKey(leaf.doubleSet(), column.key(row)));
             case COMPARE -> present && QueryKernels.holds(compare(leaf, column, row), leaf.op());
         };
     }
@@ -98,7 +99,6 @@ public final class HostAggregates {
                 yield leaf.unsigned() ? QueryKernels.compareLongs(v ^ Long.MIN_VALUE, leaf.longLiteral() ^ Long.MIN_VALUE)
                         : QueryKernels.compareLongs(v, leaf.longLiteral());
             }
-            case FLOAT -> QueryKernels.compareLongs(column.key(row), QueryKernels.floatKey((float) leaf.doubleLiteral()));
             default -> QueryKernels.compareLongs(column.key(row), QueryKernels.doubleKey(leaf.doubleLiteral()));
         };
     }
@@ -106,6 +106,15 @@ public final class HostAggregates {
     private static boolean contains(long[] set, long key) {
         for (long member : set) {
             if (member == key) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsKey(double[] set, long key) {
+        for (double member : set) {
+            if (QueryKernels.doubleKey(member) == key) {
                 return true;
             }
         }
@@ -172,10 +181,11 @@ public final class HostAggregates {
             };
         }
 
-        /// The value's order key: an integer itself, a floating-point value's key.
+        /// The value's order key: an integer itself, a floating-point value's key widened to
+        /// `double`, whose order is `Float.compare`'s for a `FLOAT` column.
         long key(int row) {
             return switch (values) {
-                case float[] floats -> QueryKernels.floatKey(floats[row]);
+                case float[] floats -> QueryKernels.doubleKey(floats[row]);
                 case double[] doubles -> QueryKernels.doubleKey(doubles[row]);
                 default -> bits(row);
             };
