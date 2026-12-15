@@ -184,6 +184,75 @@ class GpuQueryBenchmarkTest {
         return sum;
     }
 
+    /// Queries per second of Q6 run back to back by `clients` CPU clients (Hardwood in 16
+    /// row-group splits, on one shared context), alone and then beside one client running Q6 on
+    /// the device (cuDF reads, prepared once), for `perf.seconds` (20 by default) each: whether
+    /// the device adds queries without taking them from the CPU. Every answer is checked.
+    @Test
+    void throughput() throws Exception {
+        Path file = Path.of(System.getProperty("perf.scanFile"));
+        int seconds = Integer.getInteger("perf.seconds", 20);
+        long expected = cpuFiltered(file);
+        FileSchema schema;
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
+            schema = reader.getFileSchema();
+        }
+        try (HardwoodContext context = HardwoodContext.create(THREADS);
+             HardwoodContext deviceContext = HardwoodContext.create(THREADS);
+             PreparedAggregation q6 = GpuAggregation.prepare(deviceContext, schema, Q6,
+                     List.of(Aggregate.sumOfProducts("l_extendedprice", "l_discount")),
+                     GpuScanOptions.defaults().withDecoder(GpuScanOptions.Decoder.CUDF))) {
+            // warm both paths
+            assertThat(q6.run(List.of(InputFile.of(file))).getLong(0)).isEqualTo(expected);
+            assertThat(cpuSplits(context, file, 16, Q6, List.of("l_extendedprice", "l_discount"),
+                    GpuQueryBenchmarkTest::q6Partial)[0]).isEqualTo(expected);
+            for (int clients : new int[] { 1, 2, 4, 8 }) {
+                for (boolean device : new boolean[] { false, true }) {
+                    measureThroughput(context, q6, file, expected, clients, device, seconds);
+                }
+            }
+        }
+    }
+
+    private static void measureThroughput(HardwoodContext context, PreparedAggregation q6, Path file, long expected,
+                                          int clients, boolean device, int seconds) throws Exception {
+        OperatingSystemMXBean os = (OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
+        long deadline = System.nanoTime() + seconds * 1_000_000_000L;
+        ExecutorService pool = Executors.newFixedThreadPool(clients + 1);
+        long cpuStart = os.getProcessCpuTime();
+        List<Future<Long>> cpu = new ArrayList<>();
+        for (int c = 0; c < clients; c++) {
+            cpu.add(pool.submit(() -> {
+                long done = 0;
+                while (System.nanoTime() < deadline) {
+                    long revenue = cpuSplits(context, file, 16, Q6, List.of("l_extendedprice", "l_discount"),
+                            GpuQueryBenchmarkTest::q6Partial)[0];
+                    assertThat(revenue).isEqualTo(expected);
+                    done++;
+                }
+                return done;
+            }));
+        }
+        Future<Long> gpu = device ? pool.submit(() -> {
+            long done = 0;
+            while (System.nanoTime() < deadline) {
+                assertThat(q6.run(List.of(InputFile.of(file))).getLong(0)).isEqualTo(expected);
+                done++;
+            }
+            return done;
+        }) : null;
+        long cpuQueries = 0;
+        for (Future<Long> client : cpu) {
+            cpuQueries += client.get();
+        }
+        long gpuQueries = gpu == null ? 0 : gpu.get();
+        pool.shutdown();
+        double cpuSeconds = (os.getProcessCpuTime() - cpuStart) / 1e9;
+        System.out.printf("throughput  cpu clients %d%-14s  cpu %6.2f q/s  gpu %6.2f q/s  total %6.2f q/s  "
+                + "process cpu %5.1f cores%n", clients, device ? " + 1 gpu client" : "", cpuQueries / (double) seconds,
+                gpuQueries / (double) seconds, (cpuQueries + gpuQueries) / (double) seconds, cpuSeconds / seconds);
+    }
+
     /// How many row-group splits the split contenders read in parallel, each with a reader and a
     /// consumer thread of its own; `perf.splits` sets them, comma-separated.
     private static final int[] SPLITS = Arrays.stream(System.getProperty("perf.splits", "8,16,32").split(","))
@@ -232,9 +301,15 @@ class GpuQueryBenchmarkTest {
     /// `[0]`, or the wide aggregates (min in `[6]`, max in `[7]`).
     private static long[] cpuSplits(Path file, int splits, FilterPredicate filter, List<String> columns,
                                     Partial partial) throws IOException {
+        try (HardwoodContext context = HardwoodContext.create(THREADS)) {
+            return cpuSplits(context, file, splits, filter, columns, partial);
+        }
+    }
+
+    private static long[] cpuSplits(HardwoodContext context, Path file, int splits, FilterPredicate filter,
+                                    List<String> columns, Partial partial) throws IOException {
         long[] total = { 0, 0, 0, 0, 0, 0, Long.MAX_VALUE, Long.MIN_VALUE };
-        try (HardwoodContext context = HardwoodContext.create(THREADS);
-             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
              ExecutorService consumers = Executors.newFixedThreadPool(splits)) {
             List<long[]> ranges = ranges(file, splits);
             List<Future<long[]>> parts = new ArrayList<>();
