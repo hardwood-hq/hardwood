@@ -82,23 +82,26 @@ class GpuQueryBenchmarkTest {
     @Test
     void q6() throws IOException {
         Path file = Path.of(System.getProperty("perf.scanFile"));
-        long filtered = time("cpu   Q6, Hardwood filtered ColumnReaders", () -> cpuFiltered(file));
-        long looped = time("cpu   Q6, unfiltered ColumnReaders + loop", () -> cpuLoop(file));
-        long fanned = time("cpu   Q6, one reader, " + THREADS + " consumer workers", () -> cpuFanOut(file, Q6,
-                List.of("l_extendedprice", "l_discount"), GpuQueryBenchmarkTest::q6Partial)[0]);
-        long split = 0;
-        for (int splits : SPLITS) {
-            split = time("cpu   Q6, " + splits + " row-group splits, a consumer each", () -> cpuSplits(file, splits, Q6,
-                    List.of("l_extendedprice", "l_discount"), GpuQueryBenchmarkTest::q6Partial)[0]);
+        List<Long> results = new ArrayList<>();
+        if (CONTENDERS.contains("cpu")) {
+            results.add(time("cpu   Q6, Hardwood filtered ColumnReaders", () -> cpuFiltered(file)));
+            results.add(time("cpu   Q6, unfiltered ColumnReaders + loop", () -> cpuLoop(file)));
+            results.add(time("cpu   Q6, one reader, " + THREADS + " consumer workers", () -> cpuFanOut(file, Q6,
+                    List.of("l_extendedprice", "l_discount"), GpuQueryBenchmarkTest::q6Partial)[0]));
+            for (int splits : SPLITS) {
+                results.add(time("cpu   Q6, " + splits + " row-group splits, a consumer each", () -> cpuSplits(file,
+                        splits, Q6, List.of("l_extendedprice", "l_discount"), GpuQueryBenchmarkTest::q6Partial)[0]));
+            }
         }
-        long kernels = time("gpu   Q6, Hardwood staging + TornadoVM kernels",
-                () -> gpu(file, GpuScanOptions.Decoder.KERNELS));
-        long cudf = time("gpu   Q6, cuDF read + TornadoVM kernels", () -> gpu(file, GpuScanOptions.Decoder.CUDF));
-        long preparedKernels = prepared(file, GpuScanOptions.Decoder.KERNELS, "gpu   Q6 prepared, staging + kernels");
-        long preparedCudf = prepared(file, GpuScanOptions.Decoder.CUDF, "gpu   Q6 prepared, cuDF read + kernels");
-        System.out.printf("revenue (scale 4): %d%n", cudf);
-        assertThat(filtered).isEqualTo(looped).isEqualTo(fanned).isEqualTo(split).isEqualTo(kernels).isEqualTo(cudf).isEqualTo(preparedKernels)
-                .isEqualTo(preparedCudf);
+        if (CONTENDERS.contains("gpu")) {
+            results.add(time("gpu   Q6, Hardwood staging + TornadoVM kernels",
+                    () -> gpu(file, GpuScanOptions.Decoder.KERNELS)));
+            results.add(time("gpu   Q6, cuDF read + TornadoVM kernels", () -> gpu(file, GpuScanOptions.Decoder.CUDF)));
+            results.add(prepared(file, GpuScanOptions.Decoder.KERNELS, "gpu   Q6 prepared, staging + kernels"));
+            results.add(prepared(file, GpuScanOptions.Decoder.CUDF, "gpu   Q6 prepared, cuDF read + kernels"));
+        }
+        System.out.printf("revenue (scale 4): %d%n", results.get(0));
+        assertThat(results).containsOnly(results.get(0));
     }
 
     /// Q1's filter, which keeps about 97% of rows, with eight aggregates over six columns: a scan
@@ -113,20 +116,23 @@ class GpuQueryBenchmarkTest {
     @Test
     void wideAggregate() throws IOException {
         Path file = Path.of(System.getProperty("perf.scanFile"));
-        long cpu = time("cpu   wide, Hardwood filtered ColumnReaders", () -> cpuWide(file));
-        long fanned = time("cpu   wide, one reader, " + THREADS + " consumer workers", () -> checksum(cpuFanOut(file,
-                WIDE, List.of("l_quantity", "l_extendedprice", "l_discount", "l_tax", "l_shipdate"),
-                GpuQueryBenchmarkTest::widePartial)));
-        assertThat(fanned).isEqualTo(cpu);
-        for (int splits : SPLITS) {
-            long split = time("cpu   wide, " + splits + " row-group splits, a consumer each", () -> checksum(cpuSplits(file,
-                    splits, WIDE, List.of("l_quantity", "l_extendedprice", "l_discount", "l_tax", "l_shipdate"),
-                    GpuQueryBenchmarkTest::widePartial)));
-            assertThat(split).isEqualTo(cpu);
+        List<Long> results = new ArrayList<>();
+        if (CONTENDERS.contains("cpu")) {
+            results.add(time("cpu   wide, Hardwood filtered ColumnReaders", () -> cpuWide(file)));
+            results.add(time("cpu   wide, one reader, " + THREADS + " consumer workers", () -> checksum(cpuFanOut(file,
+                    WIDE, List.of("l_quantity", "l_extendedprice", "l_discount", "l_tax", "l_shipdate"),
+                    GpuQueryBenchmarkTest::widePartial))));
+            for (int splits : SPLITS) {
+                results.add(time("cpu   wide, " + splits + " row-group splits, a consumer each", () -> checksum(
+                        cpuSplits(file, splits, WIDE, List.of("l_quantity", "l_extendedprice", "l_discount", "l_tax",
+                                "l_shipdate"), GpuQueryBenchmarkTest::widePartial))));
+            }
         }
-        long kernels = preparedWide(file, GpuScanOptions.Decoder.KERNELS, "gpu   wide prepared, staging + kernels");
-        long cudf = preparedWide(file, GpuScanOptions.Decoder.CUDF, "gpu   wide prepared, cuDF read + kernels");
-        assertThat(kernels).isEqualTo(cpu).isEqualTo(cudf);
+        if (CONTENDERS.contains("gpu")) {
+            results.add(preparedWide(file, GpuScanOptions.Decoder.KERNELS, "gpu   wide prepared, staging + kernels"));
+            results.add(preparedWide(file, GpuScanOptions.Decoder.CUDF, "gpu   wide prepared, cuDF read + kernels"));
+        }
+        assertThat(results).containsOnly(results.get(0));
     }
 
     /// The wide aggregates on the CPU, folded into one checksum as [#checksum] folds a result.
@@ -261,6 +267,10 @@ class GpuQueryBenchmarkTest {
                 + "process cpu %5.1f cores%n", clients, device ? " + 1 gpu client" : "", cpuQueries / (double) seconds,
                 gpuQueries / (double) seconds, (cpuQueries + gpuQueries) / (double) seconds, cpuSeconds / seconds);
     }
+
+    /// The kinds of contender to run, comma-separated: `cpu` (Hardwood's readers), `gpu` (the device
+    /// paths), both by default; a host without a GPU runs `-Dperf.contenders=cpu`.
+    private static final List<String> CONTENDERS = List.of(System.getProperty("perf.contenders", "cpu,gpu").split(","));
 
     /// How many row-group splits the split contenders read in parallel, each with a reader and a
     /// consumer thread of its own; `perf.splits` sets them, comma-separated.
