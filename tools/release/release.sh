@@ -22,8 +22,9 @@ set -euo pipefail
 #       - pushes the tag, which starts the Release workflow: it builds the release,
 #         stages it on the Central Portal and smoke-tests it there;
 #       - opens a pull request against main that names VERSION in README.md and
-#         docs/mkdocs.yml (if it is the latest release) and, after a Final release from
-#         main, moves the POMs on to NEXT, which --next then has to give.
+#         docs/mkdocs.yml (if it is the latest release), dates the section of VERSION in
+#         the release notes and, after a Final release from main, moves the POMs on to
+#         NEXT, which --next then has to give.
 #
 # BRANCH itself is not changed: the release commit is reachable from the tag only.
 # Needs a clean working tree, push access to origin and an authenticated `gh`.
@@ -91,11 +92,20 @@ name_release_in_docs() {
   edit_file "s|^  hardwood_version: .*|  hardwood_version: ${version}|" docs/mkdocs.yml
 }
 
-# Fails unless the working tree changes only POMs, README.md and docs/mkdocs.yml.
+# Dates the version's section of the release notes, whose heading carries "(unreleased)"
+# until the release.
+date_release_notes() {
+  local version="$1" version_pattern
+  version_pattern="$(printf '%s' "${version}" | sed 's/\./\\./g')"
+  edit_file "s/^\(##* ${version_pattern}\)\( .*\)\{0,1\}$/\1 ($(date +%Y-%m-%d))/" docs/content/release-notes.md
+}
+
+# Fails unless the working tree changes only POMs, README.md, docs/mkdocs.yml and the
+# release notes.
 check_only_versions_changed() {
   local changed
   changed="$(git status --porcelain | awk '{ print $2 }' \
-    | grep -vE '(^|/)pom\.xml$|^README\.md$|^docs/mkdocs\.yml$' || true)"
+    | grep -vE '(^|/)pom\.xml$|^README\.md$|^docs/mkdocs\.yml$|^docs/content/release-notes\.md$' || true)"
   [[ -z "${changed}" ]] || fail "setting the version changed other files: ${changed}"
 }
 
@@ -191,6 +201,10 @@ if [[ "${LATEST}" == true || -n "${NEXT}" ]]; then
     name_release_in_docs "${VERSION}"
     changes+=("names ${VERSION} as the latest release in README.md and docs/mkdocs.yml")
   fi
+  date_release_notes "${VERSION}"
+  if ! git diff --quiet -- docs/content/release-notes.md; then
+    changes+=("dates its release notes")
+  fi
   if [[ -n "${NEXT}" ]]; then
     set_pom_version "${NEXT}" HEAD
     changes+=("moves the POMs on to ${NEXT}")
@@ -199,7 +213,10 @@ if [[ "${LATEST}" == true || -n "${NEXT}" ]]; then
   git commit -q -a -m "[release] Update main for ${VERSION}"
   git push -q -u origin "release-${VERSION}"
   body="Released ${VERSION} from tag v${VERSION}; this ${changes[0]}"
-  [[ ${#changes[@]} -lt 2 ]] || body+=", and ${changes[1]}"
+  for (( i = 1; i < ${#changes[@]}; i++ )); do
+    if (( i < ${#changes[@]} - 1 )); then body+=", "; elif (( i > 1 )); then body+=", and "; else body+=" and "; fi
+    body+="${changes[i]}"
+  done
   body+="."
   gh pr create -R "${REPO}" --base main --head "release-${VERSION}" --title "[release] Update main for ${VERSION}" --body "${body}"
   git switch -q --detach

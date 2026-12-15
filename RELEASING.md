@@ -25,13 +25,13 @@ gpg --export <FINGERPRINT> | curl -T - https://keys.openpgp.org
 
 ## Preparing the release notes
 
-Land the version's section of `docs/content/release-notes.md` on the branch to release from: `### <VERSION> (<date>)` under its minor's `## <major>.<minor>` heading, opening with the `[API changes](/api-changes/<VERSION>/)` link, with the milestone link and the contributor line, which `tools/release/contributors.py <since-tag> [<until-tag>]` produces from the commit authors and `Co-authored-by` trailers (it needs an authenticated `gh`).
+Land the version's section of `docs/content/release-notes.md` on the branch to release from: `### <VERSION> (unreleased)` under its minor's `## <major>.<minor>` heading, opening with the `[API changes](/api-changes/<VERSION>/)` link, with the milestone link and the contributor line, which `tools/release/contributors.py <since-tag> [<until-tag>]` produces from the commit authors and `Co-authored-by` trailers (it needs an authenticated `gh`).
 
 ## Running the Release
 
 | Step | Command |
 |---|---|
-| 1. Tag the release: makes the release commit on top of `origin/<BRANCH>` (default `main`), pushes its tag, which starts the `Release` workflow, and opens a pull request that brings the version into `main` (with `--next`, required after a `Final` from `main`: also the next snapshot version) | `tools/release/release.sh <VERSION> [--base <BRANCH>] [--next <NEXT>-SNAPSHOT]` |
+| 1. Tag the release: makes the release commit on top of `origin/<BRANCH>` (default `main`), pushes its tag, which starts the `Release` workflow, and opens a pull request that brings the version into `main` and dates its release notes there (with `--next`, required after a `Final` from `main`: also the next snapshot version) | `tools/release/release.sh <VERSION> [--base <BRANCH>] [--next <NEXT>-SNAPSHOT]` |
 | 2. Follow the `Release` run; once it has passed, this prints the commands for the next steps and for running the smoke test locally | `tools/release/await.sh <VERSION> --latest <true\|false>` (`release.sh` prints it) |
 | 3. Publish the deployment, or drop it | https://central.sonatype.com/publishing/deployments |
 | 4. Release the CLI: GitHub release with the archives and the release notes, the milestone, the image | `gh workflow run release-cli.yml --ref v<VERSION> -f latest=<true\|false>` |
@@ -49,7 +49,7 @@ A fix release, such as `1.0.1.Final` after `1.0.0.Final`, ships a fix without th
 2. Cherry-pick the fix and give the release its own section in `docs/content/release-notes.md`.
 3. Build and test the branch locally, including `./mvnw -Dnative verify` in `cli`: it gets no CI.
 4. Push the branch and release as above with `--base <BRANCH>`. A release below the latest one is not marked latest and opens no pull request against `main`.
-5. Add the release's section to `docs/content/release-notes.md` on `main`, and publish the documentation (below) with **update-latest** unchecked if the release belongs to an older line.
+5. Add the release's section to `docs/content/release-notes.md` on `main`, with the release date in place of `(unreleased)` in its heading, and publish the documentation (below) with **update-latest** unchecked if the release belongs to an older line.
 
 ## Publishing the documentation
 
