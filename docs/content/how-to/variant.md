@@ -49,6 +49,8 @@ try (RowReader rowReader = fileReader.rowReader()) {
 
 The `PqVariantObject` view exposes the same primitive getters as a Parquet struct (`getInt`, `getString`, `getTimestamp`, …), but its complex navigation uses `getObject` and `getArray` (Variant-spec terminology) rather than `getStruct` / `getList` / `getMap`. A `PqVariantArray` is iterable and indexed; elements are heterogeneous `PqVariant`s, each with its own `type()`.
 
+**Variant `NULL`:** a Variant `NULL` is a value, distinct from a null Variant column. `getVariant` and `getValue` on an object field, and `get` on an array, return it as a `PqVariant` whose `type()` is `NULL`, never as Java `null`; code walking a Variant switches on `type()`. The getters that convert a field to a Java type read a `NULL` field as null, as for a null struct field: `isNull` returns `true`, the primitive getters throw `NullPointerException`, and `getString`, `getObject`, `getArray` and the other object getters return `null`.
+
 **Primitive extraction on `PqVariant`:** When you already hold a `PqVariant` (e.g. an array element) use the `as*()` methods — `asInt`, `asString`, `asTimestamp`, and so on. Each throws `VariantTypeException` if the variant's type tag doesn't match.
 
 **Timestamp tags:** The Variant binary format carries four timestamp tags, split along the same `isAdjustedToUTC` boundary as the Parquet TIMESTAMP logical type. `asTimestamp` returns `Instant` and accepts the UTC-adjusted tags `TIMESTAMP` / `TIMESTAMP_NANOS`; `asLocalTimestamp` returns `LocalDateTime` and accepts the wall-clock tags `TIMESTAMP_NTZ` / `TIMESTAMP_NTZ_NANOS`. `PqVariantObject.getTimestamp` / `getLocalTimestamp` follow the same split.
