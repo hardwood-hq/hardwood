@@ -28,7 +28,9 @@ public interface PqVariantArray extends Iterable<PqVariant> {
     /// Number of elements in the array.
     int size();
 
-    /// Element at the given zero-based index, decoded lazily.
+    /// Element at the given zero-based index, decoded lazily. An element holding a Variant
+    /// `NULL` is returned as a [PqVariant] whose [PqVariant#type()] is [VariantType#NULL], not as
+    /// `null`.
     ///
     /// @throws IndexOutOfBoundsException if `index` is not in `[0, size())`
     PqVariant get(int index);

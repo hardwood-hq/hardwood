@@ -23,7 +23,9 @@ import dev.hardwood.row.PqInterval;
 ///
 /// An entry is written in two calls: an `addXKey` call writes its key and returns the
 /// [ValueStage], whose `setXValue` call writes its value and returns this builder. The names
-/// mirror the reader's [dev.hardwood.row.PqMap.Entry] accessors:
+/// follow those of the reader's [dev.hardwood.row.PqMap.Entry] accessors (`getStringKey`,
+/// `getStringValue`); the reader has typed key getters for `int`, `long`, `String` and `byte[]`
+/// keys only, and reads a key of any other type through `getKey()`:
 ///
 /// ```java
 /// row.setMap("props", props -> props

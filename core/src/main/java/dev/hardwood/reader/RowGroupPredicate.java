@@ -13,8 +13,8 @@ import java.util.List;
 ///
 /// Distinct from [FilterPredicate], which expresses constraints on **column values** and is
 /// checked against per-column statistics. A `RowGroupPredicate` expresses constraints on the
-/// **row group itself** (its byte position in the file, its ordinal index, the row range it
-/// spans). The two are sibling, AND-combined inputs to a reader: a row group is read if and only if it
+/// **row group itself**: its byte position in the file, through [#byteRange(long, long)],
+/// combined with [#and(RowGroupPredicate...)]. The two are sibling, AND-combined inputs to a reader: a row group is read if and only if it
 /// passes both.
 ///
 /// Granularity: filtering happens at row-group resolution, not row resolution. A row group

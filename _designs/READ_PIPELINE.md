@@ -416,4 +416,3 @@ Tests: `MetadataFilteringOptionTest`.
 - **Files stay open until the reader closes (#100).** A multi-file read releases no file as it moves past it.
 - **Schema drift across files (#941).** Every file must match the reference schema for the columns a read touches.
 - **`BYTE_ARRAY` width estimate (#899).** Batch sizing guesses a fixed width per `BYTE_ARRAY` value instead of reading the recorded unencoded size.
-- **Row caps on the column readers (#433).** `ColumnReaderBuilder` and `ColumnReadersBuilder` have no `head`, so no cap reaches their columns.

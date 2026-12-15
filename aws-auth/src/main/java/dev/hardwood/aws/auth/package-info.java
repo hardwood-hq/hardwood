@@ -8,9 +8,11 @@
 
 /// Bridge between the AWS SDK credential chain and [dev.hardwood.s3.S3Source].
 ///
-/// [SdkCredentialsProviders] adapts AWS SDK `CredentialsProvider` instances
-/// into the [dev.hardwood.s3.S3CredentialsProvider] interface used by
-/// `hardwood-s3`. The default chain resolves environment variables, profile
+/// [SdkCredentialsProviders] returns [dev.hardwood.s3.S3CredentialsProvider]
+/// instances backed by the AWS SDK: [SdkCredentialsProviders#defaultChain()]
+/// by the SDK's default credential chain, and
+/// [SdkCredentialsProviders#fromProfile(String)] by a named profile from
+/// `~/.aws/credentials`. The default chain resolves environment variables, profile
 /// files and container and instance metadata; SSO and web-identity profiles
 /// additionally need the AWS SDK's `sso`, `ssooidc` and `sts` modules on the
 /// classpath.

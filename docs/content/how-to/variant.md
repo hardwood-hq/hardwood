@@ -47,7 +47,7 @@ try (RowReader rowReader = fileReader.rowReader()) {
 }
 ```
 
-The `PqVariantObject` view exposes the same primitive getters as a Parquet struct (`getInt`, `getString`, `getTimestamp`, …), but its complex navigation uses `getObject` and `getArray` (Variant-spec terminology) rather than `getStruct` / `getList` / `getMap`. A `PqVariantArray` is iterable and indexed; elements are heterogeneous `PqVariant`s, each with its own `type()`.
+The `PqVariantObject` view exposes the same primitive getters as a Parquet struct (`getInt`, `getString`, `getTimestamp`, …), except `getInterval`, which throws `UnsupportedOperationException` since the Variant encoding has no `INTERVAL` type. Its complex navigation uses `getObject` and `getArray` (Variant-spec terminology) rather than `getStruct` / `getList` / `getMap`. A `PqVariantArray` is iterable and indexed; elements are heterogeneous `PqVariant`s, each with its own `type()`.
 
 **Variant `NULL`:** a Variant `NULL` is a value, distinct from a null Variant column. `getVariant` and `getValue` on an object field, and `get` on an array, return it as a `PqVariant` whose `type()` is `NULL`, never as Java `null`; code walking a Variant switches on `type()`. The getters that convert a field to a Java type read a `NULL` field as null, as for a null struct field: `isNull` returns `true`, the primitive getters throw `NullPointerException`, and `getString`, `getObject`, `getArray` and the other object getters return `null`.
 

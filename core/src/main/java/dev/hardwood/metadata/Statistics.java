@@ -17,8 +17,8 @@ package dev.hardwood.metadata;
 /// brackets the true extreme (a truncated `minValue` is `<=` every value, a truncated
 /// `maxValue` is `>=` every value). A fixed-width bound is always exact.
 ///
-/// @param minValue minimum value encoded as raw bytes (little-endian), or `null` if absent
-/// @param maxValue maximum value encoded as raw bytes (little-endian), or `null` if absent
+/// @param minValue minimum value, plain-encoded without a length prefix, or `null` if absent
+/// @param maxValue maximum value, plain-encoded without a length prefix, or `null` if absent
 /// @param nullCount number of null values in the column chunk, or `null` if absent
 /// @param distinctCount number of distinct values in the column chunk, or `null` if absent
 /// @param isMinMaxDeprecated whether the bounds came from the deprecated `min` / `max` fields
