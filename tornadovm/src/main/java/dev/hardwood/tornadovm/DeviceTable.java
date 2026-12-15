@@ -9,8 +9,13 @@ package dev.hardwood.tornadovm;
 
 import java.util.List;
 
+import dev.hardwood.Experimental;
+
 /// The projected columns of one row group a [GpuScan] has decoded. It stays valid until the scan
 /// moves to its next row group.
+///
+/// **This API is [Experimental]:** the shape may change in future releases.
+@Experimental
 public final class DeviceTable {
 
     private final int rows;

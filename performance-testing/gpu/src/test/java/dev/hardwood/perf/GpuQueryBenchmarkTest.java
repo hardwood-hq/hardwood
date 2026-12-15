@@ -54,7 +54,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class GpuQueryBenchmarkTest {
 
     private static final int WARMUP = 2;
-    private static final int RUNS = 5;
+    /// Timed runs, after [#WARMUP] untimed ones; `perf.runs` sets it.
+    private static final int RUNS = Integer.getInteger("perf.runs", 5);
     private static final int FROM = (int) LocalDate.of(1994, 1, 1).toEpochDay();
     private static final int TO = (int) LocalDate.of(1995, 1, 1).toEpochDay();
 
@@ -78,6 +79,88 @@ class GpuQueryBenchmarkTest {
                 .isEqualTo(preparedCudf);
     }
 
+    /// Q1's filter, which keeps about 97% of rows, with eight aggregates over six columns: a scan
+    /// bound by how fast the rows are read rather than by how few the filter keeps.
+    private static final FilterPredicate WIDE = ltEq("l_shipdate", LocalDate.of(1998, 9, 2));
+
+    private static final List<Aggregate> WIDE_AGGREGATES = List.of(Aggregate.count(), Aggregate.sum("l_quantity"),
+            Aggregate.sum("l_extendedprice"), Aggregate.sum("l_discount"), Aggregate.sum("l_tax"),
+            Aggregate.sumOfProducts("l_extendedprice", "l_discount"), Aggregate.min("l_shipdate"),
+            Aggregate.max("l_shipdate"));
+
+    @Test
+    void wideAggregate() throws IOException {
+        Path file = Path.of(System.getProperty("perf.scanFile"));
+        long cpu = time("cpu   wide, Hardwood filtered ColumnReaders", () -> cpuWide(file));
+        long kernels = preparedWide(file, GpuScanOptions.Decoder.KERNELS, "gpu   wide prepared, staging + kernels");
+        long cudf = preparedWide(file, GpuScanOptions.Decoder.CUDF, "gpu   wide prepared, cuDF read + kernels");
+        assertThat(kernels).isEqualTo(cpu).isEqualTo(cudf);
+    }
+
+    /// The wide aggregates on the CPU, folded into one checksum as [#checksum] folds a result.
+    private static long cpuWide(Path file) throws IOException {
+        long count = 0;
+        long quantity = 0;
+        long price = 0;
+        long discount = 0;
+        long tax = 0;
+        long revenue = 0;
+        long min = Long.MAX_VALUE;
+        long max = Long.MIN_VALUE;
+        try (HardwoodContext context = HardwoodContext.create(THREADS);
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
+             ColumnReaders readers = reader.buildColumnReaders(ColumnProjection.columns("l_quantity", "l_extendedprice",
+                     "l_discount", "l_tax", "l_shipdate")).filter(WIDE).build()) {
+            while (readers.nextBatch()) {
+                long[] q = readers.getColumnReader(0).getLongs();
+                long[] p = readers.getColumnReader(1).getLongs();
+                long[] d = readers.getColumnReader(2).getLongs();
+                long[] t = readers.getColumnReader(3).getLongs();
+                int[] date = readers.getColumnReader(4).getInts();
+                int n = readers.getColumnReader(0).getValueCount();
+                for (int i = 0; i < n; i++) {
+                    quantity += q[i];
+                    price += p[i];
+                    discount += d[i];
+                    tax += t[i];
+                    revenue += p[i] * d[i];
+                    min = Math.min(min, date[i]);
+                    max = Math.max(max, date[i]);
+                }
+                count += n;
+            }
+        }
+        return checksum(new long[] { count, quantity, price, discount, tax, revenue, min, max });
+    }
+
+    private static long preparedWide(Path file, GpuScanOptions.Decoder decoder, String label) throws IOException {
+        try (HardwoodContext context = HardwoodContext.create(THREADS)) {
+            FileSchema schema;
+            try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
+                schema = reader.getFileSchema();
+            }
+            try (PreparedAggregation wide = GpuAggregation.prepare(context, schema, WIDE, WIDE_AGGREGATES,
+                    GpuScanOptions.defaults().withDecoder(decoder))) {
+                return time(label, () -> {
+                    AggregateResult result = wide.run(List.of(InputFile.of(file)));
+                    long[] values = new long[WIDE_AGGREGATES.size()];
+                    for (int i = 0; i < values.length; i++) {
+                        values[i] = result.getLong(i);
+                    }
+                    return checksum(values);
+                });
+            }
+        }
+    }
+
+    private static long checksum(long[] values) {
+        long sum = 0;
+        for (long value : values) {
+            sum = sum * 1_000_003L + value;
+        }
+        return sum;
+    }
+
     @FunctionalInterface
     private interface Query {
         long run() throws IOException;
@@ -92,11 +175,15 @@ class GpuQueryBenchmarkTest {
         long result = 0;
         long[] nanos = new long[RUNS];
         long[] cpu = new long[RUNS];
+        long first = 0;
         for (int i = 0; i < WARMUP + RUNS; i++) {
             long cpuStart = os.getProcessCpuTime();
             long start = System.nanoTime();
             result = query.run();
             long elapsed = System.nanoTime() - start;
+            if (i == 0) {
+                first = elapsed;
+            }
             if (i >= WARMUP) {
                 nanos[i - WARMUP] = elapsed;
                 cpu[i - WARMUP] = os.getProcessCpuTime() - cpuStart;
@@ -104,8 +191,9 @@ class GpuQueryBenchmarkTest {
         }
         Arrays.sort(nanos);
         Arrays.sort(cpu);
-        System.out.printf("%-44s threads %2d  median %7.1f ms (min %7.1f, max %7.1f)  cpu %8.1f ms%n", label,
-                THREADS, nanos[RUNS / 2] / 1e6, nanos[0] / 1e6, nanos[RUNS - 1] / 1e6, cpu[RUNS / 2] / 1e6);
+        System.out.printf("%-44s threads %2d  median %7.1f ms (min %7.1f, max %7.1f)  cpu %8.1f ms  first %8.1f ms%n",
+                label, THREADS, nanos[RUNS / 2] / 1e6, nanos[0] / 1e6, nanos[RUNS - 1] / 1e6, cpu[RUNS / 2] / 1e6,
+                first / 1e6);
         return result;
     }
 

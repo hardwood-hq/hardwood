@@ -43,7 +43,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class GpuScanBenchmarkTest {
 
     private static final int WARMUP = 2;
-    private static final int RUNS = 5;
+    /// Timed runs, after [#WARMUP] untimed ones; `perf.runs` sets it.
+    private static final int RUNS = Integer.getInteger("perf.runs", 5);
 
     @Test
     void scan() throws IOException {

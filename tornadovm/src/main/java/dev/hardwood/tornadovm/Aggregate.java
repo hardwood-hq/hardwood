@@ -9,6 +9,8 @@ package dev.hardwood.tornadovm;
 
 import java.util.Objects;
 
+import dev.hardwood.Experimental;
+
 /// An aggregate a [GpuAggregation] computes over the rows its filter selects. A null value takes no
 /// part in an aggregate over its column; a row whose value is null in either column takes no part in
 /// a sum of products.
@@ -22,6 +24,9 @@ import java.util.Objects;
 ///
 /// A sum, minimum or maximum over no values is null ([AggregateResult#isNull(int)]). A `double` sum
 /// adds its values in an order of its own, so it may differ from a sequential sum in its last bits.
+///
+/// **This API is [Experimental]:** the shape may change in future releases.
+@Experimental
 public final class Aggregate {
 
     private final Kind kind;

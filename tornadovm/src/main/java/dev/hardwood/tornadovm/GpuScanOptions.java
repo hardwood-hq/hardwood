@@ -9,9 +9,13 @@ package dev.hardwood.tornadovm;
 
 import java.util.Objects;
 
+import dev.hardwood.Experimental;
 import uk.ac.manchester.tornado.api.common.TornadoDevice;
 
 /// Where a [GpuScan] or a [GpuAggregation] decodes its columns, and on which device.
+///
+/// **This API is [Experimental]:** the shape may change in future releases.
+@Experimental
 public final class GpuScanOptions {
 
     private static final GpuScanOptions DEFAULTS = new GpuScanOptions(null, Decoder.AUTO);

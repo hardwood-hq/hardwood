@@ -10,6 +10,7 @@ package dev.hardwood.tornadovm;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 
+import dev.hardwood.Experimental;
 import dev.hardwood.Validity;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.tornadovm.internal.DecodeGraph;
@@ -18,6 +19,9 @@ import uk.ac.manchester.tornado.api.types.arrays.TornadoNativeArray;
 
 /// One column of a [DeviceTable]: its values for the rows of the table's row group, decoded on the
 /// device or on the host. A null is held as zero.
+///
+/// **This API is [Experimental]:** the shape may change in future releases.
+@Experimental
 public final class DeviceColumn {
 
     private final ColumnSchema column;

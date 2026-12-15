@@ -18,6 +18,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import dev.hardwood.Experimental;
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
@@ -52,6 +53,9 @@ import dev.hardwood.tornadovm.internal.QueryExtension;
 ///     }
 /// }
 /// ```
+///
+/// **This API is [Experimental]:** the shape may change in future releases.
+@Experimental
 public final class GpuScan implements AutoCloseable {
 
     private final HardwoodContextImpl context;

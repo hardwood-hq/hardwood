@@ -9,7 +9,12 @@ package dev.hardwood.tornadovm;
 
 import java.util.List;
 
+import dev.hardwood.Experimental;
+
 /// The values of a [GpuAggregation]'s aggregates, in the order they were asked for.
+///
+/// **This API is [Experimental]:** the shape may change in future releases.
+@Experimental
 public final class AggregateResult {
 
     private final List<Aggregate> aggregates;

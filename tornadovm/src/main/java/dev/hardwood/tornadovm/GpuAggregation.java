@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 
+import dev.hardwood.Experimental;
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
 import dev.hardwood.reader.FilterPredicate;
@@ -39,6 +40,9 @@ import dev.hardwood.schema.FileSchema;
 ///         List.of(Aggregate.sumOfProducts("l_extendedprice", "l_discount")),
 ///         GpuScanOptions.defaults());
 /// ```
+///
+/// **This API is [Experimental]:** the shape may change in future releases.
+@Experimental
 public final class GpuAggregation {
 
     private GpuAggregation() {
