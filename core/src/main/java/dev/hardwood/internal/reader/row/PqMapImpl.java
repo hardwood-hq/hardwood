@@ -13,12 +13,14 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.util.AbstractList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.conversion.Flba12Timestamps;
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.schema.TextColumns;
@@ -103,8 +105,8 @@ final class PqMapImpl implements PqMap {
     // ==================== Key-Based Lookup ====================
 
     @Override
-    public boolean containsKey(String key) {
-        return indexOfStringKey(key) >= 0;
+    public boolean containsKey(Object key) {
+        return indexOfKey(key) >= 0;
     }
 
     @Override
@@ -118,13 +120,8 @@ final class PqMapImpl implements PqMap {
     }
 
     @Override
-    public boolean containsKey(byte[] key) {
-        return indexOfBinaryKey(key) >= 0;
-    }
-
-    @Override
-    public Object getValue(String key) {
-        int idx = indexOfStringKey(key);
+    public Object getValue(Object key) {
+        int idx = indexOfKey(key);
         return idx < 0 ? null : valueAt(idx);
     }
 
@@ -141,14 +138,8 @@ final class PqMapImpl implements PqMap {
     }
 
     @Override
-    public Object getValue(byte[] key) {
-        int idx = indexOfBinaryKey(key);
-        return idx < 0 ? null : valueAt(idx);
-    }
-
-    @Override
-    public Object getRawValue(String key) {
-        int idx = indexOfStringKey(key);
+    public Object getRawValue(Object key) {
+        int idx = indexOfKey(key);
         return idx < 0 ? null : rawValueAt(idx);
     }
 
@@ -165,14 +156,128 @@ final class PqMapImpl implements PqMap {
     }
 
     @Override
-    public Object getRawValue(byte[] key) {
-        int idx = indexOfBinaryKey(key);
-        return idx < 0 ? null : rawValueAt(idx);
+    public Entry getEntry(Object key) {
+        return entryOrNull(indexOfKey(key));
+    }
+
+    @Override
+    public Entry getEntry(int key) {
+        return entryOrNull(indexOfIntKey(key));
+    }
+
+    @Override
+    public Entry getEntry(long key) {
+        return entryOrNull(indexOfLongKey(key));
+    }
+
+    private Entry entryOrNull(int idx) {
+        return idx < 0 ? null : new ColumnarEntry(idx);
+    }
+
+    /// The index of the last entry whose key matches `key`, or `-1`. An `Integer`, `Short`,
+    /// `Byte` or `Character` is looked up as the `int` it boxes and a `Long` as the `long`, the
+    /// overloads such a call bound to before the `Object` one existed. A `String` and a `byte[]`
+    /// are compared with the stored bytes in place; any other argument is compared with each key
+    /// as `getKey` decodes it, by the rules of [MapKeys].
+    private int indexOfKey(Object key) {
+        Objects.requireNonNull(key, "key must not be null");
+        return switch (key) {
+            case Integer i -> indexOfIntKey(i);
+            case Long l -> indexOfLongKey(l);
+            case Short s -> indexOfIntKey(s);
+            case Byte b -> indexOfIntKey(b);
+            case Character c -> indexOfIntKey(c);
+            case String s -> indexOfStringKey(s);
+            case byte[] bytes -> indexOfBinaryKey(bytes);
+            default -> indexOfDecodedKey(key);
+        };
+    }
+
+    private int indexOfDecodedKey(Object key) {
+        MapKeys.requireForm(mapDesc.keyDesc(), keySchema, key, "", batch.fileName, mapDesc.schema().name());
+        if (keySchema instanceof SchemaNode.PrimitiveNode leaf) {
+            int stored = indexOfStoredKey(leaf, key);
+            if (stored != NOT_STORED_AS_PRIMITIVE) {
+                return stored;
+            }
+        }
+        for (int i = end - 1; i >= start; i--) {
+            if (MapKeys.matches(keyAt(i), key)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /// What [#indexOfStoredKey] returns for a key it leaves to the decoding scan.
+    private static final int NOT_STORED_AS_PRIMITIVE = -2;
+
+    /// The index of the last entry whose key matches `key`, already checked to be of the form
+    /// [Entry#getKey] returns, comparing `key` converted once to the key column's stored
+    /// primitive with the stored values in place; `-1` for a key the column cannot hold
+    /// exactly, which no stored key equals, and [#NOT_STORED_AS_PRIMITIVE] for a key kept in
+    /// another form. A float matches by [Float#floatToIntBits], as [Float#equals] does, and a
+    /// double likewise.
+    private int indexOfStoredKey(SchemaNode.PrimitiveNode leaf, Object key) {
+        int keyProjCol = mapDesc.keyProjCol();
+        Object keys = batch.values[keyProjCol];
+        return switch (key) {
+            case Boolean b when keys instanceof boolean[] booleans -> indexOfBooleanKey(keyProjCol, booleans, b);
+            case Float f when keys instanceof float[] floats ->
+                    indexOfFloatBits(keyProjCol, floats, Float.floatToIntBits(f));
+            case Double d when keys instanceof double[] doubles ->
+                    indexOfDoubleBits(keyProjCol, doubles, Double.doubleToLongBits(d));
+            case LocalDate d when keys instanceof int[] ints -> MapKeys.int32HoldsDay(d)
+                    ? indexOfInt(keyProjCol, ints, Math.toIntExact(d.toEpochDay()))
+                    : -1;
+            case LocalTime t -> indexOfTimeKey(keyProjCol, keys, (LogicalType.TimeType) leaf.logicalType(), t);
+            case Instant t when isInt64Timestamp(leaf) && keys instanceof long[] longs ->
+                    indexOfEpochKey(keyProjCol, longs, t.getEpochSecond(), t.getNano(), timestampUnit(leaf));
+            case LocalDateTime t when isInt64Timestamp(leaf) && keys instanceof long[] longs ->
+                    indexOfEpochKey(keyProjCol, longs, t.toEpochSecond(ZoneOffset.UTC), t.getNano(),
+                            timestampUnit(leaf));
+            default -> NOT_STORED_AS_PRIMITIVE;
+        };
+    }
+
+    private int indexOfTimeKey(int keyProjCol, Object keys, LogicalType.TimeType timeType, LocalTime key) {
+        if (!(keys instanceof int[]) && !(keys instanceof long[])) {
+            return NOT_STORED_AS_PRIMITIVE;
+        }
+        if (!MapKeys.wholeUnits(key.toNanoOfDay(), timeType.unit())) {
+            return -1;
+        }
+        long units = key.toNanoOfDay() / Flba12Timestamps.nanosPerUnit(timeType.unit());
+        return keys instanceof int[] ints
+                ? indexOfInt(keyProjCol, ints, Math.toIntExact(units))
+                : indexOfLong(keyProjCol, (long[]) keys, units);
+    }
+
+    /// The index of the last entry whose `INT64` timestamp key stands for `seconds` and `nano`
+    /// from the epoch, `-1` where the column cannot hold that instant.
+    private int indexOfEpochKey(int keyProjCol, long[] keys, long seconds, int nano, LogicalType.TimeUnit unit) {
+        if (!MapKeys.int64HoldsEpochOffset(seconds, nano, unit)) {
+            return -1;
+        }
+        return indexOfLong(keyProjCol, keys, MapKeys.epochOffset(seconds, nano, unit));
+    }
+
+    /// Whether `leaf` is an `INT64` `TIMESTAMP`, which holds its offset from the epoch in a long;
+    /// an `INT96` or `FIXED_LEN_BYTE_ARRAY(12)` one keeps its bytes.
+    private static boolean isInt64Timestamp(SchemaNode.PrimitiveNode leaf) {
+        return leaf.type() == PhysicalType.INT64 && leaf.logicalType() instanceof LogicalType.TimestampType;
+    }
+
+    private static LogicalType.TimeUnit timestampUnit(SchemaNode.PrimitiveNode leaf) {
+        return ((LogicalType.TimestampType) leaf.logicalType()).unit();
     }
 
     private int indexOfStringKey(String key) {
-        Objects.requireNonNull(key, "key must not be null");
         requireTextKey();
+        if (!MapKeys.wellFormedUtf16(key)) {
+            // No UTF-8 encoding: encoding would replace the unpaired surrogate and match another key
+            return -1;
+        }
         int keyProjCol = mapDesc.keyProjCol();
         BinaryBatchValues keys = (BinaryBatchValues) batch.values[keyProjCol];
         byte[] needle = key.getBytes(StandardCharsets.UTF_8);
@@ -190,12 +295,12 @@ final class PqMapImpl implements PqMap {
     private int indexOfIntKey(int key) {
         requireKeyType(PhysicalType.INT32, "an int");
         int keyProjCol = mapDesc.keyProjCol();
-        int[] keys = (int[]) batch.values[keyProjCol];
+        return indexOfInt(keyProjCol, (int[]) batch.values[keyProjCol], key);
+    }
+
+    private int indexOfInt(int keyProjCol, int[] keys, int key) {
         for (int i = end - 1; i >= start; i--) {
-            if (batch.isLeafNull(keyProjCol, i)) {
-                continue;
-            }
-            if (keys[i] == key) {
+            if (keys[i] == key && !batch.isLeafNull(keyProjCol, i)) {
                 return i;
             }
         }
@@ -205,12 +310,39 @@ final class PqMapImpl implements PqMap {
     private int indexOfLongKey(long key) {
         requireKeyType(PhysicalType.INT64, "a long");
         int keyProjCol = mapDesc.keyProjCol();
-        long[] keys = (long[]) batch.values[keyProjCol];
+        return indexOfLong(keyProjCol, (long[]) batch.values[keyProjCol], key);
+    }
+
+    private int indexOfLong(int keyProjCol, long[] keys, long key) {
         for (int i = end - 1; i >= start; i--) {
-            if (batch.isLeafNull(keyProjCol, i)) {
-                continue;
+            if (keys[i] == key && !batch.isLeafNull(keyProjCol, i)) {
+                return i;
             }
-            if (keys[i] == key) {
+        }
+        return -1;
+    }
+
+    private int indexOfBooleanKey(int keyProjCol, boolean[] keys, boolean key) {
+        for (int i = end - 1; i >= start; i--) {
+            if (keys[i] == key && !batch.isLeafNull(keyProjCol, i)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int indexOfFloatBits(int keyProjCol, float[] keys, int bits) {
+        for (int i = end - 1; i >= start; i--) {
+            if (Float.floatToIntBits(keys[i]) == bits && !batch.isLeafNull(keyProjCol, i)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int indexOfDoubleBits(int keyProjCol, double[] keys, long bits) {
+        for (int i = end - 1; i >= start; i--) {
+            if (Double.doubleToLongBits(keys[i]) == bits && !batch.isLeafNull(keyProjCol, i)) {
                 return i;
             }
         }
@@ -218,8 +350,7 @@ final class PqMapImpl implements PqMap {
     }
 
     private int indexOfBinaryKey(byte[] key) {
-        Objects.requireNonNull(key, "key must not be null");
-        requireBinaryKey("bytes");
+        requireStoredBytesKey();
         int keyProjCol = mapDesc.keyProjCol();
         if (batch.values[keyProjCol] instanceof float[] floats) {
             return indexOfFloat16Key(keyProjCol, floats, key);
@@ -249,6 +380,18 @@ final class PqMapImpl implements PqMap {
             }
         }
         return -1;
+    }
+
+    /// The key of entry `keyIdx`, decoded as [Entry#getKey] returns it.
+    private Object keyAt(int keyIdx) {
+        if (mapDesc.keyDesc() != null) {
+            return groupKeyAt(keyIdx, true);
+        }
+        int keyProjCol = mapDesc.keyProjCol();
+        if (batch.isLeafNull(keyProjCol, keyIdx)) {
+            return null;
+        }
+        return batch.decodeLeaf(keyProjCol, keyIdx);
     }
 
     // ==================== Value Readers (by leaf index) ====================
@@ -423,6 +566,14 @@ final class PqMapImpl implements PqMap {
     }
 
     /// Refuses a key that is not held as bytes, on the terms of [#requireKeyType].
+    /// Refuses a key a `byte[]` lookup cannot compare with its stored bytes: one [#requireBinaryKey]
+    /// refuses, except an `INT96`, whose twelve stored bytes a lookup takes as a predicate does.
+    private void requireStoredBytesKey() {
+        if (requirePrimitiveKey("bytes").type() != PhysicalType.INT96) {
+            requireBinaryKey("bytes");
+        }
+    }
+
     private void requireBinaryKey(String wanted) {
         PhysicalType type = requirePrimitiveKey(wanted).type();
         if (type != PhysicalType.BYTE_ARRAY && type != PhysicalType.FIXED_LEN_BYTE_ARRAY) {
@@ -586,14 +737,7 @@ final class PqMapImpl implements PqMap {
 
         @Override
         public Object getKey() {
-            if (mapDesc.keyDesc() != null) {
-                return groupKeyAt(valueIdx, true);
-            }
-            int keyProjCol = mapDesc.keyProjCol();
-            if (batch.isLeafNull(keyProjCol, valueIdx)) {
-                return null;
-            }
-            return batch.decodeLeaf(keyProjCol, valueIdx);
+            return keyAt(valueIdx);
         }
 
         @Override

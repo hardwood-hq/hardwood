@@ -113,10 +113,11 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
                 }
             }
 
-            // Key-based lookup (no per-entry flyweight allocations)
+            // Key-based lookup: getEntry returns null for an absent key
             PqMap attrs = rowReader.getMap("attributes");
-            if (attrs != null && attrs.containsKey("age")) {
-                Integer age = (Integer) attrs.getValue("age");
+            PqMap.Entry age = attrs == null ? null : attrs.getEntry("age");
+            if (age != null && !age.isValueNull()) {
+                int years = age.getIntValue();
             }
 
             // Access maps with struct values (map<string, struct>)
@@ -131,12 +132,10 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
     ```
 
     `PqMap.getValue(key)` returns `null` for both an absent key and a
-    present-but-null value; call `containsKey(key)` to disambiguate.
-    Lookup is supported by `String` / `int` / `long` / `byte[]` keys;
-    long-tail key types (DATE / TIMESTAMP / DECIMAL / UUID) and group keys
-    are reachable through `getEntries()` + `Entry.getKey()`. When a key appears more than
-    once, the lookup methods follow the Parquet spec's last-value-wins rule
-    and surface the value of the last matching entry.
+    present-but-null value; `getEntry(key)` returns `null` only for an absent key.
+    A lookup takes a key of any type, in the form `Entry.getKey()` returns
+    for it, and finds the last of several entries with the same key. How each
+    type of key matches is listed in [Map lookups by key](../reference/accessors.md#map-lookups-by-key).
 
 ### Typed Accessor Methods
 
