@@ -20,6 +20,11 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 **Breaking Changes:**
 
 - An exception thrown by an `S3CredentialsProvider` is retried like a network failure, and then fails the read or write with an `IOException` naming the object, with the provider's exception in its cause chain, instead of escaping unchanged; a provider returning `null` fails with `IllegalStateException` instead of `NullPointerException` ([#2175](https://github.com/hardwood-hq/hardwood/issues/2175))
+- A `null` argument the API does not accept throws `NullPointerException` whose message names the argument, as in `<parameter> must not be null`, and a non-null argument it rejects `IllegalArgumentException`: `Hardwood.create(null)`, a `null` projection given to the row and column reader builders of `ParquetFileReader` and `AvroReaders`, a `null` array or name given to `ColumnProjection.columns(...)`, a `null` list given to `openAll(...)` a `null` array given to `RowGroupPredicate.and(...)` and a `null` name given to `ColumnReaders.getColumnReader(...)` throw `NullPointerException` instead of `IllegalArgumentException`, and `S3Source.Builder.endpoint(null)` and `region(null)` throw it instead of storing the `null`, which for `endpoint` sent the requests to AWS ([#2174](https://github.com/hardwood-hq/hardwood/issues/2174))
+
+**Changes to 1.1 preview API:**
+
+- A `null` argument to the writer API throws `NullPointerException` instead of `IllegalArgumentException`: the `FileSchema` builders, `WriterConfig.Builder`, `ParquetFileWriter.keyValueMetadata(...)` and `createdBy(...)`, `Compression.of(...)`, the `ColumnBatch` setters, a `null` field name given to the row writer's setters, `ListBuilder`'s bulk appends, `SortingColumn` and `RowWriteResult.Rejected`; so do `LogicalType.time(...)` and `timestamp(...)` for a `null` unit ([#2174](https://github.com/hardwood-hq/hardwood/issues/2174))
 
 ### 1.1.0.CR2 (2026-12-15)
 
@@ -60,6 +65,8 @@ Highlights of this release:
 - `RowReader`, `PqStruct`, `PqMap`, `StructAccessor`, `FieldAccessor`, the `PqVariant` types and `HardwoodContext` are not meant to be implemented outside Hardwood and may gain methods in a minor release; a `HardwoodContext` of the caller's own is rejected with `IllegalArgumentException` instead of failing with `ClassCastException` ([#2172](https://github.com/hardwood-hq/hardwood/issues/2172))
 - A Variant `NULL` field of a `PqVariantObject` reads as a value or as null consistently: `getVariant`, `getValue` and `getRawValue` return it as a `PqVariant` of type `NULL`, as an array element already was, instead of `null`; the primitive getters (`getInt`, `getLong`, `getFloat`, `getDouble`, `getBoolean`) throw `NullPointerException`, as `FieldAccessor` documents, instead of `VariantTypeException` ([#2169](https://github.com/hardwood-hq/hardwood/issues/2169))
 - The typed views of a `PqList` throw `IllegalArgumentException` for an element they do not read: the primitive views for an element of another physical type, and every leaf view for a group element, where `ints()`, `longs()`, `doubles()` and `binaries()` on a list of lists or of structs returned wrong values ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
+- `FileSchema.getField(null)` throws `NullPointerException` instead of `IllegalArgumentException` ([#1977](https://github.com/hardwood-hq/hardwood/issues/1977))
+- `S3Credentials.of(...)` and the `S3Credentials` constructor throw `NullPointerException` for a `null` access key ID or secret access key instead of accepting it ([#2167](https://github.com/hardwood-hq/hardwood/issues/2167))
 
 **Changes to 1.1 preview API:**
 
@@ -131,6 +138,7 @@ Highlights of this release:
 - A lookup by a name that several sibling fields share, such as `getColumn(String)`, `FileSchema.getField` or a row accessor, throws `IllegalArgumentException` instead of returning the first or last match; a projection by such a name selects all of them ([#1744](https://github.com/hardwood-hq/hardwood/issues/1744))
 - `FileSchema.fromSchemaElements` refuses an element list whose child counts do not describe its elements, a primitive element that declares children, and annotations a field cannot carry ([#1890](https://github.com/hardwood-hq/hardwood/issues/1890))
 - The native CLI is no longer published for macOS on Intel; use the Docker image there ([#1606](https://github.com/hardwood-hq/hardwood/issues/1606))
+- `S3Source.Builder.credentials(S3CredentialsProvider)` throws `NullPointerException` for a `null` provider instead of `build()` throwing `IllegalStateException` ([#1464](https://github.com/hardwood-hq/hardwood/issues/1464))
 
 **Changes to 1.1 preview API:**
 

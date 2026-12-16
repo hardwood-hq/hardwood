@@ -93,7 +93,7 @@ class ListBuilderBulkAppendTest {
     void aNullArrayIsRefused() throws IOException {
         write(rows -> assertThatThrownBy(() -> rows.writeRow(row -> row
                 .setList("floats", l -> l.addFloats((float[]) null))))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("addFloats on list floats was given a null array; append a null element with addNull"));
     }
 

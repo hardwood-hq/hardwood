@@ -59,7 +59,7 @@ public abstract class AbstractOutputFile implements OutputFile {
     /// @param destination the destination, as the `IllegalStateException`s name it, such as a
     ///        path or a URI
     protected AbstractOutputFile(String destination) {
-        this.destination = Objects.requireNonNull(destination, "destination");
+        this.destination = Objects.requireNonNull(destination, "destination must not be null");
     }
 
     @Override

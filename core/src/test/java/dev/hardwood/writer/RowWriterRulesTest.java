@@ -116,14 +116,13 @@ class RowWriterRulesTest {
                 .hasMessage("No field named 'nope' in the record; it has id, name, tags, address"));
     }
 
-    /// A null name is not a field either, and says so the same way. The name resolves through
-    /// a map that hashes its key, so without this it would surface as a bare `NullPointerException`
-    /// from inside that map rather than as a rejection naming the struct.
+    /// A null name is a null argument, rejected naming the struct it was looked up in rather than
+    /// as a bare `NullPointerException` from inside the map the name resolves through.
     @Test
-    void nullFieldNameIsRejectedTheSameWayAnUnknownOneIs() throws Exception {
+    void nullFieldNameIsRejectedNamingTheStruct() throws Exception {
         withRowWriter(rows -> assertThatThrownBy(() -> rows.writeRow(row -> row.setInt(null, 1)))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("No field named 'null' in the record; it has id, name, tags, address")
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("Field name must not be null in the record")
                 );
     }
 

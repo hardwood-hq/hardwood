@@ -207,7 +207,7 @@ public final class PqFileImpl implements PqFile {
     }
 
     private static String requireText(String value, String name) {
-        Objects.requireNonNull(value, name);
+        Objects.requireNonNull(value, () -> name + " must not be null");
         if (value.isEmpty()) {
             throw new IllegalArgumentException(name + " must not be empty");
         }
@@ -222,7 +222,7 @@ public final class PqFileImpl implements PqFile {
     }
 
     private static byte[] copyOf(byte[] bytes, String name) {
-        return Objects.requireNonNull(bytes, name).clone();
+        return Objects.requireNonNull(bytes, () -> name + " must not be null").clone();
     }
 
     private static void requireUnset(Object field, String name) {

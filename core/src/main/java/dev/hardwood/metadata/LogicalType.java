@@ -91,6 +91,7 @@ permits LogicalType.StringType,LogicalType.EnumType,LogicalType.UuidType,Logical
     ///
     /// @param isAdjustedToUTC `true` if the value is normalized to UTC
     /// @param unit time resolution (millis, micros, or nanos)
+    /// @throws NullPointerException if `unit` is `null`
     static TimeType time(boolean isAdjustedToUTC, TimeUnit unit) {
         return new TimeType(isAdjustedToUTC, unit);
     }
@@ -99,6 +100,7 @@ permits LogicalType.StringType,LogicalType.EnumType,LogicalType.UuidType,Logical
     ///
     /// @param isAdjustedToUTC `true` if the value is normalized to UTC
     /// @param unit time resolution (millis, micros, or nanos)
+    /// @throws NullPointerException if `unit` is `null`
     static TimestampType timestamp(boolean isAdjustedToUTC, TimeUnit unit) {
         return new TimestampType(isAdjustedToUTC, unit);
     }
@@ -161,7 +163,7 @@ permits LogicalType.StringType,LogicalType.EnumType,LogicalType.UuidType,Logical
 
     private static void requireUnit(TimeUnit unit, String annotation) {
         if (unit == null) {
-            throw new IllegalArgumentException(annotation + " requires a time unit");
+            throw new NullPointerException("unit must not be null for " + annotation);
         }
     }
 

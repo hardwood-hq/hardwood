@@ -171,7 +171,7 @@ final class PqMapImpl implements PqMap {
     }
 
     private int indexOfStringKey(String key) {
-        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(key, "key must not be null");
         requireTextKey();
         int keyProjCol = mapDesc.keyProjCol();
         BinaryBatchValues keys = (BinaryBatchValues) batch.values[keyProjCol];
@@ -218,7 +218,7 @@ final class PqMapImpl implements PqMap {
     }
 
     private int indexOfBinaryKey(byte[] key) {
-        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(key, "key must not be null");
         requireBinaryKey("bytes");
         int keyProjCol = mapDesc.keyProjCol();
         if (batch.values[keyProjCol] instanceof float[] floats) {

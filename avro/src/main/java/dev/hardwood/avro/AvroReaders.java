@@ -8,6 +8,7 @@
 package dev.hardwood.avro;
 
 import java.io.IOException;
+import java.util.Objects;
 
 import dev.hardwood.avro.internal.AvroSchemaConverter;
 import dev.hardwood.reader.FilterPredicate;
@@ -38,13 +39,16 @@ public final class AvroReaders {
     }
 
     /// Create an `AvroRowReader` that reads all rows and columns.
+    /// @throws NullPointerException if `reader` is `null`
     public static AvroRowReader rowReader(ParquetFileReader reader) throws IOException {
         return buildRowReader(reader).build();
     }
 
     /// Begin configuring an [AvroRowReader] with optional projection,
     /// filter, and head/tail row limit.
+    /// @throws NullPointerException if `reader` is `null`
     public static RowReaderBuilder buildRowReader(ParquetFileReader reader) {
+        Objects.requireNonNull(reader, "reader must not be null");
         return new RowReaderBuilder(reader);
     }
 
@@ -65,9 +69,10 @@ public final class AvroReaders {
         }
 
         /// Restrict reading to the given columns. Default: all columns.
+        /// @throws NullPointerException if `projection` is `null`
         public RowReaderBuilder projection(ColumnProjection projection) {
             if (projection == null) {
-                throw new IllegalArgumentException("projection must not be null");
+                throw new NullPointerException("projection must not be null");
             }
             this.projection = projection;
             return this;

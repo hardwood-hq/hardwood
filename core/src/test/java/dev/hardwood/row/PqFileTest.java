@@ -18,10 +18,10 @@ class PqFileTest {
     void factoriesRefuseWhatNoReferenceHolds() {
         assertThatThrownBy(() -> PqFile.inline(null))
                 .isInstanceOf(NullPointerException.class)
-                .hasMessage("bytes");
+                .hasMessage("bytes must not be null");
         assertThatThrownBy(() -> PqFile.external(null))
                 .isInstanceOf(NullPointerException.class)
-                .hasMessage("uri");
+                .hasMessage("uri must not be null");
         assertThatThrownBy(() -> PqFile.external(""))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("uri must not be empty");

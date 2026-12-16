@@ -539,11 +539,14 @@ class WriterEncodingPolicyTest {
     @Test
     void rejectsNullArguments() {
         assertThatThrownBy(() -> WriterConfig.builder().defaultEncoding((ColumnEncoding) null))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("encoding must not be null");
         assertThatThrownBy(() -> WriterConfig.builder().columnEncoding(null, ColumnEncoding.PLAIN))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("columnPath must not be null");
         assertThatThrownBy(() -> WriterConfig.builder().columnEncoding("v", null))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("encoding must not be null for column v");
     }
 
     // ==================== Helpers ====================

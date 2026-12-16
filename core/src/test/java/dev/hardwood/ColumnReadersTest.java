@@ -162,6 +162,22 @@ class ColumnReadersTest {
     }
 
     @Test
+    void testNullColumnNameThrows() throws Exception {
+        Path filePath = Paths.get("src/test/resources/plain_uncompressed.parquet");
+
+        try (ParquetFileReader parquet = ParquetFileReader.open(InputFile.of(filePath));
+             ColumnReaders columns = parquet.columnReaders(ColumnProjection.columns("id"))) {
+
+            assertThatThrownBy(() -> columns.getColumnReader(null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("columnName must not be null");
+            assertThatThrownBy(() -> parquet.buildColumnReader(null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("columnName must not be null");
+        }
+    }
+
+    @Test
     void testReadFileWithNulls() throws Exception {
         Path filePath = Paths.get("src/test/resources/plain_uncompressed_with_nulls.parquet");
         List<Path> files = List.of(filePath);

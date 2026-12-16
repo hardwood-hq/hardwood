@@ -490,13 +490,13 @@ class WriterSortingColumnsTest {
     @Test
     void rejectsANullSortingColumn() {
         assertThatThrownBy(() -> WriterConfig.builder().sortingColumns(ascending("a", NULLS_FIRST), null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("sortingColumns must not contain null: [a ASC NULLS FIRST, null]");
         assertThatThrownBy(() -> ascending("a", null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("nullOrder must not be null for sorting column a");
         assertThatThrownBy(() -> descending(null, NULLS_FIRST))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("columnPath must not be null");
     }
 

@@ -56,8 +56,8 @@ public final class S3OutputFile extends AbstractOutputFile {
     private ExecutorService uploads;
 
     S3OutputFile(S3Api api, String bucket, String key, int partSize) {
-        super(target(Objects.requireNonNull(bucket, "bucket"), Objects.requireNonNull(key, "key")));
-        this.api = Objects.requireNonNull(api, "api");
+        super(target(Objects.requireNonNull(bucket, "bucket must not be null"), Objects.requireNonNull(key, "key must not be null")));
+        this.api = Objects.requireNonNull(api, "api must not be null");
         this.bucket = bucket;
         this.key = key;
         validatePartSize(partSize);

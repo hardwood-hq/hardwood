@@ -53,7 +53,10 @@ class RowGroupPredicateTest {
     @Test
     void andRejectsNullChildren() {
         assertThatThrownBy(() -> RowGroupPredicate.and((RowGroupPredicate[]) null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("AND predicate requires at least one child");
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("children must not be null");
+        assertThatThrownBy(() -> RowGroupPredicate.and(RowGroupPredicate.byteRange(0, 1), null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("children[1] must not be null");
     }
 }

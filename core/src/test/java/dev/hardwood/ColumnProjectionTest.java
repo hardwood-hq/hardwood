@@ -62,15 +62,28 @@ public class ColumnProjectionTest {
     @Test
     void testColumnProjectionRejectsNullColumnName() {
         assertThatThrownBy(() -> ColumnProjection.columns("id", null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Column name cannot be null or empty");
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("Column name must not be null");
     }
 
     @Test
     void testColumnProjectionRejectsEmptyColumnName() {
         assertThatThrownBy(() -> ColumnProjection.columns("id", ""))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Column name cannot be null or empty");
+                .hasMessage("Column name must not be empty");
+    }
+
+    @Test
+    void testReaderBuildersRejectANullProjection() throws Exception {
+        Path parquetFile = Paths.get("src/test/resources/plain_uncompressed.parquet");
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile))) {
+            assertThatThrownBy(() -> reader.buildRowReader().projection(null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("projection must not be null");
+            assertThatThrownBy(() -> reader.buildColumnReaders(null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("projection must not be null");
+        }
     }
 
     // ==================== ProjectedSchema Unit Tests ====================

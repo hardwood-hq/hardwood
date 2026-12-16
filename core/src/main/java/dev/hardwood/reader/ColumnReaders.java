@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.row.BatchCursor;
@@ -99,7 +100,9 @@ public class ColumnReaders implements Closeable {
     /// @return the ColumnReader for the column
     /// @throws IllegalArgumentException if the column was not requested, or the name is the
     ///         dot-separated path of more than one requested column
+    /// @throws NullPointerException if `columnName` is `null`
     public ColumnReader getColumnReader(String columnName) {
+        Objects.requireNonNull(columnName, "columnName must not be null");
         ColumnReader reader = readersByName.get(columnName);
         if (reader == null) {
             if (readersByName.containsKey(columnName)) {

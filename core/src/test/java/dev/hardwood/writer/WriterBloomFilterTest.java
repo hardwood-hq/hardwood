@@ -326,7 +326,7 @@ class WriterBloomFilterTest {
                 .hasMessage("Bloom filter false-positive probability must be between 0 and 1 (exclusive) "
                         + "but was NaN for column v");
         assertThatThrownBy(() -> WriterConfig.builder().bloomFilter(null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("columnPath must not be null");
     }
 

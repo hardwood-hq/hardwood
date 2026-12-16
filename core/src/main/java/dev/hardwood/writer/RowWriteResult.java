@@ -29,12 +29,13 @@ public sealed interface RowWriteResult permits RowWriteResult.Staged, RowWriteRe
     /// rejection.
     record Rejected(String fieldPath, String message) implements RowWriteResult {
 
+        /// @throws NullPointerException if an argument is `null`
         public Rejected {
             if (fieldPath == null) {
-                throw new IllegalArgumentException("fieldPath must not be null");
+                throw new NullPointerException("fieldPath must not be null");
             }
             if (message == null) {
-                throw new IllegalArgumentException("message must not be null");
+                throw new NullPointerException("message must not be null");
             }
         }
     }

@@ -288,7 +288,7 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
     /// hold a null entry, and a null list is the list left unset.
     private <T> T requireArray(T values, String verb) {
         if (values == null) {
-            throw new IllegalArgumentException(verb + " on list " + path
+            throw new NullPointerException(verb + " on list " + path
                     + " was given a null array; append a null element with addNull");
         }
         return values;

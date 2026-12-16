@@ -29,7 +29,7 @@ Retrying a failed read may succeed after an `IOException`, or with a larger maxi
 | Exception | When |
 |-----------|------|
 | `IllegalArgumentException` | Accessing a column not in the projection, an invalid column name, or asking a column for a type it does not hold, such as `getFloat` on a column that is neither `FLOAT` nor `FLOAT16`, or `getFile` on a group not annotated `FILE` |
-| `NullPointerException` | Calling a primitive accessor (`getInt`, `getLong`, etc.) on a null field without checking `isNull()` first |
+| `NullPointerException` | Passing `null` for an argument the method does not accept, or calling a primitive accessor (`getInt`, `getLong`, etc.) on a null field without checking `isNull()` first |
 | `IndexOutOfBoundsException` | A field index outside `[0, getFieldCount())` on `getFieldName(int)`, on a `RowReader` or on a `PqStruct` |
 | `NoSuchElementException` | Calling `next()` on a `RowReader` when `hasNext()` returns `false` |
 | `IllegalStateException` | The call came at a point the object's state does not allow, such as a `ColumnReader` accessor before `nextBatch()`, building a reader from a closed `ParquetFileReader`, or building a reader on a thread of the `HardwoodContext` it reads with; or a `MetadataSource` or `S3CredentialsProvider` broke its contract by returning `null` |

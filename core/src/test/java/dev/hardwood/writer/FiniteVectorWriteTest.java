@@ -108,7 +108,7 @@ class FiniteVectorWriteTest {
                 .hasMessage("The element of embedding is already declared");
         assertThatThrownBy(() -> FileSchema.builder("schema")
                 .finiteVector("embedding", RepetitionType.OPTIONAL, 3, null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The element lambda of embedding must not be null");
     }
 
@@ -496,9 +496,12 @@ class FiniteVectorWriteTest {
                 "Vector embedding is already set in this batch");
         assertBatchFails(batch -> batch.vector("embedding").list("embedding", new int[] { 0 }),
                 "List embedding is already set in this batch");
-        assertBatchFails(batch -> batch.vector("embedding", null),
-                "nulls must not be null for vector embedding; use the one-argument vector(...) for an "
-                        + "all-present vector");
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), EMBEDDINGS)) {
+            assertThatThrownBy(() -> writer.columnWriter().writeBatch(batch -> batch.vector("embedding", null)))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("nulls must not be null for vector embedding; use the one-argument vector(...) "
+                            + "for an all-present vector");
+        }
         FileSchema required = FileSchema.builder("schema")
                 .finiteVector("v", RepetitionType.REQUIRED, 2, element -> element.primitive(PhysicalType.INT32))
                 .build();

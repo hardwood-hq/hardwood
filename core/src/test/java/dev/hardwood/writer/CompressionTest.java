@@ -53,7 +53,7 @@ class CompressionTest {
                 .hasMessage("LZO compression is not supported: there is no maintained JVM implementation under a "
                         + "licence this project can depend on. The read path refuses it for the same reason.");
         assertThatThrownBy(() -> Compression.of(null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("codec must not be null");
     }
 

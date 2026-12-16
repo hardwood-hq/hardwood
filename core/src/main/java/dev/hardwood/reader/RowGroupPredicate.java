@@ -8,6 +8,7 @@
 package dev.hardwood.reader;
 
 import java.util.List;
+import java.util.Objects;
 
 /// A predicate over row groups, used to select which row groups a reader scans.
 ///
@@ -56,9 +57,16 @@ public sealed interface RowGroupPredicate
     }
 
     /// Keep row groups that match every child predicate (intersection).
+    ///
+    /// @throws IllegalArgumentException if `children` is empty
+    /// @throws NullPointerException if `children` or one of its elements is `null`
     static RowGroupPredicate and(RowGroupPredicate... children) {
-        if (children == null || children.length == 0) {
+        Objects.requireNonNull(children, "children must not be null");
+        if (children.length == 0) {
             throw new IllegalArgumentException("AND predicate requires at least one child");
+        }
+        for (int i = 0; i < children.length; i++) {
+            Objects.requireNonNull(children[i], "children[" + i + "] must not be null");
         }
         return new And(List.of(children));
     }

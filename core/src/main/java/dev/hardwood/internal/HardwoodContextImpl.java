@@ -110,7 +110,7 @@ public class HardwoodContextImpl implements HardwoodContext {
     /// @throws IllegalArgumentException if `context` is a user's own implementation of
     ///         [HardwoodContext], which no reader or writer can run on
     public static HardwoodContextImpl of(HardwoodContext context) {
-        Objects.requireNonNull(context, "context");
+        Objects.requireNonNull(context, "context must not be null");
         if (context instanceof HardwoodContextImpl impl) {
             return impl;
         }
@@ -384,7 +384,7 @@ public class HardwoodContextImpl implements HardwoodContext {
 
         @Override
         public HardwoodContext.Builder metadataSource(MetadataSource source) {
-            this.metadataSource = Objects.requireNonNull(source, "source");
+            this.metadataSource = Objects.requireNonNull(source, "source must not be null");
             return this;
         }
 
