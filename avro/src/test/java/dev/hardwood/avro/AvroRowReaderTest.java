@@ -95,6 +95,23 @@ class AvroRowReaderTest {
         }
     }
 
+    @Test
+    void rejectsANullProjection() throws Exception {
+        try (ParquetFileReader fileReader = ParquetFileReader.open(
+                InputFile.of(TEST_RESOURCES.resolve("map_types_test.parquet")))) {
+            assertThatThrownBy(() -> AvroReaders.buildRowReader(fileReader).projection(null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("projection must not be null");
+        }
+    }
+
+    @Test
+    void rejectsANullFileReader() {
+        assertThatThrownBy(() -> AvroReaders.buildRowReader(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("reader must not be null");
+    }
+
     private static void assertUnsupportedMapKey(String fixture, String column, String keyType)
             throws Exception {
         try (ParquetFileReader fileReader = ParquetFileReader.open(

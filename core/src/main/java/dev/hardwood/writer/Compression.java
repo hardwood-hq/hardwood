@@ -82,13 +82,13 @@ public sealed interface Compression permits Compression.Fixed, Compression.Level
     ///
     /// @param codec the codec; must be non-null
     /// @return the compression
-    /// @throws IllegalArgumentException if `codec` is `null`
+    /// @throws NullPointerException if `codec` is `null`
     /// @throws UnsupportedOperationException if `codec` is `LZ4`, whose Hadoop framing the format
     ///         has deprecated in favour of `LZ4_RAW`, or `LZO`, which has no maintained JVM
     ///         implementation; neither is written
     static Compression of(CompressionCodec codec) {
         if (codec == null) {
-            throw new IllegalArgumentException("codec must not be null");
+            throw new NullPointerException("codec must not be null");
         }
         return switch (codec) {
             case UNCOMPRESSED -> uncompressed();

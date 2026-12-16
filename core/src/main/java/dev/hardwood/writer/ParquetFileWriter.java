@@ -488,12 +488,12 @@ public final class ParquetFileWriter implements Closeable {
     /// @param key the entry's key
     /// @param value the entry's value, or `null` to write a key carrying no value, which the
     ///        format allows and which is how a key read from such a file is written back
-    /// @throws IllegalArgumentException if `key` is `null`
+    /// @throws NullPointerException if `key` is `null`
     /// @throws IllegalStateException if the writer is closed
     public void keyValueMetadata(String key, String value) {
         ensureOpen();
         if (key == null) {
-            throw new IllegalArgumentException("Metadata key must not be null");
+            throw new NullPointerException("Metadata key must not be null");
         }
         keyValueMetadata.put(key, value);
     }
@@ -505,17 +505,17 @@ public final class ParquetFileWriter implements Closeable {
     /// file's application metadata, entries carrying no value included.
     ///
     /// @param metadata the entries to add
-    /// @throws IllegalArgumentException if `metadata` is `null` or holds a `null` key
+    /// @throws NullPointerException if `metadata` is `null` or holds a `null` key
     /// @throws IllegalStateException if the writer is closed
     /// @see #keyValueMetadata(String, String)
     public void keyValueMetadata(Map<String, String> metadata) {
         ensureOpen();
         if (metadata == null) {
-            throw new IllegalArgumentException("Metadata must not be null");
+            throw new NullPointerException("Metadata must not be null");
         }
         for (Map.Entry<String, String> entry : metadata.entrySet()) {
             if (entry.getKey() == null) {
-                throw new IllegalArgumentException("Metadata key must not be null");
+                throw new NullPointerException("Metadata key must not be null");
             }
         }
         keyValueMetadata.putAll(metadata);
@@ -528,12 +528,12 @@ public final class ParquetFileWriter implements Closeable {
     /// some of them.
     ///
     /// @param createdBy the identifier to write
-    /// @throws IllegalArgumentException if `createdBy` is `null`
+    /// @throws NullPointerException if `createdBy` is `null`
     /// @throws IllegalStateException if the writer is closed
     public void createdBy(String createdBy) {
         ensureOpen();
         if (createdBy == null) {
-            throw new IllegalArgumentException("createdBy must not be null");
+            throw new NullPointerException("createdBy must not be null");
         }
         this.createdBy = createdBy;
     }

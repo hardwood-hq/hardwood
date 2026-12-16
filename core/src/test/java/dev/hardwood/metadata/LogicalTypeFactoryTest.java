@@ -73,11 +73,11 @@ class LogicalTypeFactoryTest {
     @Test
     void timeAndTimestampRequireAUnit() {
         assertThatThrownBy(() -> LogicalType.time(true, null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("TIME requires a time unit");
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("unit must not be null for TIME");
         assertThatThrownBy(() -> LogicalType.timestamp(true, null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("TIMESTAMP requires a time unit");
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("unit must not be null for TIMESTAMP");
     }
 
     /// A geospatial annotation naming no CRS carries the format's default, so it matches one

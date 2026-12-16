@@ -61,10 +61,10 @@ public class StaleMetadataException extends IOException {
             Optional<String> fileIdentity, String detail) {
         super(ExceptionContext.filePrefix(fileName)
                 + "Footer from the MetadataSource does not describe the file: " + detail);
-        this.fileName = Objects.requireNonNull(fileName, "fileName");
-        this.check = Objects.requireNonNull(check, "check");
-        this.sourceIdentity = Objects.requireNonNull(sourceIdentity, "sourceIdentity");
-        this.fileIdentity = Objects.requireNonNull(fileIdentity, "fileIdentity");
+        this.fileName = Objects.requireNonNull(fileName, "fileName must not be null");
+        this.check = Objects.requireNonNull(check, "check must not be null");
+        this.sourceIdentity = Objects.requireNonNull(sourceIdentity, "sourceIdentity must not be null");
+        this.fileIdentity = Objects.requireNonNull(fileIdentity, "fileIdentity must not be null");
     }
 
     /// The [InputFile#name()] of the file being read.

@@ -284,7 +284,7 @@ class MultiFileRowReaderTest {
     @Test
     void testCreateRejectsNullContext() {
         assertThatThrownBy(() -> Hardwood.create(null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("context must not be null");
     }
 

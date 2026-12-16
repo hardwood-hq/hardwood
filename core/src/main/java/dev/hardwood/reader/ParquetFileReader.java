@@ -322,7 +322,7 @@ public class ParquetFileReader implements Closeable {
     static ParquetFileReader openInternal(List<? extends InputFile> inputFiles, HardwoodContextImpl context,
                                           ReaderConfig readerConfig, boolean ownsContext) throws IOException {
         try {
-            Objects.requireNonNull(readerConfig, "readerConfig");
+            Objects.requireNonNull(readerConfig, "readerConfig must not be null");
             return openFirstFile(inputFiles, context, readerConfig, ownsContext);
         }
         catch (Exception e) {
@@ -333,7 +333,8 @@ public class ParquetFileReader implements Closeable {
 
     private static ParquetFileReader openFirstFile(List<? extends InputFile> inputFiles, HardwoodContextImpl context,
                                                    ReaderConfig readerConfig, boolean ownsContext) throws IOException {
-        if (inputFiles == null || inputFiles.isEmpty()) {
+        Objects.requireNonNull(inputFiles, "inputFiles must not be null");
+        if (inputFiles.isEmpty()) {
             throw new IllegalArgumentException("At least one file must be provided");
         }
         warnUnknownReaderOptions(readerConfig);
@@ -601,6 +602,7 @@ public class ParquetFileReader implements Closeable {
 
     /// Shortcut for [#buildColumnReader(String)].build() — read every row
     /// group of the named column with no filter. Single-file only.
+    /// @throws NullPointerException if `columnName` is `null`
     public ColumnReader columnReader(String columnName) throws IOException {
         return buildColumnReader(columnName).build();
     }
@@ -613,7 +615,9 @@ public class ParquetFileReader implements Closeable {
     }
 
     /// Begin configuring a single-column [ColumnReader]. Single-file only.
+    /// @throws NullPointerException if `columnName` is `null`
     public ColumnReaderBuilder buildColumnReader(String columnName) {
+        Objects.requireNonNull(columnName, "columnName must not be null");
         return new ColumnReaderBuilder(this, columnName);
     }
 
@@ -629,12 +633,14 @@ public class ParquetFileReader implements Closeable {
 
     /// Shortcut for [#buildColumnReaders(ColumnProjection)].build() —
     /// every row group, no filter. Works for single- and multi-file.
+    /// @throws NullPointerException if `projection` is `null`
     public ColumnReaders columnReaders(ColumnProjection projection) throws IOException {
         return buildColumnReaders(projection).build();
     }
 
     /// Begin configuring a [ColumnReaders] collection for batch-oriented
     /// access to a column projection. Works for single- and multi-file.
+    /// @throws NullPointerException if `projection` is `null`
     public ColumnReadersBuilder buildColumnReaders(ColumnProjection projection) {
         return new ColumnReadersBuilder(this, projection);
     }
@@ -1129,9 +1135,10 @@ public class ParquetFileReader implements Closeable {
         }
 
         /// Restrict reading to the given columns. Default: all columns.
+        /// @throws NullPointerException if `projection` is `null`
         public RowReaderBuilder projection(ColumnProjection projection) {
             if (projection == null) {
-                throw new IllegalArgumentException("projection must not be null");
+                throw new NullPointerException("projection must not be null");
             }
             this.projection = projection;
             return this;
@@ -1372,7 +1379,7 @@ public class ParquetFileReader implements Closeable {
 
         private ColumnReadersBuilder(ParquetFileReader fileReader, ColumnProjection projection) {
             if (projection == null) {
-                throw new IllegalArgumentException("projection must not be null");
+                throw new NullPointerException("projection must not be null");
             }
             this.fileReader = fileReader;
             this.projection = projection;

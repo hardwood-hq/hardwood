@@ -194,14 +194,18 @@ public final class S3Source implements Closeable {
         }
 
         /// Sets the AWS region (e.g. `"eu-west-1"`, `"auto"`).
+        ///
+        /// @throws NullPointerException if `region` is `null`
         public Builder region(String region) {
-            this.region = region;
+            this.region = Objects.requireNonNull(region, "region must not be null");
             return this;
         }
 
         /// Sets the endpoint for S3-compatible services (e.g. MinIO, R2, GCP).
+        ///
+        /// @throws NullPointerException if `endpoint` is `null`
         public Builder endpoint(String endpoint) {
-            this.endpoint = endpoint;
+            this.endpoint = Objects.requireNonNull(endpoint, "endpoint must not be null");
             return this;
         }
 

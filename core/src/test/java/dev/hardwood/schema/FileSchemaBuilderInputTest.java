@@ -29,14 +29,14 @@ class FileSchemaBuilderInputTest {
     @Test
     void nullSchemaNameIsRejected() {
         assertThatThrownBy(() -> FileSchema.builder(null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The schema name must not be null");
     }
 
     @Test
     void nullFieldNameIsRejected() {
         assertThatThrownBy(() -> FileSchema.builder("s").primitive(null, PhysicalType.INT32, RepetitionType.REQUIRED))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("A field name in schema s must not be null");
     }
 
@@ -44,14 +44,14 @@ class FileSchemaBuilderInputTest {
     void nullPhysicalTypeIsRejected() {
         assertThatThrownBy(() -> FileSchema.builder("s")
                 .struct("p", RepetitionType.OPTIONAL, p -> p.primitive("x", (PhysicalType) null, RepetitionType.REQUIRED)))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The physical type of p.x must not be null");
     }
 
     @Test
     void nullRepetitionIsRejected() {
         assertThatThrownBy(() -> FileSchema.builder("s").primitive("a", PhysicalType.INT32, null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The repetition of a must not be null");
     }
 
@@ -59,12 +59,12 @@ class FileSchemaBuilderInputTest {
     void nullMapKeyIsRejected() {
         assertThatThrownBy(() -> FileSchema.builder("s").map("m", RepetitionType.OPTIONAL, null,
                 value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The key lambda of m must not be null");
         assertThatThrownBy(() -> FileSchema.builder("s").map("m", RepetitionType.OPTIONAL,
                 key -> key.primitive((PhysicalType) null),
                 value -> value.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The physical type of m.key_value.key must not be null");
     }
 
@@ -73,32 +73,32 @@ class FileSchemaBuilderInputTest {
     void nullLogicalTypeIsRejected() {
         assertThatThrownBy(() -> FileSchema.builder("s").struct("p", RepetitionType.OPTIONAL, p -> p
                 .primitive("x", (LogicalType) null, RepetitionType.REQUIRED)))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The logical type of p.x must not be null");
         assertThatThrownBy(() -> FileSchema.builder("s").struct("p", RepetitionType.OPTIONAL, p -> p
                 .primitive("x", LogicalType.string(), RepetitionType.REQUIRED, col -> col.physicalType(null))))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The physical type of p.x must not be null");
     }
 
     @Test
     void nullLambdasAreRejected() {
         assertThatThrownBy(() -> FileSchema.builder("s").struct("p", RepetitionType.OPTIONAL, null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The filler of p must not be null");
         assertThatThrownBy(() -> FileSchema.builder("s")
                 .list("l", RepetitionType.OPTIONAL, (Consumer<FileSchema.ElementBuilder>) null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The element lambda of l must not be null");
         assertThatThrownBy(() -> FileSchema.builder("s")
                 .primitive("a", PhysicalType.INT32, RepetitionType.REQUIRED, null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The attribute lambda of a must not be null");
         assertThatThrownBy(() -> FileSchema.builder("s").file("f", RepetitionType.OPTIONAL, null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The group lambda of f must not be null");
         assertThatThrownBy(() -> FileSchema.builder("s", null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("The fields lambda of schema s must not be null");
     }
 

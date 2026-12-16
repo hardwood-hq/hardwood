@@ -86,8 +86,9 @@ public interface ListBuilder {
     ///
     /// @param values the values
     /// @return this builder, for chaining
-    /// @throws IllegalArgumentException if `values` is `null`, the element is not an `INT32`
-    ///         leaf, or a value is out of range for the element's annotation
+    /// @throws IllegalArgumentException if the element is not an `INT32` leaf, or a value is out
+    ///         of range for the element's annotation
+    /// @throws NullPointerException if `values` is `null`
     /// @throws IllegalStateException if this builder's scope has ended
     ListBuilder addInts(int... values);
 

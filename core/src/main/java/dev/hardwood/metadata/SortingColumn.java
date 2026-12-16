@@ -33,13 +33,13 @@ public record SortingColumn(String columnPath, boolean descending, NullOrder nul
         NULLS_LAST
     }
 
-    /// @throws IllegalArgumentException if `columnPath` or `nullOrder` is `null`
+    /// @throws NullPointerException if `columnPath` or `nullOrder` is `null`
     public SortingColumn {
         if (columnPath == null) {
-            throw new IllegalArgumentException("columnPath must not be null");
+            throw new NullPointerException("columnPath must not be null");
         }
         if (nullOrder == null) {
-            throw new IllegalArgumentException("nullOrder must not be null for sorting column " + columnPath);
+            throw new NullPointerException("nullOrder must not be null for sorting column " + columnPath);
         }
     }
 
@@ -48,7 +48,7 @@ public record SortingColumn(String columnPath, boolean descending, NullOrder nul
     /// @param columnPath the leaf column's dotted path
     /// @param nullOrder where the column's nulls sort
     /// @return the sorting column
-    /// @throws IllegalArgumentException if either argument is `null`
+    /// @throws NullPointerException if either argument is `null`
     public static SortingColumn ascending(String columnPath, NullOrder nullOrder) {
         return new SortingColumn(columnPath, false, nullOrder);
     }
@@ -58,7 +58,7 @@ public record SortingColumn(String columnPath, boolean descending, NullOrder nul
     /// @param columnPath the leaf column's dotted path
     /// @param nullOrder where the column's nulls sort
     /// @return the sorting column
-    /// @throws IllegalArgumentException if either argument is `null`
+    /// @throws NullPointerException if either argument is `null`
     public static SortingColumn descending(String columnPath, NullOrder nullOrder) {
         return new SortingColumn(columnPath, true, nullOrder);
     }

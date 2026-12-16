@@ -8,6 +8,7 @@
 package dev.hardwood.schema;
 
 import java.util.List;
+import java.util.Objects;
 
 /// Specifies which columns to read from a Parquet file.
 ///
@@ -57,14 +58,17 @@ public final class ColumnProjection {
     ///
     /// @param names the column names to project
     /// @return a projection containing only the specified columns
-    /// @throws IllegalArgumentException if no column names are provided, or a name is null or empty
+    /// @throws IllegalArgumentException if no column names are provided, or a name is empty
+    /// @throws NullPointerException if `names` or a name is `null`
     public static ColumnProjection columns(String... names) {
-        if (names == null || names.length == 0) {
+        Objects.requireNonNull(names, "names must not be null");
+        if (names.length == 0) {
             throw new IllegalArgumentException("At least one column name must be specified");
         }
         for (String name : names) {
-            if (name == null || name.isEmpty()) {
-                throw new IllegalArgumentException("Column name cannot be null or empty");
+            Objects.requireNonNull(name, "Column name must not be null");
+            if (name.isEmpty()) {
+                throw new IllegalArgumentException("Column name must not be empty");
             }
         }
         return new ColumnProjection(List.of(names));

@@ -319,9 +319,10 @@ public final class WriterConfig {
         /// A default that no column of the schema can carry is rejected when the writer is
         /// created, so a file-wide `BYTE_STREAM_SPLIT` over a schema holding a `BYTE_ARRAY`
         /// column fails rather than quietly resolving that column to something else.
+        /// @throws NullPointerException if `encoding` is `null`
         public Builder defaultEncoding(ColumnEncoding encoding) {
             if (encoding == null) {
-                throw new IllegalArgumentException("encoding must not be null");
+                throw new NullPointerException("encoding must not be null");
             }
             this.defaultEncoding = encoding;
             return this;
@@ -334,12 +335,13 @@ public final class WriterConfig {
         /// `list.element` and `key_value.key` segments included — `readings.list.element`, not
         /// `readings`. A path matching no leaf column of the schema, or a policy its physical
         /// type cannot carry, is rejected when the writer is created.
+        /// @throws NullPointerException if an argument is `null`
         public Builder columnEncoding(String columnPath, ColumnEncoding encoding) {
             if (columnPath == null) {
-                throw new IllegalArgumentException("columnPath must not be null");
+                throw new NullPointerException("columnPath must not be null");
             }
             if (encoding == null) {
-                throw new IllegalArgumentException("encoding must not be null for column " + columnPath);
+                throw new NullPointerException("encoding must not be null for column " + columnPath);
             }
             this.columnEncodings.put(columnPath, encoding);
             return this;
@@ -362,9 +364,10 @@ public final class WriterConfig {
         /// The column is named by its dotted leaf path, as for [#columnEncoding(String, ColumnEncoding)].
         /// A path matching no leaf column of the schema, or naming a `BOOLEAN` column, is
         /// rejected when the writer is created.
+        /// @throws NullPointerException if `columnPath` is `null`
         public Builder bloomFilter(String columnPath, double fpp) {
             if (columnPath == null) {
-                throw new IllegalArgumentException("columnPath must not be null");
+                throw new NullPointerException("columnPath must not be null");
             }
             if (!(fpp > 0 && fpp < 1)) {
                 throw new IllegalArgumentException("Bloom filter false-positive probability must be between 0 and 1"
@@ -389,9 +392,10 @@ public final class WriterConfig {
         /// codecs and their levels.
         ///
         /// A codec's library is required when the writer is created rather than here.
+        /// @throws NullPointerException if `compression` is `null`
         public Builder compression(Compression compression) {
             if (compression == null) {
-                throw new IllegalArgumentException("compression must not be null");
+                throw new NullPointerException("compression must not be null");
             }
             this.compression = compression;
             return this;
@@ -399,9 +403,10 @@ public final class WriterConfig {
 
         /// Sets the header and layout every data page is written with; must be non-null. Defaults
         /// to [DataPageVersion#V1].
+        /// @throws NullPointerException if `dataPageVersion` is `null`
         public Builder dataPageVersion(DataPageVersion dataPageVersion) {
             if (dataPageVersion == null) {
-                throw new IllegalArgumentException("dataPageVersion must not be null");
+                throw new NullPointerException("dataPageVersion must not be null");
             }
             this.dataPageVersion = dataPageVersion;
             return this;
@@ -411,9 +416,10 @@ public final class WriterConfig {
         /// can hold — an [java.time.Instant] with microseconds written to a
         /// `TIMESTAMP(MILLIS)` column, say; must be non-null. Defaults to
         /// [PrecisionLossPolicy#REJECT].
+        /// @throws NullPointerException if `precisionLossPolicy` is `null`
         public Builder precisionLossPolicy(PrecisionLossPolicy precisionLossPolicy) {
             if (precisionLossPolicy == null) {
-                throw new IllegalArgumentException("precisionLossPolicy must not be null");
+                throw new NullPointerException("precisionLossPolicy must not be null");
             }
             this.precisionLossPolicy = precisionLossPolicy;
             return this;
@@ -422,9 +428,10 @@ public final class WriterConfig {
         /// Declares the order every row group's rows are sorted in; a second call replaces the
         /// first, and no columns declares none. See
         /// [#sortingColumns(List)].
+        /// @throws NullPointerException if `sortingColumns` is or holds `null`
         public Builder sortingColumns(SortingColumn... sortingColumns) {
             if (sortingColumns == null) {
-                throw new IllegalArgumentException("sortingColumns must not be null");
+                throw new NullPointerException("sortingColumns must not be null");
             }
             return sortingColumns(Arrays.asList(sortingColumns));
         }
@@ -444,14 +451,15 @@ public final class WriterConfig {
         /// repeated or sits inside a list or map, and a column whose type has no defined order
         /// (`INTERVAL`, `GEOMETRY`, `GEOGRAPHY`, `UNKNOWN`) are rejected when the
         /// writer is created.
+        /// @throws NullPointerException if `sortingColumns` is or holds `null`
         public Builder sortingColumns(List<SortingColumn> sortingColumns) {
             if (sortingColumns == null) {
-                throw new IllegalArgumentException("sortingColumns must not be null");
+                throw new NullPointerException("sortingColumns must not be null");
             }
             Set<String> seen = new HashSet<>();
             for (SortingColumn column : sortingColumns) {
                 if (column == null) {
-                    throw new IllegalArgumentException("sortingColumns must not contain null: " + sortingColumns);
+                    throw new NullPointerException("sortingColumns must not contain null: " + sortingColumns);
                 }
                 if (!seen.add(column.columnPath())) {
                     throw new IllegalArgumentException("Column '" + column.columnPath()

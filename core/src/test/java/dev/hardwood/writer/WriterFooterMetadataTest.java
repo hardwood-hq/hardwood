@@ -215,14 +215,17 @@ class WriterFooterMetadataTest {
             writer.columnWriter().writeBatch(batch -> batch.ints(0, new int[]{ 1 }));
 
             assertThatThrownBy(() -> writer.keyValueMetadata(null, "value"))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("Metadata key must not be null");
             assertThatThrownBy(() -> writer.keyValueMetadata((Map<String, String>) null))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("Metadata must not be null");
 
             Map<String, String> withNullKey = new LinkedHashMap<>();
             withNullKey.put(null, "value");
             assertThatThrownBy(() -> writer.keyValueMetadata(withNullKey))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("Metadata key must not be null");
         }
     }
 
@@ -235,7 +238,8 @@ class WriterFooterMetadataTest {
         withNullKey.put(null, "2");
 
         FileMetaData metaData = write(writer -> assertThatThrownBy(() -> writer.keyValueMetadata(withNullKey))
-                .isInstanceOf(IllegalArgumentException.class));
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("Metadata key must not be null"));
 
         assertThat(metaData.keyValueMetadata()).isEmpty();
     }
@@ -259,7 +263,8 @@ class WriterFooterMetadataTest {
             writer.columnWriter().writeBatch(batch -> batch.ints(0, new int[]{ 1 }));
 
             assertThatThrownBy(() -> writer.createdBy(null))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("createdBy must not be null");
         }
     }
 

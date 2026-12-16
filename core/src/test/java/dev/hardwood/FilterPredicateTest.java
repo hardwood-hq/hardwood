@@ -563,45 +563,45 @@ class FilterPredicateTest {
     @Test
     void everyFactoryRejectsANullLiteral() {
         assertThatThrownBy(() -> FilterPredicate.eq("c", (String) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("value");
+                .isInstanceOf(NullPointerException.class).hasMessage("value must not be null");
         assertThatThrownBy(() -> FilterPredicate.gt("c", (byte[]) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("value");
+                .isInstanceOf(NullPointerException.class).hasMessage("value must not be null");
         assertThatThrownBy(() -> FilterPredicate.lt("c", (LocalDate) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("value");
+                .isInstanceOf(NullPointerException.class).hasMessage("value must not be null");
         assertThatThrownBy(() -> FilterPredicate.ltEq("c", (Instant) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("value");
+                .isInstanceOf(NullPointerException.class).hasMessage("value must not be null");
         assertThatThrownBy(() -> FilterPredicate.gt("c", (LocalDateTime) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("value");
+                .isInstanceOf(NullPointerException.class).hasMessage("value must not be null");
         assertThatThrownBy(() -> FilterPredicate.gtEq("c", (LocalTime) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("value");
+                .isInstanceOf(NullPointerException.class).hasMessage("value must not be null");
         assertThatThrownBy(() -> FilterPredicate.notEq("c", (BigDecimal) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("value");
+                .isInstanceOf(NullPointerException.class).hasMessage("value must not be null");
         assertThatThrownBy(() -> FilterPredicate.eq("c", (UUID) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("value");
+                .isInstanceOf(NullPointerException.class).hasMessage("value must not be null");
         assertThatThrownBy(() -> FilterPredicate.notEq("c", (PqInterval) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("value");
+                .isInstanceOf(NullPointerException.class).hasMessage("value must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", (byte[][]) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values");
+                .isInstanceOf(NullPointerException.class).hasMessage("values must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", new byte[] { 0x01 }, null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values[1]");
+                .isInstanceOf(NullPointerException.class).hasMessage("values[1] must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", "a", null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values[1]");
+                .isInstanceOf(NullPointerException.class).hasMessage("values[1] must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", (LocalDate[]) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values");
+                .isInstanceOf(NullPointerException.class).hasMessage("values must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", LocalDate.EPOCH, null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values[1]");
+                .isInstanceOf(NullPointerException.class).hasMessage("values[1] must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", Instant.EPOCH, null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values[1]");
+                .isInstanceOf(NullPointerException.class).hasMessage("values[1] must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", LocalDateTime.MIN, null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values[1]");
+                .isInstanceOf(NullPointerException.class).hasMessage("values[1] must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", LocalTime.NOON, null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values[1]");
+                .isInstanceOf(NullPointerException.class).hasMessage("values[1] must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", BigDecimal.ONE, null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values[1]");
+                .isInstanceOf(NullPointerException.class).hasMessage("values[1] must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", new UUID(0, 0), null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values[1]");
+                .isInstanceOf(NullPointerException.class).hasMessage("values[1] must not be null");
         assertThatThrownBy(() -> FilterPredicate.in("c", new PqInterval(0, 0, 0), null))
-                .isInstanceOf(NullPointerException.class).hasMessage("values[1]");
+                .isInstanceOf(NullPointerException.class).hasMessage("values[1] must not be null");
     }
 
     /// A null column name, like a null literal, is caught where the predicate is built rather than
@@ -609,65 +609,65 @@ class FilterPredicateTest {
     @Test
     void everyFactoryRejectsANullColumn() {
         assertThatThrownBy(() -> FilterPredicate.eq(null, 1))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.lt(null, 1L))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.gt(null, 1.0f))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.gtEq(null, 1.0))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.ltEq(null, true))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.eq(null, new byte[] { 0x01 }))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.eq(null, "a"))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.eq(null, LocalDate.EPOCH))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.eq(null, Instant.EPOCH))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.eq(null, LocalDateTime.MIN))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.eq(null, LocalTime.NOON))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.eq(null, BigDecimal.ONE))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.eq(null, new UUID(0, 0)))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.eq(null, new PqInterval(0, 0, 0)))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, 1, 2))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, 1L))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, 1.0f))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, 1.0))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, new byte[] { 0x01 }))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, "a"))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, LocalDate.EPOCH))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, Instant.EPOCH))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, LocalDateTime.MIN))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, LocalTime.NOON))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, BigDecimal.ONE))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, new UUID(0, 0)))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.in(null, new PqInterval(0, 0, 0)))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.isNull(null))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.isNotNull(null))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
         assertThatThrownBy(() -> FilterPredicate.intersects(null, 0, 0, 1, 1))
-                .isInstanceOf(NullPointerException.class).hasMessage("column");
+                .isInstanceOf(NullPointerException.class).hasMessage("column must not be null");
     }
 
     /// A combinator needs a child: `and()` and `or()` of nothing would be constants no caller needs.
@@ -708,15 +708,15 @@ class FilterPredicateTest {
     void everyCombinatorRejectsANullChild() {
         FilterPredicate leaf = FilterPredicate.eq("c", 1);
         assertThatThrownBy(() -> FilterPredicate.not(null))
-                .isInstanceOf(NullPointerException.class).hasMessage("filter");
+                .isInstanceOf(NullPointerException.class).hasMessage("filter must not be null");
         assertThatThrownBy(() -> FilterPredicate.and(leaf, null))
-                .isInstanceOf(NullPointerException.class).hasMessage("filters[1]");
+                .isInstanceOf(NullPointerException.class).hasMessage("filters[1] must not be null");
         assertThatThrownBy(() -> FilterPredicate.or(null, leaf))
-                .isInstanceOf(NullPointerException.class).hasMessage("filters[0]");
+                .isInstanceOf(NullPointerException.class).hasMessage("filters[0] must not be null");
         assertThatThrownBy(() -> FilterPredicate.and(leaf, leaf, null))
-                .isInstanceOf(NullPointerException.class).hasMessage("filters[2]");
+                .isInstanceOf(NullPointerException.class).hasMessage("filters[2] must not be null");
         assertThatThrownBy(() -> FilterPredicate.or((FilterPredicate[]) null))
-                .isInstanceOf(NullPointerException.class).hasMessage("filters");
+                .isInstanceOf(NullPointerException.class).hasMessage("filters must not be null");
     }
 
     @Test

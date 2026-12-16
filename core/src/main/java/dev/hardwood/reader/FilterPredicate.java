@@ -225,7 +225,7 @@ public sealed interface FilterPredicate
     /// value is any of `values`. Each probe is an equality literal, so on a `FLOAT16` column a
     /// probe no IEEE half represents throws `IllegalArgumentException` at reader creation.
     static FilterPredicate in(String column, float... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new FloatInPredicate(column, values);
     }
 
@@ -371,24 +371,24 @@ public sealed interface FilterPredicate
     /// of `values`. Each probe is an equality literal and compares as [#eq(String,byte[])]
     /// describes. The arrays are copied.
     static FilterPredicate in(String column, byte[]... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new BinaryInPredicate(column, values);
     }
 
     static FilterPredicate in(String column, int... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new IntInPredicate(column, values);
     }
 
     static FilterPredicate in(String column, long... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new LongInPredicate(column, values);
     }
 
     /// Creates a set-membership predicate for a `DOUBLE` column, matching a row whose value is any
     /// of `values`.
     static FilterPredicate in(String column, double... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new DoubleInPredicate(column, values);
     }
 
@@ -404,7 +404,7 @@ public sealed interface FilterPredicate
     /// Creates a set-membership predicate for a text column, matching a row whose value is any of
     /// `values`. Each probe compares as [#eq(String,String)] describes.
     static FilterPredicate in(String column, String... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new StringInPredicate(column, values);
     }
 
@@ -445,7 +445,7 @@ public sealed interface FilterPredicate
     /// Creates a set-membership predicate for a [LocalDate] column, matching a row whose value is
     /// any of `values`. Each probe is an equality literal, as for [#eq(String,LocalDate)].
     static FilterPredicate in(String column, LocalDate... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new DateInPredicate(column, Arrays.asList(values));
     }
 
@@ -486,7 +486,7 @@ public sealed interface FilterPredicate
     /// Creates a set-membership predicate for an [Instant] column, matching a row whose value is
     /// any of `values`. Each probe is an equality literal, as for [#eq(String,Instant)].
     static FilterPredicate in(String column, Instant... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new InstantInPredicate(column, Arrays.asList(values));
     }
 
@@ -527,7 +527,7 @@ public sealed interface FilterPredicate
     /// Creates a set-membership predicate for a [LocalDateTime] column, matching a row whose value
     /// is any of `values`. Each probe is an equality literal, as for [#eq(String,LocalDateTime)].
     static FilterPredicate in(String column, LocalDateTime... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new LocalDateTimeInPredicate(column, Arrays.asList(values));
     }
 
@@ -567,7 +567,7 @@ public sealed interface FilterPredicate
     /// Creates a set-membership predicate for a [LocalTime] column, matching a row whose value is
     /// any of `values`. Each probe is an equality literal, as for [#eq(String,LocalTime)].
     static FilterPredicate in(String column, LocalTime... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new TimeInPredicate(column, Arrays.asList(values));
     }
 
@@ -611,7 +611,7 @@ public sealed interface FilterPredicate
     /// Creates a set-membership predicate for a [BigDecimal] column, matching a row whose value is
     /// any of `values`. Each probe is an equality literal, as for [#eq(String,BigDecimal)].
     static FilterPredicate in(String column, BigDecimal... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new DecimalInPredicate(column, Arrays.asList(values));
     }
 
@@ -651,7 +651,7 @@ public sealed interface FilterPredicate
     /// Creates a set-membership predicate for a [UUID] column, matching a row whose value is any of
     /// `values`.
     static FilterPredicate in(String column, UUID... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new UUIDInPredicate(column, Arrays.asList(values));
     }
 
@@ -678,7 +678,7 @@ public sealed interface FilterPredicate
     /// Creates a set-membership predicate for an `INTERVAL` column, matching a row whose value is
     /// any of `values`. Each probe is an equality literal, as for [#eq(String,PqInterval)].
     static FilterPredicate in(String column, PqInterval... values) {
-        requireValues(Objects.requireNonNull(values, "values").length);
+        requireValues(Objects.requireNonNull(values, "values must not be null").length);
         return new IntervalInPredicate(column, Arrays.asList(values));
     }
 
@@ -686,7 +686,7 @@ public sealed interface FilterPredicate
 
     /// Rejects a null column name, naming the argument as a null literal is named.
     private static String requireColumn(String column) {
-        return Objects.requireNonNull(column, "column");
+        return Objects.requireNonNull(column, "column must not be null");
     }
 
     /// Rejects `and` / `or` over no children, and a null child, naming it by its position.
@@ -695,7 +695,7 @@ public sealed interface FilterPredicate
             throw new IllegalArgumentException(combinator + " predicate requires at least one child");
         }
         for (int i = 0; i < filters.size(); i++) {
-            Objects.requireNonNull(filters.get(i), "filters[" + i + "]");
+            Objects.requireNonNull(filters.get(i), "filters[" + i + "] must not be null");
         }
         return List.copyOf(filters);
     }
@@ -719,9 +719,9 @@ public sealed interface FilterPredicate
     /// Rejects a null probe list or a null probe in it, naming the probe the way a set form over
     /// an array does.
     private static <T> List<T> requireProbes(List<T> values) {
-        Objects.requireNonNull(values, "values");
+        Objects.requireNonNull(values, "values must not be null");
         for (int i = 0; i < values.size(); i++) {
-            Objects.requireNonNull(values.get(i), "values[" + i + "]");
+            Objects.requireNonNull(values.get(i), "values[" + i + "] must not be null");
         }
         return values;
     }
@@ -741,7 +741,7 @@ public sealed interface FilterPredicate
     }
 
     private static byte[] uuidToBytes(UUID value) {
-        Objects.requireNonNull(value, "value");
+        Objects.requireNonNull(value, "value must not be null");
         return PhysicalValueConverter.uuidToBytes(value);
     }
 
@@ -781,7 +781,7 @@ public sealed interface FilterPredicate
     /// Creates a conjunction of `filters`. At least one is required; none throws
     /// `IllegalArgumentException`.
     static FilterPredicate and(FilterPredicate... filters) {
-        return new And(Arrays.asList(Objects.requireNonNull(filters, "filters")));
+        return new And(Arrays.asList(Objects.requireNonNull(filters, "filters must not be null")));
     }
 
     static FilterPredicate or(FilterPredicate left, FilterPredicate right) {
@@ -791,11 +791,11 @@ public sealed interface FilterPredicate
     /// Creates a disjunction of `filters`. At least one is required; none throws
     /// `IllegalArgumentException`.
     static FilterPredicate or(FilterPredicate... filters) {
-        return new Or(Arrays.asList(Objects.requireNonNull(filters, "filters")));
+        return new Or(Arrays.asList(Objects.requireNonNull(filters, "filters must not be null")));
     }
 
     static FilterPredicate not(FilterPredicate filter) {
-        return new Not(Objects.requireNonNull(filter, "filter"));
+        return new Not(Objects.requireNonNull(filter, "filter must not be null"));
     }
 
     // ==================== Leaf Predicate Records ====================
@@ -842,7 +842,7 @@ public sealed interface FilterPredicate
         public BinaryColumnPredicate(String column, Operator op, byte[] value) {
             this.column = requireColumn(column);
             this.op = op;
-            this.value = Objects.requireNonNull(value, "value").clone();
+            this.value = Objects.requireNonNull(value, "value must not be null").clone();
         }
 
         /// Returns a copy of the stored bytes.
@@ -874,7 +874,7 @@ public sealed interface FilterPredicate
 
         public StringColumnPredicate {
             requireColumn(column);
-            requireWellFormed(column, Objects.requireNonNull(value, "value"), "the literal");
+            requireWellFormed(column, Objects.requireNonNull(value, "value must not be null"), "the literal");
         }
     }
 
@@ -883,7 +883,7 @@ public sealed interface FilterPredicate
         public UUIDColumnPredicate(String column, Operator op, byte[] value) {
             this.column = requireColumn(column);
             this.op = op;
-            this.value = Objects.requireNonNull(value, "value").clone();
+            this.value = Objects.requireNonNull(value, "value must not be null").clone();
         }
 
         /// Returns a copy of the UUID's 16 bytes.
@@ -912,7 +912,7 @@ public sealed interface FilterPredicate
 
         public IntInPredicate(String column, int[] values) {
             this.column = requireColumn(column);
-            this.values = Objects.requireNonNull(values, "values").clone();
+            this.values = Objects.requireNonNull(values, "values must not be null").clone();
         }
 
         /// Returns a copy of the probes.
@@ -938,7 +938,7 @@ public sealed interface FilterPredicate
 
         public LongInPredicate(String column, long[] values) {
             this.column = requireColumn(column);
-            this.values = Objects.requireNonNull(values, "values").clone();
+            this.values = Objects.requireNonNull(values, "values must not be null").clone();
         }
 
         /// Returns a copy of the probes.
@@ -964,7 +964,7 @@ public sealed interface FilterPredicate
 
         public FloatInPredicate(String column, float[] values) {
             this.column = requireColumn(column);
-            this.values = Objects.requireNonNull(values, "values").clone();
+            this.values = Objects.requireNonNull(values, "values must not be null").clone();
         }
 
         /// Returns a copy of the probes.
@@ -990,7 +990,7 @@ public sealed interface FilterPredicate
 
         public DoubleInPredicate(String column, double[] values) {
             this.column = requireColumn(column);
-            this.values = Objects.requireNonNull(values, "values").clone();
+            this.values = Objects.requireNonNull(values, "values must not be null").clone();
         }
 
         /// Returns a copy of the probes.
@@ -1018,9 +1018,9 @@ public sealed interface FilterPredicate
 
         public BinaryInPredicate(String column, byte[][] values) {
             this.column = requireColumn(column);
-            this.values = new byte[Objects.requireNonNull(values, "values").length][];
+            this.values = new byte[Objects.requireNonNull(values, "values must not be null").length][];
             for (int i = 0; i < values.length; i++) {
-                this.values[i] = Objects.requireNonNull(values[i], "values[" + i + "]").clone();
+                this.values[i] = Objects.requireNonNull(values[i], "values[" + i + "] must not be null").clone();
             }
         }
 
@@ -1053,10 +1053,10 @@ public sealed interface FilterPredicate
 
         public StringInPredicate(String column, String[] values) {
             this.column = requireColumn(column);
-            this.values = Objects.requireNonNull(values, "values").clone();
+            this.values = Objects.requireNonNull(values, "values must not be null").clone();
             for (int i = 0; i < this.values.length; i++) {
                 String argument = "values[" + i + "]";
-                requireWellFormed(column, Objects.requireNonNull(this.values[i], argument), argument);
+                requireWellFormed(column, Objects.requireNonNull(this.values[i], argument + " must not be null"), argument);
             }
         }
 
@@ -1086,7 +1086,7 @@ public sealed interface FilterPredicate
 
         public DateColumnPredicate {
             requireColumn(column);
-            Objects.requireNonNull(value, "value");
+            Objects.requireNonNull(value, "value must not be null");
         }
     }
 
@@ -1098,7 +1098,7 @@ public sealed interface FilterPredicate
 
         public InstantColumnPredicate {
             requireColumn(column);
-            Objects.requireNonNull(value, "value");
+            Objects.requireNonNull(value, "value must not be null");
         }
     }
 
@@ -1109,7 +1109,7 @@ public sealed interface FilterPredicate
 
         public LocalDateTimeColumnPredicate {
             requireColumn(column);
-            Objects.requireNonNull(value, "value");
+            Objects.requireNonNull(value, "value must not be null");
         }
     }
 
@@ -1119,7 +1119,7 @@ public sealed interface FilterPredicate
 
         public TimeColumnPredicate {
             requireColumn(column);
-            Objects.requireNonNull(value, "value");
+            Objects.requireNonNull(value, "value must not be null");
         }
     }
 
@@ -1130,7 +1130,7 @@ public sealed interface FilterPredicate
 
         public IntervalColumnPredicate {
             requireColumn(column);
-            Objects.requireNonNull(value, "value");
+            Objects.requireNonNull(value, "value must not be null");
         }
     }
 
@@ -1140,7 +1140,7 @@ public sealed interface FilterPredicate
 
         public DecimalColumnPredicate {
             requireColumn(column);
-            Objects.requireNonNull(value, "value");
+            Objects.requireNonNull(value, "value must not be null");
         }
     }
 
@@ -1252,7 +1252,7 @@ public sealed interface FilterPredicate
     record Not(FilterPredicate delegate) implements FilterPredicate {
 
         public Not {
-            Objects.requireNonNull(delegate, "filter");
+            Objects.requireNonNull(delegate, "filter must not be null");
         }
     }
 

@@ -95,7 +95,7 @@ A `FileSchema.GroupBuilder` sets the optional attributes of a `LIST`, `FINITE_VE
 
 The writer requires at least one column: `build()` rejects a schema with no fields, and `ParquetFileWriter.create` rejects one built another way, such as the childless root a file that declares no columns is read as, both with `UnsupportedOperationException`.
 
-Each method throws `IllegalArgumentException` for a `null` argument, and for a field name that is empty or already declared among the same group's fields. `repetition` is `REQUIRED` or `OPTIONAL`; `REPEATED` is rejected, repetition being what `list` and `map` express. A message names a nested field by its dotted path, a list element as `<list>.list.element` and a map key or value as `<map>.key_value.key` or `<map>.key_value.value`. `typeLength` is rejected for every type but `FIXED_LEN_BYTE_ARRAY`, and a `FIXED_LEN_BYTE_ARRAY` column has a positive one. An annotated column declared without one takes the length its annotation implies:
+Each method throws `NullPointerException` for a `null` argument, and `IllegalArgumentException` for a field name that is empty or already declared among the same group's fields. `repetition` is `REQUIRED` or `OPTIONAL`; `REPEATED` is rejected, repetition being what `list` and `map` express. A message names a nested field by its dotted path, a list element as `<list>.list.element` and a map key or value as `<map>.key_value.key` or `<map>.key_value.value`. `typeLength` is rejected for every type but `FIXED_LEN_BYTE_ARRAY`, and a `FIXED_LEN_BYTE_ARRAY` column has a positive one. An annotated column declared without one takes the length its annotation implies:
 
 | Annotation | Implied `typeLength` |
 |---|---|
@@ -391,7 +391,7 @@ The row-oriented layer takes physical values through the setter named for the ty
 
 A map whose `key_value` group holds only a key completes an entry with its key, and its `setXValue` calls throw `IllegalArgumentException`.
 
-`ListBuilder` also appends a whole array of primitives in one call. Each element of the array is appended in order, with the checks of the single-element form; an empty array appends nothing, and a `null` array fails with `IllegalArgumentException`. An array holds no null entry; `addNull()` appends one.
+`ListBuilder` also appends a whole array of primitives in one call. Each element of the array is appended in order, with the checks of the single-element form; an empty array appends nothing, and a `null` array fails with `NullPointerException`. An array holds no null entry; `addNull()` appends one.
 
 | Element | `ListBuilder` bulk append | Java type |
 |---|---|---|

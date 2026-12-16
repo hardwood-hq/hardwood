@@ -118,13 +118,14 @@ public final class ColumnBatch {
     /// @return this batch, for chaining
     /// @throws IllegalArgumentException if the path does not name an `OPTIONAL` group other
     ///         than a `LIST` or `MAP`, or the group is already set in this batch
+    /// @throws NullPointerException if `nulls` is `null`
     @Experimental
     public ColumnBatch struct(String structPath, Validity nulls) {
         if (consumed) {
             throw new IllegalStateException("Batch has already been written and cannot be modified");
         }
         if (nulls == null) {
-            throw new IllegalArgumentException("nulls must not be null for struct " + structPath
+            throw new NullPointerException("nulls must not be null for struct " + structPath
                     + "; omit the struct(...) call for an all-present group");
         }
         resolveStruct(structPath);
@@ -179,10 +180,11 @@ public final class ColumnBatch {
     /// @return this batch, for chaining
     /// @throws IllegalArgumentException if the path does not name an `OPTIONAL` `LIST`, the
     ///         list is already set, or `offsets` is empty
+    /// @throws NullPointerException if `nulls` is `null`
     @Experimental
     public ColumnBatch list(String listPath, int[] offsets, Validity nulls) {
         if (nulls == null) {
-            throw new IllegalArgumentException("nulls must not be null for list " + listPath
+            throw new NullPointerException("nulls must not be null for list " + listPath
                     + "; use the two-argument list(...) for an all-present list");
         }
         storeRepeated("List", listPath, offsets, nulls, resolveRepeated(listPath, false));
@@ -218,10 +220,11 @@ public final class ColumnBatch {
     /// @return this batch, for chaining
     /// @throws IllegalArgumentException if the path does not name an `OPTIONAL` `MAP`, the
     ///         map is already set, or `offsets` is empty
+    /// @throws NullPointerException if `nulls` is `null`
     @Experimental
     public ColumnBatch map(String mapPath, int[] offsets, Validity nulls) {
         if (nulls == null) {
-            throw new IllegalArgumentException("nulls must not be null for map " + mapPath
+            throw new NullPointerException("nulls must not be null for map " + mapPath
                     + "; use the two-argument map(...) for an all-present map");
         }
         storeRepeated("Map", mapPath, offsets, nulls, resolveRepeated(mapPath, true));
@@ -253,10 +256,11 @@ public final class ColumnBatch {
     /// @return this batch, for chaining
     /// @throws IllegalArgumentException if the path does not name an `OPTIONAL`
     ///         `FINITE_VECTOR` group, or the group is already set in this batch
+    /// @throws NullPointerException if `nulls` is `null`
     @Experimental
     public ColumnBatch vector(String vectorPath, Validity nulls) {
         if (nulls == null) {
-            throw new IllegalArgumentException("nulls must not be null for vector " + vectorPath
+            throw new NullPointerException("nulls must not be null for vector " + vectorPath
                     + "; use the one-argument vector(...) for an all-present vector");
         }
         storeVector(vectorPath, nulls);
@@ -296,7 +300,10 @@ public final class ColumnBatch {
         if (consumed) {
             throw new IllegalStateException("Batch has already been written and cannot be modified");
         }
-        if (offsets == null || offsets.length == 0) {
+        if (offsets == null) {
+            throw new NullPointerException("offsets must not be null for " + kind.toLowerCase(Locale.ROOT) + " " + path);
+        }
+        if (offsets.length == 0) {
             throw new IllegalArgumentException("offsets must be non-empty for " + kind.toLowerCase(Locale.ROOT) + " " + path);
         }
         if (nulls != null && group.repetitionType() != RepetitionType.OPTIONAL) {
@@ -341,6 +348,7 @@ public final class ColumnBatch {
     /// @throws IllegalArgumentException if the column is not `INT32`, the column is already set,
     ///         a value falls outside the range the column's annotation declares, or the length
     ///         does not match the other columns in this batch
+    /// @throws NullPointerException if `values` is `null`
     public ColumnBatch ints(int columnIndex, int[] values) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -369,10 +377,12 @@ public final class ColumnBatch {
     /// @throws IllegalArgumentException if the column is not `OPTIONAL INT32`, the column is
     ///         already set, or a value at a present row falls outside the range the column's
     ///         annotation declares
+    /// @throws NullPointerException if `values` or `nulls` is `null`
     @Experimental
     public ColumnBatch ints(int columnIndex, int[] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
+        requireMask(idx, nulls);
         validateIntValues(idx, values, nulls);
         storeNullable(idx, PhysicalType.INT32, new IntArrayColumnSource(values), values.length, nulls);
         return this;
@@ -397,6 +407,7 @@ public final class ColumnBatch {
     /// @throws IndexOutOfBoundsException if `columnIndex` is not in `[0, leaf column count)`
     /// @throws IllegalArgumentException if the column is not `OPTIONAL INT32`, the column is
     ///         already set, or the lengths do not agree
+    /// @throws NullPointerException if `values` or `nulls` is `null`
     @Experimental
     public ColumnBatch ints(int columnIndex, int[] values, boolean[] nulls) {
         int idx = checkedIndex(columnIndex);
@@ -443,6 +454,7 @@ public final class ColumnBatch {
     public ColumnBatch longs(int columnIndex, long[] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
+        requireMask(idx, nulls);
         validateLongValues(idx, values, nulls);
         storeNullable(idx, PhysicalType.INT64, new LongArrayColumnSource(values), values.length, nulls);
         return this;
@@ -504,6 +516,7 @@ public final class ColumnBatch {
     public ColumnBatch floats(int columnIndex, float[] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
+        requireMask(idx, nulls);
         storeNullable(idx, PhysicalType.FLOAT, new FloatArrayColumnSource(values), values.length, nulls);
         return this;
     }
@@ -563,6 +576,7 @@ public final class ColumnBatch {
     public ColumnBatch doubles(int columnIndex, double[] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
+        requireMask(idx, nulls);
         storeNullable(idx, PhysicalType.DOUBLE, new DoubleArrayColumnSource(values), values.length, nulls);
         return this;
     }
@@ -621,6 +635,7 @@ public final class ColumnBatch {
     public ColumnBatch booleans(int columnIndex, boolean[] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
+        requireMask(idx, nulls);
         storeNullable(idx, PhysicalType.BOOLEAN, new BooleanArrayColumnSource(values), values.length, nulls);
         return this;
     }
@@ -681,6 +696,7 @@ public final class ColumnBatch {
     public ColumnBatch bytes(int columnIndex, byte[][] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
+        requireMask(idx, nulls);
         validateBinaryValues(idx, values, nulls, false);
         storeNullable(idx, PhysicalType.BYTE_ARRAY, new BinaryArrayColumnSource(values), values.length, nulls);
         return this;
@@ -743,6 +759,7 @@ public final class ColumnBatch {
     public ColumnBatch fixed(int columnIndex, byte[][] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
+        requireMask(idx, nulls);
         validateBinaryValues(idx, values, nulls, true);
         storeNullable(idx, PhysicalType.FIXED_LEN_BYTE_ARRAY, new BinaryArrayColumnSource(values), values.length, nulls);
         return this;
@@ -908,13 +925,13 @@ public final class ColumnBatch {
 
     private void requireValues(int columnIndex, boolean isNull) {
         if (isNull) {
-            throw new IllegalArgumentException("values must not be null for column " + describe(columnIndex));
+            throw new NullPointerException("values must not be null for column " + describe(columnIndex));
         }
     }
 
     private Validity maskToValidity(int columnIndex, int valueCount, boolean[] nulls) {
         if (nulls == null) {
-            throw new IllegalArgumentException("nulls must not be null for column " + describe(columnIndex)
+            throw new NullPointerException("nulls must not be null for column " + describe(columnIndex)
                     + "; use the mask-less setter for an all-present column");
         }
         if (valueCount != nulls.length) {
@@ -924,16 +941,19 @@ public final class ColumnBatch {
         return Validity.ofNulls(nulls);
     }
 
+    private void requireMask(int columnIndex, Validity nulls) {
+        if (nulls == null) {
+            throw new NullPointerException("nulls must not be null for column " + describe(columnIndex)
+                    + "; use the mask-less setter for an all-present column");
+        }
+    }
+
     private void storeNullable(int columnIndex, PhysicalType expected, ColumnSource source, int valueCount,
                               Validity nulls) {
         ColumnSchema column = schema.getColumn(columnIndex);
         if (column.repetitionType() != RepetitionType.OPTIONAL) {
             throw new IllegalArgumentException("Column " + describe(columnIndex) + " is "
                     + column.repetitionType() + "; a null mask is only valid for an OPTIONAL column");
-        }
-        if (nulls == null) {
-            throw new IllegalArgumentException("nulls must not be null for column " + describe(columnIndex)
-                    + "; use the mask-less setter for an all-present column");
         }
         store(columnIndex, expected, source, valueCount, nulls);
     }

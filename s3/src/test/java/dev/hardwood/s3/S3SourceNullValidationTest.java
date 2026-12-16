@@ -33,6 +33,20 @@ class S3SourceNullValidationTest {
     }
 
     @Test
+    void builderRejectsNullEndpoint() {
+        assertThatThrownBy(() -> S3Source.builder().endpoint(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("endpoint must not be null");
+    }
+
+    @Test
+    void builderRejectsNullRegion() {
+        assertThatThrownBy(() -> S3Source.builder().region(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("region must not be null");
+    }
+
+    @Test
     void inputFileRejectsNullBucket() {
         assertThatThrownBy(() -> source.inputFile(null, "key"))
                 .isInstanceOf(NullPointerException.class)

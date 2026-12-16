@@ -221,7 +221,7 @@ public class FileSchema {
     /// with the writer.
     ///
     /// @param name the schema (message) name, conventionally `"schema"`
-    /// @throws IllegalArgumentException if `name` is `null`
+    /// @throws NullPointerException if `name` is `null`
     public static Builder builder(String name) {
         return new Builder(name);
     }
@@ -238,12 +238,12 @@ public class FileSchema {
     ///
     /// @param name the schema (message) name, conventionally `"schema"`
     /// @param fields declares the root's fields
-    /// @throws IllegalArgumentException if `name` or `fields` is `null`, or `fields` declares an
-    ///         invalid field
+    /// @throws IllegalArgumentException if `fields` declares an invalid field
+    /// @throws NullPointerException if `name` or `fields` is `null`
     public static Builder builder(String name, Consumer<StructBuilder> fields) {
         Builder builder = new Builder(name);
         if (fields == null) {
-            throw new IllegalArgumentException("The fields lambda of schema " + name + " must not be null");
+            throw new NullPointerException("The fields lambda of schema " + name + " must not be null");
         }
         fields.accept(builder.content);
         return builder;
@@ -542,7 +542,7 @@ public class FileSchema {
 
         private Builder(String name) {
             if (name == null) {
-                throw new IllegalArgumentException("The schema name must not be null");
+                throw new NullPointerException("The schema name must not be null");
             }
             this.name = name;
             this.content = new StructBuilder("", "schema " + name);
@@ -553,9 +553,9 @@ public class FileSchema {
         /// @param columnName the column name
         /// @param type the physical type
         /// @param repetition `REQUIRED` or `OPTIONAL`
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, or `type` is
-        ///         `FIXED_LEN_BYTE_ARRAY` (which needs a type length)
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED`, or `type` is `FIXED_LEN_BYTE_ARRAY` (which needs a type length)
+        /// @throws NullPointerException if an argument is `null`
         public Builder primitive(String columnName, PhysicalType type, RepetitionType repetition) {
             content.primitive(columnName, type, repetition);
             return this;
@@ -568,10 +568,10 @@ public class FileSchema {
         /// @param type the physical type
         /// @param repetition `REQUIRED` or `OPTIONAL`
         /// @param column sets the column's type length and field id
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, a type length is set on a type
-        ///         other than `FIXED_LEN_BYTE_ARRAY` or is not positive, or `type` is
-        ///         `FIXED_LEN_BYTE_ARRAY` with no type length
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED`, a type length is set on a type other than `FIXED_LEN_BYTE_ARRAY`
+        ///         or is not positive, or `type` is `FIXED_LEN_BYTE_ARRAY` with no type length
+        /// @throws NullPointerException if an argument is `null`
         public Builder primitive(String columnName, PhysicalType type, RepetitionType repetition,
                                  Consumer<PrimitiveBuilder> column) {
             content.primitive(columnName, type, repetition, column);
@@ -596,10 +596,10 @@ public class FileSchema {
         /// @param columnName the column name
         /// @param logicalType the annotation
         /// @param repetition `REQUIRED` or `OPTIONAL`
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, `logicalType` is `UNKNOWN`, or
-        ///         `logicalType` annotates a group (`LIST`, `MAP`, `VARIANT`, `FILE`), which its
-        ///         own verb declares
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED`, `logicalType` is `UNKNOWN`, or `logicalType` annotates a group
+        ///         (`LIST`, `MAP`, `VARIANT`, `FILE`), which its own verb declares
+        /// @throws NullPointerException if an argument is `null`
         public Builder primitive(String columnName, LogicalType logicalType, RepetitionType repetition) {
             content.primitive(columnName, logicalType, repetition);
             return this;
@@ -617,11 +617,12 @@ public class FileSchema {
         /// @param logicalType the annotation
         /// @param repetition `REQUIRED` or `OPTIONAL`
         /// @param column sets the column's physical type, type length and field id
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, `logicalType` annotates a
-        ///         group, the annotation is not legal on the physical type or type length,
-        ///         `logicalType` is `UNKNOWN` and `column` sets no physical type, or the type is
-        ///         `FIXED_LEN_BYTE_ARRAY` with no type length and the annotation implies none
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED`, `logicalType` annotates a group, the annotation is not legal on
+        ///         the physical type or type length, `logicalType` is `UNKNOWN` and `column` sets
+        ///         no physical type, or the type is `FIXED_LEN_BYTE_ARRAY` with no type length and
+        ///         the annotation implies none
+        /// @throws NullPointerException if an argument is `null`
         public Builder primitive(String columnName, LogicalType logicalType, RepetitionType repetition,
                                  Consumer<AnnotatedPrimitiveBuilder> column) {
             content.primitive(columnName, logicalType, repetition, column);
@@ -633,8 +634,9 @@ public class FileSchema {
         /// @param structName the group name
         /// @param repetition `REQUIRED` or `OPTIONAL`
         /// @param filler declares the group's fields, and optionally its field id
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED` or the group has no fields
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED` or the group has no fields
+        /// @throws NullPointerException if an argument is `null`
         public Builder struct(String structName, RepetitionType repetition, Consumer<StructBuilder> filler) {
             content.struct(structName, repetition, filler);
             return this;
@@ -648,8 +650,9 @@ public class FileSchema {
         ///
         /// @param fileName the group name
         /// @param repetition `REQUIRED` or `OPTIONAL`
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, or `repetition` is `REPEATED`
+        /// @throws IllegalArgumentException if the name is empty or already declared, or
+        ///         `repetition` is `REPEATED`
+        /// @throws NullPointerException if an argument is `null`
         public Builder file(String fileName, RepetitionType repetition) {
             content.file(fileName, repetition);
             return this;
@@ -661,8 +664,9 @@ public class FileSchema {
         /// @param fileName the group name
         /// @param repetition `REQUIRED` or `OPTIONAL`
         /// @param group sets the group's field id
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, or `repetition` is `REPEATED`
+        /// @throws IllegalArgumentException if the name is empty or already declared, or
+        ///         `repetition` is `REPEATED`
+        /// @throws NullPointerException if an argument is `null`
         public Builder file(String fileName, RepetitionType repetition, Consumer<GroupBuilder> group) {
             content.file(fileName, repetition, group);
             return this;
@@ -673,8 +677,9 @@ public class FileSchema {
         /// @param listName the list group name
         /// @param repetition `REQUIRED` or `OPTIONAL` (whether the list itself may be null)
         /// @param element declares the list's element
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED` or no element is declared
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED` or no element is declared
+        /// @throws NullPointerException if an argument is `null`
         public Builder list(String listName, RepetitionType repetition, Consumer<ElementBuilder> element) {
             content.list(listName, repetition, element);
             return this;
@@ -687,8 +692,9 @@ public class FileSchema {
         /// @param repetition `REQUIRED` or `OPTIONAL` (whether the list itself may be null)
         /// @param group sets the list group's field id
         /// @param element declares the list's element
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED` or no element is declared
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED` or no element is declared
+        /// @throws NullPointerException if an argument is `null`
         public Builder list(String listName, RepetitionType repetition, Consumer<GroupBuilder> group,
                             Consumer<ElementBuilder> element) {
             content.list(listName, repetition, group, element);
@@ -705,9 +711,10 @@ public class FileSchema {
         /// @param repetition `REQUIRED` or `OPTIONAL` (whether the vector itself may be null)
         /// @param numElements the number of elements of each non-null vector
         /// @param element declares the element
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, `numElements` is not positive,
-        ///         `element` declares no element, or the element is not one the annotation admits
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED`, `numElements` is not positive, `element` declares no element, or
+        ///         the element is not one the annotation admits
+        /// @throws NullPointerException if an argument is `null`
         public Builder finiteVector(String vectorName, RepetitionType repetition, int numElements,
                                     Consumer<VectorElementBuilder> element) {
             content.finiteVector(vectorName, repetition, numElements, element);
@@ -718,9 +725,10 @@ public class FileSchema {
         /// [#finiteVector(String, RepetitionType, int, Consumer)] describes.
         ///
         /// @param group sets the vector group's field id
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, `numElements` is not positive,
-        ///         `element` declares no element, or the element is not one the annotation admits
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED`, `numElements` is not positive, `element` declares no element, or
+        ///         the element is not one the annotation admits
+        /// @throws NullPointerException if an argument is `null`
         public Builder finiteVector(String vectorName, RepetitionType repetition, int numElements,
                                     Consumer<GroupBuilder> group, Consumer<VectorElementBuilder> element) {
             content.finiteVector(vectorName, repetition, numElements, group, element);
@@ -735,8 +743,9 @@ public class FileSchema {
         /// @param repetition `REQUIRED` or `OPTIONAL` (whether the map itself may be null)
         /// @param key declares the map's key
         /// @param value declares the map's value
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, or no key or no value is declared
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED`, or no key or no value is declared
+        /// @throws NullPointerException if an argument is `null`
         public Builder map(String mapName, RepetitionType repetition, Consumer<KeyBuilder> key,
                            Consumer<ElementBuilder> value) {
             content.map(mapName, repetition, key, value);
@@ -751,8 +760,9 @@ public class FileSchema {
         /// @param group sets the map group's field id
         /// @param key declares the map's key
         /// @param value declares the map's value
-        /// @throws IllegalArgumentException if the name is `null`, empty or already declared, an
-        ///         argument is `null`, `repetition` is `REPEATED`, or no key or no value is declared
+        /// @throws IllegalArgumentException if the name is empty or already declared, `repetition`
+        ///         is `REPEATED`, or no key or no value is declared
+        /// @throws NullPointerException if an argument is `null`
         public Builder map(String mapName, RepetitionType repetition, Consumer<GroupBuilder> group,
                            Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
             content.map(mapName, repetition, group, key, value);
@@ -825,8 +835,9 @@ public class FileSchema {
         /// annotation is legal on; restating the implied type is legal too. `UNKNOWN` implies none,
         /// so its leaf requires this method.
         ///
-        /// @throws IllegalArgumentException if `physicalType` is `null`, or the physical type is
-        ///         already set. The leaf declaration rejects a type the annotation is not legal on.
+        /// @throws IllegalArgumentException if the physical type is already set. The leaf
+        ///         declaration rejects a type the annotation is not legal on.
+        /// @throws NullPointerException if `physicalType` is `null`
         public AnnotatedPrimitiveBuilder physicalType(PhysicalType physicalType) {
             requireArgument(physicalType, "physical type", columnName);
             requireUnset(this.physicalType, "physical type", columnName);
@@ -911,9 +922,9 @@ public class FileSchema {
 
         /// Append an unannotated primitive field without optional attributes.
         ///
-        /// @throws IllegalArgumentException if `columnName` is `null`, empty or already declared
-        ///         in this group, `type` or `repetition` is `null`, `repetition` is `REPEATED`, or
-        ///         the type is `FIXED_LEN_BYTE_ARRAY`
+        /// @throws IllegalArgumentException if `columnName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, or the type is `FIXED_LEN_BYTE_ARRAY`
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder primitive(String columnName, PhysicalType type, RepetitionType repetition) {
             return primitive(columnName, type, repetition, NO_ATTRIBUTES);
         }
@@ -921,9 +932,9 @@ public class FileSchema {
         /// Append an unannotated primitive field whose optional attributes are set by `column`, as
         /// [Builder#primitive(String, PhysicalType, RepetitionType, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if `columnName` is `null`, empty or already declared
-        ///         in this group, an argument is `null`, `repetition` is `REPEATED`, or the
-        ///         attributes do not match the type
+        /// @throws IllegalArgumentException if `columnName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, or the attributes do not match the type
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder primitive(String columnName, PhysicalType type, RepetitionType repetition,
                                        Consumer<PrimitiveBuilder> column) {
             String childPath = declare(columnName);
@@ -935,9 +946,10 @@ public class FileSchema {
         /// Append a primitive field annotated `logicalType`, of the physical type the annotation
         /// implies, as [Builder#primitive(String, LogicalType, RepetitionType)] describes.
         ///
-        /// @throws IllegalArgumentException if `columnName` is `null`, empty or already declared
-        ///         in this group, an argument is `null`, `repetition` is `REPEATED`, or
-        ///         `logicalType` is `UNKNOWN` or annotates a group
+        /// @throws IllegalArgumentException if `columnName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, or `logicalType` is `UNKNOWN` or annotates a
+        ///         group
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder primitive(String columnName, LogicalType logicalType, RepetitionType repetition) {
             return primitive(columnName, logicalType, repetition, NO_ANNOTATED_ATTRIBUTES);
         }
@@ -946,9 +958,10 @@ public class FileSchema {
         /// `column`, as [Builder#primitive(String, LogicalType, RepetitionType, Consumer)]
         /// describes.
         ///
-        /// @throws IllegalArgumentException if `columnName` is `null`, empty or already declared
-        ///         in this group, an argument is `null`, `repetition` is `REPEATED`, `logicalType`
-        ///         annotates a group, or the attributes do not match the annotation
+        /// @throws IllegalArgumentException if `columnName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, `logicalType` annotates a group, or the
+        ///         attributes do not match the annotation
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder primitive(String columnName, LogicalType logicalType, RepetitionType repetition,
                                        Consumer<AnnotatedPrimitiveBuilder> column) {
             String childPath = declare(columnName);
@@ -959,9 +972,9 @@ public class FileSchema {
 
         /// Append a nested `struct` field.
         ///
-        /// @throws IllegalArgumentException if `structName` is `null`, empty or already declared
-        ///         in this group, an argument is `null`, `repetition` is `REPEATED`, or the group
-        ///         has no fields
+        /// @throws IllegalArgumentException if `structName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, or the group has no fields
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder struct(String structName, RepetitionType repetition, Consumer<StructBuilder> filler) {
             String childPath = declare(structName);
             requireFieldRepetition(childPath, repetition);
@@ -971,8 +984,9 @@ public class FileSchema {
 
         /// Append a nested `FILE` field, as [Builder#file(String, RepetitionType)] describes.
         ///
-        /// @throws IllegalArgumentException if `fileName` is `null`, empty or already declared in
-        ///         this group, `repetition` is `null` or `REPEATED`
+        /// @throws IllegalArgumentException if `fileName` is empty or already declared in this
+        ///         group, or `repetition` is `REPEATED`
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder file(String fileName, RepetitionType repetition) {
             return file(fileName, repetition, NO_GROUP_ATTRIBUTES);
         }
@@ -980,8 +994,9 @@ public class FileSchema {
         /// Append a nested `FILE` field whose own attributes are set by `group`, as
         /// [Builder#file(String, RepetitionType, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if `fileName` is `null`, empty or already declared in
-        ///         this group, an argument is `null`, or `repetition` is `REPEATED`
+        /// @throws IllegalArgumentException if `fileName` is empty or already declared in this
+        ///         group, or `repetition` is `REPEATED`
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder file(String fileName, RepetitionType repetition, Consumer<GroupBuilder> group) {
             String childPath = declare(fileName);
             requireFieldRepetition(childPath, repetition);
@@ -991,9 +1006,9 @@ public class FileSchema {
 
         /// Append a nested `LIST` field.
         ///
-        /// @throws IllegalArgumentException if `listName` is `null`, empty or already declared in
-        ///         this group, an argument is `null`, `repetition` is `REPEATED`, or no element is
-        ///         declared
+        /// @throws IllegalArgumentException if `listName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, or no element is declared
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder list(String listName, RepetitionType repetition, Consumer<ElementBuilder> element) {
             return list(listName, repetition, NO_GROUP_ATTRIBUTES, element);
         }
@@ -1001,9 +1016,9 @@ public class FileSchema {
         /// Append a nested `LIST` field whose own attributes are set by `group`, as
         /// [Builder#list(String, RepetitionType, Consumer, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if `listName` is `null`, empty or already declared in
-        ///         this group, an argument is `null`, `repetition` is `REPEATED`, or no element is
-        ///         declared
+        /// @throws IllegalArgumentException if `listName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, or no element is declared
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder list(String listName, RepetitionType repetition, Consumer<GroupBuilder> group,
                                   Consumer<ElementBuilder> element) {
             String childPath = declare(listName);
@@ -1015,10 +1030,10 @@ public class FileSchema {
         /// Append a nested `FINITE_VECTOR` field, as
         /// [Builder#finiteVector(String, RepetitionType, int, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if `vectorName` is `null`, empty or already declared
-        ///         in this group, an argument is `null`, `repetition` is `REPEATED`, `numElements`
-        ///         is not positive, `element` declares no element, or the element is not one the
-        ///         annotation admits
+        /// @throws IllegalArgumentException if `vectorName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, `numElements` is not positive, `element`
+        ///         declares no element, or the element is not one the annotation admits
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder finiteVector(String vectorName, RepetitionType repetition, int numElements,
                                           Consumer<VectorElementBuilder> element) {
             return finiteVector(vectorName, repetition, numElements, NO_GROUP_ATTRIBUTES, element);
@@ -1027,10 +1042,10 @@ public class FileSchema {
         /// Append a nested `FINITE_VECTOR` field whose own attributes are set by `group`, as
         /// [Builder#finiteVector(String, RepetitionType, int, Consumer, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if `vectorName` is `null`, empty or already declared
-        ///         in this group, an argument is `null`, `repetition` is `REPEATED`, `numElements`
-        ///         is not positive, `element` declares no element, or the element is not one the
-        ///         annotation admits
+        /// @throws IllegalArgumentException if `vectorName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, `numElements` is not positive, `element`
+        ///         declares no element, or the element is not one the annotation admits
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder finiteVector(String vectorName, RepetitionType repetition, int numElements,
                                           Consumer<GroupBuilder> group, Consumer<VectorElementBuilder> element) {
             String childPath = declare(vectorName);
@@ -1042,9 +1057,9 @@ public class FileSchema {
         /// Append a nested `MAP` field, as [Builder#map(String, RepetitionType, Consumer, Consumer)]
         /// describes.
         ///
-        /// @throws IllegalArgumentException if `mapName` is `null`, empty or already declared in
-        ///         this group, an argument is `null`, `repetition` is `REPEATED`, or no key or no
-        ///         value is declared
+        /// @throws IllegalArgumentException if `mapName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, or no key or no value is declared
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder map(String mapName, RepetitionType repetition, Consumer<KeyBuilder> key,
                                  Consumer<ElementBuilder> value) {
             return map(mapName, repetition, NO_GROUP_ATTRIBUTES, key, value);
@@ -1053,9 +1068,9 @@ public class FileSchema {
         /// Append a nested `MAP` field whose own attributes are set by `group`, as
         /// [Builder#map(String, RepetitionType, Consumer, Consumer, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if `mapName` is `null`, empty or already declared in
-        ///         this group, an argument is `null`, `repetition` is `REPEATED`, or no key or no
-        ///         value is declared
+        /// @throws IllegalArgumentException if `mapName` is empty or already declared in this
+        ///         group, `repetition` is `REPEATED`, or no key or no value is declared
+        /// @throws NullPointerException if an argument is `null`
         public StructBuilder map(String mapName, RepetitionType repetition, Consumer<GroupBuilder> group,
                                  Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
             String childPath = declare(mapName);
@@ -1067,7 +1082,7 @@ public class FileSchema {
         /// Checks a new field's name against this group and returns the field's dotted path.
         private String declare(String name) {
             if (name == null) {
-                throw new IllegalArgumentException("A field name in " + scope + " must not be null");
+                throw new NullPointerException("A field name in " + scope + " must not be null");
             }
             if (name.isEmpty()) {
                 throw new IllegalArgumentException("A field name in " + scope + " must not be empty");
@@ -1108,8 +1123,9 @@ public class FileSchema {
 
         /// Declare an unannotated primitive without optional attributes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         or the type is `FIXED_LEN_BYTE_ARRAY`
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, or the type is
+        ///         `FIXED_LEN_BYTE_ARRAY`
+        /// @throws NullPointerException if an argument is `null`
         public void primitive(PhysicalType type, RepetitionType repetition) {
             primitive(type, repetition, NO_ATTRIBUTES);
         }
@@ -1117,8 +1133,9 @@ public class FileSchema {
         /// Declare an unannotated primitive whose optional attributes are set by `column`, as
         /// [Builder#primitive(String, PhysicalType, RepetitionType, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         or the attributes do not match the type
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, or the attributes do not
+        ///         match the type
+        /// @throws NullPointerException if an argument is `null`
         public void primitive(PhysicalType type, RepetitionType repetition, Consumer<PrimitiveBuilder> column) {
             requireFieldRepetition(path, repetition);
             set(leaf(childName, path, type, repetition, column));
@@ -1127,8 +1144,9 @@ public class FileSchema {
         /// Declare a primitive annotated `logicalType`, of the physical type the annotation
         /// implies, as [Builder#primitive(String, LogicalType, RepetitionType)] describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         or `logicalType` is `UNKNOWN` or annotates a group
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, or `logicalType` is
+        ///         `UNKNOWN` or annotates a group
+        /// @throws NullPointerException if an argument is `null`
         public void primitive(LogicalType logicalType, RepetitionType repetition) {
             primitive(logicalType, repetition, NO_ANNOTATED_ATTRIBUTES);
         }
@@ -1137,8 +1155,9 @@ public class FileSchema {
         /// `column`, as [Builder#primitive(String, LogicalType, RepetitionType, Consumer)]
         /// describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         `logicalType` annotates a group, or the attributes do not match the annotation
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, `logicalType` annotates
+        ///         a group, or the attributes do not match the annotation
+        /// @throws NullPointerException if an argument is `null`
         public void primitive(LogicalType logicalType, RepetitionType repetition,
                               Consumer<AnnotatedPrimitiveBuilder> column) {
             requireFieldRepetition(path, repetition);
@@ -1147,8 +1166,9 @@ public class FileSchema {
 
         /// Declare a `struct` element.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         or the struct has no fields
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, or the struct has no
+        ///         fields
+        /// @throws NullPointerException if an argument is `null`
         public void struct(RepetitionType repetition, Consumer<StructBuilder> filler) {
             requireFieldRepetition(path, repetition);
             set(buildStruct(childName, path, repetition, filler));
@@ -1156,7 +1176,8 @@ public class FileSchema {
 
         /// Declare a `FILE` element, as [Builder#file(String, RepetitionType)] describes.
         ///
-        /// @throws IllegalArgumentException if `repetition` is `null` or `REPEATED`
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`
+        /// @throws NullPointerException if `repetition` is `null`
         public void file(RepetitionType repetition) {
             file(repetition, NO_GROUP_ATTRIBUTES);
         }
@@ -1164,7 +1185,8 @@ public class FileSchema {
         /// Declare a `FILE` element whose own attributes are set by `group`, as
         /// [Builder#file(String, RepetitionType, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null` or `repetition` is `REPEATED`
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`
+        /// @throws NullPointerException if an argument is `null`
         public void file(RepetitionType repetition, Consumer<GroupBuilder> group) {
             requireFieldRepetition(path, repetition);
             set(new BuilderFile(childName, repetition, groupFieldId(path, group)));
@@ -1172,16 +1194,18 @@ public class FileSchema {
 
         /// Declare a nested `LIST` element.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         or no element is declared
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, or no element is
+        ///         declared
+        /// @throws NullPointerException if an argument is `null`
         public void list(RepetitionType repetition, Consumer<ElementBuilder> element) {
             list(repetition, NO_GROUP_ATTRIBUTES, element);
         }
 
         /// Declare a nested `LIST` element whose own attributes are set by `group`.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         or no element is declared
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, or no element is
+        ///         declared
+        /// @throws NullPointerException if an argument is `null`
         public void list(RepetitionType repetition, Consumer<GroupBuilder> group, Consumer<ElementBuilder> element) {
             requireFieldRepetition(path, repetition);
             set(buildList(childName, path, repetition, group, element));
@@ -1190,9 +1214,10 @@ public class FileSchema {
         /// Declare a `FINITE_VECTOR` element, as
         /// [Builder#finiteVector(String, RepetitionType, int, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         `numElements` is not positive, `element` declares no element, or the element is
-        ///         not one the annotation admits
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, `numElements` is not
+        ///         positive, `element` declares no element, or the element is not one the
+        ///         annotation admits
+        /// @throws NullPointerException if an argument is `null`
         public void finiteVector(RepetitionType repetition, int numElements, Consumer<VectorElementBuilder> element) {
             finiteVector(repetition, numElements, NO_GROUP_ATTRIBUTES, element);
         }
@@ -1200,9 +1225,10 @@ public class FileSchema {
         /// Declare a `FINITE_VECTOR` element whose own attributes are set by `group`, as
         /// [Builder#finiteVector(String, RepetitionType, int, Consumer, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         `numElements` is not positive, `element` declares no element, or the element is
-        ///         not one the annotation admits
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, `numElements` is not
+        ///         positive, `element` declares no element, or the element is not one the
+        ///         annotation admits
+        /// @throws NullPointerException if an argument is `null`
         public void finiteVector(RepetitionType repetition, int numElements, Consumer<GroupBuilder> group,
                                  Consumer<VectorElementBuilder> element) {
             requireFieldRepetition(path, repetition);
@@ -1212,8 +1238,9 @@ public class FileSchema {
         /// Declare a nested `MAP`, as [Builder#map(String, RepetitionType, Consumer, Consumer)]
         /// describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         or no key or no value is declared
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, or no key or no value is
+        ///         declared
+        /// @throws NullPointerException if an argument is `null`
         public void map(RepetitionType repetition, Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
             map(repetition, NO_GROUP_ATTRIBUTES, key, value);
         }
@@ -1221,8 +1248,9 @@ public class FileSchema {
         /// Declare a nested `MAP` whose own attributes are set by `group`, as
         /// [Builder#map(String, RepetitionType, Consumer, Consumer, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `repetition` is `REPEATED`,
-        ///         or no key or no value is declared
+        /// @throws IllegalArgumentException if `repetition` is `REPEATED`, or no key or no value is
+        ///         declared
+        /// @throws NullPointerException if an argument is `null`
         public void map(RepetitionType repetition, Consumer<GroupBuilder> group, Consumer<KeyBuilder> key,
                         Consumer<ElementBuilder> value) {
             requireFieldRepetition(path, repetition);
@@ -1262,8 +1290,9 @@ public class FileSchema {
 
         /// Declare an unannotated primitive key without optional attributes.
         ///
-        /// @throws IllegalArgumentException if `type` is `null` or `FIXED_LEN_BYTE_ARRAY`, or the
-        ///         key is already declared
+        /// @throws IllegalArgumentException if `type` is `FIXED_LEN_BYTE_ARRAY`, or the key is
+        ///         already declared
+        /// @throws NullPointerException if `type` is `null`
         public void primitive(PhysicalType type) {
             key.primitive(type, RepetitionType.REQUIRED);
         }
@@ -1271,8 +1300,9 @@ public class FileSchema {
         /// Declare an unannotated primitive key whose optional attributes are set by `column`, as
         /// [Builder#primitive(String, PhysicalType, RepetitionType, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, the attributes do not match
-        ///         the type, or the key is already declared
+        /// @throws IllegalArgumentException if the attributes do not match the type, or the key is
+        ///         already declared
+        /// @throws NullPointerException if an argument is `null`
         public void primitive(PhysicalType type, Consumer<PrimitiveBuilder> column) {
             key.primitive(type, RepetitionType.REQUIRED, column);
         }
@@ -1280,8 +1310,9 @@ public class FileSchema {
         /// Declare a primitive key annotated `logicalType`, of the physical type the annotation
         /// implies, as [Builder#primitive(String, LogicalType, RepetitionType)] describes.
         ///
-        /// @throws IllegalArgumentException if `logicalType` is `null`, `UNKNOWN` or annotates a
-        ///         group, or the key is already declared
+        /// @throws IllegalArgumentException if `logicalType` is `UNKNOWN` or annotates a group, or
+        ///         the key is already declared
+        /// @throws NullPointerException if `logicalType` is `null`
         public void primitive(LogicalType logicalType) {
             key.primitive(logicalType, RepetitionType.REQUIRED);
         }
@@ -1290,16 +1321,18 @@ public class FileSchema {
         /// `column`, as [Builder#primitive(String, LogicalType, RepetitionType, Consumer)]
         /// describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `logicalType` annotates a
-        ///         group, the attributes do not match the annotation, or the key is already declared
+        /// @throws IllegalArgumentException if `logicalType` annotates a group, the attributes do
+        ///         not match the annotation, or the key is already declared
+        /// @throws NullPointerException if an argument is `null`
         public void primitive(LogicalType logicalType, Consumer<AnnotatedPrimitiveBuilder> column) {
             key.primitive(logicalType, RepetitionType.REQUIRED, column);
         }
 
         /// Declare a `struct` key.
         ///
-        /// @throws IllegalArgumentException if `filler` is `null`, the struct has no fields, or
-        ///         the key is already declared
+        /// @throws IllegalArgumentException if the struct has no fields, or the key is already
+        ///         declared
+        /// @throws NullPointerException if `filler` is `null`
         public void struct(Consumer<StructBuilder> filler) {
             key.struct(RepetitionType.REQUIRED, filler);
         }
@@ -1313,23 +1346,26 @@ public class FileSchema {
 
         /// Declare a `FILE` key whose own attributes are set by `group`.
         ///
-        /// @throws IllegalArgumentException if `group` is `null`, or the key is already declared
+        /// @throws IllegalArgumentException if the key is already declared
+        /// @throws NullPointerException if `group` is `null`
         public void file(Consumer<GroupBuilder> group) {
             key.file(RepetitionType.REQUIRED, group);
         }
 
         /// Declare a `LIST` key.
         ///
-        /// @throws IllegalArgumentException if `element` is `null` or declares no element, or the
-        ///         key is already declared
+        /// @throws IllegalArgumentException if `element` declares no element, or the key is already
+        ///         declared
+        /// @throws NullPointerException if `element` is `null`
         public void list(Consumer<ElementBuilder> element) {
             key.list(RepetitionType.REQUIRED, element);
         }
 
         /// Declare a `LIST` key whose own attributes are set by `group`.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, no element is declared, or
-        ///         the key is already declared
+        /// @throws IllegalArgumentException if no element is declared, or the key is already
+        ///         declared
+        /// @throws NullPointerException if an argument is `null`
         public void list(Consumer<GroupBuilder> group, Consumer<ElementBuilder> element) {
             key.list(RepetitionType.REQUIRED, group, element);
         }
@@ -1337,18 +1373,20 @@ public class FileSchema {
         /// Declare a `FINITE_VECTOR` key, as
         /// [Builder#finiteVector(String, RepetitionType, int, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if `element` is `null`, `numElements` is not
-        ///         positive, `element` declares no element, the element is not one the annotation
-        ///         admits, or the key is already declared
+        /// @throws IllegalArgumentException if `numElements` is not positive, `element` declares no
+        ///         element, the element is not one the annotation admits, or the key is already
+        ///         declared
+        /// @throws NullPointerException if `element` is `null`
         public void finiteVector(int numElements, Consumer<VectorElementBuilder> element) {
             key.finiteVector(RepetitionType.REQUIRED, numElements, element);
         }
 
         /// Declare a `FINITE_VECTOR` key whose own attributes are set by `group`.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `numElements` is not
-        ///         positive, `element` declares no element, the element is not one the annotation
-        ///         admits, or the key is already declared
+        /// @throws IllegalArgumentException if `numElements` is not positive, `element` declares no
+        ///         element, the element is not one the annotation admits, or the key is already
+        ///         declared
+        /// @throws NullPointerException if an argument is `null`
         public void finiteVector(int numElements, Consumer<GroupBuilder> group, Consumer<VectorElementBuilder> element) {
             key.finiteVector(RepetitionType.REQUIRED, numElements, group, element);
         }
@@ -1356,16 +1394,18 @@ public class FileSchema {
         /// Declare a `MAP` key, as [Builder#map(String, RepetitionType, Consumer, Consumer)]
         /// describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, no key or no value is
-        ///         declared, or the key is already declared
+        /// @throws IllegalArgumentException if no key or no value is declared, or the key is
+        ///         already declared
+        /// @throws NullPointerException if an argument is `null`
         public void map(Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
             this.key.map(RepetitionType.REQUIRED, key, value);
         }
 
         /// Declare a `MAP` key whose own attributes are set by `group`.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, no key or no value is
-        ///         declared, or the key is already declared
+        /// @throws IllegalArgumentException if no key or no value is declared, or the key is
+        ///         already declared
+        /// @throws NullPointerException if an argument is `null`
         public void map(Consumer<GroupBuilder> group, Consumer<KeyBuilder> key, Consumer<ElementBuilder> value) {
             this.key.map(RepetitionType.REQUIRED, group, key, value);
         }
@@ -1387,7 +1427,8 @@ public class FileSchema {
 
         /// Declare an unannotated element without optional attributes.
         ///
-        /// @throws IllegalArgumentException if `type` is `null` or the element is already declared
+        /// @throws IllegalArgumentException if the element is already declared
+        /// @throws NullPointerException if `type` is `null`
         public void primitive(PhysicalType type) {
             primitive(type, NO_ATTRIBUTES);
         }
@@ -1395,8 +1436,9 @@ public class FileSchema {
         /// Declare an unannotated element whose optional attributes are set by `column`, as
         /// [Builder#primitive(String, PhysicalType, RepetitionType, Consumer)] describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, the attributes do not match
-        ///         the type, or the element is already declared
+        /// @throws IllegalArgumentException if the attributes do not match the type, or the element
+        ///         is already declared
+        /// @throws NullPointerException if an argument is `null`
         public void primitive(PhysicalType type, Consumer<PrimitiveBuilder> column) {
             requireUndeclared();
             element = leaf("element", elementPath(), type, RepetitionType.REQUIRED, column);
@@ -1405,8 +1447,9 @@ public class FileSchema {
         /// Declare an element annotated `logicalType`, of the physical type the annotation
         /// implies, as [Builder#primitive(String, LogicalType, RepetitionType)] describes.
         ///
-        /// @throws IllegalArgumentException if `logicalType` is `null`, `UNKNOWN` or annotates a
-        ///         group, or the element is already declared
+        /// @throws IllegalArgumentException if `logicalType` is `UNKNOWN` or annotates a group, or
+        ///         the element is already declared
+        /// @throws NullPointerException if `logicalType` is `null`
         public void primitive(LogicalType logicalType) {
             primitive(logicalType, NO_ANNOTATED_ATTRIBUTES);
         }
@@ -1415,9 +1458,9 @@ public class FileSchema {
         /// `column`, as [Builder#primitive(String, LogicalType, RepetitionType, Consumer)]
         /// describes.
         ///
-        /// @throws IllegalArgumentException if an argument is `null`, `logicalType` annotates a
-        ///         group, the attributes do not match the annotation, or the element is already
-        ///         declared
+        /// @throws IllegalArgumentException if `logicalType` annotates a group, the attributes do
+        ///         not match the annotation, or the element is already declared
+        /// @throws NullPointerException if an argument is `null`
         public void primitive(LogicalType logicalType, Consumer<AnnotatedPrimitiveBuilder> column) {
             requireUndeclared();
             element = leaf("element", elementPath(), logicalType, RepetitionType.REQUIRED, column);
@@ -1457,7 +1500,7 @@ public class FileSchema {
     /// Refuses a `null` argument the builder would otherwise reinterpret or fail on later.
     private static <T> T requireArgument(T value, String what, String path) {
         if (value == null) {
-            throw new IllegalArgumentException("The " + what + " of " + path + " must not be null");
+            throw new NullPointerException("The " + what + " of " + path + " must not be null");
         }
         return value;
     }

@@ -48,14 +48,14 @@ class WriterConfigTest {
     @Test
     void rejectsNullDataPageVersion() {
         assertThatThrownBy(() -> WriterConfig.builder().dataPageVersion(null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("dataPageVersion must not be null");
     }
 
     @Test
     void rejectsNullCompression() {
         assertThatThrownBy(() -> WriterConfig.builder().compression(null))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(NullPointerException.class)
                 .hasMessage("compression must not be null");
     }
 

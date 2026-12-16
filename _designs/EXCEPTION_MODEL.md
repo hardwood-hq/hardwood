@@ -49,6 +49,19 @@ which is 12 bytes and so reads as an `INTERVAL`. Every byte column decodes to so
 first (`LogicalAccessorKind`), since what it buys is not a better exception but the only one
 there is.
 
+## Null arguments
+
+A `null` argument the public API does not accept raises `NullPointerException`, and a non-null
+argument it rejects raises `IllegalArgumentException`, so one parameter can raise either: a
+`null` column name is an NPE, an empty one an IAE. The message names the argument and states
+that it must not be null, as in `<parameter> must not be null`, and may add where the argument
+was given, such as the column a `null` mask was passed for. A `null` element of an array or
+collection argument counts as a `null` argument, unless the element is a column value, which a
+mask may mark null: a `null` value at a row the mask marks present is bad data, an
+`IllegalArgumentException`. The check runs at the call that takes the argument, so a setter
+never stores a `null` that a later call would misread as unset. Where `null` carries a meaning,
+such as a null value handed to a row setter, the method documents it and raises nothing.
+
 ## The table above is the whole list
 
 An exception that reaches a caller is one of the types named there, or a JDK type. It is

@@ -300,7 +300,7 @@ class MetadataSourceTest {
     void theBuilderRefusesANullSourceAndANegativeThreadCount() {
         assertThatThrownBy(() -> HardwoodContext.builder().metadataSource(null))
                 .isInstanceOf(NullPointerException.class)
-                .hasMessage("source");
+                .hasMessage("source must not be null");
         assertThatThrownBy(() -> HardwoodContext.builder().threads(-1))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("threads must not be negative, but was -1");
