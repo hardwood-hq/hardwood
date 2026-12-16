@@ -15,6 +15,12 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 ## 1.1
 
+### 1.1.0.Final (unreleased)
+
+**Breaking Changes:**
+
+- An exception thrown by an `S3CredentialsProvider` is retried like a network failure, and then fails the read or write with an `IOException` naming the object, with the provider's exception in its cause chain, instead of escaping unchanged; a provider returning `null` fails with `IllegalStateException` instead of `NullPointerException` ([#2175](https://github.com/hardwood-hq/hardwood/issues/2175))
+
 ### 1.1.0.CR2 (2026-12-15)
 
 [API changes](/api-changes/1.1.0.CR2/)

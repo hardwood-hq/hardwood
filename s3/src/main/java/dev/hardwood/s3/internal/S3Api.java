@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import dev.hardwood.s3.S3Credentials;
@@ -102,14 +103,14 @@ public final class S3Api {
     /// `ifMatch` entity tag, the request carries it as `If-Match`, and a server holding another
     /// version of the object answers `412`.
     ///
-    /// Retries on HTTP 500/503 responses and network errors up to [#maxRetries] times with
-    /// exponential backoff and jitter. A body that fails midway, a stalled one included, is
+    /// Retries on HTTP 500/503 responses, network errors and failures of the credentials provider
+    /// up to [#maxRetries] times with exponential backoff and jitter. A body that fails midway, a stalled one included, is
     /// resumed: with `ifMatch`, the retry requests only the bytes after those received, which stay
     /// in the buffer; without it, the retry requests the whole range again.
     ///
     /// @param ifMatch the entity tag the object must have, or `null` for an unconditional request
     /// @throws IOException naming the range and the object once the budget is spent on network
-    ///                     errors, with the last one as its cause
+    ///                     errors or provider failures, with the last one as its cause
     public HttpResponse<RangeBody> getRange(String bucket, String key, long offset, int length,
             String ifMatch) throws IOException {
         RangeBodyHandler handler = new RangeBodyHandler(length, ifMatch);
@@ -131,7 +132,7 @@ public final class S3Api {
     /// Sends a GET request whose `Range` header each attempt takes from `rangeHeader`.
     private <T> HttpResponse<T> sendWithRetry(String bucket, String key, Supplier<String> rangeHeader,
             String requestedRange, String ifMatch, HttpResponse.BodyHandler<T> bodyHandler) throws IOException {
-        return sendWithRetry(() -> signRequest("GET", objectUri(bucket, key),
+        return sendWithRetry(credentials -> signRequest(credentials, "GET", objectUri(bucket, key),
                 SHA256_EMPTY, HttpRequest.BodyPublishers.noBody(), rangeHeaders(rangeHeader.get(), ifMatch)),
                 bodyHandler, "GET s3://" + bucket + "/" + key + " range " + requestedRange);
     }
@@ -142,12 +143,13 @@ public final class S3Api {
                 : new String[]{ "Range", range };
     }
 
-    /// Sends the request `signedRequest` builds, retrying on HTTP 500/503 responses and network
-    /// errors up to [#maxRetries] times with exponential backoff and jitter. Each attempt is
-    /// signed afresh, so a retry carries refreshed credentials and a current timestamp. With a
-    /// request timeout, each attempt's body fails once it delivers no bytes for that long
-    /// ([IdleBoundSubscriber]), and the failure is retried like a network error.
-    private <T> HttpResponse<T> sendWithRetry(Supplier<HttpRequest> signedRequest,
+    /// Sends the request `signedRequest` builds from the provider's credentials, retrying on HTTP
+    /// 500/503 responses, network errors and failures of the credentials provider up to
+    /// [#maxRetries] times with exponential backoff and jitter. Each attempt asks the provider for
+    /// credentials and is signed afresh, so a retry carries refreshed credentials and a current
+    /// timestamp. With a request timeout, each attempt's body fails once it delivers no bytes for
+    /// that long ([IdleBoundSubscriber]), and the failure is retried like a network error.
+    private <T> HttpResponse<T> sendWithRetry(Function<S3Credentials, HttpRequest> signedRequest,
             HttpResponse.BodyHandler<T> handler, String description) throws IOException {
         IdleBoundSubscriber.Handler<T> idleBound = requestTimeout != null
                 ? new IdleBoundSubscriber.Handler<>(handler, requestTimeout, idleTimer, description)
@@ -162,7 +164,8 @@ public final class S3Api {
                 idleBound.reset();
             }
             try {
-                HttpResponse<T> response = httpClient.send(signedRequest.get(), bodyHandler);
+                HttpRequest request = signedRequest.apply(credentials(description));
+                HttpResponse<T> response = httpClient.send(request, bodyHandler);
                 int status = response.statusCode();
                 if ((status == HTTP_INTERNAL_SERVER_ERROR || status == HTTP_SERVICE_UNAVAILABLE) && attempt < maxRetries) {
                     lastException = new IOException(description + " failed: HTTP " + status);
@@ -173,6 +176,9 @@ public final class S3Api {
             catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw interrupted("Interrupted during " + description, e);
+            }
+            catch (InterruptedIOException e) {
+                throw e;
             }
             catch (IOException e) {
                 // The client wraps an Error from a body subscriber, such as a direct buffer
@@ -188,6 +194,34 @@ public final class S3Api {
             }
         }
         throw lastException;
+    }
+
+    /// The provider's current credentials, or `null` for an [#anonymous()] API.
+    ///
+    /// @throws InterruptedIOException when the provider throws and leaves the thread interrupted
+    /// @throws IOException naming the request, with the provider's exception as its cause, when
+    ///                     the provider throws
+    private S3Credentials credentials(String description) throws IOException {
+        if (anonymous()) {
+            return null;
+        }
+        S3Credentials credentials;
+        try {
+            credentials = credentialsProvider.credentials();
+        }
+        catch (RuntimeException e) {
+            // A provider whose blocking call was interrupted fails with the interrupt flag set
+            if (Thread.currentThread().isInterrupted()) {
+                InterruptedIOException interrupted = new InterruptedIOException("Interrupted during " + description);
+                interrupted.initCause(e);
+                throw interrupted;
+            }
+            throw new IOException(description + " failed: the credentials provider threw " + e, e);
+        }
+        if (credentials == null) {
+            throw new IllegalStateException(description + " failed: the credentials provider returned null");
+        }
+        return credentials;
     }
 
     private static void sleepBeforeRetry(int attempt) throws IOException {
@@ -262,7 +296,7 @@ public final class S3Api {
         String description = "Abort multipart upload s3://" + bucket + "/" + key;
         URI uri = uploadUri(bucket, key, "uploadId=" + Aws4Signer.uriEncode(uploadId));
         HttpResponse<byte[]> response = sendWithRetry(
-                () -> signRequest("DELETE", uri, SHA256_EMPTY, HttpRequest.BodyPublishers.noBody()),
+                credentials -> signRequest(credentials, "DELETE", uri, SHA256_EMPTY, HttpRequest.BodyPublishers.noBody()),
                 HttpResponse.BodyHandlers.ofByteArray(), description);
         if (response.statusCode() != 204 && response.statusCode() != 404) {
             throw failure(response, description);
@@ -279,7 +313,7 @@ public final class S3Api {
             String description) throws IOException {
         String payloadHash = Aws4Signer.hexEncode(Aws4Signer.sha256(body, 0, length));
         HttpResponse<byte[]> response = sendWithRetry(
-                () -> signRequest(method, uri, payloadHash, HttpRequest.BodyPublishers.ofByteArray(body, 0, length)),
+                credentials -> signRequest(credentials, method, uri, payloadHash, HttpRequest.BodyPublishers.ofByteArray(body, 0, length)),
                 HttpResponse.BodyHandlers.ofByteArray(), description);
         if (response.statusCode() != expectedStatus) {
             throw failure(response, description);
@@ -343,8 +377,9 @@ public final class S3Api {
 
     // ==================== Signing and sending ====================
 
-    /// Builds a request, signed with SigV4 unless the API is [#anonymous()].
-    private HttpRequest signRequest(String method, URI uri, String payloadHash,
+    /// Builds a request, signed with SigV4 with `credentials`, or unsigned when they are `null`
+    /// for an [#anonymous()] API.
+    private HttpRequest signRequest(S3Credentials credentials, String method, URI uri, String payloadHash,
             HttpRequest.BodyPublisher bodyPublisher, String... extraHeaders) {
 
         HttpRequest.Builder jdkBuilder = HttpRequest.newBuilder()
@@ -355,7 +390,7 @@ public final class S3Api {
             jdkBuilder.timeout(requestTimeout);
         }
 
-        if (anonymous()) {
+        if (credentials == null) {
             for (int i = 0; i < extraHeaders.length; i += 2) {
                 jdkBuilder.header(extraHeaders[i], extraHeaders[i + 1]);
             }
@@ -369,7 +404,6 @@ public final class S3Api {
             headers.put(extraHeaders[i], extraHeaders[i + 1]);
         }
 
-        S3Credentials credentials = credentialsProvider.credentials();
         Aws4Signer.SignResult signed = Aws4Signer.sign(
                 method, uri, headers, payloadHash,
                 credentials.accessKeyId(), credentials.secretAccessKey(),
