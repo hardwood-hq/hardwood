@@ -28,6 +28,7 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 ### 1.1.0.CR2 (2026-12-15)
 
+[Announcement blog post](https://www.morling.dev/blog/vector-columns-faster-nested-reads-hardwood-1-1-0-cr2/) ·
 [API changes](/api-changes/1.1.0.CR2/)
 
 Highlights of this release:
