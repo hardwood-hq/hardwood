@@ -54,107 +54,122 @@ public interface PqMap {
 
     // ==================== Key-Based Lookup ====================
     //
-    // Linear-scan lookups for the high-frequency key types: STRING, INT32,
-    // INT64, BYTE_ARRAY. When a key appears more than once, the Parquet spec
-    // mandates that the last value wins; all lookups honor that and surface
-    // the value of the last matching entry. `getValue` returns `null` for an
-    // absent key *or* a present-but-null value — use [#containsKey] to disambiguate.
-    // Long-tail key types (DATE / TIME / TIMESTAMP / DECIMAL / UUID) and group
-    // keys are reachable via [#getEntries] and `Entry.getKey()` for ad-hoc matching.
+    // Each lookup scans the entries from the last to the first, so the last of several
+    // entries with the same key wins, as the Parquet spec mandates.
 
-    /// True if this map contains an entry with the given STRING key.
+    /// True if this map contains an entry whose key matches `key`.
+    ///
+    /// `key` takes the form [Entry#getKey] returns for the map's key type, and is not converted:
+    ///
+    /// - A `String` matches a key that holds text (`STRING`, `ENUM`, `JSON`, or an
+    ///   unannotated `BYTE_ARRAY`).
+    /// - A `byte[]` matches a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` key by its stored
+    ///   bytes, as [java.util.Arrays#equals(byte[], byte[])] compares.
+    /// - An `Integer`, `Short`, `Byte` or `Character` gives the result of [#containsKey(int)], and a
+    ///   `Long` that of [#containsKey(long)].
+    /// - A `Float` or `Double` matches as [Float#equals] and [Double#equals] do: `NaN` matches
+    ///   `NaN`, and `0.0` does not match `-0.0`.
+    /// - A [BigDecimal] matches a `DECIMAL` key of the same numeric value, whatever its scale.
+    /// - A key that is a group takes a [PqStruct], [PqList], [PqMap] or [PqFile]. It matches when
+    ///   each field, element or entry matches under these rules, in order, a null matching a null.
+    ///   A [PqStruct] has to have the key's field names in the order [Entry#getKey] returns them,
+    ///   which a projection naming the key's fields sets.
+    /// - Any other value matches as its `equals` decides.
+    ///
+    /// A key that is null matches no argument. An argument the key column cannot store matches no
+    /// key: an [java.time.Instant] finer than the column's unit or outside its range, a
+    /// [BigDecimal] with more fractional digits than the scale, a `byte[]` of another width on a
+    /// fixed-width key, a `String` holding an unpaired surrogate.
     ///
     /// @throws NullPointerException if `key` is null
-    /// @throws IllegalArgumentException if the map's key does not hold text, as [Entry#getStringKey]
-    ///         requires
-    boolean containsKey(String key);
+    /// @throws IllegalArgumentException if `key` is not the form [Entry#getKey] returns for the
+    ///         map's key type, or is a group of another shape
+    boolean containsKey(Object key);
 
-    /// True if this map contains an entry with the given INT32 key.
+    /// True if this map contains an entry with the given key, for a key stored as an `INT32`.
     ///
     /// @throws IllegalArgumentException if the map's key is not an `INT32`
     boolean containsKey(int key);
 
-    /// True if this map contains an entry with the given INT64 key.
+    /// True if this map contains an entry with the given key, for a key stored as an `INT64`.
     ///
     /// @throws IllegalArgumentException if the map's key is not an `INT64`
     boolean containsKey(long key);
 
-    /// True if this map contains an entry with the given byte-array key.
-    /// Byte equality follows [java.util.Arrays#equals(byte[], byte[])].
-    ///
-    /// @throws NullPointerException if `key` is null
-    /// @throws IllegalArgumentException if the map's key is not a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY`
-    boolean containsKey(byte[] key);
-
-    /// Look up the decoded value for a STRING key.
+    /// Look up the decoded value of the entry whose key matches `key`, as [#containsKey(Object)]
+    /// matches it.
     ///
     /// Returns the same form as [Entry#getValue]: boxed primitive, `String`,
     /// [java.time.LocalDate], [java.math.BigDecimal], [PqStruct] / [PqList] /
-    /// [PqMap] for nested groups, etc.
+    /// [PqMap] for nested groups, etc. To tell an absent key from a null value, use [#getEntry(Object)].
     ///
     /// @return the decoded value, or `null` if the key is absent or its value is null
     /// @throws NullPointerException if `key` is null
-    /// @throws IllegalArgumentException if the map's key does not hold text, as [Entry#getStringKey]
-    ///         requires
-    Object getValue(String key);
+    /// @throws IllegalArgumentException as for [#containsKey(Object)]
+    Object getValue(Object key);
 
-    /// Look up the decoded value for an INT32 key.
+    /// Look up the decoded value for an `INT32` key.
     ///
     /// @return the decoded value, or `null` if the key is absent or its value is null
     /// @throws IllegalArgumentException if the map's key is not an `INT32`
     Object getValue(int key);
 
-    /// Look up the decoded value for an INT64 key.
+    /// Look up the decoded value for an `INT64` key.
     ///
     /// @return the decoded value, or `null` if the key is absent or its value is null
     /// @throws IllegalArgumentException if the map's key is not an `INT64`
     Object getValue(long key);
 
-    /// Look up the decoded value for a byte-array key.
-    /// Byte equality follows [java.util.Arrays#equals(byte[], byte[])].
-    ///
-    /// @return the decoded value, or `null` if the key is absent or its value is null
-    /// @throws NullPointerException if `key` is null
-    /// @throws IllegalArgumentException if the map's key is not a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY`
-    Object getValue(byte[] key);
-
-    /// Look up the raw physical value for a STRING key — mirrors [Entry#getRawValue].
+    /// Look up the raw physical value of the entry whose key matches `key`, as
+    /// [#containsKey(Object)] matches it; mirrors [Entry#getRawValue].
     ///
     /// @return the raw value, or `null` if the key is absent or its value is null
     /// @throws NullPointerException if `key` is null
-    /// @throws IllegalArgumentException if the map's key does not hold text, as [Entry#getStringKey]
-    ///         requires
-    Object getRawValue(String key);
+    /// @throws IllegalArgumentException as for [#containsKey(Object)]
+    Object getRawValue(Object key);
 
-    /// Look up the raw physical value for an INT32 key — mirrors [Entry#getRawValue].
+    /// Look up the raw physical value for an `INT32` key; mirrors [Entry#getRawValue].
     ///
     /// @return the raw value, or `null` if the key is absent or its value is null
     /// @throws IllegalArgumentException if the map's key is not an `INT32`
     Object getRawValue(int key);
 
-    /// Look up the raw physical value for an INT64 key — mirrors [Entry#getRawValue].
+    /// Look up the raw physical value for an `INT64` key; mirrors [Entry#getRawValue].
     ///
     /// @return the raw value, or `null` if the key is absent or its value is null
     /// @throws IllegalArgumentException if the map's key is not an `INT64`
     Object getRawValue(long key);
 
-    /// Look up the raw physical value for a byte-array key — mirrors [Entry#getRawValue].
-    /// Byte equality follows [java.util.Arrays#equals(byte[], byte[])].
+    /// Look up the entry whose key matches `key`, as [#containsKey(Object)] matches it.
     ///
-    /// @return the raw value, or `null` if the key is absent or its value is null
+    /// ```java
+    /// PqMap.Entry entry = attributes.getEntry("age");
+    /// if (entry != null && !entry.isValueNull()) {
+    ///     int age = entry.getIntValue();
+    /// }
+    /// ```
+    ///
+    /// @return the entry, or `null` if the key is absent
     /// @throws NullPointerException if `key` is null
-    /// @throws IllegalArgumentException if the map's key is not a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY`
-    Object getRawValue(byte[] key);
+    /// @throws IllegalArgumentException as for [#containsKey(Object)]
+    Entry getEntry(Object key);
+
+    /// Look up the entry for an `INT32` key.
+    ///
+    /// @return the entry, or `null` if the key is absent
+    /// @throws IllegalArgumentException if the map's key is not an `INT32`
+    Entry getEntry(int key);
+
+    /// Look up the entry for an `INT64` key.
+    ///
+    /// @return the entry, or `null` if the key is absent
+    /// @throws IllegalArgumentException if the map's key is not an `INT64`
+    Entry getEntry(long key);
 
     /// A single key-value entry in a map.
     ///
-    /// The key-side accessor surface is intentionally narrower than the
-    /// value side: real-world Parquet map keys cluster on `String`, `Int`,
-    /// `Long`, and occasionally `Binary` (Avro maps are string-keyed by spec,
-    /// and ID-keyed maps account for nearly all numeric-keyed cases). Other
-    /// logical types are well-defined as keys but vanishingly rare in
-    /// practice — they fall back to [#getKey] (decoded) and [#getRawKey] (raw)
-    /// rather than each having a dedicated typed accessor.
+    /// A key has typed accessors for `INT32`, `INT64`, text and binary keys; a key of any other
+    /// type is read through [#getKey] (decoded) or [#getRawKey] (raw).
     ///
     /// This interface is not meant to be implemented outside Hardwood.
     interface Entry {

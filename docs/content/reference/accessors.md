@@ -103,10 +103,36 @@ etc., which avoid the boxed `Object` return of `getValue()`.
 
 `PqMap.Entry`'s typed key accessors are `getStringKey()` / `getIntKey()` / `getLongKey()` /
 `getBinaryKey()`. Other key types (DATE / TIME / TIMESTAMP / DECIMAL / UUID) and group keys are
-read through `getKey()` (decoded) and `getRawKey()` (raw). A typed key accessor, and a `PqMap`
-lookup (`containsKey`, `getValue(key)`, `getRawValue(key)`), throws `IllegalArgumentException` on a
-key of another physical type or a group key; the message names the key's type and the accessor that
-reads it.
+read through `getKey()` (decoded) and `getRawKey()` (raw). A typed key accessor throws
+`IllegalArgumentException` on a key of another physical type or a group key; the message names the
+key's type and the accessor that reads it.
+
+## Map lookups by key
+
+`PqMap`'s `containsKey(key)`, `getValue(key)`, `getRawValue(key)` and `getEntry(key)` each take an
+`int`, a `long` or an `Object` key, and scan the entries from the last: of several entries with
+the same key, the last one is found. `getValue(key)` returns `null` for an absent key and for a null
+value alike; `getEntry(key)` returns `null` only for an absent key.
+
+The `int` and `long` overloads look up an `INT32` and an `INT64` key by its stored value, so on
+a `DATE` key `getValue(19723)` finds the entry of 2024-01-01. The `Object` overload takes the key in
+the form `Entry.getKey()` returns for the map's key type, without converting it:
+
+| Argument | Matches |
+|---|---|
+| `Integer`, `Short`, `Byte`, `Character`, `Long` | as the `int` and `long` overloads do |
+| `String` | a key that holds text: `STRING`, `ENUM`, `JSON` or an unannotated `BYTE_ARRAY` |
+| `byte[]` | a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` key with the same stored bytes |
+| `Float`, `Double` | as `equals` compares them: `NaN` matches `NaN`, `0.0` does not match `-0.0` |
+| `BigDecimal` | a `DECIMAL` key of the same numeric value, whatever the argument's scale |
+| `PqStruct` | a struct key with the same field names in the order `getKey()` returns them (a projection naming the key's fields sets that order), each field matching |
+| `PqList`, `PqMap` | a `LIST`, `FINITE_VECTOR` or `MAP` key whose elements or entries match in order |
+| `PqFile` | a `FILE` key with equal fields |
+| any other value | as its `equals` compares it, against the decoded key |
+
+Within a group a null matches a null. An argument the key column cannot store matches no key: an `Instant` finer than the column's unit or outside its range, a `BigDecimal` with more fractional digits than the scale, a `byte[]` of another width on a fixed-width key, a `String` holding an unpaired surrogate. A `null` argument throws `NullPointerException`. An argument
+of a type the key does not take, and a group of another shape, throw `IllegalArgumentException`
+naming the key's type and the argument's.
 
 A list of primitives reads without boxing through these views:
 

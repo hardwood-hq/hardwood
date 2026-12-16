@@ -5720,6 +5720,26 @@ pq.write_table(
 print("\nGenerated nested_int96_timestamp_test.parquet (#1151):")
 print("  - 1 row, INT96 TIMESTAMP at the top level and inside a struct, a list and a map")
 
+# An INT96 map key (#2166): PqMap looks it up by the Instant it decodes to and
+# by its twelve stored bytes, as a predicate takes either literal.
+int96_map_key_schema = pa.schema([
+    ('by_at', pa.map_(pa.timestamp('us', tz='UTC'), pa.int32()), True),
+])
+int96_map_key_table = pa.table({
+    'by_at': [[(datetime(2026, 3, 5, 9, 30, 0, 123456), 1),
+               (datetime(2026, 3, 5, 17, 45, 30), 2)]],
+}, schema=int96_map_key_schema)
+pq.write_table(
+    int96_map_key_table,
+    'core/src/test/resources/int96_map_key_test.parquet',
+    use_dictionary=False,
+    compression=None,
+    use_deprecated_int96_timestamps=True,
+    data_page_version='1.0',
+)
+print("\nGenerated int96_map_key_test.parquet (#2166):")
+print("  - 1 row, a map keyed by an INT96 TIMESTAMP")
+
 # =====================================================================
 # Dive screenshots fixture (docs/content/assets/cli/*.svg)
 # Not a test corpus file: this realistic, wide, nested/list/map dataset
