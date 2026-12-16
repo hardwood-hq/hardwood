@@ -22,5 +22,14 @@ package dev.hardwood.s3;
 public interface S3CredentialsProvider {
 
     /// Returns the current credentials.
+    ///
+    /// Called for each attempt of a request, retries included. A `RuntimeException` thrown here
+    /// fails that attempt and is retried as [S3Source.Builder#maxRetries(int)] sets; once the
+    /// retries are spent, the read or write fails with an `IOException` that has the exception in
+    /// its cause chain. An exception thrown with the thread's interrupt flag set fails the read or
+    /// write at once with an `InterruptedIOException`.
+    ///
+    /// @return the credentials, never `null`; a `null` return fails the read or write with an
+    ///         `IllegalStateException`
     S3Credentials credentials();
 }
