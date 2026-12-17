@@ -77,7 +77,7 @@ class ChunkValuesReinternTest {
     @MethodSource("sources")
     void reinternThenResolveKeepsEveryValueInOrder(PhysicalType type, ColumnSource source) {
         ChunkValues values = encoder(type);
-        values.reset(source);
+        values.reset(source, source.size());
         values.storeRun(0, COUNT);
         byte[] plain = plain(values);
 
@@ -103,11 +103,11 @@ class ChunkValuesReinternTest {
     @MethodSource("numericSources")
     void rejectsARunPastTheEndOfItsSource(PhysicalType type, ColumnSource source) {
         ChunkValues values = encoder(type);
-        values.reset(source);
+        values.reset(source, source.size());
 
         assertThatThrownBy(() -> values.internRun(COUNT - 10, 11, new int[11], 0))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Run [4990, 5001) passes the 5000 values of its source");
+                .hasMessage("Run [4990, 5001) passes the bound end 5000");
     }
 
     private static byte[] plain(ChunkValues values) {
