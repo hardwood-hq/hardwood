@@ -231,6 +231,9 @@ final class HeaderScanner {
     /// per reference column, the leaves a page's inline statistics are decided by; empty without
     /// a filter or where metadata filtering is off
     private final Map<Integer, List<ResolvedPredicate>> dropLeaves;
+    /// The chunk bytes a job of a unit's first walks holds at most, past which a further job starts.
+    static final long WALK_GROUP_BYTES = 1 << 20;
+
     private final int maxSpan = CoalescingPolicy.maxSpanBytes();
 
     HeaderScanner(JobScheduler scheduler, RangeFetcher fetcher, PageTracker tracker, CellWriter cells, ColumnContext columns,
@@ -247,6 +250,9 @@ final class HeaderScanner {
     /// Scans each chunk of `u` it plans no page of, whose bytes lie in those of `input`'s ranges it
     /// overlaps, into its placement. Every scan holds its ranges before any starts, so that one
     /// ending as it starts, as one failing does, lets go of no range another scan still reads.
+    /// The first walks of the scans whose bytes have arrived go on shared jobs, each holding chunks
+    /// of at most [#WALK_GROUP_BYTES] together, a chunk of that size or more on a job of its own,
+    /// so that a unit of small chunks is not a job per chunk; each walk is applied to its own scan.
     void scan(Unit.Batched u, PageTracker.ScanInput input) {
         List<Scan> scans = new ArrayList<>();
         for (int c = 0; c < u.plan().pages().length; c++) {
@@ -254,8 +260,24 @@ final class HeaderScanner {
                 scans.add(open(u, c, input.placements()[c], input.ranges()));
             }
         }
+        List<Pending> group = new ArrayList<>();
+        long bytes = 0;
         for (int i = 0; i < scans.size(); i++) {
-            start(scans.get(i));
+            Pending p = start(scans.get(i));
+            if (p == null) {
+                continue;
+            }
+            long size = p.end() - p.position();
+            if (!group.isEmpty() && bytes + size > WALK_GROUP_BYTES) {
+                scheduler.add(walkJob(group));
+                group = new ArrayList<>();
+                bytes = 0;
+            }
+            group.add(p);
+            bytes += size;
+        }
+        if (!group.isEmpty()) {
+            scheduler.add(walkJob(group));
         }
     }
 
@@ -286,14 +308,15 @@ final class HeaderScanner {
         return s;
     }
 
-    /// Starts `s`, which fails at once where its chunk declares values past its row group.
-    private void start(Scan s) {
+    /// Starts `s`, which fails at once where its chunk declares values past its row group;
+    /// returns its first walk, `null` where it has none to run now.
+    private Pending start(Scan s) {
         ParquetReadException surplus = valuesPastItsRowGroup(s);
         if (surplus != null) {
             failed(s, surplus);
-            return;
+            return null;
         }
-        next(s);
+        return prepare(s);
     }
 
     /// Where the scan of `column`'s chunk of `u` starts walking: at the chunk's first data page
@@ -319,22 +342,30 @@ final class HeaderScanner {
     /// Scans on where the bytes at the scan's position have arrived; where no byte past those it
     /// walked has arrived, waits for the first range it lacks and, woken, looks again.
     private void next(Scan s) {
+        Pending p = prepare(s);
+        if (p != null) {
+            scheduler.add(walkJob(List.of(p)));
+        }
+    }
+
+    /// [#next] up to the job: returns the walk to run, `null` where the scan ended, failed or waits.
+    private Pending prepare(Scan s) {
         if (s.running() || s.ended()) {
-            return;
+            return null;
         }
         if (s.position() >= s.end() || s.valuesRead() >= s.values()) {
             end(s);
-            return;
+            return null;
         }
         if (needsNoFurtherRow(s)) {
             finish(s);
-            return;
+            return null;
         }
         List<RangeFetch> arrived = new ArrayList<>();
         for (RangeFetch r : s.held()) {
             if (r.output().failure() != null) {
                 failed(s, r.output().failure());
-                return;
+                return null;
             }
             if (!r.output().hasValue()) {
                 break;
@@ -350,7 +381,7 @@ final class HeaderScanner {
             else {
                 fetchRest(s);
             }
-            return;
+            return null;
         }
         long position = s.position();
         long values = s.values() - s.valuesRead();
@@ -360,9 +391,40 @@ final class HeaderScanner {
         long held = s.ranges().getLast().range().end();
         long storable = columns.workingSet(s.column()).storableBytes();
         s.start(arrivedTo);
-        scheduler.add(new JobScheduler.Job<>(sequence(s), 0, JobScheduler.Kind.CPU, null,
-                buffers -> walk(arrived, position, end, held, storable, values), step -> scanned(s, step),
-                t -> failed(s, t)));
+        return new Pending(s, arrived, position, end, held, storable, values);
+    }
+
+    /// A walk of `scan` to run on a job: [#walk]'s arguments.
+    private record Pending(Scan scan, List<RangeFetch> arrived, long position, long end, long held, long storable,
+                           long values) {
+
+        Step walk() {
+            return HeaderScanner.walk(arrived, position, end, held, storable, values);
+        }
+    }
+
+    /// The job running the walks of `group`, ordered at the lowest of their scans' rows; each
+    /// walk's step is applied to its own scan, and a failure of the job fails every scan of it.
+    private JobScheduler.Job<List<Step>> walkJob(List<Pending> group) {
+        long sequence = Long.MAX_VALUE;
+        for (Pending p : group) {
+            sequence = Math.min(sequence, sequence(p.scan()));
+        }
+        return new JobScheduler.Job<>(sequence, 0, JobScheduler.Kind.CPU, null, buffers -> {
+            List<Step> steps = new ArrayList<>(group.size());
+            for (Pending p : group) {
+                steps.add(p.walk());
+            }
+            return steps;
+        }, steps -> {
+            for (int i = 0; i < group.size(); i++) {
+                scanned(group.get(i).scan(), steps.get(i));
+            }
+        }, t -> {
+            for (Pending p : group) {
+                failed(p.scan(), t);
+            }
+        });
     }
 
     /// Walks the headers from `position` as far as `arrived` reaches, up to `end` or `values`
