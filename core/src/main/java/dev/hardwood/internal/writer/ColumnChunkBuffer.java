@@ -337,7 +337,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// the shredder an entry at a time. No page is cut until the row group is flushed.
     void append(RecordShredder shredder, ColumnSource source, int columnIndex, int fromRecord, int count) {
         if (shredder.isFlat(columnIndex)) {
-            values.reset(source);
+            // A flat column's value index is its record index.
+            values.reset(source, fromRecord + count);
             appendFlat(shredder, columnIndex, fromRecord, count);
         }
         else {
@@ -349,7 +350,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// emits them. Holds for every column; [#append] takes it only for one that repeats.
     void appendShredded(RecordShredder shredder, ColumnSource source, int columnIndex, int fromRecord,
                         int count) {
-        values.reset(source);
+        long leaves = shredder.leafRange(columnIndex, fromRecord, count);
+        values.reset(source, (int) (leaves >>> Integer.SIZE) + (int) leaves);
         shredder.shred(columnIndex, fromRecord, count, this);
     }
 

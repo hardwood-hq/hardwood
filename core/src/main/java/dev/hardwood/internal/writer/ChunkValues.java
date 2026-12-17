@@ -151,12 +151,20 @@ abstract class ChunkValues {
         return capacity;
     }
 
-    /// Rejects a run `[from, from + count)` that passes the `size` values of the bound source, which
+    /// Rejects a run `[from, from + count)` that passes the `end` the source was bound with, which
     /// a subclass taking the run a window at a time would otherwise never finish.
-    static void checkRun(int from, int count, int size) {
-        if (from + count > size) {
+    static void checkRun(int from, int count, int end) {
+        if (from + count > end) {
             throw new IllegalStateException(
-                    "Run [" + from + ", " + (from + count) + ") passes the " + size + " values of its source");
+                    "Run [" + from + ", " + (from + count) + ") passes the bound end " + end);
+        }
+    }
+
+    /// Rejects a read of the value at `index` at or past the `end` the source was bound with,
+    /// where a refill would copy no values and the window would hand back one from before.
+    static void checkIndex(int index, int end) {
+        if (index >= end) {
+            throw new IllegalStateException("Value " + index + " passes the bound end " + end);
         }
     }
 
@@ -183,9 +191,11 @@ abstract class ChunkValues {
     private static final int MIN_BUFFER_VALUES = 512;
     private static final int MAX_BUFFER_VALUES = 1 << 16;
 
-    /// Rebinds to a new batch's source and resets the value read window. The dictionary and
-    /// statistics persist across the batches of one column chunk.
-    abstract void reset(ColumnSource source);
+    /// Rebinds to a new batch's source and resets the value read window. Until the next call, only
+    /// values below `end` are read, and the window refills no further than that: a slice of a few
+    /// records copies a few values, not a window's worth. The dictionary and statistics persist
+    /// across the batches of one column chunk.
+    abstract void reset(ColumnSource source, int end);
 
     /// Starts a new column chunk: the dictionary and statistics begin again, and the value store
     /// is emptied while keeping the capacity it grew to, so the next row group reuses the buffers

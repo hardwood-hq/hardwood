@@ -34,6 +34,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ChunkValuesReinternTest {
 
     private static final int COUNT = 5_000;
+    /// Below every window's capacity, so the first read fills the window up to the bound end.
+    private static final int BOUND = 100;
 
     static Stream<Arguments> sources() {
         int[] ints = new int[COUNT];
@@ -77,9 +79,9 @@ class ChunkValuesReinternTest {
     @MethodSource("sources")
     void reinternThenResolveKeepsEveryValueInOrder(PhysicalType type, ColumnSource source) {
         ChunkValues values = encoder(type);
-        values.reset(source);
+        values.reset(source, source.size());
         values.storeRun(0, COUNT);
-        byte[] plain = plain(values);
+        byte[] plain = plain(values, COUNT);
 
         int[] indices = new int[COUNT];
         values.reinternStored(indices);
@@ -91,7 +93,7 @@ class ChunkValuesReinternTest {
             values.storeDictionaryValue(indices[i]);
         }
         values.dropDictionary();
-        assertThat(plain(values)).isEqualTo(plain);
+        assertThat(plain(values, COUNT)).isEqualTo(plain);
     }
 
     /// The numeric sources, which lead [#sources]: the types that intern a run a window at a time.
@@ -103,16 +105,47 @@ class ChunkValuesReinternTest {
     @MethodSource("numericSources")
     void rejectsARunPastTheEndOfItsSource(PhysicalType type, ColumnSource source) {
         ChunkValues values = encoder(type);
-        values.reset(source);
+        values.reset(source, source.size());
 
         assertThatThrownBy(() -> values.internRun(COUNT - 10, 11, new int[11], 0))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Run [4990, 5001) passes the 5000 values of its source");
+                .hasMessage("Run [4990, 5001) passes the bound end 5000");
     }
 
-    private static byte[] plain(ChunkValues values) {
+    /// Every physical type: [#sources] and a `BOOLEAN` one.
+    static Stream<Arguments> everySource() {
+        boolean[] booleans = new boolean[COUNT];
+        for (int i = 0; i < COUNT; i++) {
+            booleans[i] = i % 3 == 0;
+        }
+        return Stream.concat(sources(),
+                Stream.of(Arguments.of(PhysicalType.BOOLEAN, new BooleanArrayColumnSource(booleans))));
+    }
+
+    /// A slice binds the source with its own end, below the source's size: the values below it
+    /// read as an unbounded read gives them, and a read at it fails rather than returning what
+    /// the window held from before.
+    @ParameterizedTest
+    @MethodSource("everySource")
+    void readsBelowTheBoundEndAndRejectsAReadAtIt(PhysicalType type, ColumnSource source) {
+        ChunkValues bound = encoder(type);
+        bound.reset(source, BOUND);
+        ChunkValues whole = encoder(type);
+        whole.reset(source, source.size());
+        for (int i = 0; i < BOUND; i++) {
+            bound.store(i);
+            whole.store(i);
+        }
+        assertThat(plain(bound, BOUND)).isEqualTo(plain(whole, BOUND));
+
+        assertThatThrownBy(() -> bound.store(BOUND))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Value 100 passes the bound end 100");
+    }
+
+    private static byte[] plain(ChunkValues values, int count) {
         ByteArrayBuilder out = new ByteArrayBuilder();
-        values.encodeInto(out, PlainEncoder.INSTANCE, 0, COUNT);
+        values.encodeInto(out, PlainEncoder.INSTANCE, 0, count);
         return Arrays.copyOf(out.array(), out.length());
     }
 

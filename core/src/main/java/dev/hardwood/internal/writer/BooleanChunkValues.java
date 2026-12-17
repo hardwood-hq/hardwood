@@ -34,7 +34,7 @@ final class BooleanChunkValues extends ChunkValues {
     private BooleanStatisticsCollector statistics = new BooleanStatisticsCollector();
 
     private BooleanColumnSource source;
-    private int size;
+    private int end;
     private int windowBase;
     private int windowLength;
 
@@ -51,17 +51,18 @@ final class BooleanChunkValues extends ChunkValues {
     }
 
     @Override
-    void reset(ColumnSource source) {
+    void reset(ColumnSource source, int end) {
         this.source = (BooleanColumnSource) source;
-        this.size = source.size();
+        this.end = end;
         this.windowBase = 0;
         this.windowLength = 0;
     }
 
     private boolean valueAt(int index) {
         if (index >= windowBase + windowLength) {
+            checkIndex(index, end);
             windowBase = index;
-            windowLength = Math.min(window.length, size - index);
+            windowLength = Math.min(window.length, end - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];
