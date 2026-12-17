@@ -14,8 +14,8 @@ import java.util.Arrays;
 /// The `INT64` counterpart of [DictionaryEncoder]; `DOUBLE` columns intern through the same
 /// table on the value's raw bit pattern.
 ///
-/// Backed by an open-addressed value → index hash table (primitive, no boxing); the distinct
-/// values are also kept in index order so the dictionary page can be `PLAIN`-encoded directly
+/// Backed by an open-addressed hash table of indices into the distinct values (primitive, no
+/// boxing), which are kept in index order so the dictionary page can be `PLAIN`-encoded directly
 /// from [#values]. The writer interns a run of present values through
 /// [#internRun(long\[\], int, int, int\[\], int)] or its `double[]` counterpart, and a single
 /// one through [#indexOf] / [#add].
@@ -23,7 +23,8 @@ public final class LongDictionaryEncoder {
 
     private static final int EMPTY = -1;
 
-    private long[] slotValue;
+    // Open-addressed hash table with linear probing. slotIndex[s] is the dictionary index
+    // stored in slot s, or EMPTY when the slot is free; the entry's value is values[slotIndex[s]].
     private int[] slotIndex;
     private int mask;
     private int shift;
@@ -40,9 +41,10 @@ public final class LongDictionaryEncoder {
     /// The index assigned to `value`, or `-1` if it has not been seen. Does not assign.
     public int indexOf(long value) {
         int slot = DictionarySlots.home(value, shift);
-        while (slotIndex[slot] != EMPTY) {
-            if (slotValue[slot] == value) {
-                return slotIndex[slot];
+        int index;
+        while ((index = slotIndex[slot]) != EMPTY) {
+            if (values[index] == value) {
+                return index;
             }
             slot = (slot + 1) & mask;
         }
@@ -84,7 +86,7 @@ public final class LongDictionaryEncoder {
     /// value not yet seen. Stopping there keeps [#add], and the reload of the table a call to it
     /// forces, out of this loop, which holds the table in locals for the whole run.
     private int indexSeenPrefix(long[] input, int from, int count, int[] indices, int at) {
-        long[] slotValue = this.slotValue;
+        long[] values = this.values;
         int[] slotIndex = this.slotIndex;
         int mask = this.mask;
         int shift = this.shift;
@@ -92,7 +94,7 @@ public final class LongDictionaryEncoder {
             long value = input[from + i];
             int slot = DictionarySlots.home(value, shift);
             int index;
-            while ((index = slotIndex[slot]) != EMPTY && slotValue[slot] != value) {
+            while ((index = slotIndex[slot]) != EMPTY && values[index] != value) {
                 slot = (slot + 1) & mask;
             }
             if (index == EMPTY) {
@@ -119,7 +121,7 @@ public final class LongDictionaryEncoder {
     /// pattern. A loop of its own rather than a conversion of the run into `long` values first, which
     /// would cost every `DOUBLE` column an array to convert into.
     private int indexSeenPrefix(double[] input, int from, int count, int[] indices, int at) {
-        long[] slotValue = this.slotValue;
+        long[] values = this.values;
         int[] slotIndex = this.slotIndex;
         int mask = this.mask;
         int shift = this.shift;
@@ -127,7 +129,7 @@ public final class LongDictionaryEncoder {
             long value = Double.doubleToRawLongBits(input[from + i]);
             int slot = DictionarySlots.home(value, shift);
             int index;
-            while ((index = slotIndex[slot]) != EMPTY && slotValue[slot] != value) {
+            while ((index = slotIndex[slot]) != EMPTY && values[index] != value) {
                 slot = (slot + 1) & mask;
             }
             if (index == EMPTY) {
@@ -161,23 +163,20 @@ public final class LongDictionaryEncoder {
         while (slotIndex[slot] != EMPTY) {
             slot = (slot + 1) & mask;
         }
-        slotValue[slot] = value;
         slotIndex[slot] = index;
     }
 
     private void resizeTable() {
-        long[] oldValue = slotValue;
         int[] oldIndex = slotIndex;
-        allocateTable(oldValue.length * 2);
+        allocateTable(oldIndex.length * 2);
         for (int s = 0; s < oldIndex.length; s++) {
             if (oldIndex[s] != EMPTY) {
-                insert(oldValue[s], oldIndex[s]);
+                insert(values[oldIndex[s]], oldIndex[s]);
             }
         }
     }
 
     private void allocateTable(int capacity) {
-        this.slotValue = new long[capacity];
         this.slotIndex = new int[capacity];
         Arrays.fill(slotIndex, EMPTY);
         this.mask = capacity - 1;
@@ -191,7 +190,7 @@ public final class LongDictionaryEncoder {
         long probes = 0;
         for (int s = 0; s < slotIndex.length; s++) {
             if (slotIndex[s] != EMPTY) {
-                probes += ((s - DictionarySlots.home(slotValue[s], shift)) & mask) + 1;
+                probes += ((s - DictionarySlots.home(values[slotIndex[s]], shift)) & mask) + 1;
             }
         }
         return (double) probes / size;
@@ -199,9 +198,9 @@ public final class LongDictionaryEncoder {
 
     /// The bytes this dictionary retains: the distinct values, and the open-addressing table that
     /// finds them. Charged from [#size] rather than from the table's allocated length, so that a
-    /// cleared dictionary charges nothing. A slot is a `long` value beside an `int` index, and the
-    /// table resizes at a 75% load, so two slots per entry bounds it.
+    /// cleared dictionary charges nothing. A slot is an `int` index into the values, and the table
+    /// resizes at a 75% load, so two slots per entry bounds it.
     public long retainedBytes() {
-        return (long) size * (Long.BYTES + 2 * (Long.BYTES + Integer.BYTES));
+        return (long) size * (Long.BYTES + 2 * Integer.BYTES);
     }
 }
