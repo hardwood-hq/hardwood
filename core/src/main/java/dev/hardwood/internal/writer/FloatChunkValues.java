@@ -29,7 +29,7 @@ final class FloatChunkValues extends ChunkValues {
     private FloatStatisticsCollector statistics = new FloatStatisticsCollector();
 
     private FloatColumnSource source;
-    private int size;
+    private int end;
     private int windowBase;
     private int windowLength;
 
@@ -40,9 +40,9 @@ final class FloatChunkValues extends ChunkValues {
     }
 
     @Override
-    void reset(ColumnSource source) {
+    void reset(ColumnSource source, int end) {
         this.source = (FloatColumnSource) source;
-        this.size = source.size();
+        this.end = end;
         this.windowBase = 0;
         this.windowLength = 0;
     }
@@ -51,12 +51,14 @@ final class FloatChunkValues extends ChunkValues {
         return window[windowOffset(index)];
     }
 
-    /// The offset in the window of the value at `index`, refilling the window from `index` when it
-    /// lies past what the window holds. Indices only move forward between two calls of [#reset].
+    /// The offset in the window of the value at `index`, refilling the window from `index`, up to
+    /// the bound end, when it lies past what the window holds. Indices only move forward between two
+    /// calls of [#reset].
     private int windowOffset(int index) {
         if (index >= windowBase + windowLength) {
+            checkIndex(index, end);
             windowBase = index;
-            windowLength = Math.min(window.length, size - index);
+            windowLength = Math.min(window.length, end - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return index - windowBase;
@@ -76,7 +78,7 @@ final class FloatChunkValues extends ChunkValues {
 
     @Override
     void internRun(int from, int count, int[] indices, int at) {
-        checkRun(from, count, size);
+        checkRun(from, count, end);
         int done = 0;
         while (done < count) {
             int offset = windowOffset(from + done);

@@ -62,7 +62,7 @@ class ChunkValuesPageMaxIndexTest {
     @MethodSource("sources")
     void takesAPagesLargestIndexWithItsBounds(PhysicalType type, ColumnSource source) {
         ChunkValues values = encoder(type);
-        values.reset(source);
+        values.reset(source, source.size());
         int[] indices = new int[COUNT];
         values.internRun(0, COUNT, indices, 0);
 
@@ -81,7 +81,7 @@ class ChunkValuesPageMaxIndexTest {
     @MethodSource("sources")
     void aPageOfStoredValuesHasNoLargestIndex(PhysicalType type, ColumnSource source) {
         ChunkValues values = encoder(type);
-        values.reset(source);
+        values.reset(source, source.size());
         values.storeRun(0, COUNT);
 
         PageBounds bounds = values.pageStatistics(null, 0, COUNT, 0);
