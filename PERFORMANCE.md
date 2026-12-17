@@ -30,6 +30,7 @@ The benchmarks in this repository measure individual costs of the read and write
 |--------|----------|
 | `performance-testing/micro-benchmarks` | JMH benchmarks, described under [Micro-Benchmark Conventions](#micro-benchmark-conventions) |
 | `performance-testing/end-to-end` | JUnit-driven measurements that do not fit JMH: `PageDecodeAllocationProfileTest` (bytes allocated per page read), `RecordFilterBenchmarkTest` (record-level filter overhead), `SharedContextLatencyBenchmarkTest` (small-read latency beside a large scan on one context), `FlatStructPerformanceTest` (row reader over non-repeated structs) |
+| `performance-testing/gpu` | GPU scans and aggregations through `hardwood-tornadovm`, built with `-Pperformance-test,tornadovm` on the TornadoVM SDK named by `TORNADOVM_HOME`: `GpuScanBenchmarkTest` (a full scan decoded on the device, against `ColumnReaders`), `GpuQueryBenchmarkTest` (TPC-H Q6 and a scan-bound aggregate on each decoder, against filtered `ColumnReaders` and row-group splits), with `generate_lineitem.py` for the data and `duckdb_reference.py` for a DuckDB reference |
 | `performance-testing/test-data-setup` | Downloads the NYC taxi and Overture Maps files some JMH benchmarks read, into its `target/` directory |
 
 Each end-to-end test documents its parameters and run command in its class JavaDoc, for example:

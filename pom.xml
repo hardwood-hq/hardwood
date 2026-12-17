@@ -638,6 +638,16 @@
       </modules>
     </profile>
     <profile>
+      <id>tornadovm</id>
+      <properties>
+        <!-- The TornadoVM artifacts hardwood-tornadovm and its benchmarks compile against -->
+        <tornadovm.version>8.3.1-jdk22plus-dev</tornadovm.version>
+      </properties>
+      <modules>
+        <module>tornadovm</module>
+      </modules>
+    </profile>
+    <profile>
       <id>performance-test</id>
       <modules>
         <module>performance-testing</module>

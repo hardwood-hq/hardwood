@@ -55,4 +55,14 @@
     <module>end-to-end</module>
     <module>micro-benchmarks</module>
   </modules>
+
+  <profiles>
+    <!-- The GPU benchmarks run on a TornadoVM SDK; built with -Pperformance-test,tornadovm -->
+    <profile>
+      <id>tornadovm</id>
+      <modules>
+        <module>gpu</module>
+      </modules>
+    </profile>
+  </profiles>
 </project>
