@@ -7,9 +7,12 @@
  */
 package dev.hardwood.internal.reader.pipeline;
 
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Random;
 
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,6 +28,40 @@ class FlatValidityTest {
     /// Segment lengths: a short one inside a word, ones crossing one and several word boundaries, and
     /// ones starting and ending on a boundary.
     private static final int[] SEGMENTS = { 5, 59, 64, 1, 130, 3, 200, 64, 37 };
+
+    /// Keep the run intact so the writer sees complete words. Starting at bit 5 puts a
+    /// complete word between two partial ones, with its source at an unaligned offset.
+    @ParameterizedTest
+    @CsvSource({
+            "0, 63, 62",
+            "0, 64, 63",
+            "0, 65, 64",
+            "5, 127, 59",
+            "5, 128, 122",
+            "0, 129, 128",
+            "5, 129, 64"
+    })
+    void marksRunsAcrossWordBoundaries(int dest, int length, int firstNull) {
+        int src = 3;
+        int[] levels = new int[src + length];
+        Arrays.fill(levels, src, levels.length, MAX_DEFINITION_LEVEL);
+        BitSet expected = new BitSet();
+        expected.set(0, dest + length);
+        for (int i = firstNull; i < length; i += 3) {
+            levels[src + i] = MAX_DEFINITION_LEVEL - 1;
+            expected.clear(dest + i);
+        }
+
+        FlatCell cell = new FlatCell("f.parquet", false, dest + length, 0);
+        if (dest > 0) {
+            cell.add(0, dest);
+        }
+        FlatSegment segment = cell.add(0, length);
+        new FlatFill.ValidityWriter(segment, MAX_DEFINITION_LEVEL).mark(levels, src, dest, length);
+        FlatFill.backfillValidity(cell);
+
+        assertThat(BitSet.valueOf(cell.validity())).isEqualTo(expected);
+    }
 
     /// One case per null pattern:
     /// - 0: every value present, the cell publishes no bitmap

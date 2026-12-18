@@ -12,6 +12,8 @@ import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 
 import dev.hardwood.internal.DecodeBuffers;
+import dev.hardwood.internal.encoding.simd.SimdOperations;
+import dev.hardwood.internal.encoding.simd.VectorSupport;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.decode.KeptRuns;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
@@ -37,6 +39,7 @@ import dev.hardwood.internal.reader.decode.PageDecoder;
 /// "every value present".
 public final class FlatFill {
 
+    private static final SimdOperations SIMD = VectorSupport.operations();
     private static final VarHandle WORDS = MethodHandles.arrayElementVarHandle(long[].class);
     private static final DecodeBuffers.Slot<PageDecoder.LevelScratch> SCRATCH = DecodeBuffers.slot();
 
@@ -162,9 +165,12 @@ public final class FlatFill {
         }
 
         /// The bits `[from, to)`, all within one word, of the values whose definition levels start
-        /// at `src`: set where the level is the maximum. Computed from the sign bit of the
-        /// difference rather than compared, so the loop does not branch on the levels.
+        /// at `src`: set where the level is the maximum. A full word starts at bit zero within its word.
+        /// Only a partial word needs its bits shifted to the segment’s position.
         private long presentBits(int[] defLevels, int src, int from, int to) {
+            if (to - from == Long.SIZE) {
+                return SIMD.presentWord(defLevels, src, maxDefinitionLevel);
+            }
             long word = 0;
             for (int bit = from; bit < to; bit++, src++) {
                 word |= (long) ((defLevels[src] - maxDefinitionLevel) >>> 31 ^ 1) << bit;

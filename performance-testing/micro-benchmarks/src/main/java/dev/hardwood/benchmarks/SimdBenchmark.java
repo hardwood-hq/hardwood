@@ -72,4 +72,13 @@ public class SimdBenchmark {
     public int countNonNulls() {
         return ops.countNonNulls(defLevels, 0, defLevels.length, 3);
     }
+
+    @Benchmark
+    public long presentWords() {
+        long mask = 0;
+        for (int i = 0; i < defLevels.length; i += Long.SIZE) {
+            mask ^= ops.presentWord(defLevels, i, 3);
+        }
+        return mask;
+    }
 }

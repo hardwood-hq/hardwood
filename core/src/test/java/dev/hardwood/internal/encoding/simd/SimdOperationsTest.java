@@ -69,6 +69,21 @@ class SimdOperationsTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = { 0, 1, 7, 63, 64, 129 })
+    void presentWordMarksExactlyTheRequestedLevels(int from) {
+        int[] levels = new int[from + Long.SIZE];
+        int maxDef = 3;
+        Arrays.fill(levels, maxDef);
+        for (long expected : new long[]{ 0L, -1L, Long.MIN_VALUE, 1L, 0x937A_64C2_5B18_DEF0L }) {
+            for (int bit = 0; bit < Long.SIZE; bit++) {
+                levels[from + bit] = (expected & (1L << bit)) != 0 ? maxDef : bit % maxDef;
+            }
+            assertThat(SCALAR.presentWord(levels, from, maxDef)).isEqualTo(expected);
+            assertThat(SIMD.presentWord(levels, from, maxDef)).isEqualTo(expected);
+        }
+    }
+
     // ==================== countNonNulls Tests ====================
 
     @ParameterizedTest

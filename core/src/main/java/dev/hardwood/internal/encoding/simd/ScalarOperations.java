@@ -26,6 +26,15 @@ public final class ScalarOperations implements SimdOperations {
         return count;
     }
 
+    @Override
+    public long presentWord(int[] defLevels, int from, int maxDef) {
+        long word = 0;
+        for (int i = 0; i < Long.SIZE; i++) {
+            word |= (long) isMax(defLevels[from + i], maxDef) << i;
+        }
+        return word;
+    }
+
     /// Unpacks nothing: the decoder's per-width extractors are the scalar kernels.
     @Override
     public int unpackGroups(int width, byte[] data, int pos, int dataEnd, int[] out, int o, int groups) {
