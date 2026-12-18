@@ -57,6 +57,7 @@ public final class PreparedRead {
     private final RowGroupPruning pruning;
     private final SchemaCompatibility compatibility;
     private final FileColumnOrdinals firstOrdinals;
+    private final List<RowGroup> sizingGroups;
     /// the first file's row groups its statistics keep
     private final RowGroupPruning.FilteredRowGroups firstKept;
     /// where the skip lands
@@ -66,7 +67,7 @@ public final class PreparedRead {
     private PreparedRead(FileMetadataCache files, HardwoodContextImpl context, Tracking tracking, FileSchema schema,
                          InputFile file, ReadProjection projection, ResolvedPredicate filter, long limit,
                          RowGroupPruning pruning, SchemaCompatibility compatibility, FileColumnOrdinals firstOrdinals,
-                         RowGroupPruning.FilteredRowGroups firstKept, SkipLanding landing) {
+                         List<RowGroup> sizingGroups, RowGroupPruning.FilteredRowGroups firstKept, SkipLanding landing) {
         this.files = files;
         this.context = context;
         this.tracking = tracking;
@@ -78,6 +79,7 @@ public final class PreparedRead {
         this.pruning = pruning;
         this.compatibility = compatibility;
         this.firstOrdinals = firstOrdinals;
+        this.sizingGroups = sizingGroups;
         this.firstKept = firstKept;
         this.landing = landing;
     }
@@ -104,21 +106,41 @@ public final class PreparedRead {
         List<RowGroup> first = rowGroups != null ? rowGroups : files.getFileMetaData(0).rowGroups();
         InputFile file = files.preparedInputFile(0);
         FileMetadataCache.PreparedFile firstFile = files.getFile(0);
-        SchemaCompatibility.validateFirstFile(file, schema, firstFile.unreadableGroups(), projection.decoded(), first);
+        // Only an unfiltered read counts physical rows. Locate its window by row counts before
+        // walking any chunks. A multi-file skip still has to carry across footer boundaries.
+        int start = 0;
+        if (filter == null && limit > 0 && files.inputFiles().size() == 1) {
+            while (start < first.size() && skip >= first.get(start).numRows()) {
+                skip -= first.get(start).numRows();
+                start++;
+            }
+            int end = start;
+            long remaining = limit;
+            while (end < first.size() && remaining > 0) {
+                remaining -= first.get(end).numRows() - (end == start ? skip : 0);
+                end++;
+            }
+            if (start != 0 || end != first.size()) {
+                first = first.subList(start, end);
+            }
+        }
+        SchemaCompatibility.validateFirstFile(file, schema, firstFile.unreadableGroups(),
+                projection.decoded(), first, start);
         RowGroupPruning pruning = new RowGroupPruning(context, filter, metadataFiltering);
         SchemaCompatibility compatibility = new SchemaCompatibility(schema, projection.decoded(), filter);
         FileColumnOrdinals firstOrdinals = FileColumnOrdinals.identity(schema.getColumnCount(), filter,
                 firstFile.boundsReadability());
-        RowGroupPruning.FilteredRowGroups firstKept = pruning.filterRowGroups(first, file, firstOrdinals);
+        RowGroupPruning.FilteredRowGroups firstKept = pruning.filterRowGroups(first, file, firstOrdinals, start);
         return new PreparedRead(files, context, tracking, schema, file, projection, filter, limit, pruning,
-                compatibility, firstOrdinals, firstKept, land(files, schema, first, projection.decoded(), skip));
+                compatibility, firstOrdinals, first, firstKept,
+                land(files, schema, first, projection.decoded(), skip, start));
     }
 
     /// Where `skip` lands: the row group holding the first row it leaves, past the row groups it
     /// drops whole, reading the footers of the files it reaches on the caller's thread; past every
     /// file where it leaves no row.
     private static SkipLanding land(FileMetadataCache files, FileSchema schema, List<RowGroup> first,
-                                    ProjectedSchema decoded, long skip) throws IOException {
+                                    ProjectedSchema decoded, long skip, int start) throws IOException {
         long left = skip;
         int file = 0;
         for (; file < files.inputFiles().size() && left > 0; file++) {
@@ -126,12 +148,12 @@ public final class PreparedRead {
             for (int rowGroup = 0; rowGroup < rowGroups.size(); rowGroup++) {
                 RowGroup rg = rowGroups.get(rowGroup);
                 if (left < rg.numRows()) {
-                    return new SkipLanding(file, rowGroup, left, file == 0 && takesMask(schema, decoded, rg));
+                    return new SkipLanding(file, start + rowGroup, left, file == 0 && takesMask(schema, decoded, rg));
                 }
                 left -= rg.numRows();
             }
         }
-        return new SkipLanding(file, 0, 0, false);
+        return new SkipLanding(file, start, 0, false);
     }
 
     /// Whether the plan of `rg`, a row group of the first file, can mask out the rows before the
@@ -151,6 +173,11 @@ public final class PreparedRead {
     /// returns them, and counts them against its limit.
     public long leadingRows() {
         return landing.masked() ? 0 : landing.leading();
+    }
+
+    /// First-file groups in the physical range, before any statistics pruning.
+    public List<RowGroup> sizingGroups() {
+        return sizingGroups;
     }
 
     public String referenceFileName() {
