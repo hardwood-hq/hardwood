@@ -25,6 +25,10 @@ final class SigningTestSuite {
     private static final Path TARGET_DIR = Path.of("target/aws-c-auth");
     private static final Path TEST_SUITE = TARGET_DIR.resolve("tests/aws-signing-test-suite/v4");
 
+    /// Seconds a clone may wait on the remote for a connection or for data before it fails. JGit
+    /// waits forever by default, so a stalled connection would hang the build instead of failing it.
+    private static final int CLONE_TIMEOUT_SECONDS = 60;
+
     static Path ensureCloned() throws IOException {
         if (Files.exists(TEST_SUITE) && Files.isDirectory(TEST_SUITE)) {
             return TEST_SUITE;
@@ -42,6 +46,7 @@ final class SigningTestSuite {
                     .setURI(REPO_URL)
                     .setDirectory(TARGET_DIR.toFile())
                     .setDepth(1)
+                    .setTimeout(CLONE_TIMEOUT_SECONDS)
                     .call()
                     .close();
 
