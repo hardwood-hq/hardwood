@@ -36,8 +36,9 @@ public sealed interface BinaryDictionary permits BinaryDictionaryEncoder, FixedW
     /// new.
     int intern(byte[] data, int from, int to);
 
-    /// Empties the dictionary for a new column chunk, keeping the table it has grown to but
-    /// releasing the values themselves. A chunk that gives up its dictionary has just resolved
+    /// Empties the dictionary for a new column chunk, releasing the values themselves and keeping
+    /// the table at the size [DictionarySlots#clearedCapacity] gives; an empty dictionary is left
+    /// as it is. A chunk that gives up its dictionary has just resolved
     /// every one of those values into its own store, so holding the entries until each slot is
     /// overwritten would keep two copies of the chunk's distinct values.
     void clear();

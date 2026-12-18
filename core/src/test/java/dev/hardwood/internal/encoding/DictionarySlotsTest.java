@@ -13,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// The fixed-width dictionary encoders spread key families that agree in their low bits. Measured
 /// as the mean number of slots a lookup visits, with each encoder holding [#KEYS] values in its
-/// table at up to 75% load.
+/// table at up to 75% load. A cleared table keeps its capacity up to four times what its entries
+/// needed and takes what they needed beyond that.
 class DictionarySlotsTest {
 
     private static final int KEYS = 3_000;
@@ -53,6 +54,18 @@ class DictionarySlotsTest {
             dictionary.add(i << 16);
         }
         assertThat(dictionary.meanProbes()).isLessThan(MAX_MEAN_PROBES);
+    }
+
+    @Test
+    void clearedCapacityShrinksOnlyATableMoreThanFourTimesWhatItsEntriesNeeded() {
+        assertThat(DictionarySlots.clearedCapacity(256, 10)).isEqualTo(256);
+        assertThat(DictionarySlots.clearedCapacity(512, 10)).isEqualTo(64);
+        assertThat(DictionarySlots.clearedCapacity(512, 0)).isEqualTo(64);
+        assertThat(DictionarySlots.clearedCapacity(1 << 18, 100_000)).isEqualTo(1 << 18);
+        assertThat(DictionarySlots.clearedCapacity(1 << 18, 24_577)).isEqualTo(1 << 18);
+        assertThat(DictionarySlots.clearedCapacity(1 << 18, 24_576)).isEqualTo(1 << 15);
+        assertThat(DictionarySlots.clearedCapacity(1 << 30, DictionaryEncoder.MAX_SIZE)).isEqualTo(1 << 30);
+        assertThat(DictionarySlots.clearedCapacity(1 << 30, 1)).isEqualTo(64);
     }
 
     @Test

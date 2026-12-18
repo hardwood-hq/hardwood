@@ -30,7 +30,7 @@ public final class BinaryDictionaryEncoder implements BinaryDictionary {
     private long contentBytes;
 
     public BinaryDictionaryEncoder() {
-        allocateTable(64);
+        allocateTable(DictionarySlots.INITIAL_CAPACITY);
         this.values = new byte[16][];
     }
 
@@ -93,7 +93,18 @@ public final class BinaryDictionaryEncoder implements BinaryDictionary {
 
     @Override
     public void clear() {
-        Arrays.fill(slotIndex, EMPTY);
+        // An empty dictionary's table is already clear. Keeping it at its size carries a dropped
+        // dictionary's table, cleared when it was dropped, into the next chunk that will need it.
+        if (size == 0) {
+            return;
+        }
+        int capacity = DictionarySlots.clearedCapacity(slotIndex.length, size);
+        if (capacity < slotIndex.length) {
+            allocateTable(capacity);
+        }
+        else {
+            Arrays.fill(slotIndex, EMPTY);
+        }
         Arrays.fill(values, 0, size, null);
         size = 0;
         contentBytes = 0;
@@ -143,6 +154,11 @@ public final class BinaryDictionaryEncoder implements BinaryDictionary {
         Arrays.fill(slotIndex, EMPTY);
         this.mask = capacity - 1;
         this.threshold = capacity - (capacity >> 2); // 75%
+    }
+
+    /// The number of slots the table has.
+    int tableCapacity() {
+        return slotIndex.length;
     }
 
     private static int hash(byte[] value) {

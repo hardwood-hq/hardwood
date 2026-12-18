@@ -57,7 +57,7 @@ public final class FixedWidthDictionaryEncoder implements BinaryDictionary {
         }
         this.width = width;
         this.keySpace = width <= MAX_DIRECT_WIDTH ? 1 << (width * Byte.SIZE) : 0;
-        allocateTable(64);
+        allocateTable(DictionarySlots.INITIAL_CAPACITY);
         this.values = new byte[16][];
         this.keys = new long[16];
     }
@@ -133,7 +133,19 @@ public final class FixedWidthDictionaryEncoder implements BinaryDictionary {
 
     @Override
     public void clear() {
-        Arrays.fill(slotIndex, EMPTY);
+        // An empty dictionary's table is already clear. Keeping it at its size carries a dropped
+        // dictionary's table, cleared when it was dropped, into the next chunk that will need it.
+        if (size == 0) {
+            return;
+        }
+        int capacity = DictionarySlots.clearedCapacity(slotIndex.length, size);
+        if (capacity < slotIndex.length) {
+            direct = false;
+            allocateTable(capacity);
+        }
+        else {
+            Arrays.fill(slotIndex, EMPTY);
+        }
         Arrays.fill(values, 0, size, null);
         size = 0;
     }
@@ -184,6 +196,11 @@ public final class FixedWidthDictionaryEncoder implements BinaryDictionary {
         this.mask = capacity - 1;
         this.shift = DictionarySlots.shift(capacity);
         this.threshold = capacity - (capacity >> 2); // 75%
+    }
+
+    /// The number of slots the table has, the key space once direct.
+    int tableCapacity() {
+        return slotIndex.length;
     }
 
     /// Whether the dictionary has switched to its direct table.

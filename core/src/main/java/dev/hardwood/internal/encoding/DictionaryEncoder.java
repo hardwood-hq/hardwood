@@ -42,7 +42,7 @@ public final class DictionaryEncoder {
     private int size;
 
     public DictionaryEncoder() {
-        allocateTable(64);
+        allocateTable(DictionarySlots.INITIAL_CAPACITY);
         this.values = new int[16];
     }
 
@@ -146,11 +146,24 @@ public final class DictionaryEncoder {
         return count;
     }
 
-    /// Empties the dictionary for a new column chunk, keeping the hash table and value array
-    /// it has grown to. Only the slots are cleared: entries past the new size are unreachable
-    /// until they are overwritten, since every lookup goes through the table.
+    /// Empties the dictionary for a new column chunk, keeping the value array it has grown to and
+    /// the hash table at the size [DictionarySlots#clearedCapacity] gives; an empty dictionary is
+    /// left as it is. Only the slots are
+    /// cleared: entries past the new size are unreachable until they are overwritten, since every
+    /// lookup goes through the table.
     public void clear() {
-        Arrays.fill(slotIndex, EMPTY);
+        // An empty dictionary's table is already clear. Keeping it at its size carries a dropped
+        // dictionary's table, cleared when it was dropped, into the next chunk that will need it.
+        if (size == 0) {
+            return;
+        }
+        int capacity = DictionarySlots.clearedCapacity(slotIndex.length, size);
+        if (capacity < slotIndex.length) {
+            allocateTable(capacity);
+        }
+        else {
+            Arrays.fill(slotIndex, EMPTY);
+        }
         size = 0;
     }
 
@@ -191,6 +204,11 @@ public final class DictionaryEncoder {
         this.mask = capacity - 1;
         this.shift = DictionarySlots.shift(capacity);
         this.threshold = capacity - (capacity >> 2); // 75%
+    }
+
+    /// The number of slots the table has.
+    int tableCapacity() {
+        return slotIndex.length;
     }
 
     /// The mean number of slots a lookup of a held value visits, from each entry's distance to
