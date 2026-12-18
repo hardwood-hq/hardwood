@@ -223,7 +223,7 @@ Tests: `LeafKindTest`, `LeafDecoderTest`, `DictionaryStringReuseTest`.
 
 ## SIMD and scalar fallback
 
-`SimdOperations` (`internal.encoding.simd`) is the interface for the vectorisable kernels; `ScalarOperations` implements it with plain loops and `VectorOperations` in the `java22` overlay, which depends on the incubating Vector API (`jdk.incubator.vector`). Its kernels are `countNonNulls`, which counts the entries of a definition-level range at the maximum level, and `unpackGroups`, which unpacks leading groups of eight bit-packed values and leaves the groups it does not take to the caller.
+`SimdOperations` (`internal.encoding.simd`) is the interface for the vectorisable kernels; `ScalarOperations` implements it with plain loops and `VectorOperations` in the `java22` overlay, which depends on the incubating Vector API (`jdk.incubator.vector`). Its kernels are `countNonNulls`, which counts the entries of a definition-level range at the maximum level, `presentWord`, which sets one bit of a 64-bit validity word per definition level at the maximum, and `unpackGroups`, which unpacks leading groups of eight bit-packed values and leaves the groups it does not take to the caller. `FlatFill` builds each complete word of a flat column's validity bitmap through `presentWord` and a partial word, at a segment's edge, in a scalar loop of its own; both treat only the maximum level as present, as `countNonNulls` does.
 
 **Selection.** `VectorSupport.operations()` returns the implementation, decided once per JVM when `VectorSupport` initialises. `core` is a multi-release JAR:
 
