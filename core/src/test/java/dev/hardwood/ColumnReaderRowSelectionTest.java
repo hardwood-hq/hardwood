@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -34,6 +35,7 @@ import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetFileReader.ColumnReadersBuilder;
+import dev.hardwood.reader.RowReader;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ParquetFileWriter;
@@ -83,6 +85,35 @@ class ColumnReaderRowSelectionTest {
         }
         assertThat(rows).containsExactlyElementsOf(range(450, 1250));
         IoBudget.of(ROW_GROUPS, List.of("c01"), 450, 1250).assertWithin(file);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0, 400, 400",
+            "400, 400, 800",
+            "799, 2, 801",
+            "451, 349, 800",
+            "451, 350, 801",
+            "4799, 5, 4800",
+            "4800, 1, 4800",
+            "4801, 1, 4800",
+            "401, 9223372036854775807, 4800"
+    })
+    void rowAndColumnReadersAgreeAtWindowBoundaries(int skip, long head, int end) throws Exception {
+        List<Long> expected = LongStream.range(skip, end).map(i -> 20 * i + 1).boxed().toList();
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ROW_GROUPS))) {
+            assertThat(longs(reader.buildColumnReader("c01").skip(skip).head(head).build()))
+                    .containsExactlyElementsOf(expected);
+            List<Long> actual = new ArrayList<>();
+            try (RowReader rows = reader.buildRowReader().projection(ColumnProjection.columns("c01"))
+                    .skip(skip).head(head).build()) {
+                while (rows.hasNext()) {
+                    rows.next();
+                    actual.add(rows.getLong("c01"));
+                }
+            }
+            assertThat(actual).containsExactlyElementsOf(expected);
+        }
     }
 
     static Stream<Arguments> nestedWithoutOffsetIndex() {
