@@ -3244,7 +3244,7 @@ print("  - 2 rows in one string column; the data page header carries an 1100-byt
 # Variant logical type — unshredded
 # ============================================================================
 #
-# PyArrow 23.0.1 lacks a public `pa.variant()` writer, but the Variant column
+# PyArrow 24.0.0 lacks a public `pa.variant()` writer, but the Variant column
 # is just a group of two binary fields `{metadata, value}` — we write that
 # structure with PyArrow, then post-process the footer to stamp the
 # VARIANT(specification_version=1) annotation on the outer group. Same
