@@ -242,13 +242,18 @@ public final class RowGroupPruning {
 
     public FilteredRowGroups filterRowGroups(List<RowGroup> rowGroups, InputFile inputFile,
                                       FileColumnOrdinals columnOrdinals) throws IOException {
+        return filterRowGroups(rowGroups, inputFile, columnOrdinals, 0);
+    }
+
+    public FilteredRowGroups filterRowGroups(List<RowGroup> rowGroups, InputFile inputFile,
+                                             FileColumnOrdinals columnOrdinals, int start) throws IOException {
         // The metadata-filtering opt-out (#797) disables every metadata-driven prune,
         // dictionary membership included — with it off, no row group is dropped without
         // reading rows.
         if (!prunesByMetadata()) {
             List<FilteredRowGroup> unpruned = new ArrayList<>(rowGroups.size());
             for (int rgIndex = 0; rgIndex < rowGroups.size(); rgIndex++) {
-                unpruned.add(new FilteredRowGroup(rowGroups.get(rgIndex), false, rgIndex, null,
+                unpruned.add(new FilteredRowGroup(rowGroups.get(rgIndex), false, start + rgIndex, null,
                         new BitSet()));
             }
             return new FilteredRowGroups(unpruned, null);
@@ -264,7 +269,7 @@ public final class RowGroupPruning {
             // read reaches the row group ([#read]).
             BloomFilterPruningPlan bloomFilterColumns = new BloomFilterPruningPlan(rg);
             decision = RowGroupFilterEvaluator.planRowGroup(columnOrdinals.filter(), rg,
-                    bloomFilterColumns, new LogContext(inputFile.name(), rgIndex),
+                    bloomFilterColumns, new LogContext(inputFile.name(), start + rgIndex),
                     columnOrdinals.boundsReadability(), leafDecisions);
             if (decision == FilterDecision.CANNOT_MATCH) {
                 continue;
@@ -275,7 +280,7 @@ public final class RowGroupPruning {
             }
             // A row group statistics proved to match in full is not pruned on entry, so it
             // fetches no bloom filter, although an open leaf before the deciding one asked for one.
-            filtered.add(new FilteredRowGroup(rg, alwaysMatches, rgIndex, leafDecisions,
+            filtered.add(new FilteredRowGroup(rg, alwaysMatches, start + rgIndex, leafDecisions,
                     alwaysMatches ? new BitSet() : bloomFilterColumns.columns()));
         }
 

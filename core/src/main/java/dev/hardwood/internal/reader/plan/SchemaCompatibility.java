@@ -107,13 +107,13 @@ public final class SchemaCompatibility {
     /// group is read: the touched columns' declarations ([#validateReferenceColumns]), then the
     /// chunk paths of each of `rowGroups` ([ChunkPathCheck#verify]).
     public static void validateFirstFile(InputFile file, FileSchema schema, UnreadableGroups unreadableGroups,
-                                         ProjectedSchema projected, List<RowGroup> rowGroups) {
+                                         ProjectedSchema projected, List<RowGroup> rowGroups, int start) {
         SchemaCompatibility compatibility = new SchemaCompatibility(schema, projected, null);
         compatibility.validateReferenceColumns(file.name(), unreadableGroups);
         ChunkPathCheck paths = compatibility.chunkPathCheck(schema,
                 FileColumnOrdinals.identity(schema.getColumnCount(), null, null));
         for (int i = 0; i < rowGroups.size(); i++) {
-            paths.verify(rowGroups.get(i), i, file);
+            paths.verify(rowGroups.get(i), start + i, file);
         }
     }
 
