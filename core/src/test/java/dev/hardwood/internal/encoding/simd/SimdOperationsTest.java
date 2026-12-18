@@ -77,11 +77,16 @@ class SimdOperationsTest {
         Arrays.fill(levels, maxDef);
         for (long expected : new long[]{ 0L, -1L, Long.MIN_VALUE, 1L, 0x937A_64C2_5B18_DEF0L }) {
             for (int bit = 0; bit < Long.SIZE; bit++) {
-                levels[from + bit] = (expected & (1L << bit)) != 0 ? maxDef : bit % maxDef;
+                levels[from + bit] = (expected & (1L << bit)) != 0 ? maxDef : notMax(bit, maxDef);
             }
             assertThat(SCALAR.presentWord(levels, from, maxDef)).isEqualTo(expected);
             assertThat(SIMD.presentWord(levels, from, maxDef)).isEqualTo(expected);
         }
+    }
+
+    /// A level other than `maxDef`: below it, or above it every third bit.
+    private static int notMax(int bit, int maxDef) {
+        return bit % 3 == 0 ? maxDef + 1 : bit % maxDef;
     }
 
     // ==================== countNonNulls Tests ====================

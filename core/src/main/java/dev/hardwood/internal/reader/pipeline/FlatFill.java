@@ -165,15 +165,16 @@ public final class FlatFill {
         }
 
         /// The bits `[from, to)`, all within one word, of the values whose definition levels start
-        /// at `src`: set where the level is the maximum. A full word starts at bit zero within its word.
-        /// Only a partial word needs its bits shifted to the segment’s position.
+        /// at `src`: set where the level is the maximum, and clear below and above it, as
+        /// [SimdOperations#countNonNulls] counts. A complete word goes to [SimdOperations#presentWord];
+        /// a partial one is built here, without a branch on the levels.
         private long presentBits(int[] defLevels, int src, int from, int to) {
             if (to - from == Long.SIZE) {
                 return SIMD.presentWord(defLevels, src, maxDefinitionLevel);
             }
             long word = 0;
             for (int bit = from; bit < to; bit++, src++) {
-                word |= (long) ((defLevels[src] - maxDefinitionLevel) >>> 31 ^ 1) << bit;
+                word |= (long) (((defLevels[src] ^ maxDefinitionLevel) - 1) >>> 31) << bit;
             }
             return word;
         }

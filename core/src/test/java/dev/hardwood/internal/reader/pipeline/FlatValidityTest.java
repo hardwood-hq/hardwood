@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Random;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -58,6 +59,28 @@ class FlatValidityTest {
         }
         FlatSegment segment = cell.add(0, length);
         new FlatFill.ValidityWriter(segment, MAX_DEFINITION_LEVEL).mark(levels, src, dest, length);
+        FlatFill.backfillValidity(cell);
+
+        assertThat(BitSet.valueOf(cell.validity())).isEqualTo(expected);
+    }
+
+    /// A level above the maximum, which a level bit width wider than the maximum needs can encode,
+    /// is not the maximum: its value is null whether it falls in a complete word or a partial one.
+    @Test
+    void levelAboveMaximumIsNullInCompleteAndPartialWords() {
+        int length = 70;
+        int[] levels = new int[length];
+        Arrays.fill(levels, MAX_DEFINITION_LEVEL);
+        levels[1] = MAX_DEFINITION_LEVEL + 1;
+        levels[65] = MAX_DEFINITION_LEVEL + 1;
+        BitSet expected = new BitSet();
+        expected.set(0, length);
+        expected.clear(1);
+        expected.clear(65);
+
+        FlatCell cell = new FlatCell("f.parquet", false, length, 0);
+        FlatSegment segment = cell.add(0, length);
+        new FlatFill.ValidityWriter(segment, MAX_DEFINITION_LEVEL).mark(levels, 0, 0, length);
         FlatFill.backfillValidity(cell);
 
         assertThat(BitSet.valueOf(cell.validity())).isEqualTo(expected);
