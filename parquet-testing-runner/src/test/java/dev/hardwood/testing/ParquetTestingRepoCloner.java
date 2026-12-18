@@ -20,6 +20,10 @@ public class ParquetTestingRepoCloner {
     private static final String REPO_URL = "https://github.com/apache/parquet-testing.git";
     private static final Path TARGET_DIR = Path.of("target/parquet-testing");
 
+    /// Seconds a clone may wait on the remote for a connection or for data before it fails. JGit
+    /// waits forever by default, so a stalled connection would hang the build instead of failing it.
+    private static final int CLONE_TIMEOUT_SECONDS = 60;
+
     /// Ensure the parquet-testing repository is cloned to target/parquet-testing.
     /// If already present, returns the existing path without re-cloning.
     ///
@@ -33,6 +37,7 @@ public class ParquetTestingRepoCloner {
                         .setURI(REPO_URL)
                         .setDirectory(temporary.toFile())
                         .setDepth(1) // Shallow clone for speed
+                        .setTimeout(CLONE_TIMEOUT_SECONDS)
                         .call()
                         .close();
             }
