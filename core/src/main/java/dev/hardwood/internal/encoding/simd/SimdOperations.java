@@ -24,6 +24,10 @@ public interface SimdOperations {
     /// @return count of non-null values
     int countNonNulls(int[] defLevels, int from, int to, int maxDef);
 
+    /// Returns one validity word. Bit `i` is set if the definition level at `from + i`
+    /// equals `maxDef`, for all 64 entries starting at `from`.
+    long presentWord(int[] defLevels, int from, int maxDef);
+
     /// Unpacks leading groups of eight little-endian bit-packed `width`-bit values, starting at
     /// byte `pos`, into `out` from `o`: up to `groups` of them, as far as this implementation
     /// handles the width and its reads stay below `dataEnd`. The caller unpacks the groups it

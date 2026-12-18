@@ -59,6 +59,16 @@ public final class VectorOperations implements SimdOperations {
         return count + countNonNullsScalar(defLevels, i, to, maxDef);
     }
 
+    @Override
+    public long presentWord(int[] defLevels, int from, int maxDef) {
+        long word = 0;
+        for (int i = 0; i < Long.SIZE; i += INT_VECTOR_LENGTH) {
+            IntVector levels = IntVector.fromArray(INT_SPECIES, defLevels, from + i);
+            word |= levels.eq(maxDef).toLong() << i;
+        }
+        return word;
+    }
+
     private static boolean isX86() {
         String arch = System.getProperty("os.arch");
         return "amd64".equals(arch) || "x86_64".equals(arch);
