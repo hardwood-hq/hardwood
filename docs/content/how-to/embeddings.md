@@ -88,7 +88,7 @@ A `FLOAT16` element halves the size of a vector:
         element -> element.primitive(LogicalType.float16()))
 ```
 
-It reads through the same `floats()` view, widened to `float`. A model's `float` output almost never has an exact half-precision representation, and the row writer rejects such a value by default. Configure `PrecisionLossPolicy.ROUND` to have `addFloats` write each value as the nearest half-precision value instead, as numpy and PyArrow convert to half precision:
+It reads through the same `floats()` view, and a column read through `ColumnReader.getFloats()`, widened to `float`. A model's `float` output almost never has an exact half-precision representation, and the row writer rejects such a value by default. Configure `PrecisionLossPolicy.ROUND` to have `addFloats` write each value as the nearest half-precision value instead, as numpy and PyArrow convert to half precision:
 
 ```java
 WriterConfig config = WriterConfig.builder()

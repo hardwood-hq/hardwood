@@ -77,7 +77,7 @@ Tests: `ValidityTest`, `ColumnReaderLayerModelTest`, `ColumnReadersTest`.
 
 ### Fixed-width
 
-`getInts()`, `getLongs()`, `getFloats()`, `getDoubles()` and `getBooleans()` return the typed leaf array. The accessor matching the column's physical type is the only one that succeeds; any other throws `IllegalStateException` naming the physical type. The returned array has length exactly `getValueCount()`: a batch's array, sized to its capacity, is trimmed with a copy when the batch is short, so a capacity tail is never exposed. Physical values only; logical-type conversion is not applied.
+`getInts()`, `getLongs()`, `getFloats()`, `getDoubles()` and `getBooleans()` return the typed leaf array. The accessor matching the column's physical type is the only one that succeeds, a `FLOAT16` column reading through `getFloats()`, as the read decodes it into floats ([VALUE_DECODE.md](VALUE_DECODE.md#batch-value-forms)); any other throws `IllegalStateException` naming the physical type. The returned array has length exactly `getValueCount()`: a batch's array, sized to its capacity, is trimmed with a copy when the batch is short, so a capacity tail is never exposed. Physical values only, apart from a `FLOAT16` widened to `float`; no other logical-type conversion is applied.
 
 ### Variable-length
 

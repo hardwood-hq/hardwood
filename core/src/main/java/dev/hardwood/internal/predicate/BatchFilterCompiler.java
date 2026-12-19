@@ -104,12 +104,9 @@ public final class BatchFilterCompiler {
     ///        batch whose validity is clear wherever the leaf or a group above it is absent, as on
     ///        [dev.hardwood.internal.reader.row.RowReaderImpl]. Without it only top-level leaves
     ///        are eligible.
-    /// @param widensFloat16 whether the read holds a `FLOAT16` column's values as floats
-    ///        ([dev.hardwood.internal.reader.batch.BatchValueForm]). A byte literal on such a column
-    ///        is then not eligible: its matchers test stored bytes, which the batch does not hold.
     public static CompiledBatchFilter tryCompile(ResolvedPredicate predicate, FileSchema schema,
-            IntUnaryOperator topLevelFieldIndex, boolean structLeaves, boolean widensFloat16) {
-        Target target = new Target(structLeaves, widensFloat16);
+            IntUnaryOperator topLevelFieldIndex, boolean structLeaves) {
+        Target target = new Target(structLeaves);
         // Shared scratch array — threaded through every recursive `compile` call
         // and populated in-place as subtrees commit their per-column matchers.
         // Not a "result" of any subtree; it lives here, so its lifetime is one
@@ -168,8 +165,7 @@ public final class BatchFilterCompiler {
                                       Target target) {
         int fileIdx = leafColumnIndex(leaf);
         if (fileIdx == -1 || !(target.structLeaves() || isTopLevel(schema, fileIdx)) || !isSupported(leaf)
-                || target.widensFloat16() && isBinaryLeaf(leaf)
-                        && BatchValueForm.isFloat16(schema.getColumn(fileIdx))) {
+                || isBinaryLeaf(leaf) && BatchValueForm.isFloat16(schema.getColumn(fileIdx))) {
             return null;
         }
         int projected = projection.applyAsInt(fileIdx);
@@ -310,8 +306,8 @@ public final class BatchFilterCompiler {
     }
 
     /// The read a filter is compiled for: whether it reads the leaves below non-repeated structs as
-    /// flat batches, and whether it holds a `FLOAT16` column's values as floats.
-    private record Target(boolean structLeaves, boolean widensFloat16) {
+    /// flat batches.
+    private record Target(boolean structLeaves) {
     }
 
     /// Whether `leaf` tests a column's stored bytes.

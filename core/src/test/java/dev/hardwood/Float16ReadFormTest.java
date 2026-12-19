@@ -37,8 +37,8 @@ import dev.hardwood.writer.WriterConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// A row read holds a `FLOAT16` column widened to floats, a column read keeps its stored bytes.
-/// Every accessor of either reads what the file stores, in every encoding the format defines over
+/// Row and column reads hold a `FLOAT16` column widened to floats. Every accessor of either reads
+/// what the file stores, as a float or as its stored bytes, in every encoding the format defines over
 /// `FIXED_LEN_BYTE_ARRAY`, flat and in a list, `NaN` payloads and signed zeros included.
 class Float16ReadFormTest {
 
@@ -111,28 +111,63 @@ class Float16ReadFormTest {
 
     @ParameterizedTest
     @MethodSource("encodings")
-    void columnReaderKeepsStoredBytes(ColumnEncoding encoding) throws Exception {
+    void columnReaderReadsFloatsAndStoredBytes(ColumnEncoding encoding) throws Exception {
         InputFile file = flatFile(encoding, false);
         try (ParquetFileReader reader = ParquetFileReader.open(file);
              ColumnReader column = reader.columnReader("h")) {
             int row = 0;
             while (column.nextBatch()) {
+                float[] floats = column.getFloats();
                 BinaryValues values = column.getBinaryValues();
-                if (encoding == ColumnEncoding.AUTO) {
-                    assertThat(column.getDictionaryIds()).isNotNull();
-                }
+                byte[][] binaries = column.getBinaries();
+                assertThat(column.getDictionaryIds()).isNull();
+                assertThat(column.getBinaryDictionary()).isNull();
                 for (int i = 0; i < column.getValueCount(); i++, row++) {
                     if (isNull(row)) {
                         assertThat(column.getLeafValidity().isNull(i)).isTrue();
+                        assertThat(values.length(i)).isZero();
+                        assertThat(binaries[i]).isNull();
                         continue;
                     }
+                    assertThat(Float.floatToRawIntBits(floats[i])).as("row %d", row).isEqualTo(widened(half(row)));
                     byte[] stored = new byte[values.end(i) - values.start(i)];
                     System.arraycopy(values.buffer(i), values.start(i), stored, 0, stored.length);
                     assertThat(stored).as("row %d", row).containsExactly(bytes(half(row)));
+                    assertThat(binaries[i]).as("row %d", row).containsExactly(bytes(half(row)));
                 }
             }
             assertThat(row).isEqualTo(ROWS);
         }
+    }
+
+    /// List elements read through a column reader, of lists of any length and of four elements
+    /// each, which the fixed-size-list fast path reads, compared with the regular path.
+    @ParameterizedTest
+    @MethodSource("encodings")
+    void columnReaderReadsListElementsAsFloats(ColumnEncoding encoding) throws Exception {
+        assertColumnListsAsFloats(listFile(encoding, false), false);
+        InputFile fixed = listFile(encoding, true);
+        assertColumnListsAsFloats(fixed, true);
+        FixedListFastPathOff.run(() -> assertColumnListsAsFloats(fixed, true));
+    }
+
+    private static void assertColumnListsAsFloats(InputFile file, boolean fixedLength) throws Exception {
+        List<Integer> expected = new ArrayList<>();
+        for (int row = 0; row < ROWS; row++) {
+            for (short half : listOf(row, fixedLength)) {
+                expected.add(widened(half));
+            }
+        }
+        List<Integer> read = new ArrayList<>();
+        try (ParquetFileReader reader = ParquetFileReader.open(file);
+             ColumnReader column = reader.columnReader("l.list.element")) {
+            while (column.nextBatch()) {
+                for (float value : column.getFloats()) {
+                    read.add(Float.floatToRawIntBits(value));
+                }
+            }
+        }
+        assertThat(read).isEqualTo(expected);
     }
 
     @ParameterizedTest

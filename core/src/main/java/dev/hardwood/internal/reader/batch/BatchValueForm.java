@@ -22,9 +22,9 @@ import dev.hardwood.schema.ColumnSchema;
 /// the column's physical type; the decoder its values and its dictionary's entries are read through
 /// follows the form.
 ///
-/// A read chooses the form of a `FLOAT16` column: the row readers, which hand its values out as
-/// `float`, decode it into a `float[]` ([#of(ColumnSchema, boolean)]); every other read, the column
-/// reader's among them, keeps its stored bytes in a [#BINARY] batch.
+/// A read decodes a `FLOAT16` column into a `float[]`, the type of the values the readers hand
+/// out ([#ofRead(ColumnSchema)]); a dictionary parsed as stored, for pruning, keeps its bytes
+/// ([#of(ColumnSchema)]).
 ///
 /// Orthogonal to `LeafKind` (`internal.reader.row`), which tells how a row reader's generic
 /// accessor turns a decoded value into the object it returns.
@@ -55,10 +55,10 @@ public enum BatchValueForm {
         return of(column.type());
     }
 
-    /// The form `column`'s values take in a batch of a read that decodes a `FLOAT16` into a
-    /// `float[]` where `widensFloat16` holds, and keeps it as stored otherwise.
-    public static BatchValueForm of(ColumnSchema column, boolean widensFloat16) {
-        return widensFloat16 && isFloat16(column) ? FLOAT : of(column.type());
+    /// The form `column`'s values take in a read's batches: a `FLOAT16` decoded into a `float[]`,
+    /// any other column the form of its physical type.
+    public static BatchValueForm ofRead(ColumnSchema column) {
+        return isFloat16(column) ? FLOAT : of(column.type());
     }
 
     /// Whether `column` holds `FLOAT16` values. See [#isFloat16(LogicalType)].

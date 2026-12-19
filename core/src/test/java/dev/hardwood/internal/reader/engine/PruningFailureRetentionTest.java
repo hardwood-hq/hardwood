@@ -54,7 +54,7 @@ class PruningFailureRetentionTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2)) {
             PreparedRead prepared = ReadEngines.prepared(List.of(file), context, ColumnProjection.columns("code"),
                     FilterPredicate.or(FilterPredicate.eq("value", 8015L), FilterPredicate.eq("id", 50L)), 0);
-            try (ReadEngine engine = prepared.start(layers, false, false, BATCH_SIZE,
+            try (ReadEngine engine = prepared.start(layers, false, BATCH_SIZE,
                     BATCH_SIZE, List.of(exchange), null)) {
                 assertThatThrownBy(() -> {
                     while (exchange.poll() != null) {
