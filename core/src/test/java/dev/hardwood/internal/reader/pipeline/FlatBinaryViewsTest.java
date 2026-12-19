@@ -110,7 +110,7 @@ class FlatBinaryViewsTest {
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             flat.add(null);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context, ColumnProjection.all(), null, 0);
-            try (ReadEngine engine = prepared.start(flat, false, false, 10, 10,
+            try (ReadEngine engine = prepared.start(flat, false, 10, 10,
                     List.of(exchange), new ColumnBatchMatcher[]{ filter })) {
                 List<BinaryBatchValues> batches = new ArrayList<>();
                 FlatColumnBatch batch;

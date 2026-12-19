@@ -161,8 +161,6 @@ public final class PreparedRead {
     ///
     /// @param layers the layers of each decoded column decoded through levels, `null` for a flat
     ///        one, in decoded order
-    /// @param widensFloat16 whether the read decodes a `FLOAT16` column into floats
-    ///        ([dev.hardwood.internal.reader.batch.BatchValueForm])
     /// @param budgetRows the rows of the read's batch byte budget, which bound its look-ahead
     /// @param exchanges the exchange each decoded column publishes into, in decoded order: a flat
     ///        column's of [FlatColumnBatch], one decoded through levels of
@@ -172,7 +170,7 @@ public final class PreparedRead {
     /// @throws IllegalStateException if the read has started already
     /// @throws IOException if the first file cannot be read as its row groups are listed
     public ReadEngine start(List<NestedLevelComputer.Layers> layers,
-                            boolean fixedListFastPathEnabled, boolean widensFloat16,
+                            boolean fixedListFastPathEnabled,
                             int batchSize, long budgetRows, List<BatchExchange> exchanges,
                             ColumnBatchMatcher[] filters)
             throws IOException {
@@ -180,7 +178,7 @@ public final class PreparedRead {
             throw new IllegalStateException("The read has started already");
         }
         started = true;
-        ReadEngine engine = new ReadEngine(this, layers, fixedListFastPathEnabled, widensFloat16, batchSize,
+        ReadEngine engine = new ReadEngine(this, layers, fixedListFastPathEnabled, batchSize,
                 budgetRows, exchanges, filters, () -> tracking.closed(this));
         tracking.started(this, engine);
         return engine;

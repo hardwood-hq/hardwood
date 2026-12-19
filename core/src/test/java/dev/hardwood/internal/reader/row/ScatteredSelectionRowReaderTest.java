@@ -158,7 +158,7 @@ class ScatteredSelectionRowReaderTest {
         }
         ProjectedSchema projected = ProjectedSchema.create(schema, ColumnProjection.all());
         boolean compiles = BatchFilterCompiler.tryCompile(FilterPredicateResolver.resolve(filter, schema), schema,
-                projected::toProjectedIndex, true, true) != null;
+                projected::toProjectedIndex, true) != null;
         assertThat(compiles).isEqualTo(path == ReadPath.FLAT_BATCH_MATCHERS);
     }
 }

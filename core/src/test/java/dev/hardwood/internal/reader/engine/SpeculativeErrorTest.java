@@ -81,7 +81,7 @@ class SpeculativeErrorTest {
             throws IOException {
         List<NestedLevelComputer.Layers> flat = new ArrayList<>();
         flat.add(null);
-        return read.start(flat, false, false, 10, 1,
+        return read.start(flat, false, 10, 1,
                 List.of(exchange), null);
     }
 

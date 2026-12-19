@@ -90,7 +90,7 @@ public final class ReadEngine implements Closeable {
     /// Starts `read`'s decoded columns; see [PreparedRead#start]. Closes what it started where its
     /// first file's listing fails, before the failure propagates.
     ReadEngine(PreparedRead read, List<NestedLevelComputer.Layers> layers,
-               boolean fixedListFastPathEnabled, boolean widensFloat16, int batchSize,
+               boolean fixedListFastPathEnabled, int batchSize,
                long budgetRows,
                List<BatchExchange> exchanges, ColumnBatchMatcher[] filters, Runnable closeListener)
             throws IOException {
@@ -109,7 +109,7 @@ public final class ReadEngine implements Closeable {
         List<BatchExchange> started = new ArrayList<>(n);
         for (int c = 0; c < n; c++) {
             schemas[c] = schema.getColumn(decoded.toOriginalIndex(c));
-            forms[c] = BatchValueForm.of(schemas[c], widensFloat16);
+            forms[c] = BatchValueForm.ofRead(schemas[c]);
             filterOnly[c] = read.projection().isFilterOnly(c);
             String name = schemas[c].name();
             started.add(exchanges != null ? exchanges.get(c) : layers.get(c) != null

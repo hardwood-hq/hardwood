@@ -84,12 +84,9 @@ final class SelectionEngine {
     /// compiler does not accept it and the record matcher evaluates it instead. A leaf below
     /// non-repeated structs is accepted as a top-level one is: every read decodes it flat, with its
     /// validity clear wherever it or a struct above it is absent.
-    ///
-    /// @param widensFloat16 whether the read holds a `FLOAT16` column's values as floats, as a row
-    ///        read does
-    static CompiledBatchFilter compile(FileSchema schema, ProjectedSchema decoded, ResolvedPredicate resolved,
-                                       boolean widensFloat16) {
-        return BatchFilterCompiler.tryCompile(resolved, schema, decoded::toProjectedIndex, true, widensFloat16);
+    /// A `FLOAT16` column is compiled against the floats every read holds it as.
+    static CompiledBatchFilter compile(FileSchema schema, ProjectedSchema decoded, ResolvedPredicate resolved) {
+        return BatchFilterCompiler.tryCompile(resolved, schema, decoded::toProjectedIndex, true);
     }
 
     /// Builds an engine for `resolved` over the decoded projection, whose

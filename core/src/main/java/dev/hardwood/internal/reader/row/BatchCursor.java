@@ -114,7 +114,7 @@ public final class BatchCursor implements Closeable {
     /// The reader a cursor is opened for, which decides how it takes the cursor's batches. A
     /// column read hands its caller column batches it keeps, so it takes them through detaching
     /// exchanges and compacts a batch's column batches to its selection. A row read reads each
-    /// batch in place and hands its column batches back, through recycling exchanges, and holds a
+    /// batch in place and hands its column batches back, through recycling exchanges. Both hold a
     /// `FLOAT16` column's values widened to floats
     /// ([dev.hardwood.internal.reader.batch.BatchValueForm]).
     public enum Reader {
@@ -169,7 +169,7 @@ public final class BatchCursor implements Closeable {
         SelectionEngine selection = null;
         if (filter != null) {
             try {
-                compiled = SelectionEngine.compile(schema, decoded, filter, rows);
+                compiled = SelectionEngine.compile(schema, decoded, filter);
                 selection = SelectionEngine.create(schema, layers, decoded, filter, compiled,
                         p -> nestedLayers.get(p) != null, batchSize);
             }
@@ -188,7 +188,7 @@ public final class BatchCursor implements Closeable {
             exchanges.add(exchange(reader, columns[c], nestedLayers.get(c) != null, matched, layerThresholds,
                     batchSize));
         }
-        ReadEngine engine = read.start(nestedLayers, fixedListFastPathEnabled, rows, batchSize,
+        ReadEngine engine = read.start(nestedLayers, fixedListFastPathEnabled, batchSize,
                 budgetRows, exchanges, matchers);
         ColumnCursor[] cursors = new ColumnCursor[columnCount];
         for (int i = 0; i < cursors.length; i++) {
@@ -223,7 +223,7 @@ public final class BatchCursor implements Closeable {
             return BatchExchange.detachingFlat(name, batchSize, matched, layerThresholds);
         }
         int matchWords = (batchSize + 63) >>> 6;
-        BatchValueForm form = BatchValueForm.of(column, true);
+        BatchValueForm form = BatchValueForm.ofRead(column);
         return BatchExchange.recyclingEveryHolder(name, () -> {
             FlatColumnBatch batch = new FlatColumnBatch();
             batch.values = form.allocate(batchSize);

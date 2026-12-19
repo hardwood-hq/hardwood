@@ -373,8 +373,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
     }
 
     private float flatFloat(int slot) {
-        // a FLOAT or a FLOAT16 column, the latter held as floats by a row read and as its stored
-        // bytes by a column read
+        // a FLOAT or a FLOAT16 column, both held as floats
         return LeafDecoder.floatAt(flatValues[slot], record);
     }
 
