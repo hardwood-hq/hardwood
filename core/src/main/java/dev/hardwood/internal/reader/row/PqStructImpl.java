@@ -402,7 +402,8 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
         if (child.schema().type() != PhysicalType.FLOAT) {
-            LogicalAccessorKind.requireFloat16(batch.fileName, child.schema());
+            LogicalAccessorKind.requireFloat16(batch.fileName, child.schema(),
+                    LogicalAccessorKind.Surface.FIELD);
         }
         return LeafDecoder.floatAt(batch.values[projCol], idx);
     }
@@ -431,7 +432,8 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         if (batch.isLeafNull(projCol, idx)) {
             return null;
         }
-        return LeafDecoder.readString(batch, projCol, idx, child.schema());
+        return LeafDecoder.readString(batch, projCol, idx, child.schema(),
+                LogicalAccessorKind.Surface.FIELD);
     }
 
     private byte[] readBinary(TopLevelFieldMap.FieldDesc.Primitive child) {
@@ -461,7 +463,8 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private LocalDate readDate(TopLevelFieldMap.FieldDesc.Primitive child) {
         int idx = valueIndexOrNull(child);
-        return idx < 0 ? null : LeafDecoder.readDate(batch, child.projectedCol(), idx, child.schema());
+        return idx < 0 ? null : LeafDecoder.readDate(batch, child.projectedCol(), idx, child.schema(),
+                LogicalAccessorKind.Surface.FIELD);
     }
 
     private LocalTime readTime(TopLevelFieldMap.FieldDesc.Primitive child) {
@@ -488,12 +491,14 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private UUID readUuid(TopLevelFieldMap.FieldDesc.Primitive child) {
         int idx = valueIndexOrNull(child);
-        return idx < 0 ? null : LeafDecoder.readUuid(batch, child.projectedCol(), idx, child.schema());
+        return idx < 0 ? null : LeafDecoder.readUuid(batch, child.projectedCol(), idx, child.schema(),
+                LogicalAccessorKind.Surface.FIELD);
     }
 
     private PqInterval readInterval(TopLevelFieldMap.FieldDesc.Primitive child) {
         int idx = valueIndexOrNull(child);
-        return idx < 0 ? null : LeafDecoder.readInterval(batch, child.projectedCol(), idx, child.schema());
+        return idx < 0 ? null : LeafDecoder.readInterval(batch, child.projectedCol(), idx, child.schema(),
+                LogicalAccessorKind.Surface.FIELD);
     }
 
     private PqStruct readStruct(TopLevelFieldMap.FieldDesc.Struct structDesc) {

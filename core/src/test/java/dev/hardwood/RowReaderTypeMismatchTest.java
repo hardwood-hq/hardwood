@@ -78,7 +78,8 @@ class RowReaderTypeMismatchTest {
 
             assertThatThrownBy(() -> rows.getFloat("long_col"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage(PREFIX + "Column 'long_col' is INT64, which cannot be read as a float");
+                    .hasMessage(PREFIX + "Column 'long_col' is INT64, which cannot be read as a float"
+                            + "; read it with getLong");
         }
     }
 
@@ -201,7 +202,7 @@ class RowReaderTypeMismatchTest {
             assertThat(rows.getBinary("optional_value")).isNull();
             assertThatThrownBy(() -> rows.getFloat("optional_value"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage(message.formatted("a float"));
+                    .hasMessage(message.formatted("a float; read it with getInt"));
         }
     }
 

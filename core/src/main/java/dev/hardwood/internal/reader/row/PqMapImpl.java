@@ -624,7 +624,7 @@ final class PqMapImpl implements PqMap {
     private LocalDate readDateValue(int valueIdx) {
         int idx = valueIndexOrNull(valueIdx);
         return idx < 0 ? null : LeafDecoder.readDate(
-                batch, mapDesc.valueProjCol(), idx, requirePrimitiveValue());
+                batch, mapDesc.valueProjCol(), idx, requirePrimitiveValue(), LogicalAccessorKind.Surface.MAP_VALUE);
     }
 
     private LocalTime readTimeValue(int valueIdx) {
@@ -657,13 +657,13 @@ final class PqMapImpl implements PqMap {
     private UUID readUuidValue(int valueIdx) {
         int idx = valueIndexOrNull(valueIdx);
         return idx < 0 ? null : LeafDecoder.readUuid(
-                batch, mapDesc.valueProjCol(), idx, requirePrimitiveValue());
+                batch, mapDesc.valueProjCol(), idx, requirePrimitiveValue(), LogicalAccessorKind.Surface.MAP_VALUE);
     }
 
     private PqInterval readIntervalValue(int valueIdx) {
         int idx = valueIndexOrNull(valueIdx);
         return idx < 0 ? null : LeafDecoder.readInterval(
-                batch, mapDesc.valueProjCol(), idx, requirePrimitiveValue());
+                batch, mapDesc.valueProjCol(), idx, requirePrimitiveValue(), LogicalAccessorKind.Surface.MAP_VALUE);
     }
 
     @Override
@@ -775,7 +775,7 @@ final class PqMapImpl implements PqMap {
             if (primitive.type() != PhysicalType.FLOAT) {
                 // Ruling out FLOAT first lets the shared guard name a value that is
                 // neither, rather than leaving it to the read below.
-                LogicalAccessorKind.requireFloat16(batch.fileName, primitive);
+                LogicalAccessorKind.requireFloat16(batch.fileName, primitive, LogicalAccessorKind.Surface.MAP_VALUE);
             }
             return LeafDecoder.floatAt(batch.values[valueProjCol], valueIdx);
         }
@@ -804,7 +804,8 @@ final class PqMapImpl implements PqMap {
             if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 return null;
             }
-            return LeafDecoder.readString(batch, valueProjCol, valueIdx, requirePrimitiveValue());
+            return LeafDecoder.readString(batch, valueProjCol, valueIdx, requirePrimitiveValue(),
+                    LogicalAccessorKind.Surface.MAP_VALUE);
         }
 
         @Override

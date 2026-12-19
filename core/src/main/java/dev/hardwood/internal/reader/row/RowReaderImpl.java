@@ -31,13 +31,11 @@ import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.reader.plan.BatchSizing;
-import dev.hardwood.internal.schema.AnnotationKind;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.ReadProjection;
 import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.internal.util.InternedNameMap;
 import dev.hardwood.internal.util.StringToIntMap;
-import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.RowReader;
@@ -440,7 +438,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
         // caller has asked for a float it does not hold, or one read before the first row.
         ColumnSchema col = leaf(fieldIndex, "a float");
         if (col.type() != PhysicalType.FLOAT) {
-            LogicalAccessorKind.requireFloat16(currentFileName, col.name(), col.type(), col.logicalType());
+            LogicalAccessorKind.requireFloat16(currentFileName, col.name(), col.type(), col.logicalType(),
+                    LogicalAccessorKind.Surface.FIELD);
         }
         throw typeMismatch(fieldIndex, "a float");
     }
@@ -505,7 +504,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
         }
         if (!textColumns[fieldIndex]) {
             ColumnSchema col = leaf(fieldIndex, "a string");
-            throw LogicalAccessorKind.notText(currentFileName, col.name(), col.type(), col.logicalType());
+            throw LogicalAccessorKind.notText(currentFileName, col.name(), col.type(), col.logicalType(),
+                    LogicalAccessorKind.Surface.FIELD);
         }
         return binaryValues[fieldIndex].stringAt(rowIndex);
     }
@@ -543,7 +543,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
             return null;
         }
         ColumnSchema col = leaf(fieldIndex, "a date");
-        LogicalAccessorKind.requireDate(currentFileName, col.name(), col.type(), col.logicalType());
+        LogicalAccessorKind.requireDate(currentFileName, col.name(), col.type(), col.logicalType(),
+                LogicalAccessorKind.Surface.FIELD);
         return LeafDecoder.dateAt(intValues[fieldIndex], rowIndex);
     }
 
@@ -637,7 +638,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
             return null;
         }
         ColumnSchema col = leaf(fieldIndex, "a UUID");
-        LogicalAccessorKind.requireUuid(currentFileName, col.name(), col.type(), col.logicalType());
+        LogicalAccessorKind.requireUuid(currentFileName, col.name(), col.type(), col.logicalType(),
+                LogicalAccessorKind.Surface.FIELD);
         try {
             return binaryValues[fieldIndex].uuidAt(rowIndex);
         }
@@ -662,7 +664,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
             return null;
         }
         ColumnSchema col = leaf(fieldIndex, "an interval");
-        LogicalAccessorKind.requireInterval(currentFileName, col.name(), col.type(), col.logicalType());
+        LogicalAccessorKind.requireInterval(currentFileName, col.name(), col.type(), col.logicalType(),
+                LogicalAccessorKind.Surface.FIELD);
         try {
             return binaryValues[fieldIndex].intervalAt(rowIndex);
         }
@@ -988,27 +991,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
         }
         return new IllegalArgumentException(prefix() + "Column '" + col.name() + "' is " + col.type()
                 + (col.logicalType() == null ? "" : " annotated " + col.logicalType())
-                + ", which cannot be read as " + wanted + "; read it with " + fittingAccessor(fieldIndex));
-    }
-
-    /// The accessor that reads the primitive field at `fieldIndex` as what it holds: the one its
-    /// annotation names, else the one its physical type names.
-    private String fittingAccessor(int fieldIndex) {
-        ColumnSchema col = columnSchemas[fieldIndex];
-        LogicalType logicalType = col.logicalType();
-        String annotated = logicalType == null ? null : AnnotationKind.of(logicalType).accessor(logicalType);
-        if (annotated != null) {
-            return annotated;
-        }
-        return switch (col.type()) {
-            case BOOLEAN -> "getBoolean";
-            case INT32 -> "getInt";
-            case INT64 -> "getLong";
-            case INT96 -> "getTimestamp";
-            case FLOAT -> "getFloat";
-            case DOUBLE -> "getDouble";
-            case BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY -> "getBinary";
-        };
+                + ", which cannot be read as " + wanted + "; read it with "
+                + LogicalAccessorKind.fieldAccessor(col.type(), col.logicalType()));
     }
 
     private int resolveIndex(String name) {

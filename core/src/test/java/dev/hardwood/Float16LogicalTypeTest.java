@@ -133,7 +133,7 @@ class Float16LogicalTypeTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[interval_logical_type_test.parquet] Column 'duration' is"
                             + " FIXED_LEN_BYTE_ARRAY annotated INTERVAL,"
-                            + " which cannot be read as a float");
+                            + " which cannot be read as a float; read it with getInterval");
         }
     }
 
@@ -207,7 +207,7 @@ class Float16LogicalTypeTest {
             assertThatThrownBy(() -> rowReader.getFloat("duration"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[<memory>] Column 'duration' is FIXED_LEN_BYTE_ARRAY,"
-                            + " which cannot be read as a float");
+                            + " which cannot be read as a float; read it with getBinary");
         }
     }
 
@@ -260,20 +260,20 @@ class Float16LogicalTypeTest {
             assertThatThrownBy(() -> rowReader.getFloat("id"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_struct_test.parquet] Column 'id' is INT32,"
-                            + " which cannot be read as a float");
+                            + " which cannot be read as a float; read it with getInt");
 
             // The by-index half of the same method, which reaches the column by a
             // different route and used to answer with a rewrapped ClassCastException.
             assertThatThrownBy(() -> rowReader.getFloat(0))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_struct_test.parquet] Column 'id' is INT32,"
-                            + " which cannot be read as a float");
+                            + " which cannot be read as a float; read it with getInt");
 
             // And a field one level down, read through the struct flyweight.
             assertThatThrownBy(() -> rowReader.getStruct("address").getFloat("city"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_struct_test.parquet] Column 'city' is BYTE_ARRAY"
-                            + " annotated STRING, which cannot be read as a float");
+                            + " annotated STRING, which cannot be read as a float; read it with getString");
         }
     }
 }

@@ -207,7 +207,9 @@ class ColumnReaderDictionaryIdsTest {
             BinaryDictionary dictionary = col.getBinaryDictionary();
             assertThatThrownBy(() -> dictionary.getString(0))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[dict_flba_pushdown.parquet] Column 'code' is FIXED_LEN_BYTE_ARRAY, which cannot be read as a string");
+                    .hasMessage("[dict_flba_pushdown.parquet] Column 'code' is FIXED_LEN_BYTE_ARRAY,"
+                            + " which cannot be read as a string"
+                            + "; read it with getBinary");
         }
     }
 

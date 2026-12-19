@@ -62,21 +62,21 @@ class TextAccessorTest {
             assertThatThrownBy(() -> rows.getString("dec_flba"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[predicate_single.parquet] Column 'dec_flba' is FIXED_LEN_BYTE_ARRAY"
-                            + " annotated DECIMAL(20, 2), which cannot be read as a string");
+                            + " annotated DECIMAL(20, 2), which cannot be read as a string; read it with getDecimal");
             assertThatThrownBy(() -> rows.getString("f16"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[predicate_single.parquet] Column 'f16' is FIXED_LEN_BYTE_ARRAY"
-                            + " annotated FLOAT16, which cannot be read as a string");
+                            + " annotated FLOAT16, which cannot be read as a string; read it with getFloat");
             assertThatThrownBy(() -> rows.getString("uuid"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[predicate_single.parquet] Column 'uuid' is FIXED_LEN_BYTE_ARRAY"
-                            + " annotated UUID, which cannot be read as a string");
+                            + " annotated UUID, which cannot be read as a string; read it with getUuid");
             // An unannotated FIXED_LEN_BYTE_ARRAY is a fixed-width payload, not the
             // pre-annotation text an unannotated BYTE_ARRAY may be.
             assertThatThrownBy(() -> rows.getString("flba5"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[predicate_single.parquet] Column 'flba5' is FIXED_LEN_BYTE_ARRAY,"
-                            + " which cannot be read as a string");
+                            + " which cannot be read as a string; read it with getBinary");
         }
     }
 
@@ -88,11 +88,11 @@ class TextAccessorTest {
             assertThatThrownBy(() -> rows.getString("bson"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[predicate_opaque_single.parquet] Column 'bson' is BYTE_ARRAY"
-                            + " annotated BSON, which cannot be read as a string");
+                            + " annotated BSON, which cannot be read as a string; read it with getBinary");
             assertThatThrownBy(() -> rows.getString("iv"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[predicate_opaque_single.parquet] Column 'iv' is FIXED_LEN_BYTE_ARRAY"
-                            + " annotated INTERVAL, which cannot be read as a string");
+                            + " annotated INTERVAL, which cannot be read as a string; read it with getInterval");
         }
     }
 
@@ -104,7 +104,7 @@ class TextAccessorTest {
             assertThatThrownBy(() -> rows.getString("ts"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[int96_timestamp_test.parquet] Column 'ts' is INT96,"
-                            + " which cannot be read as a string");
+                            + " which cannot be read as a string; read it with getTimestamp");
         }
     }
 
@@ -116,11 +116,11 @@ class TextAccessorTest {
             assertThatThrownBy(() -> rows.getString("i32"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[predicate_single.parquet] Column 'i32' is INT32,"
-                            + " which cannot be read as a string");
+                            + " which cannot be read as a string; read it with getInt");
             assertThatThrownBy(() -> rows.getString("dec_i64"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[predicate_single.parquet] Column 'dec_i64' is INT64"
-                            + " annotated DECIMAL(18, 2), which cannot be read as a string");
+                            + " annotated DECIMAL(18, 2), which cannot be read as a string; read it with getDecimal");
         }
     }
 
@@ -182,7 +182,8 @@ class TextAccessorTest {
             assertThatThrownBy(decimal::getStrings)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[predicate_single.parquet] Column 'dec_flba' is FIXED_LEN_BYTE_ARRAY"
-                            + " annotated DECIMAL(20, 2), which cannot be read as a string");
+                            + " annotated DECIMAL(20, 2), which cannot be read as a string"
+                            + "; read it with getBinaryValues");
         }
         try (ParquetFileReader file = ParquetFileReader.open(InputFile.of(INT96));
              ColumnReader int96 = file.columnReader("ts")) {
@@ -190,7 +191,23 @@ class TextAccessorTest {
             assertThatThrownBy(int96::getStrings)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[int96_timestamp_test.parquet] Column 'ts' is INT96,"
-                            + " which cannot be read as a string");
+                            + " which cannot be read as a string; read it with getBinaryValues");
+        }
+        try (ParquetFileReader file = ParquetFileReader.open(InputFile.of(FLAT));
+             ColumnReader ints = file.columnReader("i32")) {
+            assertThat(ints.nextBatch()).isTrue();
+            assertThatThrownBy(ints::getStrings)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[predicate_single.parquet] Column 'i32' is INT32,"
+                            + " which cannot be read as a string; read it with getInts");
+        }
+        try (ParquetFileReader file = ParquetFileReader.open(InputFile.of(FLAT));
+             ColumnReader longs = file.columnReader("dec_i64")) {
+            assertThat(longs.nextBatch()).isTrue();
+            assertThatThrownBy(longs::getStrings)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[predicate_single.parquet] Column 'dec_i64' is INT64 annotated DECIMAL(18, 2),"
+                            + " which cannot be read as a string; read it with getLongs");
         }
     }
 
@@ -206,11 +223,12 @@ class TextAccessorTest {
             assertThatThrownBy(rows.getList("uuids")::strings)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_logical_accessors.parquet] Column 'element' is"
-                            + " FIXED_LEN_BYTE_ARRAY annotated UUID, which cannot be read as a string");
+                            + " FIXED_LEN_BYTE_ARRAY annotated UUID, which cannot be read as a string"
+                            + "; read it with uuids()");
             assertThatThrownBy(rows.getList("plain_ints")::strings)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_logical_accessors.parquet] Column 'element' is INT32,"
-                            + " which cannot be read as a string");
+                            + " which cannot be read as a string; read it with ints()");
         }
     }
 
@@ -224,7 +242,8 @@ class TextAccessorTest {
             assertThatThrownBy(uuidEntry::getStringValue)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_logical_accessors.parquet] Column 'value' is"
-                            + " FIXED_LEN_BYTE_ARRAY annotated UUID, which cannot be read as a string");
+                            + " FIXED_LEN_BYTE_ARRAY annotated UUID, which cannot be read as a string"
+                            + "; read it with getUuidValue");
         }
         try (ParquetFileReader file = ParquetFileReader.open(InputFile.of(STRUCT));
              RowReader rows = file.rowReader()) {
@@ -247,7 +266,7 @@ class TextAccessorTest {
             assertThatThrownBy(() -> struct.getString("i8"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[typed_accessors_issue_445.parquet] Column 'i8' is INT32"
-                            + " annotated INT_8, which cannot be read as a string");
+                            + " annotated INT_8, which cannot be read as a string; read it with getInt");
         }
     }
 
