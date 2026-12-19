@@ -74,9 +74,9 @@ class PrimitiveListViewsTest {
         read(row -> row.setList("halfs", l -> l.addBinary(half(1.5f)).addNull().addBinary(half(-2.0f))), rows -> {
             PqFloatList halfs = rows.getList("halfs").floats();
             assertThat(halfs.size()).isEqualTo(3);
-            assertThat(halfs.get(0)).isEqualTo(1.5f);
+            assertThat(Float.floatToRawIntBits(halfs.get(0))).isEqualTo(Float.floatToRawIntBits(1.5f));
             assertThat(halfs.isNull(1)).isTrue();
-            assertThat(halfs.get(2)).isEqualTo(-2.0f);
+            assertThat(Float.floatToRawIntBits(halfs.get(2))).isEqualTo(Float.floatToRawIntBits(-2.0f));
             assertThat(halfs).hasToString("[1.5, null, -2.0]");
         });
     }

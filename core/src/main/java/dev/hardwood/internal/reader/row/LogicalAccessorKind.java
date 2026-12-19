@@ -8,6 +8,7 @@
 package dev.hardwood.internal.reader.row;
 
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
@@ -81,7 +82,7 @@ public final class LogicalAccessorKind {
     /// schema was built, so it is refused as what it physically is.
     static void requireFloat16(
             String fileName, String column, PhysicalType type, LogicalType logicalType) {
-        if (!(logicalType instanceof LogicalType.Float16Type)) {
+        if (!BatchValueForm.isFloat16(logicalType)) {
             throw rejection(fileName, column, type, logicalType, "a float");
         }
     }

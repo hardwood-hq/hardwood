@@ -33,12 +33,19 @@ class Float16ListTest {
             r.next(); // scores = [1.5, -2.0, 0.0]
             PqFloatList scores = r.getList("scores").floats();
             assertThat(scores.size()).isEqualTo(3);
-            assertThat(scores.get(0)).isEqualTo(1.5f);
-            assertThat(scores.get(1)).isEqualTo(-2.0f);
-            assertThat(scores.get(2)).isEqualTo(0.0f);
+            assertThat(Float.floatToRawIntBits(scores.get(0))).isEqualTo(widened(0x3E00));
+            assertThat(Float.floatToRawIntBits(scores.get(1))).isEqualTo(widened(0xC000));
+            assertThat(Float.floatToRawIntBits(scores.get(2))).isEqualTo(widened(0x0000));
 
             r.next(); // scores = [100.0]
-            assertThat(r.getList("scores").floats().toArray()).containsExactly(100.0f);
+            float[] array = r.getList("scores").floats().toArray();
+            assertThat(array).hasSize(1);
+            assertThat(Float.floatToRawIntBits(array[0])).isEqualTo(widened(0x5640));
         }
+    }
+
+    /// The raw bits of the float the half `half` widens to.
+    private static int widened(int half) {
+        return Float.floatToRawIntBits(Float.float16ToFloat((short) half));
     }
 }

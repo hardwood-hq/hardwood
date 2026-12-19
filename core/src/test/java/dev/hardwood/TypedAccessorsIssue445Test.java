@@ -255,7 +255,8 @@ class TypedAccessorsIssue445Test {
             // and RowReaderImpl.getFloat already provide.
             PqMap.Entry e = entries.get(0);
             assertThat(e.getStringKey()).isEqualTo("a");
-            assertThat(e.getFloatValue()).isEqualTo(1.5f);
+            assertThat(Float.floatToRawIntBits(e.getFloatValue()))
+                    .isEqualTo(Float.floatToRawIntBits(Float.float16ToFloat((short) 0x3E00)));
         }
     }
 }

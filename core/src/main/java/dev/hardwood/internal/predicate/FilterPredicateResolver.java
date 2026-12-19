@@ -30,6 +30,7 @@ import dev.hardwood.internal.conversion.FixedWidths;
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.conversion.PhysicalValueConverter;
 import dev.hardwood.internal.predicate.ResolvedPredicate.BinaryPredicate.Comparison;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.row.TimestampAccessorKind;
 import dev.hardwood.internal.schema.AnnotationKind;
 import dev.hardwood.internal.schema.AnnotationPairings;
@@ -275,8 +276,7 @@ public class FilterPredicateResolver {
             }
             case FilterPredicate.FloatInPredicate p -> {
                 ColumnSchema cs = leafColumn(p.column(), paths);
-                if (cs.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY
-                        && cs.logicalType() instanceof LogicalType.Float16Type) {
+                if (BatchValueForm.isFloat16(cs)) {
                     for (float value : p.values()) {
                         rejectUnholdableHalf(p.column(), Operator.EQ, value);
                     }
@@ -287,8 +287,7 @@ public class FilterPredicateResolver {
             }
             case FloatColumnPredicate p -> {
                 ColumnSchema cs = leafColumn(p.column(), paths, p.op());
-                if (cs.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY
-                        && cs.logicalType() instanceof LogicalType.Float16Type) {
+                if (BatchValueForm.isFloat16(cs)) {
                     rejectUnholdableHalf(p.column(), p.op(), p.value());
                     yield new ResolvedPredicate.Float16Predicate(cs.columnIndex(), p.op(), p.value());
                 }

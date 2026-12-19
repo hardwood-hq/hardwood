@@ -20,6 +20,7 @@ import java.util.function.IntFunction;
 
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.row.TopLevelFieldMap.FieldDesc.ListOf;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
@@ -146,10 +147,10 @@ final class PqListImpl implements PqList {
 
     @Override
     public PqFloatList floats() {
-        // A row read holds a FLOAT16 (FLBA(2) + Float16Type) widened to floats, as it holds a
-        // FLOAT; any other element is not a float.
+        // A row read holds a FLOAT16 widened to floats, as it holds a FLOAT; any other element
+        // is not a float.
         SchemaNode.PrimitiveNode leaf = primitiveViewElement("a float");
-        if (leaf.type() != PhysicalType.FLOAT && !(leaf.logicalType() instanceof LogicalType.Float16Type)) {
+        if (leaf.type() != PhysicalType.FLOAT && !BatchValueForm.isFloat16(leaf.logicalType())) {
             throw notReadableAs(leaf, "a float");
         }
         return new PqFloatListImpl(batch, listDesc.firstLeafProjCol(), start, end);
