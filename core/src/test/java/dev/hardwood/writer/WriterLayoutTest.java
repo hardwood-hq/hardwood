@@ -121,10 +121,10 @@ class WriterLayoutTest {
             values[i] = i;
         }
 
-        // 4 KiB target ⇒ 171 rows per row group ⇒ the single batch spans several groups. The
+        // 4 KiB target ⇒ 256 rows per row group ⇒ the single batch spans several groups. The
         // values are all distinct, so while the chunk is still interning, each one retains a
-        // 4-byte index and a whole dictionary entry — 4 bytes of value plus the 16 the
-        // open-addressing table charges it — which is 24 bytes a record, not the 4 its `PLAIN`
+        // 4-byte index and a whole dictionary entry — 4 bytes of value plus the 8 the
+        // open-addressing table charges it — which is 16 bytes a record, not the 4 its `PLAIN`
         // width would suggest.
         WriterConfig config = WriterConfig.builder().rowGroupBufferTargetBytes(4096).build();
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -134,13 +134,12 @@ class WriterLayoutTest {
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()))) {
             assertThat(reader.getFileMetaData().numRows()).isEqualTo(n);
-            // 4096 / 24 ⇒ 170 records fit and the 171st crosses, so 5000 rows are 29 full
-            // groups and a 41-row tail. Pinned rather than merely asserting "more than one":
-            // the cadence is the arithmetic, and an overshoot would show here first.
+            // 4096 / 16 ⇒ the 256th record reaches the target, so 5000 rows are 19 full groups
+            // and a 136-row tail. Pinned rather than merely asserting "more than one": the
+            // cadence is the arithmetic, and an overshoot would show here first.
             assertThat(reader.getFileMetaData().rowGroups().stream().map(RowGroup::numRows))
-                    .containsExactly(171L, 171L, 171L, 171L, 171L, 171L, 171L, 171L, 171L, 171L,
-                            171L, 171L, 171L, 171L, 171L, 171L, 171L, 171L, 171L, 171L, 171L,
-                            171L, 171L, 171L, 171L, 171L, 171L, 171L, 171L, 41L);
+                    .containsExactly(256L, 256L, 256L, 256L, 256L, 256L, 256L, 256L, 256L, 256L,
+                            256L, 256L, 256L, 256L, 256L, 256L, 256L, 256L, 256L, 136L);
             assertThat(Arrays.equals(readInts(reader, 0), values)).isTrue();
         }
     }
@@ -340,7 +339,7 @@ class WriterLayoutTest {
         }
 
         WriterConfig config = WriterConfig.builder()
-                .rowGroupBufferTargetBytes(4096)      // 171 all-distinct INT32 records
+                .rowGroupBufferTargetBytes(4096)      // 256 all-distinct INT32 records
                 .rowGroupTargetRows(rows)             // would hold the file in one group
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
@@ -354,10 +353,10 @@ class WriterLayoutTest {
                     .toList();
             // The byte target cut, so no group reached the row target that would have held the
             // whole file, and every group but the tail is the byte target's own cadence.
-            assertThat(numRows).hasSize(30).allSatisfy(n -> assertThat(n).isLessThan(rows));
+            assertThat(numRows).hasSize(20).allSatisfy(n -> assertThat(n).isLessThan(rows));
             assertThat(numRows.subList(0, numRows.size() - 1))
-                    .allSatisfy(n -> assertThat(n).isEqualTo(171L));
-            assertThat(numRows.getLast()).isEqualTo(41L);
+                    .allSatisfy(n -> assertThat(n).isEqualTo(256L));
+            assertThat(numRows.getLast()).isEqualTo(136L);
         }
     }
 

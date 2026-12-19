@@ -43,7 +43,7 @@ final class BinaryChunkValues extends ChunkValues {
     private final Integer typeLength; // null for BYTE_ARRAY, the fixed width for FIXED_LEN_BYTE_ARRAY
 
     private BinaryColumnSource source;
-    private int size;
+    private int end;
     private int windowBase;
     private int windowLength;
 
@@ -65,9 +65,9 @@ final class BinaryChunkValues extends ChunkValues {
     }
 
     @Override
-    void reset(ColumnSource source) {
+    void reset(ColumnSource source, int end) {
         this.source = (BinaryColumnSource) source;
-        this.size = source.size();
+        this.end = end;
         this.windowBase = 0;
         this.windowLength = 0;
     }
@@ -75,7 +75,7 @@ final class BinaryChunkValues extends ChunkValues {
     private byte[] valueAt(int index) {
         if (index >= windowBase + windowLength) {
             windowBase = index;
-            windowLength = Math.min(window.length, size - index);
+            windowLength = Math.min(window.length, end - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
         return window[index - windowBase];

@@ -151,12 +151,12 @@ abstract class ChunkValues {
         return capacity;
     }
 
-    /// Rejects a run `[from, from + count)` that passes the `size` values of the bound source, which
+    /// Rejects a run `[from, from + count)` that passes the `end` the source was bound with, which
     /// a subclass taking the run a window at a time would otherwise never finish.
-    static void checkRun(int from, int count, int size) {
-        if (from + count > size) {
+    static void checkRun(int from, int count, int end) {
+        if (from + count > end) {
             throw new IllegalStateException(
-                    "Run [" + from + ", " + (from + count) + ") passes the " + size + " values of its source");
+                    "Run [" + from + ", " + (from + count) + ") passes the bound end " + end);
         }
     }
 
@@ -183,9 +183,11 @@ abstract class ChunkValues {
     private static final int MIN_BUFFER_VALUES = 512;
     private static final int MAX_BUFFER_VALUES = 1 << 16;
 
-    /// Rebinds to a new batch's source and resets the value read window. The dictionary and
-    /// statistics persist across the batches of one column chunk.
-    abstract void reset(ColumnSource source);
+    /// Rebinds to a new batch's source and resets the value read window. Until the next call, only
+    /// values below `end` are read, and the window refills no further than that: a slice of a few
+    /// records copies a few values, not a window's worth. The dictionary and statistics persist
+    /// across the batches of one column chunk.
+    abstract void reset(ColumnSource source, int end);
 
     /// Starts a new column chunk: the dictionary and statistics begin again, and the value store
     /// is emptied while keeping the capacity it grew to, so the next row group reuses the buffers
@@ -370,8 +372,8 @@ abstract class ChunkValues {
     }
 
     /// What a new entry costs each dictionary, mirroring the tables charged in `retainedBytes()`.
-    static final long INT_DICTIONARY_BYTES_PER_ENTRY = Integer.BYTES + 2L * (Integer.BYTES + Integer.BYTES);
-    static final long LONG_DICTIONARY_BYTES_PER_ENTRY = Long.BYTES + 2L * (Long.BYTES + Integer.BYTES);
+    static final long INT_DICTIONARY_BYTES_PER_ENTRY = Integer.BYTES + 2L * Integer.BYTES;
+    static final long LONG_DICTIONARY_BYTES_PER_ENTRY = Long.BYTES + 2L * Integer.BYTES;
     /// A binary entry's fixed part: the `byte[]` header, the value array's reference, and the
     /// table slots. Its content is read from the batch and added to this.
     static final long BINARY_DICTIONARY_BYTES_PER_ENTRY = 16 + 4 + 2L * (Integer.BYTES + Integer.BYTES);
