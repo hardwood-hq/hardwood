@@ -61,11 +61,18 @@ public enum BatchValueForm {
         return widensFloat16 && isFloat16(column) ? FLOAT : of(column.type());
     }
 
-    /// Whether `column` holds `FLOAT16` values: a `FIXED_LEN_BYTE_ARRAY(2)` annotated `FLOAT16`.
+    /// Whether `column` holds `FLOAT16` values. See [#isFloat16(LogicalType)].
     public static boolean isFloat16(ColumnSchema column) {
-        return column.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY
-                && column.logicalType() instanceof LogicalType.Float16Type
-                && column.typeLength() != null && column.typeLength() == 2;
+        return isFloat16(column.logicalType());
+    }
+
+    /// Whether a column annotated `logicalType` holds `FLOAT16` values: a
+    /// `FIXED_LEN_BYTE_ARRAY(2)` annotated `FLOAT16`. The annotation alone decides, because a schema
+    /// keeps a `FLOAT16` annotation only on a column of that physical type and width; one it
+    /// cannot carry is dropped where the schema is built
+    /// ([dev.hardwood.internal.schema.UnreadableAnnotations]).
+    public static boolean isFloat16(LogicalType logicalType) {
+        return logicalType instanceof LogicalType.Float16Type;
     }
 
     /// The form the values of a column of physical type `type` take in a batch.

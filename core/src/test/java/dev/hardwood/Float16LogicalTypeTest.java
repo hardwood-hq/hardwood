@@ -78,13 +78,12 @@ class Float16LogicalTypeTest {
     @Test
     void testGetFloatReturnsDecodedValuesForFloat16Column() {
         assertThat(values).hasSize(7);
-        assertThat(values.get(0)).isEqualTo(0.0f);
-        assertThat(values.get(1)).isEqualTo(1.0f);
-        assertThat(values.get(2)).isEqualTo(-1.5f);
-        assertThat(values.get(3)).isEqualTo(65504.0f);
-        assertThat(values.get(4)).isEqualTo(Float.POSITIVE_INFINITY);
-        assertThat(values.get(5)).isNotNull();
-        assertThat(Float.isNaN(values.get(5))).isTrue();
+        assertThat(bits(values.get(0))).isEqualTo(widened(0x0000));
+        assertThat(bits(values.get(1))).isEqualTo(widened(0x3C00));
+        assertThat(bits(values.get(2))).isEqualTo(widened(0xBE00));
+        assertThat(bits(values.get(3))).isEqualTo(widened(0x7BFF));
+        assertThat(bits(values.get(4))).isEqualTo(widened(0x7C00));
+        assertThat(bits(values.get(5))).isEqualTo(widened(0x7E00));
         assertThat(values.get(6)).isNull();
     }
 
@@ -93,7 +92,7 @@ class Float16LogicalTypeTest {
         try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(FILE));
              RowReader rowReader = fileReader.rowReader()) {
             rowReader.next();
-            assertThat(rowReader.getFloat(halfIdx)).isEqualTo(0.0f);
+            assertThat(Float.floatToRawIntBits(rowReader.getFloat(halfIdx))).isEqualTo(widened(0x0000));
         }
     }
 
@@ -155,11 +154,22 @@ class Float16LogicalTypeTest {
             }
         }
         assertThat(filtered).hasSize(4);
-        assertThat(filtered.get(0)).isEqualTo(65504.0f);
-        assertThat(filtered.get(1)).isEqualTo(Float.POSITIVE_INFINITY);
-        assertThat(filtered.get(2)).isNotNull();
-        assertThat(Float.isNaN(filtered.get(2))).isTrue();
+        assertThat(bits(filtered.get(0))).isEqualTo(widened(0x7BFF));
+        assertThat(bits(filtered.get(1))).isEqualTo(widened(0x7C00));
+        assertThat(bits(filtered.get(2))).isEqualTo(widened(0x7E00));
         assertThat(filtered.get(3)).isNull();
+    }
+
+    /// The raw bits of a non-null value read, so that a test tells a signed zero and each `NaN`
+    /// apart.
+    private static int bits(Float value) {
+        assertThat(value).isNotNull();
+        return Float.floatToRawIntBits(value);
+    }
+
+    /// The raw bits of the float the half `half` widens to.
+    private static int widened(int half) {
+        return Float.floatToRawIntBits(Float.float16ToFloat((short) half));
     }
 
     /// Byte 189 is the `LogicalType` union variant on `duration`, a `FIXED_LEN_BYTE_ARRAY(12)`
