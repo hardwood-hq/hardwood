@@ -19,6 +19,7 @@ import dev.hardwood.Validity;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
 import dev.hardwood.row.PqMap;
+import dev.hardwood.row.PqVariant;
 import dev.hardwood.writer.ColumnBatch;
 import dev.hardwood.writer.ListBuilder;
 import dev.hardwood.writer.MapBuilder;
@@ -337,6 +338,12 @@ final class RowMapNode extends RowRepeatedNode implements MapBuilder, MapBuilder
     }
 
     @Override
+    public MapBuilder setVariantValue(PqVariant v) {
+        writeVariant(startValue("setVariantValue"), "setVariantValue", v);
+        return valueStaged();
+    }
+
+    @Override
     public MapBuilder setNullValue() {
         startValue("setNullValue").appendNullInstance();
         return valueStaged();
@@ -448,8 +455,20 @@ final class RowMapNode extends RowRepeatedNode implements MapBuilder, MapBuilder
         }
     }
 
+    private static void writeVariant(RowNode node, String verb, PqVariant variant) {
+        if (!(node instanceof RowStructNode group) || !group.isVariant()) {
+            throw wrongVerb(node, verb, "a VARIANT group");
+        }
+        if (variant == null) {
+            group.appendNullInstance();
+        }
+        else {
+            group.writeVariant(variant);
+        }
+    }
+
     private void fillStruct(RowNode node, String verb, Consumer<StructBuilder> filler) {
-        if (!(node instanceof RowStructNode struct) || struct.isFile()) {
+        if (!(node instanceof RowStructNode struct) || struct.isFile() || struct.isVariant()) {
             throw wrongVerb(node, verb, "a struct group");
         }
         struct.beginScope();
