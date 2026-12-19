@@ -189,7 +189,8 @@ final class PqListImpl implements PqList {
         if (!(elementSchema instanceof SchemaNode.PrimitiveNode leaf)) {
             throw new IllegalArgumentException(ExceptionContext.filePrefix(batch.fileName)
                     + "The element of list '" + listDesc.schema().name()
-                    + "' is a group, which cannot be read as " + wanted);
+                    + "' is a group, which cannot be read as " + wanted
+                    + "; read it with " + groupView((SchemaNode.GroupNode) elementSchema));
         }
         return leaf;
     }
@@ -198,7 +199,22 @@ final class PqListImpl implements PqList {
         return new IllegalArgumentException(ExceptionContext.filePrefix(batch.fileName)
                 + "The element of list '" + listDesc.schema().name() + "' is " + leaf.type()
                 + (leaf.logicalType() == null ? "" : " annotated " + leaf.logicalType())
-                + ", which cannot be read as " + wanted);
+                + ", which cannot be read as " + wanted
+                + "; read it with " + LogicalAccessorKind.Surface.LIST_VIEW.accessor(leaf.type(), leaf.logicalType()));
+    }
+
+    /// The view that reads elements of the group `group`.
+    private static String groupView(SchemaNode.GroupNode group) {
+        if (group.isList()) {
+            return "lists()";
+        }
+        if (group.isMap()) {
+            return "maps()";
+        }
+        if (group.isVariant()) {
+            return "variants()";
+        }
+        return group.isFile() ? "files()" : "structs()";
     }
 
     // ==================== Object Type Accessors ====================
@@ -206,7 +222,8 @@ final class PqListImpl implements PqList {
     @Override
     public List<String> strings() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireText(batch.fileName, primitiveViewElement("a string"));
+        LogicalAccessorKind.requireText(batch.fileName, primitiveViewElement("a string"),
+                LogicalAccessorKind.Surface.LIST_VIEW);
         return new LeafList<>(pos -> batch.getString(projCol, pos));
     }
 
@@ -220,7 +237,8 @@ final class PqListImpl implements PqList {
     @Override
     public List<LocalDate> dates() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireDate(batch.fileName, primitiveViewElement("a date"));
+        LogicalAccessorKind.requireDate(batch.fileName, primitiveViewElement("a date"),
+                LogicalAccessorKind.Surface.LIST_VIEW);
         return new LeafList<>(pos -> LeafDecoder.dateAt(batch.values[projCol], pos));
     }
 
@@ -268,14 +286,16 @@ final class PqListImpl implements PqList {
     @Override
     public List<UUID> uuids() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireUuid(batch.fileName, primitiveViewElement("a UUID"));
+        LogicalAccessorKind.requireUuid(batch.fileName, primitiveViewElement("a UUID"),
+                LogicalAccessorKind.Surface.LIST_VIEW);
         return new LeafList<>(pos -> LeafDecoder.uuidAt(batch.values[projCol], pos));
     }
 
     @Override
     public List<PqInterval> intervals() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireInterval(batch.fileName, primitiveViewElement("an interval"));
+        LogicalAccessorKind.requireInterval(batch.fileName, primitiveViewElement("an interval"),
+                LogicalAccessorKind.Surface.LIST_VIEW);
         return new LeafList<>(pos -> LeafDecoder.intervalAt(batch.values[projCol], pos));
     }
 

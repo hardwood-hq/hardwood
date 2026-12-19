@@ -98,7 +98,7 @@ An accessor asked for a type its column does not hold fails; how it fails depend
 | `getString` | `requireText` | `TextColumns.holdsText` |
 | `getFloat` on a non-`FLOAT` column | `requireFloat16` | `FLOAT16` |
 
-Each rejection is an `IllegalArgumentException` carrying the file name and naming the column, its physical type and its annotation.
+Each rejection is an `IllegalArgumentException` carrying the file name and naming the column, its physical type and its annotation; it also names the accessor of the called one's family that reads the column (`LogicalAccessorKind.Surface`).
 
 **Timestamp kind.** `getTimestamp` and `getLocalTimestamp` ask `TimestampAccessorKind.require`, which rejects the other `isAdjustedToUTC` kind with `IllegalStateException` naming the column and the flag it has. It treats an unannotated leaf as the UTC-adjusted legacy `INT96` kind and lets a non-`TIMESTAMP` annotation through to the cast. `RowReaderImpl`, `PqStructImpl`, `PqMapImpl` and `PqListImpl` all go through it, so the message is the same everywhere; the filter resolver uses its `describe` wording for the same columns.
 

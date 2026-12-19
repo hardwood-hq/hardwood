@@ -154,21 +154,22 @@ class NestedLogicalAccessorsTest {
             assertThatThrownBy(rows.getList("plain_ints")::dates)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_logical_accessors.parquet] Column 'element' is INT32,"
-                            + " which cannot be read as a date");
+                            + " which cannot be read as a date; read it with ints()");
             assertThatThrownBy(rows.getList("dec_flba")::uuids)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_logical_accessors.parquet] Column 'element' is"
                             + " FIXED_LEN_BYTE_ARRAY annotated DECIMAL(20, 4),"
-                            + " which cannot be read as a UUID");
+                            + " which cannot be read as a UUID; read it with decimals()");
             assertThatThrownBy(rows.getList("uuids")::intervals)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_logical_accessors.parquet] Column 'element' is"
                             + " FIXED_LEN_BYTE_ARRAY annotated UUID,"
-                            + " which cannot be read as an interval");
+                            + " which cannot be read as an interval; read it with uuids()");
             assertThatThrownBy(entry(rows.getMap("uuid_map"))::getDateValue)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_logical_accessors.parquet] Column 'value' is"
-                            + " FIXED_LEN_BYTE_ARRAY annotated UUID, which cannot be read as a date");
+                            + " FIXED_LEN_BYTE_ARRAY annotated UUID, which cannot be read as a date"
+                            + "; read it with getUuidValue");
         }
     }
 
@@ -205,11 +206,12 @@ class NestedLogicalAccessorsTest {
             assertThatThrownBy(() -> s.getDate("a_int"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[wide_struct_test.parquet] Column 'a_int' is INT32,"
-                            + " which cannot be read as a date");
+                            + " which cannot be read as a date; read it with getInt");
             assertThatThrownBy(() -> s.getDate("i_time"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[wide_struct_test.parquet] Column 'i_time' is"
-                            + " INT32 annotated TIME(MILLIS, local), which cannot be read as a date");
+                            + " INT32 annotated TIME(MILLIS, local), which cannot be read as a date"
+                            + "; read it with getTime");
             // getDecimal is #971's population — it fails on its own annotation cast.
             assertThatThrownBy(() -> s.getDecimal("a_int"))
                     .isInstanceOf(NullPointerException.class);

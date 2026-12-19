@@ -251,8 +251,8 @@ NaN or infinite element as stored.
 writers used for text before the annotation existed. On any other column — a `DECIMAL`, a
 `UUID`, an `INTERVAL`, a `FLOAT16`, a `BSON`, a `GEOMETRY` or `GEOGRAPHY`, an `INT96`, a
 fixed-width `FIXED_LEN_BYTE_ARRAY`, or a column not held as bytes at all — it throws
-`IllegalArgumentException` naming the column and its type; read those through `getBinary` or the
-accessor for their annotation.
+`IllegalArgumentException` naming the column, its type and the accessor of the same kind that reads
+it, such as `getUuid`, `getUuidValue` or `uuids()` for a `UUID`.
 
 The same columns are the ones a `String` filter literal applies to; see
 [Query Controls](query-controls.md#binary-columns). The rule holds for every string accessor:

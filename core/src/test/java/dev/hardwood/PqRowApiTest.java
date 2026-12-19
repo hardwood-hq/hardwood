@@ -484,7 +484,8 @@ public class PqRowApiTest {
             assertThatThrownBy(intervals::dates)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[typed_accessors_issue_445.parquet] Column 'element' is"
-                            + " FIXED_LEN_BYTE_ARRAY annotated INTERVAL, which cannot be read as a date");
+                            + " FIXED_LEN_BYTE_ARRAY annotated INTERVAL, which cannot be read as a date"
+                            + "; read it with intervals()");
         }
     }
 

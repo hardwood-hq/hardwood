@@ -112,8 +112,9 @@ public final class LeafDecoder {
 
     // ==================== Typed reads on the nested path ====================
 
-    static LocalDate readDate(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
-        LogicalAccessorKind.requireDate(batch.fileName, leaf);
+    static LocalDate readDate(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf,
+            LogicalAccessorKind.Surface surface) {
+        LogicalAccessorKind.requireDate(batch.fileName, leaf, surface);
         return dateAt(batch.values[projCol], idx);
     }
 
@@ -139,18 +140,21 @@ public final class LeafDecoder {
 
     /// The text a leaf holds, once [LogicalAccessorKind] has established that its stored
     /// bytes are the UTF-8 encoding of a string rather than a payload read as something else.
-    static String readString(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
-        LogicalAccessorKind.requireText(batch.fileName, leaf);
+    static String readString(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf,
+            LogicalAccessorKind.Surface surface) {
+        LogicalAccessorKind.requireText(batch.fileName, leaf, surface);
         return batch.getString(projCol, idx);
     }
 
-    static UUID readUuid(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
-        LogicalAccessorKind.requireUuid(batch.fileName, leaf);
+    static UUID readUuid(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf,
+            LogicalAccessorKind.Surface surface) {
+        LogicalAccessorKind.requireUuid(batch.fileName, leaf, surface);
         return uuidAt(batch.values[projCol], idx);
     }
 
-    static PqInterval readInterval(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
-        LogicalAccessorKind.requireInterval(batch.fileName, leaf);
+    static PqInterval readInterval(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf,
+            LogicalAccessorKind.Surface surface) {
+        LogicalAccessorKind.requireInterval(batch.fileName, leaf, surface);
         return intervalAt(batch.values[projCol], idx);
     }
 

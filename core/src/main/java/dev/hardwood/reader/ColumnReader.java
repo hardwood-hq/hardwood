@@ -430,7 +430,8 @@ public class ColumnReader implements Closeable {
         if (cachedStrings != null) {
             return cachedStrings;
         }
-        LogicalAccessorKind.requireText(currentFileName, column.name(), column.type(), column.logicalType());
+        LogicalAccessorKind.requireText(currentFileName, column.name(), column.type(), column.logicalType(),
+                LogicalAccessorKind.Surface.COLUMN);
         BinaryBatchValues bbv = realLeafBinary();
         int n = getValueCount();
         Validity validity = getLeafValidity();

@@ -52,7 +52,8 @@ public final class BinaryDictionary implements ColumnDictionary {
     /// @throws IllegalArgumentException if the column does not hold text
     /// @throws IndexOutOfBoundsException if `entry` is not in `[0, size())`
     public String getString(int entry) {
-        LogicalAccessorKind.requireText(fileName, column.name(), column.type(), column.logicalType());
+        LogicalAccessorKind.requireText(fileName, column.name(), column.type(), column.logicalType(),
+                LogicalAccessorKind.Surface.DICTIONARY);
         checkEntry(entry);
         return dictionary.internedString(entry);
     }

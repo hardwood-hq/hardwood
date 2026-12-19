@@ -55,6 +55,16 @@ class PrimitiveListViewsTest {
                     inner -> inner.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
             .list("items", RepetitionType.OPTIONAL, e -> e.struct(RepetitionType.OPTIONAL,
                     s -> s.primitive("a", PhysicalType.INT32, RepetitionType.OPTIONAL)))
+            .list("maps", RepetitionType.OPTIONAL, e -> e.map(RepetitionType.OPTIONAL,
+                    k -> k.primitive(LogicalType.string()),
+                    v -> v.primitive(PhysicalType.INT32, RepetitionType.OPTIONAL)))
+            .list("vectors", RepetitionType.OPTIONAL, e -> e.finiteVector(RepetitionType.OPTIONAL, 2,
+                    v -> v.primitive(PhysicalType.FLOAT)))
+            .list("files", RepetitionType.OPTIONAL, e -> e.file(RepetitionType.OPTIONAL))
+            .list("localStamps", RepetitionType.OPTIONAL, e -> e.primitive(
+                    LogicalType.timestamp(false, LogicalType.TimeUnit.MICROS), RepetitionType.OPTIONAL))
+            .list("times", RepetitionType.OPTIONAL, e -> e.primitive(
+                    LogicalType.time(false, LogicalType.TimeUnit.MICROS), RepetitionType.OPTIONAL))
             .build();
 
     @Test
@@ -168,24 +178,28 @@ class PrimitiveListViewsTest {
             PqList ints = rows.getList("ints");
             assertThatThrownBy(ints::longs)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'ints' is INT32, which cannot be read as a long");
+                    .hasMessage("[<memory>] The element of list 'ints' is INT32, which cannot be read as a long"
+                            + "; read it with ints()");
             assertThatThrownBy(ints::floats)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'ints' is INT32, which cannot be read as a float");
+                    .hasMessage("[<memory>] The element of list 'ints' is INT32, which cannot be read as a float"
+                            + "; read it with ints()");
             assertThatThrownBy(ints::doubles)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'ints' is INT32, which cannot be read as a double");
+                    .hasMessage("[<memory>] The element of list 'ints' is INT32, which cannot be read as a double"
+                            + "; read it with ints()");
             assertThatThrownBy(ints::booleans)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'ints' is INT32, which cannot be read as a boolean");
+                    .hasMessage("[<memory>] The element of list 'ints' is INT32, which cannot be read as a boolean"
+                            + "; read it with ints()");
             assertThatThrownBy(rows.getList("fixed2")::floats)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[<memory>] The element of list 'fixed2' is FIXED_LEN_BYTE_ARRAY, "
-                            + "which cannot be read as a float");
+                            + "which cannot be read as a float; read it with binaries()");
             assertThatThrownBy(rows.getList("names")::floats)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[<memory>] The element of list 'names' is BYTE_ARRAY annotated STRING, "
-                            + "which cannot be read as a float");
+                            + "which cannot be read as a float; read it with strings()");
         });
     }
 
@@ -203,24 +217,28 @@ class PrimitiveListViewsTest {
             PqList matrix = rows.getList("matrix");
             assertThatThrownBy(matrix::ints)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'matrix' is a group, which cannot be read as an int");
+                    .hasMessage("[<memory>] The element of list 'matrix' is a group, which cannot be read as an int"
+                            + "; read it with lists()");
             assertThatThrownBy(rows.getList("items")::ints)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'items' is a group, which cannot be read as an int");
+                    .hasMessage("[<memory>] The element of list 'items' is a group, which cannot be read as an int"
+                            + "; read it with structs()");
             assertThatThrownBy(rows.getList("items")::booleans)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[<memory>] The element of list 'items' is a group, "
-                            + "which cannot be read as a boolean");
+                            + "which cannot be read as a boolean; read it with structs()");
             assertThatThrownBy(matrix::binaries)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'matrix' is a group, which cannot be read as bytes");
+                    .hasMessage("[<memory>] The element of list 'matrix' is a group, which cannot be read as bytes"
+                            + "; read it with lists()");
             assertThatThrownBy(rows.getList("items")::strings)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[<memory>] The element of list 'items' is a group, "
-                            + "which cannot be read as a string");
+                            + "which cannot be read as a string; read it with structs()");
             assertThatThrownBy(rows.getList("items")::dates)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'items' is a group, which cannot be read as a date");
+                    .hasMessage("[<memory>] The element of list 'items' is a group, which cannot be read as a date"
+                            + "; read it with structs()");
             PqIntList inner = matrix.lists().get(1).ints();
             assertThat(inner.toArray()).containsExactly(3, 4, 5);
         });
@@ -236,6 +254,47 @@ class PrimitiveListViewsTest {
     }
 
     /// Writes one row through `filler` and runs `check` on it.
+    /// The view a refusal names for a group element follows the group's kind: a `FINITE_VECTOR`
+    /// is a list, and a `FILE` group is a file rather than the struct its children make it.
+    @Test
+    void aGroupElementRefusalNamesTheViewOfItsKind() throws IOException {
+        read(row -> row.setList("maps", l -> { }).setList("vectors", l -> { }).setList("files", l -> { }), rows -> {
+            assertThatThrownBy(rows.getList("maps")::ints)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[<memory>] The element of list 'maps' is a group, which cannot be read as an int"
+                            + "; read it with maps()");
+            assertThatThrownBy(rows.getList("vectors")::ints)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[<memory>] The element of list 'vectors' is a group, which cannot be read as an int"
+                            + "; read it with lists()");
+            assertThatThrownBy(rows.getList("files")::ints)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[<memory>] The element of list 'files' is a group, which cannot be read as an int"
+                            + "; read it with files()");
+        });
+    }
+
+    /// A refusal names the view of an element's annotation, a two-word one included.
+    @Test
+    void aRefusalNamesTheViewOfTheElementsAnnotation() throws IOException {
+        read(row -> row.setList("stamps", l -> { }).setList("localStamps", l -> { }).setList("times", l -> { }),
+                rows -> {
+            assertThatThrownBy(rows.getList("stamps")::ints)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[<memory>] The element of list 'stamps' is INT64 annotated TIMESTAMP(MICROS, UTC),"
+                            + " which cannot be read as an int; read it with timestamps()");
+            assertThatThrownBy(rows.getList("localStamps")::ints)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[<memory>] The element of list 'localStamps' is INT64 annotated"
+                            + " TIMESTAMP(MICROS, local), which cannot be read as an int"
+                            + "; read it with localTimestamps()");
+            assertThatThrownBy(rows.getList("times")::ints)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[<memory>] The element of list 'times' is INT64 annotated TIME(MICROS, local),"
+                            + " which cannot be read as an int; read it with times()");
+        });
+    }
+
     private static void read(Consumer<StructBuilder> filler, RowCheck check) throws IOException {
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, SCHEMA)) {

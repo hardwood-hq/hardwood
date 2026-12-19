@@ -47,7 +47,10 @@ outside that, because no cast on their way to the value can fail. A `DATE`, a ba
 which is 12 bytes and so reads as an `INTERVAL`. Every byte column decodes to some text, and `getFloat` reads any byte column that is not a
 `FLOAT` two bytes at a time. Each of the five checks the annotation
 first (`LogicalAccessorKind`), since what it buys is not a better exception but the only one
-there is.
+there is. Its rejection names the accessor of the called one's family that reads the column, as
+`RowReaderImpl`'s primitive accessors do: `getUuid` on `RowReader` and `PqStruct`, `getUuidValue`
+on a map value, `uuids()` on a list view, and the column reader's and dictionary's own accessors
+on those (`LogicalAccessorKind.Surface`).
 
 ## Null arguments
 
