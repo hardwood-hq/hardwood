@@ -206,7 +206,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
                 ColumnSchema col = fileSchema.getColumn(primitive.columnIndex());
                 fieldOfColumn[payload.toProjectedIndex(primitive.columnIndex())] = field;
                 columnSchemas[field] = col;
-                forms[field] = BatchValueForm.of(col, true);
+                forms[field] = BatchValueForm.ofRead(col);
                 kinds[field] = LeafKind.of(col);
                 textColumns[field] = TextColumns.holdsText(col.type(), col.logicalType());
             }

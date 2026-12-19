@@ -186,7 +186,7 @@ class DictionaryNullViewsTest {
             flat.add(null);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context, ColumnProjection.columns("s"),
                     null, 0);
-            try (ReadEngine engine = prepared.start(flat, false, false, BATCH, BATCH,
+            try (ReadEngine engine = prepared.start(flat, false, BATCH, BATCH,
                     List.of(exchange), new ColumnBatchMatcher[]{ null })) {
                 List<FlatColumnBatch> batches = new ArrayList<>();
                 FlatColumnBatch batch;
@@ -210,7 +210,7 @@ class DictionaryNullViewsTest {
             BatchExchange exchange = BatchExchange.detachingNested(column.name(), BATCH);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context,
                     ignored -> ReadProjection.of(decoded), null, 0);
-            try (ReadEngine engine = prepared.start(List.of(layers), true, false, BATCH, BATCH, List.of(exchange), null)) {
+            try (ReadEngine engine = prepared.start(List.of(layers), true, BATCH, BATCH, List.of(exchange), null)) {
                 List<NestedColumnBatch> batches = new ArrayList<>();
                 NestedColumnBatch batch;
                 while ((batch = (NestedColumnBatch) exchange.poll()) != null && batch.recordCount > 0) {

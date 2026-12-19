@@ -14,6 +14,7 @@ import java.util.Arrays;
 import dev.hardwood.Experimental;
 import dev.hardwood.Validity;
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
@@ -109,6 +110,7 @@ public class ColumnReader implements Closeable {
     private BinaryDictionary lastBinaryDictionary;
     private byte[][] cachedBinaries;
     private String[] cachedStrings;
+    private BinaryBatchValues cachedFloat16Bytes;
 
     // File name from the current batch — used for exception enrichment
     private String currentFileName;
@@ -204,6 +206,7 @@ public class ColumnReader implements Closeable {
         cachedBinaryDictionary = null;
         cachedBinaries = null;
         cachedStrings = null;
+        cachedFloat16Bytes = null;
     }
 
     /// Number of top-level records in the current batch.
@@ -301,6 +304,10 @@ public class ColumnReader implements Closeable {
         return a;
     }
 
+    /// The values of a `FLOAT` column, or of a `FIXED_LEN_BYTE_ARRAY(2)` column annotated
+    /// `FLOAT16`, each of whose values is widened to `float`.
+    ///
+    /// @throws IllegalStateException if the column is neither a `FLOAT` nor a `FLOAT16` column
     public float[] getFloats() {
         checkBatchAvailable();
         Object values = realLeafValues();
@@ -352,7 +359,8 @@ public class ColumnReader implements Closeable {
     /// batch holding the switch and the rest of that row group. Read such a batch through
     /// the value accessors. A batch never draws on two dictionaries: a read that includes
     /// a binary column ends its batches at row-group boundaries. Dictionary ids are exposed for `BYTE_ARRAY`,
-    /// `FIXED_LEN_BYTE_ARRAY` and `INT96` columns; for any other column this returns `null`.
+    /// `FIXED_LEN_BYTE_ARRAY` and `INT96` columns; for any other column, a `FLOAT16` one included, which
+    /// the read holds as floats, this returns `null`.
     public int[] getDictionaryIds() {
         checkBatchAvailable();
         if (!hasBinaryLeaf()) {
@@ -556,13 +564,18 @@ public class ColumnReader implements Closeable {
     }
 
     private boolean hasBinaryLeaf() {
-        return BatchValueForm.of(column).isBinary();
+        return BatchValueForm.ofRead(column).isBinary();
     }
 
     /// Resolves the dictionary view of the current batch: ids only when every non-null
     /// value has one.
     private void ensureDictionary() {
         if (dictionaryResolved) {
+            return;
+        }
+        if (BatchValueForm.isFloat16(column)) {
+            // held as floats: no dictionary view, and no need to rebuild the bytes to find that out
+            dictionaryResolved = true;
             return;
         }
         BinaryBatchValues bbv = realLeafBinary();
@@ -593,13 +606,46 @@ public class ColumnReader implements Closeable {
         return false;
     }
 
-    /// The current batch's varlength leaf values, after any nested compaction.
+    /// The current batch's varlength leaf values, after any nested compaction: of a `FLOAT16`
+    /// column, which the batch holds widened to floats, the two bytes each value is stored as.
     private BinaryBatchValues realLeafBinary() {
         Object leaf = nested ? realLeafValues() : currentFlatBatch.values;
-        if (!(leaf instanceof BinaryBatchValues bbv)) {
-            throw typeMismatch("byte[]");
+        if (leaf instanceof BinaryBatchValues bbv) {
+            return bbv;
         }
-        return bbv;
+        if (leaf instanceof float[] && BatchValueForm.isFloat16(column)) {
+            return float16Bytes();
+        }
+        throw typeMismatch("byte[]");
+    }
+
+    /// The stored bytes of the current batch's `FLOAT16` values, rebuilt once per batch from the
+    /// floats they widen to, which give back each half's bits ([LogicalTypeConverter#float16Bits]).
+    /// A null value's range is empty.
+    private BinaryBatchValues float16Bytes() {
+        if (cachedFloat16Bytes != null) {
+            return cachedFloat16Bytes;
+        }
+        float[] floats = (float[]) realLeafValues();
+        Validity validity = getLeafValidity();
+        boolean anyNull = validity.hasNulls();
+        byte[] bytes = new byte[floats.length * Short.BYTES];
+        int[] starts = new int[floats.length];
+        int[] ends = new int[floats.length];
+        for (int i = 0; i < floats.length; i++) {
+            int start = i * Short.BYTES;
+            starts[i] = start;
+            if (anyNull && validity.isNull(i)) {
+                ends[i] = start;
+                continue;
+            }
+            short bits = LogicalTypeConverter.float16Bits(floats[i]);
+            bytes[start] = (byte) bits;
+            bytes[start + 1] = (byte) (bits >> 8);
+            ends[i] = start + Short.BYTES;
+        }
+        cachedFloat16Bytes = new BinaryBatchValues(bytes, starts, ends);
+        return cachedFloat16Bytes;
     }
 
     /// The per-batch [BinaryBatchValues] is sized to the read's batch

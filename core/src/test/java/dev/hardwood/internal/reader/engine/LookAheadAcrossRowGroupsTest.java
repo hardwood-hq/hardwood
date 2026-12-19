@@ -61,7 +61,7 @@ class LookAheadAcrossRowGroupsTest {
                 FilterPredicate.lt("t", 25_010L));
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2);
              ReadEngine engine = ReadEngines.prepared(List.of(file), context, ColumnProjection.all(), filter, 0)
-                     .start(layers, false, false, BATCH_SIZE, BATCH_SIZE, List.of(exchange), null)) {
+                     .start(layers, false, BATCH_SIZE, BATCH_SIZE, List.of(exchange), null)) {
             engine.awaitQuiescent();
 
             assertThat(engine.batchedSequence()).isGreaterThanOrEqualTo(6L * ROW_GROUP_ROWS);

@@ -230,9 +230,8 @@ public final class LeafDecoder {
         return ((BinaryBatchValues) values).intervalAt(idx);
     }
 
-    /// The float a `FLOAT` or `FLOAT16` leaf holds: from the `float[]` a `FLOAT` and, in a row read,
-    /// a `FLOAT16` are held in, or from a `FLOAT16`'s stored bytes where a column read's record
-    /// filter reads it. The caller has established that the leaf is one of the two, through
+    /// The float a `FLOAT` or `FLOAT16` leaf holds: from the `float[]` a read holds either in, or
+    /// from a `FLOAT16`'s stored bytes where a stored value is decoded ([#decodeStored]). The caller has established that the leaf is one of the two, through
     /// [LogicalAccessorKind#requireFloat16] or, for a list, through the element check of
     /// `PqListImpl.floats()`.
     static float floatAt(Object values, int idx) {

@@ -340,7 +340,10 @@ your application.
 type) and decodes the 2-byte IEEE 754 half-precision payload to a single-precision `float`. The
 widening is lossless — half-precision NaN, ±Infinity, and signed zero round-trip cleanly, and the
 original NaN bit pattern is preserved (the Parquet spec does not canonicalize NaNs on write). Use
-`Float.isNaN(value)` for NaN checks rather than equality.
+`Float.isNaN(value)` for NaN checks rather than equality. `PqList.floats()` and
+`ColumnReader.getFloats()` widen a `FLOAT16` the same way, while `getBinary`,
+`ColumnReader.getBinaryValues()` and `ColumnReader.getBinaries()` return its two stored bytes.
+`ColumnReader.getDictionaryIds()` and `getBinaryDictionary()` return `null` for a `FLOAT16` column.
 
 ## Timestamps over FIXED_LEN_BYTE_ARRAY(12)
 
