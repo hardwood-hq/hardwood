@@ -41,12 +41,12 @@ The buffer grows with the file, so no size has to be given up front; the length 
 
 The file is complete only after the writer is closed, and `buffer()` throws `IllegalStateException` before that, or if the destination was discarded.
 
-To write anywhere else, extend `AbstractOutputFile` (`@Experimental`). Its public methods are final: each rejects a call the file's state does not allow with `IllegalStateException`, then calls the protected method that does the work. `position()` counts the bytes `doWrite` accepted, and `length()` returns that count once the file is published. A subclass implements `doWrite` and overrides the other methods it needs; they do nothing by default.
+To write anywhere else, extend `AbstractOutputFile`, which is `@Experimental` to extend. Its public methods are final: each rejects a call the file's state does not allow with `IllegalStateException`, then calls the protected method that does the work. `position()` counts the bytes `doWrite` accepted, and `length()` returns that count once the file is published. A subclass implements `doWrite` and overrides the other methods it needs; they do nothing by default.
 
 | Method | Called by, while the file is open | Does |
 |---|---|---|
 | `doCreate()` | `create()` | Acquires the destination's resources. When it throws, the file is discarded without a call to `doDiscard()`, so it must leave nothing held |
-| `doWrite(ByteBuffer)` | `write` | Appends all of the buffer's remaining bytes; `write` throws `IllegalStateException` if any are left. Required |
+| `doWrite(ByteBuffer)` | `write` | Appends all of the buffer's remaining bytes; `write` throws `IllegalStateException` if any are left. The buffer may be reused once it returns, so bytes kept past the call are copied. Required |
 | `doClose()` | `close()` | Publishes the file. When it throws, `doDiscard()` runs, its failure is attached as suppressed, and the file is discarded |
 | `doDiscard()` | `discard()`, or `close()` when `doClose()` throws | Releases the resources and throws away what was written. It is not called again after it throws, so it releases what it can first |
 
@@ -379,6 +379,8 @@ The row-oriented layer takes physical values through the setter named for the ty
 | any | any | `setValue` | the form `getValue` returns, below |
 
 `ListBuilder` has the same set as `addInt`, `addString`, `addStruct`, `addFile`, `addNull`, …, `addValue`.
+
+A `byte[]` handed to the row writer (`setBinary`, `addBinary`, `addBinaryKey`, `setBinaryValue`, or one of the `setValue` forms) is referenced, not copied. The record stays staged after `writeRow` returns, so do not modify the array until `endRowGroup()` or `close()` returns. The bulk list appends (`addInts`, `addFloats`, …) copy their arrays, which may be reused once the call returns.
 
 `MapBuilder` writes an entry in two calls. An `addXKey` call (`addIntKey`, `addStringKey`, `addStructKey`, `addFileKey`, …, `addKey`) takes the key and returns a `MapBuilder.ValueStage`; one `setXValue` call on it (`setIntValue`, `setStringValue`, `setStructValue`, `setFileValue`, `setNullValue`, …, `setValue`) takes the value and returns the `MapBuilder`. `X` is the same set of types the `StructBuilder` setters take, and `addKey` / `setValue` take the forms `setValue` takes. The key is the first field of the map's `key_value` group and the value the second, whatever their names. A `null` key fails the record.
 

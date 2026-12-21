@@ -17,6 +17,11 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 ### 1.1.0.Final (unreleased)
 
+**API stability:**
+
+- Stable as of 1.1: the row writer (`ParquetFileWriter.create(...)`, `rowWriter()`, `RowWriter`, `StructBuilder`, `ListBuilder`, `MapBuilder`, `RowWriteResult`), `WriterConfig` with `Compression`, `ColumnEncoding`, `DataPageVersion` and `PrecisionLossPolicy`, the `FileSchema` builders, `OutputFile` with `InMemoryOutputFile`, `S3OutputFile`, `ReaderConfig`, `PqBooleanList`, `PqFloatList` and `LogicalType.finiteVector(...)` ([#2176](https://github.com/hardwood-hq/hardwood/issues/2176))
+- `@Experimental` as of 1.1: the column writer (`ParquetFileWriter.columnWriter()`, `ColumnWriter`, all of `ColumnBatch`), extending `AbstractOutputFile`, `ParquetFileReader.getRowGroupIndexes(...)` with `RowGroupIndexes`, and footer caching (`HardwoodContext.builder()`, `MetadataSource`, `ParsedFooter`, `StaleMetadataException`, `InputFile.identity()`), beside `ColumnReader` with its `LayerKind`, `BinaryValues`, `ColumnDictionary` and `BinaryDictionary`, and `Validity`; `ColumnReaders`, the column reader builders and `ParquetFileReader`'s `columnReader(...)`, `buildColumnReader(...)`, `columnReaders(...)` and `buildColumnReaders(...)`, unannotated in 1.0 although they return the experimental readers, are annotated as well ([#2176](https://github.com/hardwood-hq/hardwood/issues/2176))
+
 **Breaking Changes:**
 
 - `PqMap`'s `containsKey`, `getValue(key)` and `getRawValue(key)` take an `Object` key in place of their `String` and `byte[]` overloads and find keys of every type, group keys included, and the new `getEntry(key)` returns the matching entry; calls with a `String`, a `byte[]` or a boxed integer compile and return what they did, but code compiled against an earlier release fails with `NoSuchMethodError` until it is recompiled ([#2166](https://github.com/hardwood-hq/hardwood/issues/2166))

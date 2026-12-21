@@ -10,7 +10,6 @@ package dev.hardwood.writer;
 import java.io.IOException;
 import java.util.function.Consumer;
 
-import dev.hardwood.Experimental;
 import dev.hardwood.internal.writer.RejectedRecordException;
 import dev.hardwood.internal.writer.RowGroupBuffer;
 import dev.hardwood.internal.writer.RowPlan;
@@ -48,9 +47,6 @@ import dev.hardwood.schema.FileSchema;
 /// closing it writes the records still staged here along with the footer.
 /// [ParquetFileWriter#endRowGroup()] ends a row group after the records written so far, staged
 /// ones included.
-///
-/// **This API is [Experimental]:** the shape may change in future releases.
-@Experimental
 public final class RowWriter {
 
     private final ParquetFileWriter writer;

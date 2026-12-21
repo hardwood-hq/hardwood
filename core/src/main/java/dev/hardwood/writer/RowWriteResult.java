@@ -7,16 +7,12 @@
  */
 package dev.hardwood.writer;
 
-import dev.hardwood.Experimental;
 
 /// The outcome of [RowWriter#tryWriteRow]: the record is in the batch, or it was rejected
 /// without failing the writer.
 ///
 /// `Staged` means the record is staged, not that it has been flushed. A later batch write
 /// can still fail the writer.
-///
-/// **This API is [Experimental]:** the shape may change in future releases.
-@Experimental
 public sealed interface RowWriteResult permits RowWriteResult.Staged, RowWriteResult.Rejected {
 
     /// The record is in the batch.

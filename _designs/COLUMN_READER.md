@@ -199,6 +199,6 @@ Tests: `ColumnReaderBatchArrayIdentityTest`. Freshness on the filtered path is u
 - **Caller-provided buffers (#737).** Every batch allocates fresh arrays; a fill-into-caller-buffers contract for zero-allocation reads does not exist.
 - **Logical types (#514).** The accessors return physical values only; logical conversion for columnar consumers is not exposed.
 - **`tail` on the column readers.** The column builders have no `tail`; the row reader's tail plan is single-file and not shared with the column path.
-- **API stability (#522).** `ColumnReader`, `LayerKind` and `Validity` are `@Experimental`.
+- **API stability (#522).** The column reader is `@Experimental` as a whole: `ColumnReader`, `ColumnReaders`, the `ColumnReaderBuilder` and `ColumnReadersBuilder` of `ParquetFileReader` and the methods returning them or the readers, `LayerKind`, `BinaryValues`, `ColumnDictionary`, `BinaryDictionary` and `Validity`.
 - **Per-batch `int` offsets.** Layer offsets and binary views are `int[]`, which bounds one batch to `Integer.MAX_VALUE` leaf values, and one of its binary buffers to as many bytes. They are per batch, so a file larger than that is not affected; a batch beyond it would need a separate API decision.
 - **Compressed leaf shapes.** Leaves are materialised as typed arrays or binary views, with dictionary ids for binary leaves. Primitive dictionary ids and run-end encoded leaves are not part of the public shape.

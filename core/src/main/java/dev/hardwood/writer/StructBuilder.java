@@ -15,7 +15,6 @@ import java.time.LocalTime;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-import dev.hardwood.Experimental;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
 
@@ -57,8 +56,7 @@ import dev.hardwood.row.PqInterval;
 /// The builder is valid only inside the lambda it was passed to. A retained one used while no
 /// scope of its field is open throws [IllegalStateException].
 ///
-/// **This API is [Experimental]:** the shape may change in future releases.
-@Experimental
+/// This interface is not meant to be implemented outside Hardwood.
 public interface StructBuilder {
 
     /// Sets an `INT32` field.
@@ -115,10 +113,12 @@ public interface StructBuilder {
     /// @see #setInt(String, int)
     StructBuilder setString(String name, String value);
 
-    /// Sets a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` field from its bytes, which are
-    /// referenced rather than copied and must not be mutated until the record is written. A
-    /// `FIXED_LEN_BYTE_ARRAY` field requires exactly its declared length, and a `DECIMAL` field
-    /// an unscaled value the declared precision holds. A `null` value sets the field null.
+    /// Sets a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` field from its bytes. The array is
+    /// referenced rather than copied, and the record stays staged after [RowWriter#writeRow]
+    /// returns, so the array must not be mutated until [ParquetFileWriter#endRowGroup()] or
+    /// [ParquetFileWriter#close()] returns. A `FIXED_LEN_BYTE_ARRAY` field requires exactly
+    /// its declared length, and a `DECIMAL` field an unscaled value the declared precision
+    /// holds. A `null` value sets the field null.
     ///
     /// @see #setInt(String, int)
     StructBuilder setBinary(String name, byte[] value);

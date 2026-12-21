@@ -545,9 +545,12 @@ public final class ParquetFileWriter implements Closeable {
     /// The file writer keeps ownership: the returned view is not closeable, and the row group
     /// it has buffered is written by [#close()]. The same instance is returned on every call.
     ///
+    /// **This API is [Experimental]:** the shape may change in future releases.
+    ///
     /// @return the column-oriented view over this file
     /// @throws IllegalStateException if the writer is closed, or [#rowWriter()] has already
     ///         been used on this file
+    @Experimental
     public ColumnWriter columnWriter() {
         ensureOpen();
         latch(Mode.BATCH);
@@ -570,7 +573,6 @@ public final class ParquetFileWriter implements Closeable {
     ///         been used on this file
     /// @throws UnsupportedOperationException if the schema has a shape the writer cannot
     ///         produce record by record
-    @Experimental
     public RowWriter rowWriter() {
         ensureOpen();
         latch(Mode.ROW);

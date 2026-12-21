@@ -10,6 +10,7 @@ package dev.hardwood.writer;
 import java.io.IOException;
 import java.util.function.Consumer;
 
+import dev.hardwood.Experimental;
 import dev.hardwood.Validity;
 
 /// Writes a Parquet file one aligned batch of columns at a time.
@@ -31,6 +32,9 @@ import dev.hardwood.Validity;
 /// A `ColumnWriter` is not closeable: the [ParquetFileWriter] it came from owns the file, and
 /// closing it flushes the row group still buffered here along with the footer.
 /// [ParquetFileWriter#endRowGroup()] ends a row group where the caller places the boundary.
+///
+/// **This API is [Experimental]:** the shape may change in future releases.
+@Experimental
 public final class ColumnWriter {
 
     private final ParquetFileWriter writer;

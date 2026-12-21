@@ -38,6 +38,8 @@ import dev.hardwood.internal.reader.row.PqFileImpl;
 /// reader moves on; while it is reachable, the inline bytes of every value in the batch it was
 /// read from stay in memory. A writer checks every value it is given against the format's rules,
 /// whatever implements it.
+///
+/// This interface is not meant to be implemented outside Hardwood.
 public interface PqFile {
 
     /// A reference to bytes stored in the value itself.

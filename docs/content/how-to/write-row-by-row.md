@@ -13,9 +13,6 @@
 
 `RowWriter` writes one record at a time, addressing fields by the names they carry in the schema and taking logical-type values as the Java types the reader returns for them. It is the write-side mirror of `RowReader`.
 
-!!! warning "Experimental API"
-    `RowWriter`, `RowWriteResult`, `StructBuilder`, `ListBuilder` and `MapBuilder` are annotated `@Experimental`: their shape may change in a future release.
-
 ## Writing a File
 
 Writing takes three objects: a `FileSchema` describing what the file holds, an `OutputFile` naming where it goes, and a `ParquetFileWriter` joining them.

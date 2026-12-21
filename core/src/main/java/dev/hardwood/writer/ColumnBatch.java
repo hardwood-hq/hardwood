@@ -75,6 +75,9 @@ import dev.hardwood.schema.SchemaNode;
 /// [Validity#ofNulls]. The mask-less [#ints(int, int[])] setter is the all-present form for
 /// both `REQUIRED` and `OPTIONAL` columns; a null mask is only accepted for an `OPTIONAL`
 /// column.
+///
+/// **This API is [Experimental]:** the shape may change in future releases.
+@Experimental
 public final class ColumnBatch {
 
     private final FileSchema schema;
@@ -119,7 +122,6 @@ public final class ColumnBatch {
     /// @throws IllegalArgumentException if the path does not name an `OPTIONAL` group other
     ///         than a `LIST` or `MAP`, or the group is already set in this batch
     /// @throws NullPointerException if `nulls` is `null`
-    @Experimental
     public ColumnBatch struct(String structPath, Validity nulls) {
         if (consumed) {
             throw new IllegalStateException("Batch has already been written and cannot be modified");
@@ -165,7 +167,6 @@ public final class ColumnBatch {
     /// @return this batch, for chaining
     /// @throws IllegalArgumentException if the path does not name a `LIST`, the list is
     ///         already set, or `offsets` is empty
-    @Experimental
     public ColumnBatch list(String listPath, int[] offsets) {
         storeRepeated("List", listPath, offsets, null, resolveRepeated(listPath, false));
         return this;
@@ -181,7 +182,6 @@ public final class ColumnBatch {
     /// @throws IllegalArgumentException if the path does not name an `OPTIONAL` `LIST`, the
     ///         list is already set, or `offsets` is empty
     /// @throws NullPointerException if `nulls` is `null`
-    @Experimental
     public ColumnBatch list(String listPath, int[] offsets, Validity nulls) {
         if (nulls == null) {
             throw new NullPointerException("nulls must not be null for list " + listPath
@@ -205,7 +205,6 @@ public final class ColumnBatch {
     /// @return this batch, for chaining
     /// @throws IllegalArgumentException if the path does not name a `MAP`, the map is
     ///         already set, or `offsets` is empty
-    @Experimental
     public ColumnBatch map(String mapPath, int[] offsets) {
         storeRepeated("Map", mapPath, offsets, null, resolveRepeated(mapPath, true));
         return this;
@@ -221,7 +220,6 @@ public final class ColumnBatch {
     /// @throws IllegalArgumentException if the path does not name an `OPTIONAL` `MAP`, the
     ///         map is already set, or `offsets` is empty
     /// @throws NullPointerException if `nulls` is `null`
-    @Experimental
     public ColumnBatch map(String mapPath, int[] offsets, Validity nulls) {
         if (nulls == null) {
             throw new NullPointerException("nulls must not be null for map " + mapPath
@@ -240,7 +238,6 @@ public final class ColumnBatch {
     /// @return this batch, for chaining
     /// @throws IllegalArgumentException if the path does not name a `FINITE_VECTOR` group, or
     ///         the group is already set in this batch
-    @Experimental
     public ColumnBatch vector(String vectorPath) {
         storeVector(vectorPath, null);
         return this;
@@ -257,7 +254,6 @@ public final class ColumnBatch {
     /// @throws IllegalArgumentException if the path does not name an `OPTIONAL`
     ///         `FINITE_VECTOR` group, or the group is already set in this batch
     /// @throws NullPointerException if `nulls` is `null`
-    @Experimental
     public ColumnBatch vector(String vectorPath, Validity nulls) {
         if (nulls == null) {
             throw new NullPointerException("nulls must not be null for vector " + vectorPath
@@ -378,7 +374,6 @@ public final class ColumnBatch {
     ///         already set, or a value at a present row falls outside the range the column's
     ///         annotation declares
     /// @throws NullPointerException if `values` or `nulls` is `null`
-    @Experimental
     public ColumnBatch ints(int columnIndex, int[] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -391,7 +386,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL INT32` column, addressed by name.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch ints(String columnName, int[] values, Validity nulls) {
         return ints(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -408,7 +402,6 @@ public final class ColumnBatch {
     /// @throws IllegalArgumentException if the column is not `OPTIONAL INT32`, the column is
     ///         already set, or the lengths do not agree
     /// @throws NullPointerException if `values` or `nulls` is `null`
-    @Experimental
     public ColumnBatch ints(int columnIndex, int[] values, boolean[] nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -422,7 +415,6 @@ public final class ColumnBatch {
     /// plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch ints(String columnName, int[] values, boolean[] nulls) {
         return ints(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -450,7 +442,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL INT64` column, addressed by index.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch longs(int columnIndex, long[] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -463,7 +454,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL INT64` column, addressed by name.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch longs(String columnName, long[] values, Validity nulls) {
         return longs(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -471,7 +461,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL INT64` column, addressed by index, with a plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch longs(int columnIndex, long[] values, boolean[] nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -484,7 +473,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL INT64` column, addressed by name, with a plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch longs(String columnName, long[] values, boolean[] nulls) {
         return longs(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -512,7 +500,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL FLOAT` column, addressed by index.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch floats(int columnIndex, float[] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -524,7 +511,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL FLOAT` column, addressed by name.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch floats(String columnName, float[] values, Validity nulls) {
         return floats(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -532,7 +518,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL FLOAT` column, addressed by index, with a plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch floats(int columnIndex, float[] values, boolean[] nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -544,7 +529,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL FLOAT` column, addressed by name, with a plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch floats(String columnName, float[] values, boolean[] nulls) {
         return floats(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -572,7 +556,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL DOUBLE` column, addressed by index.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch doubles(int columnIndex, double[] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -584,7 +567,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL DOUBLE` column, addressed by name.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch doubles(String columnName, double[] values, Validity nulls) {
         return doubles(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -592,7 +574,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL DOUBLE` column, addressed by index, with a plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch doubles(int columnIndex, double[] values, boolean[] nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -604,7 +585,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL DOUBLE` column, addressed by name, with a plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch doubles(String columnName, double[] values, boolean[] nulls) {
         return doubles(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -631,7 +611,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL BOOLEAN` column, addressed by index.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch booleans(int columnIndex, boolean[] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -643,7 +622,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL BOOLEAN` column, addressed by name.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch booleans(String columnName, boolean[] values, Validity nulls) {
         return booleans(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -651,7 +629,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL BOOLEAN` column, addressed by index, with a plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch booleans(int columnIndex, boolean[] values, boolean[] nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -663,7 +640,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL BOOLEAN` column, addressed by name, with a plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch booleans(String columnName, boolean[] values, boolean[] nulls) {
         return booleans(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -692,7 +668,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL BYTE_ARRAY` column, addressed by index.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch bytes(int columnIndex, byte[][] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -705,7 +680,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL BYTE_ARRAY` column, addressed by name.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch bytes(String columnName, byte[][] values, Validity nulls) {
         return bytes(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -713,7 +687,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL BYTE_ARRAY` column, addressed by index, with a plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch bytes(int columnIndex, byte[][] values, boolean[] nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -726,7 +699,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL BYTE_ARRAY` column, addressed by name, with a plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch bytes(String columnName, byte[][] values, boolean[] nulls) {
         return bytes(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -755,7 +727,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL FIXED_LEN_BYTE_ARRAY` column, addressed by index.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch fixed(int columnIndex, byte[][] values, Validity nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -768,7 +739,6 @@ public final class ColumnBatch {
     /// Adds the values for an `OPTIONAL FIXED_LEN_BYTE_ARRAY` column, addressed by name.
     ///
     /// @see #ints(int, int[], Validity)
-    @Experimental
     public ColumnBatch fixed(String columnName, byte[][] values, Validity nulls) {
         return fixed(schema.getColumn(columnName).columnIndex(), values, nulls);
     }
@@ -777,7 +747,6 @@ public final class ColumnBatch {
     /// plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch fixed(int columnIndex, byte[][] values, boolean[] nulls) {
         int idx = checkedIndex(columnIndex);
         requireValues(idx, values == null);
@@ -791,7 +760,6 @@ public final class ColumnBatch {
     /// plain mask.
     ///
     /// @see #ints(int, int[], boolean[])
-    @Experimental
     public ColumnBatch fixed(String columnName, byte[][] values, boolean[] nulls) {
         return fixed(schema.getColumn(columnName).columnIndex(), values, nulls);
     }

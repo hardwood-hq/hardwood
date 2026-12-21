@@ -15,7 +15,6 @@ import java.time.LocalTime;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-import dev.hardwood.Experimental;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
 
@@ -40,8 +39,7 @@ import dev.hardwood.row.PqInterval;
 /// The builder is valid only inside the lambda it was passed to. A retained one used while no
 /// scope of its field is open throws [IllegalStateException].
 ///
-/// **This API is [Experimental]:** the shape may change in future releases.
-@Experimental
+/// This interface is not meant to be implemented outside Hardwood.
 public interface ListBuilder {
 
     /// Appends an `INT32` entry.
@@ -82,7 +80,8 @@ public interface ListBuilder {
     /// row.setList("counts", counts -> counts.addInts(countArray));
     /// ```
     ///
-    /// An array holds no null entry; append one with [#addNull()].
+    /// An array holds no null entry; append one with [#addNull()]. The values are copied, so the
+    /// array may be reused once the call returns.
     ///
     /// @param values the values
     /// @return this builder, for chaining
@@ -128,7 +127,8 @@ public interface ListBuilder {
     ListBuilder addString(String value);
 
     /// Appends a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` entry. A `null` value appends a null
-    /// entry.
+    /// entry. The array is referenced rather than copied, as
+    /// [StructBuilder#setBinary(String, byte[])] describes.
     ///
     /// @see #addInt(int)
     /// @see StructBuilder#setBinary(String, byte[])
