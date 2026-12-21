@@ -545,7 +545,9 @@ final class PqMapImpl implements PqMap {
     /// The value column's leaf schema, for an accessor that reads the value as `wanted`, or `null`
     /// for a map without a value column, whose every value is null.
     ///
-    /// A map whose values are a group has no such leaf, and is refused.
+    /// A map whose values are a group has no such leaf, and every leaf accessor would
+    /// otherwise read the group's first leaf column and return whatever it holds, so it is
+    /// refused ahead of the value's null test.
     ///
     /// @throws IllegalArgumentException if the value is a group
     private SchemaNode.PrimitiveNode requirePrimitiveValue(String wanted) {
@@ -642,11 +644,11 @@ final class PqMapImpl implements PqMap {
     }
 
     private LocalDate readDateValue(int valueIdx) {
+        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a date");
         int idx = valueIndexOrNull(valueIdx);
         if (idx < 0) {
             return null;
         }
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a date");
         if (!(leaf.logicalType() instanceof LogicalType.DateType)) {
             throw valueMismatch("a date");
         }
@@ -654,11 +656,11 @@ final class PqMapImpl implements PqMap {
     }
 
     private LocalTime readTimeValue(int valueIdx) {
+        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a time");
         int idx = valueIndexOrNull(valueIdx);
         if (idx < 0) {
             return null;
         }
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a time");
         if (!(leaf.logicalType() instanceof LogicalType.TimeType)) {
             throw valueMismatch("a time");
         }
@@ -669,11 +671,11 @@ final class PqMapImpl implements PqMap {
     /// `INT96` value holds by convention. The caller has already established through
     /// [TimestampAccessorKind] that the value column is the UTC-adjusted kind.
     private Instant readTimestampValue(int valueIdx) {
+        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a timestamp");
         int idx = valueIndexOrNull(valueIdx);
         if (idx < 0) {
             return null;
         }
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a timestamp");
         if (!(leaf.logicalType() instanceof LogicalType.TimestampType)
                 && !LogicalTypeConverter.isLegacyInt96Timestamp(leaf.type(), leaf.logicalType())) {
             throw valueMismatch("a timestamp");
@@ -682,11 +684,11 @@ final class PqMapImpl implements PqMap {
     }
 
     private LocalDateTime readLocalTimestampValue(int valueIdx) {
+        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a local timestamp");
         int idx = valueIndexOrNull(valueIdx);
         if (idx < 0) {
             return null;
         }
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a local timestamp");
         if (!(leaf.logicalType() instanceof LogicalType.TimestampType)) {
             throw valueMismatch("a local timestamp");
         }
@@ -694,11 +696,11 @@ final class PqMapImpl implements PqMap {
     }
 
     private BigDecimal readDecimalValue(int valueIdx) {
+        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a decimal");
         int idx = valueIndexOrNull(valueIdx);
         if (idx < 0) {
             return null;
         }
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a decimal");
         if (!(leaf.logicalType() instanceof LogicalType.DecimalType)) {
             throw valueMismatch("a decimal");
         }
@@ -706,11 +708,11 @@ final class PqMapImpl implements PqMap {
     }
 
     private UUID readUuidValue(int valueIdx) {
+        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a UUID");
         int idx = valueIndexOrNull(valueIdx);
         if (idx < 0) {
             return null;
         }
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a UUID");
         if (!(leaf.logicalType() instanceof LogicalType.UuidType)) {
             throw valueMismatch("a UUID");
         }
@@ -718,11 +720,11 @@ final class PqMapImpl implements PqMap {
     }
 
     private PqInterval readIntervalValue(int valueIdx) {
+        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("an interval");
         int idx = valueIndexOrNull(valueIdx);
         if (idx < 0) {
             return null;
         }
-        SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("an interval");
         if (!(leaf.logicalType() instanceof LogicalType.IntervalType)) {
             throw valueMismatch("an interval");
         }
@@ -812,6 +814,7 @@ final class PqMapImpl implements PqMap {
 
         @Override
         public int getIntValue() {
+            requirePrimitiveValue("an int");
             int valueProjCol = mapDesc.valueProjCol();
             int[] values = valueProjCol < 0 ? null : batch.ints[valueProjCol];
             if (values == null) {
@@ -825,6 +828,7 @@ final class PqMapImpl implements PqMap {
 
         @Override
         public long getLongValue() {
+            requirePrimitiveValue("a long");
             int valueProjCol = mapDesc.valueProjCol();
             long[] values = valueProjCol < 0 ? null : batch.longs[valueProjCol];
             if (values == null) {
@@ -851,6 +855,7 @@ final class PqMapImpl implements PqMap {
 
         @Override
         public double getDoubleValue() {
+            requirePrimitiveValue("a double");
             int valueProjCol = mapDesc.valueProjCol();
             double[] values = valueProjCol < 0 ? null : batch.doubles[valueProjCol];
             if (values == null) {
@@ -864,6 +869,7 @@ final class PqMapImpl implements PqMap {
 
         @Override
         public boolean getBooleanValue() {
+            requirePrimitiveValue("a boolean");
             int valueProjCol = mapDesc.valueProjCol();
             boolean[] values = valueProjCol < 0 ? null : batch.booleans[valueProjCol];
             if (values == null) {
@@ -877,11 +883,11 @@ final class PqMapImpl implements PqMap {
 
         @Override
         public String getStringValue() {
+            SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a string");
             int valueProjCol = mapDesc.valueProjCol();
             if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 return null;
             }
-            SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a string");
             if (!TextColumns.holdsText(leaf.type(), leaf.logicalType())) {
                 throw valueMismatch("a string");
             }
@@ -890,6 +896,7 @@ final class PqMapImpl implements PqMap {
 
         @Override
         public byte[] getBinaryValue() {
+            SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("bytes");
             int valueProjCol = mapDesc.valueProjCol();
             if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 return null;
@@ -897,7 +904,6 @@ final class PqMapImpl implements PqMap {
             if (batch.values[valueProjCol] instanceof BinaryBatchValues values) {
                 return values.byteArrayAt(valueIdx);
             }
-            SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("bytes");
             if (!BatchValueForm.isFloat16(leaf.logicalType())) {
                 throw valueMismatch("bytes");
             }

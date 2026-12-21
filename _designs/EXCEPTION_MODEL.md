@@ -57,12 +57,13 @@ decide how it fails.
    to catch the failure of its own call, and the freedom keeps every check open to removal, back
    to the read's own cast, where a later change finds it costs the read.
 
-Rule 1 covers `getDate`, `getUuid`, `getInterval`, `getString` and the `FLOAT16` branch of
-`getFloat`. A `DATE`, a bare `INT32` and a
+Rule 1 covers `getDate`, `getUuid`, `getInterval`, `getString`, the `FLOAT16` branch of
+`getFloat`, and the leaf accessors of a map value that is a group. A `DATE`, a bare `INT32` and a
 `TIME(MILLIS)` are one `int[]`, and every `FIXED_LEN_BYTE_ARRAY` of the right width is one
 `BinaryBatchValues`, an `INT96` included, which is 12 bytes and so reads as an `INTERVAL`. Every
 byte column decodes to some text, and `getFloat` reads any byte column that is not a `FLOAT` two
-bytes at a time. `getTimestamp`
+bytes at a time. A map value that is a group has the group's first leaf column as its column, so
+a leaf accessor on it would return that leaf (`PqMapImpl.requirePrimitiveValue`). `getTimestamp`
 and `getLocalTimestamp` read the same values on either `isAdjustedToUTC` kind, so they check the
 kind (`TimestampAccessorKind`).
 
@@ -104,7 +105,7 @@ also answer the null test ahead of the cast, which a reordering would cost the r
 null value of another type fails with the null test's `NullPointerException`.
 
 Tests: `RowReaderTypeMismatchTest`,
-`NestedLogicalAccessorsTest`, `FlatStructRowReaderTest`, `LocalTimestampTest`,
+`NestedLogicalAccessorsTest`, `FlatStructRowReaderTest`, `MapGroupValueTest`, `LocalTimestampTest`,
 `ColumnReaderTypeMismatchTest`, `PrimitiveListViewsTest`.
 
 ## Null arguments
