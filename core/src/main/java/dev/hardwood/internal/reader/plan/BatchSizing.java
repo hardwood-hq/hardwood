@@ -12,13 +12,16 @@ import java.util.List;
 import dev.hardwood.internal.conversion.FixedWidths;
 import dev.hardwood.internal.reader.batch.ArrayBound;
 import dev.hardwood.internal.schema.ProjectedSchema;
-import dev.hardwood.metadata.ColumnChunk;
-import dev.hardwood.metadata.FieldPath;
+import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.schema.ColumnSchema;
 
 /// Computes optimal batch sizes for column data assembly.
+///
+/// Sizing uses only the first file's row groups. [SchemaCompatibility#validateFirstFile]
+/// has already checked the projected columns at their schema ordinals, so neither sizing
+/// pass needs to resolve chunk paths again.
 public final class BatchSizing {
 
     /// The largest array a batch allocates per column ([ArrayBound#MAX_BYTES]). A column's values
@@ -136,11 +139,9 @@ public final class BatchSizing {
         long bytes = 0;
         long values = 0;
         for (RowGroup rowGroup : rowGroups) {
-            ColumnChunk chunk = chunkOf(rowGroup, column.columnIndex(), column.fieldPath());
-            if (chunk != null) {
-                bytes += chunk.metaData().totalUncompressedSize();
-                values += chunk.metaData().numValues();
-            }
+            ColumnMetaData chunk = rowGroup.columns().get(column.columnIndex()).metaData();
+            bytes += chunk.totalUncompressedSize();
+            values += chunk.numValues();
         }
         return values == 0 ? -1 : (double) bytes / values + 2 * Integer.BYTES;
     }
@@ -237,31 +238,11 @@ public final class BatchSizing {
             ColumnSchema column = projectedSchema.getProjectedColumn(i);
             long values = 0;
             for (RowGroup rowGroup : rowGroups) {
-                ColumnChunk chunk = chunkOf(rowGroup, column.columnIndex(), column.fieldPath());
-                if (chunk != null) {
-                    values += chunk.metaData().numValues();
-                }
+                values += rowGroup.columns().get(column.columnIndex()).metaData().numValues();
             }
             valuesPerRow[i] = (double) values / totalRows;
         }
         return valuesPerRow;
-    }
-
-    /// The chunk of the column at `path` in `rowGroup`, `null` if it has none. A row group's
-    /// chunks follow its file's leaf order, so the chunk at the column's index is the one wherever
-    /// the file's schema is the projected one; a file of a multi-file read may order its leaves
-    /// differently, and is searched.
-    private static ColumnChunk chunkOf(RowGroup rowGroup, int columnIndex, FieldPath path) {
-        List<ColumnChunk> chunks = rowGroup.columns();
-        if (columnIndex < chunks.size() && chunks.get(columnIndex).metaData().pathInSchema().equals(path)) {
-            return chunks.get(columnIndex);
-        }
-        for (ColumnChunk chunk : chunks) {
-            if (chunk.metaData().pathInSchema().equals(path)) {
-                return chunk;
-            }
-        }
-        return null;
     }
 
     /// Bytes a repeated column costs per leaf value beside the value: two `int`s, for the levels
