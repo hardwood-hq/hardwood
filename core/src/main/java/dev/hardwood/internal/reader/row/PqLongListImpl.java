@@ -48,7 +48,7 @@ final class PqLongListImpl implements PqLongList {
         if (batch.isLeafNull(projectedCol, valueIdx)) {
             throw nullElement(index);
         }
-        return ((long[]) batch.values[projectedCol])[valueIdx];
+        return batch.longs[projectedCol][valueIdx];
     }
 
     @Override
@@ -73,19 +73,19 @@ final class PqLongListImpl implements PqLongList {
                     throw new NoSuchElementException();
                 }
                 if (batch.isLeafNull(projectedCol, pos)) {
-                    throw nullElement((pos - start));
+                    throw nullElement(pos - start);
                 }
-                return ((long[]) batch.values[projectedCol])[pos++];
+                return batch.longs[projectedCol][pos++];
             }
         };
     }
 
     @Override
     public void forEach(LongConsumer action) {
-        long[] values = (long[]) batch.values[projectedCol];
+        long[] values = batch.longs[projectedCol];
         for (int i = start; i < end; i++) {
             if (batch.isLeafNull(projectedCol, i)) {
-                throw nullElement((i - start));
+                throw nullElement(i - start);
             }
             action.accept(values[i]);
         }
@@ -95,7 +95,12 @@ final class PqLongListImpl implements PqLongList {
     public long[] toArray() {
         int size = size();
         long[] result = new long[size];
-        long[] values = (long[]) batch.values[projectedCol];
+        long[] values = batch.longs[projectedCol];
+        if (batch.leafValidity[projectedCol] == null) {
+            // every element of the column is present
+            System.arraycopy(values, start, result, 0, size);
+            return result;
+        }
         for (int i = 0; i < size; i++) {
             if (batch.isLeafNull(projectedCol, start + i)) {
                 throw nullElement(i);
@@ -117,7 +122,7 @@ final class PqLongListImpl implements PqLongList {
 
     @Override
     public String toString() {
-        long[] values = (long[]) batch.values[projectedCol];
+        long[] values = batch.longs[projectedCol];
         StringBuilder sb = new StringBuilder("[");
         for (int i = start; i < end; i++) {
             if (i > start) sb.append(", ");

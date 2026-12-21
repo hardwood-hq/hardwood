@@ -136,12 +136,14 @@ final class PqListImpl implements PqList {
 
     @Override
     public PqIntList ints() {
-        return new PqIntListImpl(batch, primitiveViewColumn(PhysicalType.INT32, "an int"), start, end, listDesc.path());
+        int col = primitiveViewColumn(PhysicalType.INT32, "an int");
+        return new PqIntListImpl(batch, col, start, end, listDesc.path());
     }
 
     @Override
     public PqLongList longs() {
-        return new PqLongListImpl(batch, primitiveViewColumn(PhysicalType.INT64, "a long"), start, end, listDesc.path());
+        int col = primitiveViewColumn(PhysicalType.INT64, "a long");
+        return new PqLongListImpl(batch, col, start, end, listDesc.path());
     }
 
     @Override
@@ -152,18 +154,20 @@ final class PqListImpl implements PqList {
         if (leaf.type() != PhysicalType.FLOAT && !BatchValueForm.isFloat16(leaf.logicalType())) {
             throw elementMismatch("a float");
         }
-        return new PqFloatListImpl(batch, listDesc.firstLeafProjCol(), start, end, listDesc.path());
+        int col = listDesc.firstLeafProjCol();
+        return new PqFloatListImpl(batch, col, start, end, listDesc.path());
     }
 
     @Override
     public PqDoubleList doubles() {
-        return new PqDoubleListImpl(batch, primitiveViewColumn(PhysicalType.DOUBLE, "a double"), start, end, listDesc.path());
+        int col = primitiveViewColumn(PhysicalType.DOUBLE, "a double");
+        return new PqDoubleListImpl(batch, col, start, end, listDesc.path());
     }
 
     @Override
     public PqBooleanList booleans() {
-        return new PqBooleanListImpl(batch, primitiveViewColumn(PhysicalType.BOOLEAN, "a boolean"), start,
-                end, listDesc.path());
+        int col = primitiveViewColumn(PhysicalType.BOOLEAN, "a boolean");
+        return new PqBooleanListImpl(batch, col, start, end, listDesc.path());
     }
 
     /// The element column of a primitive list view that reads `type`.

@@ -119,7 +119,15 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public float getFloat(int fieldIndex) {
-        return readFloat(primitiveAt(fieldIndex, "a float"));
+        int col = leafCol(fieldIndex);
+        float[] values = col >= 0 ? batch.floats[col] : null;
+        if (values == null) {
+            return readFloat(primitiveAt(fieldIndex, "a float"));
+        }
+        if (batch.isLeafNull(col, position)) {
+            throw nullField(fieldIndex);
+        }
+        return values[position];
     }
 
     @Override
@@ -186,7 +194,8 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
             if (batch.isLeafNull(col, position)) {
                 return null;
             }
-            if (batch.values[col] instanceof BinaryBatchValues values) {
+            BinaryBatchValues values = batch.binaries[col];
+            if (values != null) {
                 return values.byteArrayAt(position);
             }
         }
@@ -440,7 +449,8 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private byte[] readBinary(TopLevelFieldMap.FieldDesc.Primitive child, int col) {
         int idx = position;
-        if (batch.values[col] instanceof BinaryBatchValues values) {
+        BinaryBatchValues values = batch.binaries[col];
+        if (values != null) {
             return values.byteArrayAt(idx);
         }
         if (!BatchValueForm.isFloat16(child.schema().logicalType())) {

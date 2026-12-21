@@ -44,7 +44,7 @@ final class PqBooleanListImpl implements PqBooleanList {
         if (batch.isLeafNull(projectedCol, valueIdx)) {
             throw nullElement(index);
         }
-        return ((boolean[]) batch.values[projectedCol])[valueIdx];
+        return batch.booleans[projectedCol][valueIdx];
     }
 
     @Override
@@ -57,7 +57,12 @@ final class PqBooleanListImpl implements PqBooleanList {
     public boolean[] toArray() {
         int size = size();
         boolean[] result = new boolean[size];
-        boolean[] values = (boolean[]) batch.values[projectedCol];
+        boolean[] values = batch.booleans[projectedCol];
+        if (batch.leafValidity[projectedCol] == null) {
+            // every element of the column is present
+            System.arraycopy(values, start, result, 0, size);
+            return result;
+        }
         for (int i = 0; i < size; i++) {
             if (batch.isLeafNull(projectedCol, start + i)) {
                 throw nullElement(i);
@@ -79,7 +84,7 @@ final class PqBooleanListImpl implements PqBooleanList {
 
     @Override
     public String toString() {
-        boolean[] values = (boolean[]) batch.values[projectedCol];
+        boolean[] values = batch.booleans[projectedCol];
         StringBuilder sb = new StringBuilder("[");
         for (int i = start; i < end; i++) {
             if (i > start) sb.append(", ");
