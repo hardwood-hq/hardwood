@@ -207,7 +207,7 @@ Tests: `WriterRowGroupBoundaryTest`, `WriterRowGroupBoundaryInteropTest` (parque
 
 ## Memory
 
-A writer's heap is dominated by the open row group, and `retainedBytes()` is the writer's account of it; `rowGroupBufferTargetBytes` bounds that account, so peak heap follows the target rather than a multiple of it. What sits above the account, none of which grows with how much is written:
+A writer's heap is dominated by the open row group, and `retainedBytes()` is the writer's account of it; `rowGroupBufferTargetBytes` bounds that account. Peak heap is a multiple of the target, not the target itself: the growth headroom of a row group's stores and an encoded row group held at flush are both proportional to the row group, so raising the target by some amount raises the heap a writer needs by up to about twice that amount. What sits above the account, all of it fixed per writer or per column or bounded by a row group, except the page index and Bloom filters, which grow with the file:
 
 - **Growth headroom.** Stores hold more than they are charged for while they grow: value and index stores grow by half again, and level streams, packed binary content and dictionary arrays double. Capacity reached in one row group is kept for the next, so the resident set is the file's high-water capacity.
 - **A dictionary given up.** A chunk that gives up its dictionary resolves its indices into the value store and empties the dictionary's entries, which stops charging for them; the dictionary's arrays and table keep the capacity they reached, for reuse by the next row group.
