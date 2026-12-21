@@ -229,6 +229,12 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: ./mvnw -B clean verify -pl :hardwood-integration-test
 
+      - name: 'Run the Flink S3A integration test (Java 21)'
+        # flink-s3-fs-hadoop of Flink 2.3 runs on Java 21 to 23 only, so the Java 25 build skips this test.
+        # The enforcer's Java 25 rule guards the multi-release JAR of core, which this module does not build.
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ./mvnw -B verify -pl :hardwood-flink -Denforcer.skip=true -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=FlinkHadoopS3IT
+
   native-build-check:
     name: 'Verify native CLI build'
     runs-on: ubuntu-24.04
