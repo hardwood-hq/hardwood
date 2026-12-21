@@ -129,6 +129,12 @@
       <version>${flink.version}</version>
       <scope>test</scope>
     </dependency>
+    <!-- The codec of the core fixtures Flink's parquet does not bring along -->
+    <dependency>
+      <groupId>com.aayushatharva.brotli4j</groupId>
+      <artifactId>brotli4j</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.apache.hadoop</groupId>
       <artifactId>hadoop-common</artifactId>

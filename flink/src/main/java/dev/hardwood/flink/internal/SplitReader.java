@@ -108,7 +108,8 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
             columnReaders = builder.build();
             FieldReader[] fieldReaders = new FieldReader[nodes.length];
             for (int i = 0; i < nodes.length; i++) {
-                fieldReaders[i] = FieldReader.create(columnReaders, rowType.getTypeAt(i), nodes[i], utcTimestamps);
+                fieldReaders[i] = FieldReader.create(columnReaders, rowType.getTypeAt(i), nodes[i], utcTimestamps,
+                        split.path().getName());
             }
             return new SplitReader(context, fileReader, columnReaders, fieldReaders, batchSize, poolSize, rowsToSkip);
         }

@@ -8,6 +8,7 @@
 package dev.hardwood.flink.internal;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.apache.flink.table.data.columnar.vector.ColumnVector;
@@ -33,9 +34,11 @@ import org.apache.flink.table.types.logical.MapType;
 import org.apache.flink.table.types.logical.MultisetType;
 import org.apache.flink.table.types.logical.RowType;
 
+import dev.hardwood.Validity;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ColumnReaders;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.SchemaNode;
 import dev.hardwood.schema.SchemaNode.GroupNode;
 import dev.hardwood.schema.SchemaNode.PrimitiveNode;
@@ -89,11 +92,13 @@ public abstract sealed class FieldReader {
     /// Creates the reader of the field of type `type` at `node`, or of a field the file does
     /// not have if `node` is `null`.
     ///
+    /// @param fileName the name of the file read, for messages
     /// @throws IllegalArgumentException if the Parquet field cannot be read as `type`
-    public static FieldReader create(ColumnReaders readers, LogicalType type, SchemaNode node, boolean utcTimestamps) {
+    public static FieldReader create(ColumnReaders readers, LogicalType type, SchemaNode node, boolean utcTimestamps,
+                                     String fileName) {
         return node == null
                 ? new Missing(type)
-                : create(readers, type, node, node.name(), node.repetitionType(), 0, utcTimestamps);
+                : create(readers, type, node, node.name(), node.repetitionType(), 0, utcTimestamps, fileName);
     }
 
     /// @param path `node`'s path in the file schema, for messages
@@ -102,23 +107,23 @@ public abstract sealed class FieldReader {
     /// @param layer the index, in the layer chain of the leaves beneath `node`, of the layer
     ///        `node` contributes if it contributes one; the reader fills the items of this layer
     private static FieldReader create(ColumnReaders readers, LogicalType type, SchemaNode node, String path,
-                                      RepetitionType repetition, int layer, boolean utcTimestamps) {
+                                      RepetitionType repetition, int layer, boolean utcTimestamps, String fileName) {
         if (repetition == RepetitionType.REPEATED) {
             // A repeated field outside a LIST or MAP group: a required list of the field.
             if (type.getTypeRoot() != LogicalTypeRoot.ARRAY) {
                 throw new IllegalArgumentException("Field " + path + " is repeated and cannot be read as Flink type " + type);
             }
             FieldReader element = create(readers, ((ArrayType) type).getElementType(), node, path,
-                    RepetitionType.REQUIRED, layer + 1, utcTimestamps);
-            return new ListReader(element, anyLeaf(readers, node), layer);
+                    RepetitionType.REQUIRED, layer + 1, utcTimestamps, fileName);
+            return new ListReader(element, new Structure(readers, node, path, layer, fileName));
         }
         return switch (type.getTypeRoot()) {
             case ARRAY -> {
                 GroupNode list = group(node, path, type, node instanceof GroupNode g && g.isList());
                 SchemaNode element = member(list.getListElement(), path, "LIST", "element");
                 FieldReader elementReader = create(readers, ((ArrayType) type).getElementType(), element,
-                        memberPath(path, list, element), memberRepetition(element), layer + 1, utcTimestamps);
-                yield new ListReader(elementReader, anyLeaf(readers, list), layer);
+                        memberPath(path, list, element), memberRepetition(element), layer + 1, utcTimestamps, fileName);
+                yield new ListReader(elementReader, new Structure(readers, list, path, layer, fileName));
             }
             case MAP, MULTISET -> {
                 GroupNode map = group(node, path, type, node instanceof GroupNode g && g.isMap());
@@ -127,12 +132,12 @@ public abstract sealed class FieldReader {
                 SchemaNode key = member(map.getMapKey(), path, "MAP", "key");
                 SchemaNode value = map.getMapValue();
                 FieldReader keyReader = create(readers, keyType, key, memberPath(path, map, key), memberRepetition(key),
-                        layer + 1, utcTimestamps);
+                        layer + 1, utcTimestamps, fileName);
                 FieldReader valueReader = value == null
                         ? new Missing(valueType)
                         : create(readers, valueType, value, memberPath(path, map, value), memberRepetition(value),
-                                layer + 1, utcTimestamps);
-                yield new MapReader(keyReader, valueReader, anyLeaf(readers, map), layer);
+                                layer + 1, utcTimestamps, fileName);
+                yield new MapReader(keyReader, valueReader, new Structure(readers, map, path, layer, fileName));
             }
             case ROW -> {
                 GroupNode struct = group(node, path, type, node instanceof GroupNode g && g.isStruct());
@@ -144,7 +149,7 @@ public abstract sealed class FieldReader {
                     fields.add(child == null
                             ? new Missing(field.getType())
                             : create(readers, field.getType(), child, path + "." + child.name(), child.repetitionType(),
-                                    fieldLayer, utcTimestamps));
+                                    fieldLayer, utcTimestamps, fileName));
                 }
                 yield new StructReader(fields, nullable ? anyLeaf(readers, struct) : null, layer);
             }
@@ -190,14 +195,30 @@ public abstract sealed class FieldReader {
     /// Returns the column reader of the first leaf beneath `node`. All leaves beneath a node
     /// are projected, as the read projects whole top-level fields, and share the node's layers.
     private static ColumnReader anyLeaf(ColumnReaders readers, SchemaNode node) {
-        SchemaNode leaf = node;
-        while (leaf instanceof GroupNode group) {
-            if (group.children().isEmpty()) {
-                throw new IllegalArgumentException("Field " + group.name() + " is a group of no fields");
-            }
-            leaf = group.children().get(0);
+        return readers.getColumnReader(leafPaths(node).get(0));
+    }
+
+    /// Returns the column paths of the leaves beneath `node`, in schema order.
+    ///
+    /// @throws IllegalArgumentException if a group beneath `node` has no fields
+    private static List<String> leafPaths(SchemaNode node) {
+        List<String> paths = new ArrayList<>();
+        addLeafPaths(node, paths);
+        return paths;
+    }
+
+    private static void addLeafPaths(SchemaNode node, List<String> paths) {
+        if (node instanceof PrimitiveNode primitive) {
+            paths.add(primitive.column().fieldPath().toString());
+            return;
         }
-        return readers.getColumnReader(((PrimitiveNode) leaf).column().fieldPath().toString());
+        GroupNode group = (GroupNode) node;
+        if (group.children().isEmpty()) {
+            throw new IllegalArgumentException("Field " + group.name() + " is a group of no fields");
+        }
+        for (SchemaNode child : group.children()) {
+            addLeafPaths(child, paths);
+        }
     }
 
     /// Returns the child of `struct` named `name`, or `null` if it has none.
@@ -292,13 +313,11 @@ public abstract sealed class FieldReader {
     private static final class ListReader extends FieldReader {
 
         private final FieldReader element;
-        private final ColumnReader layers;
-        private final int repeatedLayer;
+        private final Structure structure;
 
-        private ListReader(FieldReader element, ColumnReader layers, int repeatedLayer) {
+        private ListReader(FieldReader element, Structure structure) {
             this.element = element;
-            this.layers = layers;
-            this.repeatedLayer = repeatedLayer;
+            this.structure = structure;
         }
 
         @Override
@@ -309,7 +328,7 @@ public abstract sealed class FieldReader {
         @Override
         public void fill(WritableColumnVector vector, int count) {
             HeapArrayVector array = (HeapArrayVector) vector;
-            int[] offsets = layers.getLayerOffsets(repeatedLayer);
+            int[] offsets = structure.offsets(count);
             int values = offsets[count];
             WritableColumnVector child = childWithCapacity((WritableColumnVector) array.getChild(), element, values);
             array.setChild(child);
@@ -320,7 +339,7 @@ public abstract sealed class FieldReader {
             array.setOffsets(starts);
             array.setLengths(lengths);
             array.setSize(values);
-            Leaf.setNulls(array, count, 0, layers.getLayerValidity(repeatedLayer));
+            Leaf.setNulls(array, count, 0, structure.validity());
         }
     }
 
@@ -330,14 +349,12 @@ public abstract sealed class FieldReader {
 
         private final FieldReader key;
         private final FieldReader value;
-        private final ColumnReader layers;
-        private final int repeatedLayer;
+        private final Structure structure;
 
-        private MapReader(FieldReader key, FieldReader value, ColumnReader layers, int repeatedLayer) {
+        private MapReader(FieldReader key, FieldReader value, Structure structure) {
             this.key = key;
             this.value = value;
-            this.layers = layers;
-            this.repeatedLayer = repeatedLayer;
+            this.structure = structure;
         }
 
         @Override
@@ -348,7 +365,7 @@ public abstract sealed class FieldReader {
         @Override
         public void fill(WritableColumnVector vector, int count) {
             HeapMapVector map = (HeapMapVector) vector;
-            int[] offsets = layers.getLayerOffsets(repeatedLayer);
+            int[] offsets = structure.offsets(count);
             int entries = offsets[count];
             WritableColumnVector keys = childWithCapacity((WritableColumnVector) map.getKeyColumnVector(), key, entries);
             WritableColumnVector values = childWithCapacity((WritableColumnVector) map.getValueColumnVector(), value, entries);
@@ -362,7 +379,7 @@ public abstract sealed class FieldReader {
             map.setOffsets(starts);
             map.setLengths(lengths);
             map.setSize(entries);
-            Leaf.setNulls(map, count, 0, layers.getLayerValidity(repeatedLayer));
+            Leaf.setNulls(map, count, 0, structure.validity());
         }
     }
 
@@ -401,6 +418,64 @@ public abstract sealed class FieldReader {
             if (layers != null) {
                 Leaf.setNulls(row, count, 0, layers.getLayerValidity(structLayer));
             }
+        }
+    }
+
+    /// The repeated layer of a list or map, read from the first leaf beneath it. A collection
+    /// takes its structure from one leaf and its members' values from all of them, so every
+    /// other leaf must split its values into the same collections, or values would land under
+    /// the wrong members.
+    private static final class Structure {
+
+        private final ColumnReader witness;
+        private final ColumnReader[] siblings;
+        private final String[] paths;
+        private final String group;
+        private final int layer;
+        private final String fileName;
+
+        private Structure(ColumnReaders readers, SchemaNode node, String group, int layer, String fileName) {
+            this.paths = leafPaths(node).toArray(new String[0]);
+            this.witness = readers.getColumnReader(paths[0]);
+            this.siblings = new ColumnReader[paths.length - 1];
+            for (int i = 0; i < siblings.length; i++) {
+                siblings[i] = readers.getColumnReader(paths[i + 1]);
+            }
+            this.group = group;
+            this.layer = layer;
+            this.fileName = fileName;
+        }
+
+        /// Returns the offsets of the `count` items of the layer in the current batch.
+        ///
+        /// @throws ParquetReadException if a leaf divides its values differently from the first
+        int[] offsets(int count) {
+            int[] offsets = witness.getLayerOffsets(layer);
+            Validity validity = witness.getLayerValidity(layer);
+            for (int i = 0; i < siblings.length; i++) {
+                if (!Arrays.equals(offsets, 0, count + 1, siblings[i].getLayerOffsets(layer), 0, count + 1)
+                        || !sameNulls(validity, siblings[i].getLayerValidity(layer), count)) {
+                    throw new ParquetReadException("[" + fileName + "] Columns '" + paths[0] + "' and '" + paths[i + 1]
+                            + "' disagree on the structure of '" + group + "'");
+                }
+            }
+            return offsets;
+        }
+
+        Validity validity() {
+            return witness.getLayerValidity(layer);
+        }
+
+        private static boolean sameNulls(Validity a, Validity b, int count) {
+            if (!a.hasNulls() && !b.hasNulls()) {
+                return true;
+            }
+            for (int i = 0; i < count; i++) {
+                if (a.isNull(i) != b.isNull(i)) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 

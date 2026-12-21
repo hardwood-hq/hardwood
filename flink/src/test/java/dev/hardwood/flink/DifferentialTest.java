@@ -40,25 +40,52 @@ class DifferentialTest {
     private static final Path FIXTURES = Path.of("../core/src/test/resources");
 
     /// Fixtures Hardwood refuses, with its message.
-    private static final Map<String, String> REFUSALS = Map.of(
-            "compat_chunk_path_swapped.parquet",
-            "[compat_chunk_path_swapped.parquet] Row group 0 lists column 'b' where the schema declares 'a'",
-            "dict_misplaced_page_offset.parquet",
-            "[dict_misplaced_page_offset.parquet: row group 0, column 'label'] Failed to compute the fetch plan: "
-                    + "Malformed Parquet metadata: OffsetIndex page 0 starts at offset 60, before its column chunk starts at offset 61",
-            "duplicate_top_level_columns.parquet",
-            "Field name 'id' is ambiguous: more than one field of schema has it",
-            "duplicate_top_level_structs.parquet",
-            "Field name 't' is ambiguous: more than one field of schema has it",
-            "flba12_timestamp_test.parquet",
-            "Column utc_ns of type FIXED_LEN_BYTE_ARRAY (TIMESTAMP(NANOS, UTC)) cannot be read as Flink type TIMESTAMP_LTZ(9)",
-            "fuzz_nested_column_short_before_a_failing_scan.parquet",
-            "[fuzz_nested_column_short_before_a_failing_scan.parquet: row group 1, column 'bss_f32.list.element', page 3] "
-                    + "PageHeader is missing required fields: type, uncompressed_page_size, compressed_page_size",
-            "lzo_codec.parquet",
-            "[lzo_codec.parquet: row group 0, column 'name', page 0] LZO compression is not supported",
-            "snappy_understated_page_size.parquet",
-            "[snappy_understated_page_size.parquet: row group 0, column 'id', page 0] Snappy decompression size mismatch: expected 80000, got 160000");
+    private static final Map<String, String> REFUSALS = Map.ofEntries(
+            Map.entry("compat_chunk_path_swapped.parquet",
+                    "[compat_chunk_path_swapped.parquet] Row group 0 lists column 'b' where the schema declares 'a'"),
+            Map.entry("dict_misplaced_page_offset.parquet",
+                    "[dict_misplaced_page_offset.parquet: row group 0, column 'label'] Failed to compute the fetch plan: "
+                    + "Malformed Parquet metadata: OffsetIndex page 0 starts at offset 60, before its column chunk starts at offset 61"),
+            Map.entry("duplicate_top_level_columns.parquet",
+                    "Field name 'id' is ambiguous: more than one field of schema has it"),
+            Map.entry("duplicate_top_level_structs.parquet",
+                    "Field name 't' is ambiguous: more than one field of schema has it"),
+            Map.entry("finite_vector_empty.parquet",
+                    "[finite_vector_empty.parquet: row group 0, column 'vector.list.element', page 0] "
+                    + "A FINITE_VECTOR(2) value holds 0 elements; every non-null vector holds exactly 2"),
+            Map.entry("finite_vector_in_struct_wrong_length.parquet",
+                    "[finite_vector_in_struct_wrong_length.parquet: row group 0, column 's.v.list.element', page 0] "
+                    + "A FINITE_VECTOR(2) value holds 1 elements; every non-null vector holds exactly 2"),
+            Map.entry("finite_vector_nested_empty.parquet",
+                    "[finite_vector_nested_empty.parquet: row group 0, column 'pairs.list.element.list.element', page 0] "
+                    + "A FINITE_VECTOR(2) value holds 0 elements; every non-null vector holds exactly 2"),
+            Map.entry("finite_vector_nested_wrong_length.parquet",
+                    "[finite_vector_nested_wrong_length.parquet: row group 0, column 'pairs.list.element.list.element', page 0] "
+                    + "A FINITE_VECTOR(2) value holds 3 elements; every non-null vector holds exactly 2"),
+            Map.entry("finite_vector_spanning_pages_wrong_length.parquet",
+                    "[finite_vector_spanning_pages_wrong_length.parquet: row group 0, column 'vector.list.element', page 5] "
+                    + "A FINITE_VECTOR(5) value holds 6 elements; every non-null vector holds exactly 5"),
+            Map.entry("finite_vector_uniform_wrong_length.parquet",
+                    "[finite_vector_uniform_wrong_length.parquet: row group 0, column 'vector.list.element', page 0] "
+                    + "A FINITE_VECTOR(3) value holds 2 elements; every non-null vector holds exactly 3"),
+            Map.entry("finite_vector_wrong_length.parquet",
+                    "[finite_vector_wrong_length.parquet: row group 0, column 'vector.list.element', page 0] "
+                    + "A FINITE_VECTOR(3) value holds 2 elements; every non-null vector holds exactly 3"),
+            Map.entry("flba12_timestamp_test.parquet",
+                    "Column utc_ns of type FIXED_LEN_BYTE_ARRAY (TIMESTAMP(NANOS, UTC)) cannot be read as Flink type TIMESTAMP_LTZ(9)"),
+            Map.entry("fuzz_nested_column_short_before_a_failing_scan.parquet",
+                    "[fuzz_nested_column_short_before_a_failing_scan.parquet: row group 1, column 'bss_f32.list.element', page 3] "
+                    + "PageHeader is missing required fields: type, uncompressed_page_size, compressed_page_size"),
+            Map.entry("list_siblings_disagree.parquet",
+                    "[list_siblings_disagree.parquet] Columns 'pairs.list.element.x' and 'pairs.list.element.y' "
+                    + "disagree on the structure of 'pairs'"),
+            Map.entry("lzo_codec.parquet",
+                    "[lzo_codec.parquet: row group 0, column 'name', page 0] LZO compression is not supported"),
+            Map.entry("map_siblings_disagree.parquet",
+                    "[map_siblings_disagree.parquet] Columns 'm.key_value.key' and 'm.key_value.value' "
+                    + "disagree on the structure of 'm'"),
+            Map.entry("snappy_understated_page_size.parquet",
+                    "[snappy_understated_page_size.parquet: row group 0, column 'id', page 0] Snappy decompression size mismatch: expected 80000, got 160000"));
 
     /// Fixtures Flink's `parquet` reads differently, with the rows to compare with instead, as
     /// the fixture's generator documents them and PyArrow reads them: Flink's `parquet` reads a
