@@ -13,6 +13,7 @@ import java.sql.Timestamp;
 import java.util.TimeZone;
 
 import org.apache.flink.table.data.TimestampData;
+import org.apache.flink.table.data.columnar.vector.Dictionary;
 import org.apache.flink.table.data.columnar.vector.heap.HeapBooleanVector;
 import org.apache.flink.table.data.columnar.vector.heap.HeapByteVector;
 import org.apache.flink.table.data.columnar.vector.heap.HeapBytesVector;
@@ -30,6 +31,7 @@ import dev.hardwood.metadata.LogicalType.DecimalType;
 import dev.hardwood.metadata.LogicalType.TimeType;
 import dev.hardwood.metadata.LogicalType.TimestampType;
 import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.reader.BinaryDictionary;
 import dev.hardwood.reader.BinaryValues;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.schema.ColumnSchema;
@@ -74,6 +76,10 @@ final class Leaf {
     private final Kind kind;
     private final boolean utcTimestamps;
     private final TimeZone zone;
+    /// The dictionary of the batch last filled through dictionary ids, and its entries as the
+    /// vector reads them: a new [BinaryDictionary] instance means a new dictionary.
+    private BinaryDictionary dictionarySource;
+    private Entries dictionary;
 
     Leaf(ColumnReader reader, LogicalType flinkType, boolean utcTimestamps) {
         this.reader = reader;
@@ -219,9 +225,19 @@ final class Leaf {
         }
     }
 
-    /// Copies each value into the vector's own buffer: a value's bytes are a window into an
-    /// array Hardwood chooses, which need not be one array per batch.
+    /// Fills a batch of binary values: through its dictionary where every value of the batch
+    /// has an entry, so the vector holds each value's entry id and the dictionary's entries
+    /// once, and otherwise by copying each value into the vector's own buffer, as a value's
+    /// bytes are a window into an array Hardwood chooses, which need not be one array per batch.
+    /// A vector is reused across batches, so the copy clears the dictionary of an earlier one.
     private void fillBinary(HeapBytesVector dst, int count, int base, Validity nulls) {
+        int[] ids = reader.getDictionaryIds();
+        if (ids != null) {
+            dst.setDictionary(entries(reader.getBinaryDictionary()));
+            System.arraycopy(ids, base, ((HeapIntVector) dst.reserveDictionaryIds(count)).vector, 0, count);
+            return;
+        }
+        dst.setDictionary(null);
         BinaryValues values = reader.getBinaryValues();
         boolean anyNull = nulls.hasNulls();
         for (int i = 0; i < count; i++) {
@@ -230,6 +246,58 @@ final class Leaf {
                 int start = values.start(src);
                 dst.appendBytes(i, values.buffer(src), start, values.end(src) - start);
             }
+        }
+    }
+
+    private Entries entries(BinaryDictionary source) {
+        if (source != dictionarySource) {
+            dictionary = new Entries(source);
+            dictionarySource = source;
+        }
+        return dictionary;
+    }
+
+    /// A column chunk's dictionary as a Flink vector reads it: each entry's bytes, copied out
+    /// once when the dictionary is first read.
+    private static final class Entries implements Dictionary {
+
+        private final byte[][] entries;
+
+        private Entries(BinaryDictionary source) {
+            entries = new byte[source.size()][];
+            for (int e = 0; e < entries.length; e++) {
+                entries[e] = source.getBinary(e);
+            }
+        }
+
+        @Override
+        public byte[] decodeToBinary(int id) {
+            return entries[id];
+        }
+
+        @Override
+        public int decodeToInt(int id) {
+            throw new UnsupportedOperationException("A binary dictionary holds no int values");
+        }
+
+        @Override
+        public long decodeToLong(int id) {
+            throw new UnsupportedOperationException("A binary dictionary holds no long values");
+        }
+
+        @Override
+        public float decodeToFloat(int id) {
+            throw new UnsupportedOperationException("A binary dictionary holds no float values");
+        }
+
+        @Override
+        public double decodeToDouble(int id) {
+            throw new UnsupportedOperationException("A binary dictionary holds no double values");
+        }
+
+        @Override
+        public TimestampData decodeToTimestamp(int id) {
+            throw new UnsupportedOperationException("A binary dictionary holds no timestamp values");
         }
     }
 
