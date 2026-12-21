@@ -7,14 +7,24 @@
  */
 package dev.hardwood;
 
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.internal.thrift.FooterRewriter;
+import dev.hardwood.metadata.FileMetaData;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.metadata.SchemaElement;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.reader.SchemaIncompatibleException;
+import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ParquetFileWriter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -208,6 +218,47 @@ class SchemaCompatibilityTest {
                     .hasMessage("[compat_maxrep_list.parquet] Column 'g.list.element'" +
                             " has incompatible maximum repetition level: expected 0 but found 1");
         }
+    }
+
+    /// `type_length` is a byte width only for `FIXED_LEN_BYTE_ARRAY`; on any other physical
+    /// type it is a maximum bit-length hint that no decoder reads, so files differing in it
+    /// are compatible.
+    @Test
+    void acceptMaximumBitLengthHintMismatch() throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("tag", PhysicalType.INT32, RepetitionType.REQUIRED)
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
+            writer.rowWriter().writeRow(row -> row.setInt("tag", 42));
+        }
+        byte[] withoutHint = InMemoryFiles.toByteArray(out);
+        byte[] withHint = FooterRewriter.rewrite(withoutHint, metaData -> withTypeLength(metaData, "tag", 3));
+
+        try (Hardwood hardwood = Hardwood.create();
+             ParquetFileReader parquet = hardwood.openAll(
+                     InputFile.ofBuffers(ByteBuffer.wrap(withHint), ByteBuffer.wrap(withoutHint)));
+             RowReader reader = parquet.rowReader()) {
+            List<Integer> tags = new ArrayList<>();
+            while (reader.hasNext()) {
+                reader.next();
+                tags.add(reader.getInt("tag"));
+            }
+            assertThat(tags).containsExactly(42, 42);
+        }
+    }
+
+    private static FileMetaData withTypeLength(FileMetaData metaData, String columnName, Integer width) {
+        List<SchemaElement> patched = new ArrayList<>(metaData.schema().size());
+        for (SchemaElement element : metaData.schema()) {
+            patched.add(element.name().equals(columnName)
+                    ? new SchemaElement(element.name(), element.type(), width, element.repetitionType(),
+                            element.numChildren(), element.convertedType(), element.scale(),
+                            element.precision(), element.fieldId(), element.logicalType())
+                    : element);
+        }
+        return new FileMetaData(metaData.version(), patched, metaData.numRows(), metaData.rowGroups(),
+                metaData.keyValueMetadata(), metaData.createdBy(), metaData.columnOrders());
     }
 
     @Test
