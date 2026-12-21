@@ -315,7 +315,7 @@ public final class ParallelAppend {
                     // A claim either precedes the `getAndSet` and returns an index below what it
                     // returns, or follows it and returns one past the last column, so the
                     // columns below it are exactly those claimed.
-                    claimed.accumulateAndGet(next.getAndSet(columns), Math::min);
+                    lowerClaimed(next.getAndSet(columns));
                 }
                 finally {
                     // A failing thread lowers `claimed` before counting itself finished, so
@@ -325,6 +325,18 @@ public final class ParallelAppend {
                         LockSupport.unpark(caller);
                     }
                 }
+            }
+        }
+
+        /// Lowers [#claimed] to `bound` unless it is lower already. A loop over `compareAndSet`
+        /// rather than `accumulateAndGet` with a method reference, whose call site allocates the
+        /// first time it runs: this runs where a failure was just caught, which may be an
+        /// allocation that failed, and a `claimed` left too high keeps the caller waiting for
+        /// columns no thread will claim.
+        private void lowerClaimed(int bound) {
+            int seen = claimed.get();
+            while (bound < seen && !claimed.compareAndSet(seen, bound)) {
+                seen = claimed.get();
             }
         }
 
