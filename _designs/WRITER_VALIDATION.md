@@ -138,7 +138,7 @@ Hand-listing the domain would reproduce the problem it exists to solve, so `Cove
 |---|---|
 | Physical types | `PhysicalType.values()`, probed by asking the writer to write each; `INT96` is refused |
 | Page encodings | `ColumnEncoding` × its per-type legality in `EncodingSupport`, resolved to the encodings a page can declare: `AUTO` reaches `PLAIN` and, where a dictionary is possible, `RLE_DICTIONARY`; every other policy names one outright |
-| Codecs | `CompressionCodec.values()`, probed; `LZO` and the Hadoop-framed `LZ4` are refused |
+| Codecs | `CompressionCodec.values()`, probed; `LZO`, the Hadoop-framed `LZ4` and `UNKNOWN` are refused |
 | Repetition shapes | the four flat shapes of `InteropCase.Nullability`, and `REPEATED` against the page version |
 | Page versions | `DataPageVersion.values()` |
 | Annotation kinds | the sealed `LogicalType` hierarchy |

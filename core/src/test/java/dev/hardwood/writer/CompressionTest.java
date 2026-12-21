@@ -35,7 +35,7 @@ class CompressionTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @EnumSource(value = CompressionCodec.class, names = { "LZ4", "LZO" }, mode = EnumSource.Mode.EXCLUDE)
+    @EnumSource(value = CompressionCodec.class, names = { "LZ4", "LZO", "UNKNOWN" }, mode = EnumSource.Mode.EXCLUDE)
     void ofReturnsTheFactorysValue(CompressionCodec codec) {
         Compression compression = Compression.of(codec);
         assertThat(compression.codec()).isEqualTo(codec);
@@ -52,6 +52,10 @@ class CompressionTest {
                 .isInstanceOf(UnsupportedOperationException.class)
                 .hasMessage("LZO compression is not supported: there is no maintained JVM implementation under a "
                         + "licence this project can depend on. The read path refuses it for the same reason.");
+        assertThatThrownBy(() -> Compression.of(CompressionCodec.UNKNOWN))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessage("UNKNOWN is a placeholder for a codec this release does not recognize, "
+                        + "so it cannot be written");
         assertThatThrownBy(() -> Compression.of(null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("codec must not be null");

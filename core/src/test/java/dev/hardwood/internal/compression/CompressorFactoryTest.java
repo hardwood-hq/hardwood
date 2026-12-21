@@ -35,12 +35,13 @@ class CompressorFactoryTest {
     private final CompressorFactory compressors = new CompressorFactory();
     private final DecompressorFactory decompressors = new DecompressorFactory(null);
 
-    /// Every codec [CompressorFactory] produces, derived by subtracting the two it refuses
+    /// Every codec [CompressorFactory] produces, derived by subtracting the ones it refuses
     /// rather than listed, so a codec added to [CompressionCodec] joins this sweep instead of
     /// being written and never compressed here.
     static Stream<CompressionCodec> writableCodecs() {
         return Stream.of(CompressionCodec.values())
-                .filter(codec -> codec != CompressionCodec.LZ4 && codec != CompressionCodec.LZO);
+                .filter(codec -> codec != CompressionCodec.LZ4 && codec != CompressionCodec.LZO
+                        && codec != CompressionCodec.UNKNOWN);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -126,6 +127,10 @@ class CompressorFactoryTest {
                 .hasMessage("LZO compression is not supported: there is no maintained JVM implementation "
                          + "under a licence this project can depend on. The read path refuses it for the "
                          + "same reason.");
+        assertThatThrownBy(() -> compressors.getCompressor(CompressionCodec.UNKNOWN))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessage("UNKNOWN is a placeholder for a codec this release does not recognize, "
+                         + "so it cannot be written");
     }
 
     @Test
@@ -136,6 +141,14 @@ class CompressorFactoryTest {
         assertThat(decompressors.getDecompressor(CompressionCodec.LZ4).getName()).isEqualTo("LZ4");
         assertThatThrownBy(() -> decompressors.getDecompressor(CompressionCodec.LZO))
                 .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void refusesToDecompressAFileDeclaringAnUnknownCodec() {
+        assertThatThrownBy(() -> decompressors.getDecompressor(CompressionCodec.UNKNOWN))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessage("UNKNOWN compression is not supported: the file names a codec this release "
+                        + "does not recognize");
     }
 
     /// A body with the structure a page of values has — a small set of values recurring — so
