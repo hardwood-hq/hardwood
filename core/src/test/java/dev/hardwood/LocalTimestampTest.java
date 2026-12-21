@@ -126,11 +126,11 @@ class LocalTimestampTest {
             // wrong-kind rejection through PqStructImpl
             assertThatThrownBy(() -> nested.getTimestamp("local_ts"))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[local_timestamp_test.parquet] Column 'local_ts' is INT64 annotated TIMESTAMP(MICROS, local), which cannot be read as a timestamp;"
+                    .hasMessage("[local_timestamp_test.parquet] Column 'nested.local_ts' is INT64 annotated TIMESTAMP(MICROS, local), which cannot be read as a timestamp;"
                             + " read it with getLocalTimestamp");
             assertThatThrownBy(() -> nested.getLocalTimestamp("utc_ts"))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[local_timestamp_test.parquet] Column 'utc_ts' is INT64 annotated TIMESTAMP(MICROS, UTC), which cannot be read as a local timestamp;"
+                    .hasMessage("[local_timestamp_test.parquet] Column 'nested.utc_ts' is INT64 annotated TIMESTAMP(MICROS, UTC), which cannot be read as a local timestamp;"
                             + " read it with getTimestamp");
         }
     }

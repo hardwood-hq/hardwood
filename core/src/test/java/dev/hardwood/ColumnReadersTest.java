@@ -157,7 +157,7 @@ class ColumnReadersTest {
 
             assertThatThrownBy(() -> columns.getColumnReader("nonexistent"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Column 'nonexistent' was not requested");
+                    .hasMessage("Column 'nonexistent' not in projection");
         }
     }
 

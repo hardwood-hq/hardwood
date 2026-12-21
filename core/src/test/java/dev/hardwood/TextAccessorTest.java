@@ -248,7 +248,7 @@ class TextAccessorTest {
             rows.next();
             assertThatThrownBy(onlyEntry(rows.getMap("decimal_keyed"))::getStringKey)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[typed_accessors_issue_445.parquet] Key of map 'decimal_keyed' is"
+                    .hasMessage("[typed_accessors_issue_445.parquet] The key of map 'decimal_keyed' is"
                             + " FIXED_LEN_BYTE_ARRAY annotated DECIMAL(18, 2),"
                             + " which cannot be read as a string; read it with getKey");
         }
@@ -263,7 +263,7 @@ class TextAccessorTest {
             assertThat(struct.getString("payload")).isEqualTo("{\"answer\":42}");
             assertThatThrownBy(() -> struct.getString("i8"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[typed_accessors_issue_445.parquet] Column 'i8' is INT32"
+                    .hasMessage("[typed_accessors_issue_445.parquet] Column 'nested_struct.i8' is INT32"
                             + " annotated INT_8, which cannot be read as a string; read it with getInt");
         }
     }

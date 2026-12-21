@@ -136,25 +136,25 @@ class PrimitiveListViewsTest {
             assertThat(floats).hasToString("[1.5, null]");
             assertThatThrownBy(() -> floats.get(1))
                     .isInstanceOf(NullPointerException.class)
-                    .hasMessage("Element at index 1 is null");
+                    .hasMessage("[<memory>] Element 1 of 'floats' is null");
             assertThatThrownBy(floats::toArray)
                     .isInstanceOf(NullPointerException.class)
-                    .hasMessage("Element at index 1 is null");
+                    .hasMessage("[<memory>] Element 1 of 'floats' is null");
 
             PqBooleanList bools = rows.getList("bools").booleans();
             assertThat(bools.isNull(1)).isTrue();
             assertThatThrownBy(() -> bools.get(1))
                     .isInstanceOf(NullPointerException.class)
-                    .hasMessage("Element at index 1 is null");
+                    .hasMessage("[<memory>] Element 1 of 'bools' is null");
             assertThatThrownBy(bools::toArray)
                     .isInstanceOf(NullPointerException.class)
-                    .hasMessage("Element at index 1 is null");
+                    .hasMessage("[<memory>] Element 1 of 'bools' is null");
 
             PrimitiveIterator.OfInt ints = rows.getList("ints").ints().iterator();
             assertThat(ints.nextInt()).isEqualTo(7);
             assertThatThrownBy(ints::nextInt)
                     .isInstanceOf(NullPointerException.class)
-                    .hasMessage("Element at index 1 is null");
+                    .hasMessage("[<memory>] Element 1 of 'ints' is null");
         });
     }
 
@@ -164,10 +164,10 @@ class PrimitiveListViewsTest {
             PqFloatList floats = rows.getList("floats").floats();
             assertThatThrownBy(() -> floats.get(1))
                     .isInstanceOf(IndexOutOfBoundsException.class)
-                    .hasMessage("Index 1 out of range [0, 1)");
+                    .hasMessage("[<memory>] Index 1 out of range [0, 1) of 'floats'");
             assertThatThrownBy(() -> floats.isNull(-1))
                     .isInstanceOf(IndexOutOfBoundsException.class)
-                    .hasMessage("Index -1 out of range [0, 1)");
+                    .hasMessage("[<memory>] Index -1 out of range [0, 1) of 'floats'");
         });
     }
 

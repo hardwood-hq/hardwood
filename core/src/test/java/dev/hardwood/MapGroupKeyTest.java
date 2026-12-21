@@ -148,7 +148,7 @@ class MapGroupKeyTest {
             rows.next();
             PqMap structKeyed = rows.getMap("struct_keyed");
             PqMap.Entry entry = structKeyed.getEntries().get(0);
-            String prefix = "[map_group_keys_test.parquet] Key of map 'struct_keyed' is a struct, which cannot be read as ";
+            String prefix = "[map_group_keys_test.parquet] The key of map 'struct_keyed' is a struct, which cannot be read as ";
             assertThatThrownBy(entry::getIntKey)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage(prefix + "an int; read it with getKey");
@@ -174,7 +174,7 @@ class MapGroupKeyTest {
             PqMap.Entry listEntry = rows.getMap("list_keyed").getEntries().get(0);
             assertThatThrownBy(listEntry::getLongKey)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[map_group_keys_test.parquet] Key of map 'list_keyed' is a list,"
+                    .hasMessage("[map_group_keys_test.parquet] The key of map 'list_keyed' is a list,"
                             + " which cannot be read as a long; read it with getKey");
         }
     }
@@ -186,7 +186,7 @@ class MapGroupKeyTest {
             rows.next();
             PqMap attributes = rows.getMap("attributes");
             PqMap.Entry entry = attributes.getEntries().get(0);
-            String prefix = "[simple_map_test.parquet] Key of map 'attributes' is BYTE_ARRAY annotated STRING,"
+            String prefix = "[simple_map_test.parquet] The key of map 'attributes' is BYTE_ARRAY annotated STRING,"
                     + " which cannot be read as ";
             assertThatThrownBy(entry::getIntKey)
                     .isInstanceOf(IllegalArgumentException.class)
@@ -217,7 +217,7 @@ class MapGroupKeyTest {
             PqMap.Entry entry = rows.getMap("long_keyed").getEntries().get(0);
             assertThatThrownBy(entry::getStringKey)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[map_typed_keys_test.parquet] Key of map 'long_keyed' is INT64,"
+                    .hasMessage("[map_typed_keys_test.parquet] The key of map 'long_keyed' is INT64,"
                             + " which cannot be read as a string; read it with getLongKey");
         }
     }
@@ -228,7 +228,7 @@ class MapGroupKeyTest {
              RowReader rows = reader.rowReader()) {
             rows.next();
             PqMap decimalKeyed = rows.getMap("decimal_keyed");
-            String message = "[typed_accessors_issue_445.parquet] Key of map 'decimal_keyed' is FIXED_LEN_BYTE_ARRAY"
+            String message = "[typed_accessors_issue_445.parquet] The key of map 'decimal_keyed' is FIXED_LEN_BYTE_ARRAY"
                     + " annotated DECIMAL(18, 2), which cannot be read as a string; read it with getKey";
             assertThatThrownBy(() -> decimalKeyed.containsKey("x"))
                     .isInstanceOf(IllegalArgumentException.class)

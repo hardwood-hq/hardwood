@@ -134,7 +134,7 @@ class PqMapObjectLookupTest {
         PqMap longs = readMap(k -> k.primitive(PhysicalType.INT64), m -> m.addLongKey(7L).setIntValue(1));
         assertThat(longs.getRawValue(Long.valueOf(7))).isEqualTo(longs.getRawValue(7L)).isEqualTo(1);
 
-        String mismatch = "[<memory>] Key of map 'm' is INT64, which cannot be read as an int; read it with getLongKey";
+        String mismatch = "[<memory>] The key of map 'm' is INT64, which cannot be read as an int; read it with getLongKey";
         assertThatIllegalArgumentException().isThrownBy(() -> longs.containsKey(7)).withMessage(mismatch);
         assertThatIllegalArgumentException().isThrownBy(() -> longs.containsKey(Integer.valueOf(7)))
                 .withMessage(mismatch);
@@ -236,6 +236,8 @@ class PqMapObjectLookupTest {
             assertThat(map.getValue(stored)).isEqualTo(2);
             assertThat(map.containsKey(new byte[12])).isFalse();
             assertThat(map.containsKey(Arrays.copyOf(stored, 11))).isFalse();
+            // getBinaryKey reads the stored bytes, as getBinary and the byte[] lookup do
+            assertThat(map.getEntries().get(1).getBinaryKey()).isEqualTo(stored);
         }
     }
 
@@ -292,13 +294,13 @@ class PqMapObjectLookupTest {
                 .addDateKey(LocalDate.of(2026, 1, 1)).setIntValue(1));
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> dates.containsKey(Instant.parse("2026-01-01T00:00:00Z")))
-                .withMessage("[<memory>] Key of map 'm' is INT32 annotated DATE, which a lookup takes as LocalDate;"
+                .withMessage("[<memory>] The key of map 'm' is INT32 annotated DATE, which a lookup takes as LocalDate;"
                         + " it was given a value of type Instant");
 
         PqMap ints = readMap(k -> k.primitive(PhysicalType.INT32), m -> m.addIntKey(1).setIntValue(1));
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> ints.getValue(1.0d))
-                .withMessage("[<memory>] Key of map 'm' is INT32, which a lookup takes as Integer;"
+                .withMessage("[<memory>] The key of map 'm' is INT32, which a lookup takes as Integer;"
                         + " it was given a value of type Double");
     }
 
@@ -437,15 +439,15 @@ class PqMapObjectLookupTest {
 
             assertThatIllegalArgumentException()
                     .isThrownBy(() -> byPoint.containsKey(swapped))
-                    .withMessage("[<memory>] Key of map 'by_point' is read as a struct of fields [x, y];"
+                    .withMessage("[<memory>] The key of map 'by_point' is read as a struct of fields [x, y];"
                             + " a lookup was given a PqStruct of fields [y, x]");
             assertThatIllegalArgumentException()
                     .isThrownBy(() -> byPoint.containsKey(ints))
-                    .withMessage("[<memory>] Key of map 'by_point' is a struct, which a lookup takes as PqStruct;"
+                    .withMessage("[<memory>] The key of map 'by_point' is a struct, which a lookup takes as PqStruct;"
                             + " it was given a value of type PqList");
             assertThatIllegalArgumentException()
                     .isThrownBy(() -> byPath.getValue(ints))
-                    .withMessage("[<memory>] Key of map 'by_path' at element is INT64, which a lookup takes as Long;"
+                    .withMessage("[<memory>] The key of map 'by_path' at element is INT64, which a lookup takes as Long;"
                             + " it was given a value of type Integer");
         }
     }
@@ -479,7 +481,7 @@ class PqMapObjectLookupTest {
             assertThat(looked.containsKey(looked.getEntries().get(1).getKey())).isTrue();
             assertThatIllegalArgumentException()
                     .isThrownBy(() -> looked.containsKey(unprojected))
-                    .withMessage("[<memory>] Key of map 'by_point' is read as a struct of fields [y, x];"
+                    .withMessage("[<memory>] The key of map 'by_point' is read as a struct of fields [y, x];"
                             + " a lookup was given a PqStruct of fields [x, y]");
             rows.next();
             // {y=a, x=2} matches neither {y=a, x=1} nor {y=b, x=2}

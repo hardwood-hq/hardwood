@@ -89,8 +89,7 @@ class FileNameInExceptionTest {
             }
             assertThatThrownBy(() -> reader.getInt("optional_value"))
                     .isInstanceOf(NullPointerException.class)
-                    .hasMessage("[" + firstFileName + "] Column 'optional_value' is null"
-                            + " at row 2");
+                    .hasMessage("[" + firstFileName + "] Field 'optional_value' is null");
 
             // Advance through the rest of file 1 and to position 102 (first
             // null row of file 2)
@@ -100,7 +99,7 @@ class FileNameInExceptionTest {
             }
             assertThatThrownBy(() -> reader.getInt("optional_value"))
                     .isInstanceOf(NullPointerException.class)
-                    .hasMessage("[second_file.parquet] Column 'optional_value' is null at row 2");
+                    .hasMessage("[second_file.parquet] Field 'optional_value' is null");
         }
     }
 

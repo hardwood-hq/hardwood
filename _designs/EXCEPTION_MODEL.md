@@ -91,9 +91,13 @@ Rule 2 places the rejection as follows:
 - The `PqList` views, the nested ones (`structs()` … `files()`) included, check their element
   once, when the view is created, not once per value.
 - A primitive accessor tests the type ahead of the value's presence, so a null value of another
-  type is rejected as one; an object accessor answers the null test first and returns `null`,
-  except that `PqStructImpl`'s and `PqMapImpl`'s timestamp accessors test the `isAdjustedToUTC`
-  kind before it.
+  type is rejected as one; an object accessor on a leaf answers the null test first and returns
+  `null`, on every surface, the timestamp accessors' `isAdjustedToUTC` test included. A group is
+  refused by its kind first: a group accessor tests the kind ahead of the null test, and an object
+  accessor on a null group field, struct child or map value raises the rejection rather than
+  returning `null` (`RowReaderImpl` tests it on the null branch only, so a present value pays
+  nothing for it). A map's typed key accessors test the key's type first as well, since a key's
+  type is the one a caller cannot see from the accessor it holds.
 - Every rejection names the column, or the field, list element or map value that holds it, in
   `LogicalAccessorKind`'s wording, with the file name (`LogicalAccessorKind.rejection`).
 
@@ -104,7 +108,7 @@ read the difference, so a mismatch there fails with the cast's own `ClassCastExc
 also answer the null test ahead of the cast, which a reordering would cost the read as well, so a
 null value of another type fails with the null test's `NullPointerException`.
 
-Tests: `RowReaderTypeMismatchTest`,
+Tests: `RowReaderTypeMismatchTest`, `CallerMistakeConsistencyTest`,
 `NestedLogicalAccessorsTest`, `FlatStructRowReaderTest`, `MapGroupValueTest`, `LocalTimestampTest`,
 `ColumnReaderTypeMismatchTest`, `PrimitiveListViewsTest`.
 
@@ -175,7 +179,12 @@ General structure: `[context] <problem>`.
 
 The context is the file, the row group, the column and the page, each left out where the
 reader could not determine it. A file's fault carries all of it; a caller's error carries the
-file name alone, since the fix is the same wherever the reader had got to. Because the
+file name alone, since the fix is the same wherever the reader had got to. On the row surfaces
+(`RowReader`, `PqStruct`, `PqList` and its views, `PqMap`'s entries) each caller mistake has one
+exception type and one wording on every surface, naming the field by its path from the schema
+root (`RowMistakes`, `LogicalAccessorKind`): an unknown or ambiguous name, an index out of range, a
+primitive read of a null and a wrong type. `ColumnReaders` resolves names before any file is
+read, so its unknown name carries no file. Because the
 context names the column, the problem does not (#1158 covers the messages that still do).
 
 The Avro binding's schema conversion is the exception. It runs on the `FileSchema` alone,

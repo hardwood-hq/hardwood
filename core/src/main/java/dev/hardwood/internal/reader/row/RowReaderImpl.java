@@ -34,7 +34,6 @@ import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.ReadProjection;
 import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.internal.util.InternedNameMap;
-import dev.hardwood.internal.util.StringToIntMap;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
@@ -500,7 +499,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public String getString(int fieldIndex) {
         if (isNull(fieldIndex)) {
-            return null;
+            return absentValue(fieldIndex, "a string");
         }
         if (!textColumns[fieldIndex]) {
             ColumnSchema col = leaf(fieldIndex, "a string");
@@ -518,7 +517,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public byte[] getBinary(int fieldIndex) {
         if (isNull(fieldIndex)) {
-            return null;
+            return absentValue(fieldIndex, "bytes");
         }
         BinaryBatchValues values = binaryValues[fieldIndex];
         if (values != null) {
@@ -540,7 +539,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public LocalDate getDate(int fieldIndex) {
         if (isNull(fieldIndex)) {
-            return null;
+            return absentValue(fieldIndex, "a date");
         }
         ColumnSchema col = leaf(fieldIndex, "a date");
         LogicalAccessorKind.requireDate(currentFileName, col.name(), col.type(), col.logicalType(),
@@ -556,7 +555,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public LocalTime getTime(int fieldIndex) {
         if (isNull(fieldIndex)) {
-            return null;
+            return absentValue(fieldIndex, "a time");
         }
         ColumnSchema col = leaf(fieldIndex, "a time");
         try {
@@ -575,7 +574,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public Instant getTimestamp(int fieldIndex) {
         if (isNull(fieldIndex)) {
-            return null;
+            return absentValue(fieldIndex, "a timestamp");
         }
         ColumnSchema col = leaf(fieldIndex, "a timestamp");
         try {
@@ -598,7 +597,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public LocalDateTime getLocalTimestamp(int fieldIndex) {
         if (isNull(fieldIndex)) {
-            return null;
+            return absentValue(fieldIndex, "a local timestamp");
         }
         ColumnSchema col = leaf(fieldIndex, "a local timestamp");
         try {
@@ -622,7 +621,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public BigDecimal getDecimal(int fieldIndex) {
         if (isNull(fieldIndex)) {
-            return null;
+            return absentValue(fieldIndex, "a decimal");
         }
         ColumnSchema col = leaf(fieldIndex, "a decimal");
         try {
@@ -641,7 +640,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public UUID getUuid(int fieldIndex) {
         if (isNull(fieldIndex)) {
-            return null;
+            return absentValue(fieldIndex, "a UUID");
         }
         ColumnSchema col = leaf(fieldIndex, "a UUID");
         LogicalAccessorKind.requireUuid(currentFileName, col.name(), col.type(), col.logicalType(),
@@ -667,7 +666,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public PqInterval getInterval(int fieldIndex) {
         if (isNull(fieldIndex)) {
-            return null;
+            return absentValue(fieldIndex, "an interval");
         }
         ColumnSchema col = leaf(fieldIndex, "an interval");
         LogicalAccessorKind.requireInterval(currentFileName, col.name(), col.type(), col.logicalType(),
@@ -827,6 +826,16 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     /// The failure of an accessor that reads a primitive, called on the group field at
     /// `fieldIndex`.
+    /// What an object accessor asked for `wanted` returns for the null field at `fieldIndex`: `null` for
+    /// a primitive; for a group the rejection of its kind, which every surface tests ahead of the null
+    /// test. Reached on the null branch only, so a present value pays nothing for it.
+    private <T> T absentValue(int fieldIndex, String wanted) {
+        if (groupDescs[fieldIndex] != null) {
+            throw structMismatch(fieldIndex, wanted);
+        }
+        return null;
+    }
+
     private IllegalArgumentException structMismatch(int fieldIndex, String wanted) {
         return LogicalAccessorKind.fieldRejection(currentFileName, groupDescs[fieldIndex], wanted);
     }
@@ -848,8 +857,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// @throws IndexOutOfBoundsException if it does not
     private int checkedField(int index) {
         if (index < 0 || index >= fieldNames.length) {
-            throw new IndexOutOfBoundsException(prefix() + "Field index " + index
-                    + " is out of bounds for a projection of " + fieldNames.length + " fields");
+            throw RowMistakes.projectionIndex(currentFileName, index, fieldNames.length);
         }
         return index;
     }
@@ -987,25 +995,20 @@ public final class RowReaderImpl implements FileAwareRowReader {
             return new IllegalStateException(prefix() + "No current row; call next() before reading column '"
                     + col.name() + "'");
         }
-        return new IllegalArgumentException(prefix() + "Column '" + col.name() + "' is " + col.type()
-                + (col.logicalType() == null ? "" : " annotated " + col.logicalType())
-                + ", which cannot be read as " + wanted + "; read it with "
-                + LogicalAccessorKind.fieldAccessor(col.type(), col.logicalType()));
+        return LogicalAccessorKind.mismatch(currentFileName, col.name(), col.type(), col.logicalType(), wanted,
+                LogicalAccessorKind.Surface.FIELD);
     }
 
     private int resolveIndex(String name) {
         int index = nameToIndex.get(name);
         if (index < 0) {
-            throw new IllegalArgumentException(prefix() + (index == InternedNameMap.AMBIGUOUS
-                    ? StringToIntMap.ambiguousFieldMessage(name)
-                    : "Field '" + name + "' not in projection"));
+            throw RowMistakes.unknownName(currentFileName, name, index);
         }
         return index;
     }
 
     private void throwNull(int fieldIndex) {
-        String name = getFieldName(fieldIndex);
-        throw new NullPointerException(prefix() + "Column '" + name + "' is null at row " + rowIndex);
+        throw RowMistakes.nullField(currentFileName, getFieldName(fieldIndex));
     }
 
 }

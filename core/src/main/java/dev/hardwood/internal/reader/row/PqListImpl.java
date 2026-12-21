@@ -14,7 +14,6 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.AbstractList;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.function.IntFunction;
 
@@ -137,12 +136,12 @@ final class PqListImpl implements PqList {
 
     @Override
     public PqIntList ints() {
-        return new PqIntListImpl(batch, primitiveViewColumn(PhysicalType.INT32, "an int"), start, end);
+        return new PqIntListImpl(batch, primitiveViewColumn(PhysicalType.INT32, "an int"), start, end, listDesc.path());
     }
 
     @Override
     public PqLongList longs() {
-        return new PqLongListImpl(batch, primitiveViewColumn(PhysicalType.INT64, "a long"), start, end);
+        return new PqLongListImpl(batch, primitiveViewColumn(PhysicalType.INT64, "a long"), start, end, listDesc.path());
     }
 
     @Override
@@ -153,18 +152,18 @@ final class PqListImpl implements PqList {
         if (leaf.type() != PhysicalType.FLOAT && !BatchValueForm.isFloat16(leaf.logicalType())) {
             throw elementMismatch("a float");
         }
-        return new PqFloatListImpl(batch, listDesc.firstLeafProjCol(), start, end);
+        return new PqFloatListImpl(batch, listDesc.firstLeafProjCol(), start, end, listDesc.path());
     }
 
     @Override
     public PqDoubleList doubles() {
-        return new PqDoubleListImpl(batch, primitiveViewColumn(PhysicalType.DOUBLE, "a double"), start, end);
+        return new PqDoubleListImpl(batch, primitiveViewColumn(PhysicalType.DOUBLE, "a double"), start, end, listDesc.path());
     }
 
     @Override
     public PqBooleanList booleans() {
         return new PqBooleanListImpl(batch, primitiveViewColumn(PhysicalType.BOOLEAN, "a boolean"), start,
-                end);
+                end, listDesc.path());
     }
 
     /// The element column of a primitive list view that reads `type`.
@@ -204,7 +203,7 @@ final class PqListImpl implements PqList {
 
     /// The rejection of a view reading the element as `wanted`, which the element does not hold.
     private IllegalArgumentException elementMismatch(String wanted) {
-        return LogicalAccessorKind.rejection(batch.fileName, "The element of list '" + listDesc.schema().name() + "'",
+        return LogicalAccessorKind.rejection(batch.fileName, "The element of list '" + listDesc.path() + "'",
                 listDesc.elementDesc(), elementSchema, wanted, LogicalAccessorKind.Surface.LIST_VIEW);
     }
 
@@ -443,8 +442,12 @@ final class PqListImpl implements PqList {
 
     private void checkBounds(int index) {
         if (index < 0 || index >= size()) {
-            throw new IndexOutOfBoundsException("Index " + index + " out of range [0, " + size() + ")");
+            throw outOfRange(index);
         }
+    }
+
+    private IndexOutOfBoundsException outOfRange(int index) {
+        return RowMistakes.index(batch.fileName, index, size(), listDesc.path());
     }
 
     // ==================== Internal: Lazy List Views ====================
@@ -467,7 +470,9 @@ final class PqListImpl implements PqList {
 
         @Override
         public T get(int index) {
-            Objects.checkIndex(index, size());
+            if (index < 0 || index >= end - start) {
+                throw outOfRange(index);
+            }
             int pos = start + index;
             if (batch.isLeafNull(listDesc.firstLeafProjCol(), pos)) {
                 return null;
@@ -492,7 +497,9 @@ final class PqListImpl implements PqList {
 
         @Override
         public T get(int index) {
-            Objects.checkIndex(index, size());
+            if (index < 0 || index >= end - start) {
+                throw outOfRange(index);
+            }
             return creator.apply(index);
         }
     }

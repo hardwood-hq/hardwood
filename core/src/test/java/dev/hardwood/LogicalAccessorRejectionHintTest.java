@@ -75,11 +75,11 @@ class LogicalAccessorRejectionHintTest {
             PqStruct s = rows.getStruct("s");
             assertThatThrownBy(() -> s.getUuid("iv"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage(PREFIX + "Column 'iv' is FIXED_LEN_BYTE_ARRAY annotated INTERVAL,"
+                    .hasMessage(PREFIX + "Column 's.iv' is FIXED_LEN_BYTE_ARRAY annotated INTERVAL,"
                             + " which cannot be read as a UUID; read it with getInterval");
             assertThatThrownBy(() -> s.getInterval("u"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage(PREFIX + "Column 'u' is FIXED_LEN_BYTE_ARRAY annotated UUID,"
+                    .hasMessage(PREFIX + "Column 's.u' is FIXED_LEN_BYTE_ARRAY annotated UUID,"
                             + " which cannot be read as an interval; read it with getUuid");
         }
     }

@@ -267,12 +267,12 @@ final class MapKeys {
     }
 
     private static String subject(String fileName, String mapName, String path) {
-        return ExceptionContext.filePrefix(fileName) + "Key of map '" + mapName + "'"
+        return ExceptionContext.filePrefix(fileName) + "The key of map '" + mapName + "'"
                 + (path.isEmpty() ? "" : " at " + path);
     }
 
     private static String describe(SchemaNode.PrimitiveNode leaf) {
-        return leaf.type() + (leaf.logicalType() == null ? "" : " annotated " + leaf.logicalType());
+        return LogicalAccessorKind.describe(leaf.type(), leaf.logicalType());
     }
 
     private static String join(String path, String name) {
