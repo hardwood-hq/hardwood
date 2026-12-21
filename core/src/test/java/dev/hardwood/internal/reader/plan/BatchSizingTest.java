@@ -10,6 +10,7 @@ package dev.hardwood.internal.reader.plan;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,9 @@ import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.schema.ProjectedSchema;
+import dev.hardwood.metadata.ColumnChunk;
+import dev.hardwood.metadata.ColumnMetaData;
+import dev.hardwood.metadata.FieldPath;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.RowGroup;
@@ -167,6 +171,33 @@ class BatchSizingTest {
             assertThat(BatchSizing.valuesPerRow(projected, reader.getFileMetaData().rowGroups()))
                     .containsExactly(4.0);
         }
+    }
+
+    @Test
+    void aChunkWithoutAPathCountsAtItsOrdinal() throws Exception {
+        Path file = Path.of("src/test/resources/fixed_size_list_k4_v2.parquet");
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
+            ProjectedSchema projected = ProjectedSchema.create(reader.getFileSchema(), ColumnProjection.columns("vec"));
+            List<RowGroup> pathless = new ArrayList<>();
+            for (RowGroup group : reader.getFileMetaData().rowGroups()) {
+                pathless.add(withoutPath(group, 1));
+            }
+            // A writer may omit path_in_schema. The chunk at the validated ordinal still counts.
+            assertThat(BatchSizing.valuesPerRow(projected, pathless)).containsExactly(4.0);
+        }
+    }
+
+    private static RowGroup withoutPath(RowGroup group, int ordinal) {
+        List<ColumnChunk> chunks = new ArrayList<>(group.columns());
+        ColumnChunk chunk = chunks.get(ordinal);
+        ColumnMetaData m = chunk.metaData();
+        ColumnMetaData stripped = new ColumnMetaData(m.type(), m.encodings(), FieldPath.of(), m.codec(),
+                m.numValues(), m.totalUncompressedSize(), m.totalCompressedSize(), m.keyValueMetadata(),
+                m.dataPageOffset(), m.dictionaryPageOffset(), m.statistics(), m.geospatialStatistics(),
+                m.bloomFilterOffset(), m.bloomFilterLength(), m.encodingStats(), m.sizeStatistics());
+        chunks.set(ordinal, new ColumnChunk(stripped, chunk.offsetIndexOffset(), chunk.offsetIndexLength(),
+                chunk.columnIndexOffset(), chunk.columnIndexLength(), chunk.filePath()));
+        return new RowGroup(chunks, group.totalByteSize(), group.numRows());
     }
 
     @Test
