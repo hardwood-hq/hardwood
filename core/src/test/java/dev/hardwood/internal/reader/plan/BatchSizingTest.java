@@ -10,6 +10,7 @@ package dev.hardwood.internal.reader.plan;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -20,6 +21,7 @@ import dev.hardwood.OutputFile;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnProjection;
@@ -143,6 +145,27 @@ class BatchSizingTest {
             assertThat(BatchSizing.computeOptimalBatchSize(numbers, new double[] { 16.0, 1.0, 1.0 },
                     BatchSizing.ROWS_UNKNOWN))
                     .isEqualTo(BatchSizing.MAX_BATCH / 16);
+        }
+    }
+
+    @Test
+    void aFlatColumnStillUsesItsChunkCountWhenTheRowCountIsInflated() throws Exception {
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(PRIMITIVES))) {
+            ProjectedSchema projected = ProjectedSchema.create(reader.getFileSchema(), ColumnProjection.columns("long_col"));
+            RowGroup group = reader.getFileMetaData().rowGroups().getFirst();
+            RowGroup inflated = new RowGroup(group.columns(), group.totalByteSize(), 2 * group.numRows());
+            assertThat(BatchSizing.valuesPerRow(projected, List.of(inflated))).containsExactly(0.5);
+        }
+    }
+
+    @Test
+    void aProjectedListUsesItsFileOrdinalForFanout() throws Exception {
+        Path file = Path.of("src/test/resources/fixed_size_list_k4_v2.parquet");
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file))) {
+            // The first chunk holds the scalar id. Only the second column is projected.
+            ProjectedSchema projected = ProjectedSchema.create(reader.getFileSchema(), ColumnProjection.columns("vec"));
+            assertThat(BatchSizing.valuesPerRow(projected, reader.getFileMetaData().rowGroups()))
+                    .containsExactly(4.0);
         }
     }
 
