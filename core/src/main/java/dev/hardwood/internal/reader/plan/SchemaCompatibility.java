@@ -314,7 +314,7 @@ public final class SchemaCompatibility {
     /// per file and each row group is scanned against it by [#verify].
     ///
     /// @param fileOrdinals this file's leaf ordinal per touched column
-    /// @param schemaPaths the schema path each of those ordinals was resolved from
+    /// @param schemaPaths this check's own copy of the expected paths, initially from the schema
     public record ChunkPathCheck(int[] fileOrdinals, FieldPath[] schemaPaths) {
 
         /// Asserts that the column chunk found at a touched leaf's ordinal is the
@@ -343,7 +343,13 @@ public final class SchemaCompatibility {
                                     + schemaPath + "' at index " + fileOrdinal);
                 }
                 FieldPath chunkPath = chunks.get(fileOrdinal).metaData().pathInSchema();
-                if (chunkPath.isEmpty() || chunkPath.equals(schemaPath)) {
+                if (chunkPath == schemaPath || chunkPath.isEmpty()) {
+                    continue;
+                }
+                if (chunkPath.equals(schemaPath)) {
+                    // The footer decoder shares paths across row groups. Remember this equal
+                    // instance so the next group can match by identity.
+                    schemaPaths[i] = chunkPath;
                     continue;
                 }
                 throw new ParquetReadException(
