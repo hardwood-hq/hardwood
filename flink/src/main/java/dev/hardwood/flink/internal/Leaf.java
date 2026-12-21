@@ -10,6 +10,7 @@ package dev.hardwood.flink.internal;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.sql.Timestamp;
+import java.util.TimeZone;
 
 import org.apache.flink.table.data.TimestampData;
 import org.apache.flink.table.data.columnar.vector.heap.HeapBooleanVector;
@@ -64,15 +65,21 @@ final class Leaf {
     private static final long NANOS_PER_MILLI = 1_000_000L;
     private static final long MICROS_PER_MILLI = 1_000L;
     private static final int INT96_BYTES = 12;
+    /// 1582-10-15T00:00 as epoch milliseconds of a local date-time: from it on, the calendar of
+    /// `java.sql.Timestamp` is the proleptic Gregorian one `TimestampData` counts in; before
+    /// it, `Timestamp` counts Julian days.
+    private static final long GREGORIAN_CUTOVER_MILLIS = -12_219_292_800_000L;
 
     private final ColumnReader reader;
     private final Kind kind;
     private final boolean utcTimestamps;
+    private final TimeZone zone;
 
     Leaf(ColumnReader reader, LogicalType flinkType, boolean utcTimestamps) {
         this.reader = reader;
         this.kind = kindOf(flinkType, reader.getColumnSchema());
         this.utcTimestamps = utcTimestamps;
+        this.zone = TimeZone.getDefault();
     }
 
     ColumnReader reader() {
@@ -254,11 +261,27 @@ final class Leaf {
     }
 
     /// A timestamp at `millis` since the epoch plus `nanoOfMilli`: in UTC, or, without
-    /// `utc-timezone`, read as local date-time through [Timestamp] like Flink's `parquet` format.
+    /// `utc-timezone`, read as local date-time in the JVM's default zone like Flink's `parquet`
+    /// format, which converts through [Timestamp].
     private TimestampData timestamp(long millis, int nanoOfMilli) {
-        if (utcTimestamps) {
-            return TimestampData.fromEpochMillis(millis, nanoOfMilli);
+        return utcTimestamps ? TimestampData.fromEpochMillis(millis, nanoOfMilli) : localTimestamp(millis, nanoOfMilli, zone);
+    }
+
+    /// The local date-time of the instant `millis` since the epoch plus `nanoOfMilli` in `zone`,
+    /// the JVM's default zone, as [Timestamp#toLocalDateTime()] gives it. A local date-time from
+    /// the Gregorian cutover on is the instant shifted by the zone's offset at it; before,
+    /// `Timestamp` counts in the Julian calendar, which only its own conversion reproduces.
+    static TimestampData localTimestamp(long millis, int nanoOfMilli, TimeZone zone) {
+        long local = millis + zone.getOffset(millis);
+        if (local >= GREGORIAN_CUTOVER_MILLIS) {
+            return TimestampData.fromEpochMillis(local, nanoOfMilli);
         }
+        return throughTimestamp(millis, nanoOfMilli);
+    }
+
+    /// The local date-time of the instant in the JVM's default zone through [Timestamp], as
+    /// Flink's `parquet` format converts.
+    static TimestampData throughTimestamp(long millis, int nanoOfMilli) {
         Timestamp timestamp = new Timestamp(millis);
         timestamp.setNanos(Math.toIntExact(Math.floorMod(millis, 1_000L) * NANOS_PER_MILLI + nanoOfMilli));
         return TimestampData.fromTimestamp(timestamp);
