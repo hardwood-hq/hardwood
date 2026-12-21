@@ -68,6 +68,19 @@ class BatchExchangeRowLimitTest {
     }
 
     @Test
+    void reusingFlatBatchesKeepsTheRowLimit() throws Exception {
+        BatchExchange exchange = BatchExchange.detachingFlat("c", CAPACITY);
+        for (int i = 0; i < 2 * CAPACITY; i++) {
+            assertThat(exchange.tryPublish(flatBatch(1, 1))).isTrue();
+        }
+        assertThat(exchange.tryPublish(flatBatch(1, 1))).isFalse();
+        DecodedColumnBatch first = exchange.poll();
+        exchange.recycle(first);
+        assertThat(exchange.newBatch()).isSameAs(first);
+        assertThat(exchange.tryPublish(first)).isTrue();
+    }
+
+    @Test
     void aNestedBatchCountsItsRecords() {
         BatchExchange exchange = BatchExchange.detachingNested("c", CAPACITY);
         assertThat(exchange.tryPublish(nestedBatch(CAPACITY))).isTrue();

@@ -49,8 +49,8 @@ import dev.hardwood.schema.FileSchema;
 /// publishes, or, under a filter, the matching rows its offset covers.
 ///
 /// What a batch returns is its selection ([ColumnBatches]). A cursor for the column readers
-/// compacts every payload column batch to the selection; the readers keep the column batches,
-/// which their exchanges detach. A cursor for a row reader leaves the column batches as the read
+/// compacts every payload column batch to the selection; by default the readers keep the column batches.
+/// With array reuse they return flat batches before advancing. A cursor for a row reader leaves the column batches as the read
 /// published them, for the reader to serve the selection from, and hands them back to their
 /// recycling exchanges at the next batch.
 ///
@@ -68,7 +68,7 @@ public final class BatchCursor implements Closeable {
     /// Whether the reader serves each batch's selection from the column batches as published,
     /// which go back to their exchanges at the next batch, rather than from column batches
     /// compacted to it.
-    private final boolean inPlace;
+    private final Reader reader;
     /// The records after the filter still to drop, and still to return.
     private long dropLeft;
     private long limitLeft;
@@ -93,32 +93,32 @@ public final class BatchCursor implements Closeable {
     ///
     /// @param engine the read's selection, `null` for an unfiltered read
     /// @param read the read the cursors' columns run on, which the cursor's close closes
-    /// @param inPlace whether the reader serves each batch's selection from the column batches
-    ///        as published, which recycling exchanges carry, rather than from column batches
-    ///        compacted to it, which detaching exchanges carry
+    /// @param reader how the reader consumes and returns batches
     /// @param drop the records after the filter the cursor drops before the first it returns
     /// @param limit the records after the filter the cursor returns at most, `Long.MAX_VALUE` for
     ///        no limit
     BatchCursor(ColumnCursor[] cursors, int payloadCount, SelectionEngine engine, Closeable read,
-                boolean inPlace, long drop, long limit) {
+                Reader reader, long drop, long limit) {
         this.cursors = cursors;
         this.batch = new ColumnBatches(cursors);
         this.payloadCount = payloadCount;
         this.engine = engine;
         this.read = read;
-        this.inPlace = inPlace;
+        this.reader = reader;
         this.dropLeft = drop;
         this.limitLeft = limit;
     }
 
     /// The reader a cursor is opened for, which decides how it takes the cursor's batches. A
     /// column read hands its caller column batches it keeps, so it takes them through detaching
-    /// exchanges and compacts a batch's column batches to its selection. A row read reads each
+    /// exchanges and compacts a batch's column batches to its selection. With reuse enabled it
+    /// returns flat batches on advance and still compacts the selection. A row read reads each
     /// batch in place and hands its column batches back, through recycling exchanges. Both hold a
     /// `FLOAT16` column's values widened to floats
     /// ([dev.hardwood.internal.reader.batch.BatchValueForm]).
     public enum Reader {
         COLUMNS,
+        REUSING_COLUMNS,
         ROWS
     }
 
@@ -194,11 +194,11 @@ public final class BatchCursor implements Closeable {
         for (int i = 0; i < cursors.length; i++) {
             cursors[i] = ColumnCursor.of(engine.exchanges().get(i), nestedLayers.get(i) != null);
         }
-        return new BatchCursor(cursors, projection.payloadColumnCount(), selection, engine, rows, drop, limit);
+        return new BatchCursor(cursors, projection.payloadColumnCount(), selection, engine, reader, drop, limit);
     }
 
-    /// The exchange `reader` takes the column batches of `column` through: a detaching one for a column
-    /// read, a recycling one for a row read, which keeps every holder of a flat column, its value
+    /// The exchange `reader` takes the column batches of `column` through: a row-limited one for a column
+    /// read, a batch-limited one for a row read, which keeps every holder of a flat column, its value
     /// arrays allocated once, and at most three of a nested one, whose arrays each fill allocates.
     /// A flat batch carries a `matches` array where `matched`.
     ///
@@ -219,7 +219,7 @@ public final class BatchCursor implements Closeable {
                     ? BatchExchange.recycling(name, NestedColumnBatch::new)
                     : BatchExchange.detachingNested(name, batchSize);
         }
-        if (reader == Reader.COLUMNS) {
+        if (reader != Reader.ROWS) {
             return BatchExchange.detachingFlat(name, batchSize, matched, layerThresholds);
         }
         int matchWords = (batchSize + 63) >>> 6;
@@ -289,9 +289,11 @@ public final class BatchCursor implements Closeable {
                 // at the limit, the read's later batches are not taken, and its close stops it
                 return false;
             }
-            if (inPlace) {
+            if (reader != Reader.COLUMNS) {
                 for (ColumnCursor cursor : cursors) {
-                    cursor.recycle();
+                    if (reader == Reader.ROWS || cursor.flatBatch() != null) {
+                        cursor.recycle();
+                    }
                 }
             }
             int decodedCount = ColumnCursor.advance(cursors, payloadCount);
@@ -299,7 +301,7 @@ public final class BatchCursor implements Closeable {
                 return false;
             }
             recordCount = trim(decodedCount, engine == null ? -1 : select(decodedCount));
-            if (!inPlace) {
+            if (reader != Reader.ROWS) {
                 recycleUnseen(recordCount);
             }
         }
@@ -359,7 +361,7 @@ public final class BatchCursor implements Closeable {
         }
         int from = drop == 0 ? 0 : positionOf(words, drop, decodedCount);
         int to = drop + keep == count ? decodedCount : positionOf(words, drop + keep, decodedCount);
-        if (inPlace) {
+        if (reader == Reader.ROWS) {
             batch.select(keep, words, from, to);
             return keep;
         }

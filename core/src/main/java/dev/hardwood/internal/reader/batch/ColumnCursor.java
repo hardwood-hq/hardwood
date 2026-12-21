@@ -33,6 +33,9 @@ public final class ColumnCursor {
     /// The full-size column batch that [#replace] swapped for its compacted copy, held until
     /// [#recycleOriginal] hands it back to the exchange; `null` otherwise.
     private FlatColumnBatch awaitingRecycle;
+    /// Whether [#batch] is a compacted copy created by [#replace] rather than a holder taken from
+    /// the exchange (which may lack `matches` or `keepsDefinitionLevels` and is never recycled).
+    private boolean compacted;
     private boolean exhausted;
     /// The failure of an advance this cursor led, which every later advance raises again.
     private Throwable failure;
@@ -183,6 +186,7 @@ public final class ColumnCursor {
             return false;
         }
         batch = next;
+        compacted = false;
         return true;
     }
 
@@ -216,6 +220,7 @@ public final class ColumnCursor {
     public void replace(FlatColumnBatch compacted) {
         awaitingRecycle = flatBatch();
         batch = compacted;
+        this.compacted = true;
     }
 
     /// Hands the column batch [#replace] took out back to the exchange, if there is one. Its `matches`
@@ -227,12 +232,17 @@ public final class ColumnCursor {
         }
     }
 
-    /// Hands the current column batch back to its exchange, for a later cell to reuse. A detaching
-    /// exchange takes back only a flat column batch no reader has seen.
+    /// Hands the current column batch back to its exchange, for a later cell to reuse, unless it
+    /// is a compacted copy from [#replace] (whose original was already returned by
+    /// [#recycleOriginal]). A detaching exchange takes back only a flat column batch no reader
+    /// retains.
     public void recycle() {
         if (batch != null) {
-            exchange.recycle(batch);
+            if (!compacted) {
+                exchange.recycle(batch);
+            }
             batch = null;
+            compacted = false;
         }
     }
 }
