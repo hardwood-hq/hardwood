@@ -60,7 +60,7 @@ final class FileValues {
                 case CHECKSUM -> checksum = textOrNull(group.getString(i));
                 case INLINE -> {
                     inlineValues = group.binaryValuesAt(i);
-                    inlineIndex = group.binaryIndexAt(i);
+                    inlineIndex = group.binaryIndex();
                 }
             }
         }

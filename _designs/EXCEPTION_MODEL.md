@@ -50,7 +50,7 @@ decide how it fails.
    its type and annotation, and the accessor of the called one's family that reads it
    (`LogicalAccessorKind`, `LogicalAccessorKind.Surface`). Where rule 2 leaves no check, the call
    fails with the `ClassCastException` of the read's own cast. A wrong-type call raises no other
-   type, apart from the null test's `NullPointerException` the by-name accessors below answer first.
+   type.
 4. **No exception type is documented.** The user docs state that a wrong-type call fails with a
    runtime exception, typically `IllegalArgumentException` or `ClassCastException`, whose type
    and message may change between releases, and no `@throws` names one. A caller has no reason
@@ -69,8 +69,9 @@ kind (`TimestampAccessorKind`).
 
 Rule 2 places the rejection as follows:
 
-- `RowReaderImpl`'s primitive accessors, `PqStructImpl`'s primitive accessors by index and
-  `PqMapImpl`'s primitive value accessors read through a slot typed for the accessor. A column of
+- `RowReaderImpl`'s and `PqStructImpl`'s primitive accessors and `PqMapImpl`'s primitive value
+  accessors read through a slot typed for the accessor; an accessor by name resolves the field's
+  ordinal and reads through the accessor by index. A column of
   another type leaves the slot empty, and the test of the slot replaces the cast the read would
   otherwise make.
 - `getBinary` on `PqStruct` and `getBinaryValue` test the batch's value form in place of the cast
@@ -100,13 +101,6 @@ Rule 2 places the rejection as follows:
   type is the one a caller cannot see from the accessor it holds.
 - Every rejection names the column, or the field, list element or map value that holds it, in
   `LogicalAccessorKind`'s wording, with the file name (`LogicalAccessorKind.rejection`).
-
-`PqStructImpl`'s `getInt`, `getLong`, `getDouble` and `getBoolean` by name are what rule 2
-leaves without a check. Any check there, a typed slot, a test ahead of the cast or a catch around
-it, changes the code the JIT compiles around a call made once per field per row, and costs the
-read the difference, so a mismatch there fails with the cast's own `ClassCastException`. They
-also answer the null test ahead of the cast, which a reordering would cost the read as well, so a
-null value of another type fails with the null test's `NullPointerException`.
 
 Tests: `RowReaderTypeMismatchTest`, `CallerMistakeConsistencyTest`,
 `NestedLogicalAccessorsTest`, `FlatStructRowReaderTest`, `MapGroupValueTest`, `LocalTimestampTest`,
