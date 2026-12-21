@@ -137,6 +137,22 @@ class DeltaBinaryPackedDecoderHeaderTest {
         return concat(concat(header(128, 4, 5, 100), block), new byte[] { 0b1010 });
     }
 
+    /// A full block whose miniblocks share a width is decoded as one run, but a page cut inside it
+    /// is refused for the miniblock it cuts, the same whether it is read as INT32 or INT64: two
+    /// miniblocks of 32 bytes are there, the third has 10 of its 32.
+    @Test
+    void refusesAFullBlockCutInsideAMiniblockByThatMiniblock() {
+        byte[] block = concat(zigzag(0), new byte[] { 8, 8, 8, 8 });
+        byte[] page = concat(concat(header(128, 4, 129, 100), block), new byte[2 * 32 + 10]);
+
+        assertThatThrownBy(() -> decode(page, 129))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Unexpected EOF reading miniblock data: expected 32 bytes, got 10");
+        assertThatThrownBy(() -> new DeltaBinaryPackedDecoder(page, 0, page.length).readLongs(new long[129], 0, 129))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Unexpected EOF reading miniblock data: expected 32 bytes, got 10");
+    }
+
     @Test
     void refusesABitWidthWiderThanALong() {
         byte[] page = concat(concat(header(128, 1, 5, 100), zigzag(3)), new byte[] { (byte) 200 });
