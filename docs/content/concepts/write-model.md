@@ -29,32 +29,15 @@ The `FileMetaData` footer carries the schema and every page and column-chunk off
 
 ## Memory bounds
 
-A column chunk's metadata (its compressed and uncompressed sizes, its page offsets, its statistics) is only known once the chunk's bytes have been encoded. The writer therefore encodes and buffers a whole row group's columns in memory, then writes them out in schema order and records where each landed.
+The writer encodes a whole row group in memory before writing it, since a column chunk's metadata is known only once its bytes are encoded, and then lets it go. What it needs therefore follows the row-group targets, not the size of the file:
 
-A file of any size is a sequence of row groups, each buffered, flushed and forgotten, so peak memory follows whichever target cuts a row group, whatever the size of the file, apart from the page index and Bloom filters described below. `rowGroupTargetRows` is usually the one that cuts, since it binds for any record narrower than about 128 bytes; `rowGroupBufferTargetBytes` takes over above that and is what keeps records wider than expected from making a row group unboundedly large.
+- **Where `rowGroupBufferTargetBytes` cuts**, as it does at the default targets for records holding more than about 128 bytes, a writer needs two to two and a half times the target in heap on top of what the application holds: about 320 MiB at the default 128 MiB, measured on a 1,000-column table and on nested records. Writes of wide records with the default settings, in a JVM holding nothing else, failed with an `OutOfMemoryError` at a 384 MiB maximum heap and succeeded at 512 MiB. Lower the target to write in a smaller heap.
+- **Where `rowGroupTargetRows` cuts**, a writer holds the row target times what a record holds, and needs about twice that in heap. Per column, a record holds a byte for each level stream and, for its value, 4 bytes of index while the column is building its dictionary, plus a dictionary entry of two to three times the value's width for a value not seen before; once the column has given its dictionary up, the value's width.
+- **Each writer** holds its own row group, so writers in one JVM need the sum of what each needs.
+- **The page index and Bloom filters** are held until `close()` and grow with the file: per data page a location and two bounds, and per row group, for each column with a Bloom filter, about 1.2 bytes per distinct value at the default false-positive probability, rounded up to a power of two. While a flush builds the filter of a column that wrote no dictionary, it holds up to about 2.4 bytes per non-null value, at most 128 MiB.
+- **A schema with many columns for its target** starts above the target, each column's buffers having a minimum size: for `INT64` columns, past about 12,000 columns at the default target, about 1,500 at 16 MiB and about 100 at 1 MiB. Measured, 50,000 columns hold about 560 MiB before the first record.
 
 A row group passes `rowGroupBufferTargetBytes` by at most one record, since a record cannot be split across row groups.
-
-Four overheads sit on top of the target, and none scales with how much you write:
-
-- **Growth headroom.** The buffers hold more than they are charged for while they grow: the value stores grow by half again, and the level streams, a `BYTE_ARRAY` column's packed content and every dictionary's value array and hash table double.
-- **Encoded chunks.** The column chunks of a row group are encoded in parallel at flush and written in schema order, so a chunk finished ahead of its turn is held, compressed, until the chunks before it are written: at most one row group's encoded size.
-- **Dictionaries rebuilt at flush.** A chunk that stopped interning while values arrived, and whose values turn out to repeat enough for a dictionary to pay, is interned again while the row group is written; its indices and dictionary are held until the chunk is written, at most one chunk's worth for each chunk being encoded.
-- **A per-column floor.** A column's buffers have a floor under them, so a schema with enough columns that each one's share of the target falls below that floor opens at a multiple of it. Measured, 200 columns against a 1 MiB target hold about 2.4 MB before a record arrives, while a thousand columns against the default 128 MiB target stay inside it, their shares being far above the floor.
-
-The page index is held until `close()` writes it, so it grows with the file: per data page, a location and two bounds. A bound is the type's width, or for a `BYTE_ARRAY` column usually at most `statisticsTruncationLength` bytes; a page holds at most `pageTargetRows` records and fewer where its bytes reach `pageTargetBytes` or its values and nulls reach 2,147,483,638 first. Bloom filters are held until `close()` too: per row group, each configured column's filter, about 1.2 bytes per distinct value of the chunk at the default false-positive probability, rounded up to a power of two. While a filter is built, a chunk that wrote no dictionary briefly holds up to about 2.4 bytes per non-null value for it.
-
-Where the **row target** cuts first, peak heap is instead the row count times what a record retains, which follows from what each column keeps:
-
-| A column retains, per record | |
-| --- | --- |
-| Each level stream it has | one byte per entry |
-| A present value, while the chunk is interning | 4 bytes of index, plus a dictionary entry if the value is new |
-| A present value, once the chunk has stopped interning | its width in the value store |
-
-A `list<int32>` column whose lists are empty therefore retains two bytes a record: a definition level and a repetition level, and no value at all. A flat `INT32` column of repeating values retains about four; the same column with every value distinct retains that index plus a dictionary entry and the table slots that find it, several times more, until the size probes give the dictionary up.
-
-Multiply by your row target, and by the number of writers running in the same JVM.
 
 ## Where the boundaries fall
 

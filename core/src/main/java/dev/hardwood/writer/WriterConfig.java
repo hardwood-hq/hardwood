@@ -273,12 +273,11 @@ public final class WriterConfig {
         ///
         /// The bytes counted are the bytes the writer holds for the open row group: the level
         /// streams, the dictionary indices, the value stores and the dictionaries. This is the
-        /// writer's memory control, and peak heap follows it. Two things sit on top: the buffers
-        /// hold more than they are charged for while they grow — the value stores by half again,
-        /// the level streams and packed content and every dictionary's arrays by double — and a
-        /// schema with enough columns that each one's share falls below the floor under a
-        /// column's buffers opens at a multiple of the target. Neither grows with how much is
-        /// written.
+        /// writer's memory control: where it cuts, a writer needs about twice it in heap, the
+        /// buffers holding more than they are charged for while they grow and a row group's encoded
+        /// chunks being held while it is written. A schema with enough columns that each one's share
+        /// falls below the floor under a column's buffers opens above the target.
+        /// `Long.MAX_VALUE` cuts on [#rowGroupTargetRows] alone.
         ///
         /// It is not the size the row group takes on disk. That is smaller by whatever the
         /// encoding and the codec win, which is a property of the data rather than of this
