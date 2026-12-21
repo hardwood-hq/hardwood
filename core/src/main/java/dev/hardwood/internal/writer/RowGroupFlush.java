@@ -10,11 +10,10 @@ package dev.hardwood.internal.writer;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
 import dev.hardwood.OutputFile;
 import dev.hardwood.schema.FileSchema;
@@ -48,8 +47,8 @@ final class RowGroupFlush {
     private final FileSchema schema;
     /// The next chunk to claim; any value from `columns.length` up means none is left.
     private final AtomicInteger next = new AtomicInteger();
-    /// Each chunk's encoding, completed by whichever thread claimed it, normally or not.
-    private final List<CompletableFuture<Encoded>> encoded;
+    /// Each chunk's outcome, settled by whichever thread claimed it.
+    private final Slot[] slots;
     /// Chunks whose encoding has completed, normally or not.
     private final AtomicInteger completed = new AtomicInteger();
     /// Set once claiming has stopped on a failure, after which no unclaimed chunk completes.
@@ -61,14 +60,33 @@ final class RowGroupFlush {
     private record Encoded(ColumnChunkBuffer.Flushed flushed, ChunkSink.Buffered bytes) {
     }
 
+    /// What a chunk whose encoding threw settles as, made once so that settling it does not
+    /// allocate.
+    private static final Encoded FAILED = new Encoded(null, null);
+
+    /// How long the caller parks before it looks at a chunk again, should a wake-up not come.
+    private static final long WAIT_NANOS = 1_000_000;
+
+    /// One chunk's outcome. Settling it is two field writes and an `unpark`, none of which
+    /// allocates: it runs where encoding the chunk may just have failed to allocate, and a chunk
+    /// left unsettled would leave the caller waiting on it. A `CompletableFuture` does not serve:
+    /// completing one, even normally, can throw on an exhausted heap. Only the caller waits on a
+    /// chunk.
+    private static final class Slot {
+        /// What encoding the chunk threw, written before [#result] is set to [#FAILED].
+        private Throwable failure;
+        private volatile Encoded result;
+        private volatile Thread waiter;
+    }
+
     /// @param handOffPages whether idle workers compress page bodies the chunks hand off
     RowGroupFlush(ColumnChunkBuffer[] columns, FileSchema schema, boolean handOffPages) {
         this.columns = columns;
         this.schema = schema;
         this.handoff = handOffPages ? new PageCompression() : null;
-        this.encoded = new ArrayList<>(columns.length);
+        this.slots = new Slot[columns.length];
         for (int c = 0; c < columns.length; c++) {
-            encoded.add(new CompletableFuture<>());
+            slots[c] = new Slot();
         }
     }
 
@@ -108,7 +126,7 @@ final class RowGroupFlush {
     private void work() {
         for (int c = next.getAndIncrement(); c < columns.length; c = next.getAndIncrement()) {
             try {
-                encode(c, new ChunkSink.Buffered());
+                encode(c, null);
             }
             catch (Throwable t) {
                 // Recorded against the chunk, where the caller meets it in schema order.
@@ -128,45 +146,55 @@ final class RowGroupFlush {
 
     /// Writes chunk `d` to `out`, encoding chunks on the calling thread while `d` is not ready.
     private ColumnChunkBuffer.Flushed drain(int d, OutputFile out) throws IOException {
-        CompletableFuture<Encoded> chunk = encoded.get(d);
-        while (!chunk.isDone()) {
+        Slot chunk = slots[d];
+        // Read before claiming: a claimed chunk must reach its settlement in encode, and only the
+        // caller writes to out, so the position is the same once chunk d's turn comes.
+        long start = out.position();
+        while (chunk.result == null) {
             int c = next.getAndIncrement();
             if (c == d) {
                 // Nobody has claimed the chunk being drained: stream it.
-                long start = out.position();
-                return encode(d, ChunkSink.to(out)).flushed().at(start);
+                return encode(d, out).flushed().at(start);
             }
             if (c >= columns.length) {
                 break;
             }
             try {
-                encode(c, new ChunkSink.Buffered());
+                encode(c, null);
             }
             catch (Throwable t) {
                 // Recorded against chunk c; chunk d, which may be failing too, is reported first.
                 break;
             }
         }
-        Encoded done = join(chunk);
-        long start = out.position();
+        Encoded done = outcome(d);
         done.bytes().writeTo(out);
         return done.flushed().at(start);
     }
 
-    /// Encodes chunk `c` into `sink` and completes its future either way, so a failure is waited
-    /// for like a success.
-    private Encoded encode(int c, ChunkSink sink) throws IOException {
+    /// Encodes chunk `c`, streamed to `streamTo` or buffered where it is `null`, and settles it
+    /// either way, so a failure is waited for like a success. Nothing between the claim and the
+    /// settlement allocates outside the guarded block: the sink is made inside it, and a failure
+    /// settles as [#FAILED] ([Slot]).
+    private Encoded encode(int c, OutputFile streamTo) throws IOException {
+        Encoded result = FAILED;
         try {
-            Encoded result = new Encoded(columns[c].encodeTo(sink, schema.getColumn(c), handoff),
+            ChunkSink sink = streamTo == null ? new ChunkSink.Buffered() : ChunkSink.to(streamTo);
+            result = new Encoded(columns[c].encodeTo(sink, schema.getColumn(c), handoff),
                     sink instanceof ChunkSink.Buffered buffered ? buffered : null);
-            encoded.get(c).complete(result);
             return result;
         }
         catch (Throwable t) {
-            encoded.get(c).completeExceptionally(t);
+            slots[c].failure = t;
             throw t;
         }
         finally {
+            Slot slot = slots[c];
+            slot.result = result;
+            Thread waiter = slot.waiter;
+            if (waiter != null) {
+                LockSupport.unpark(waiter);
+            }
             if (completed.incrementAndGet() == columns.length && handoff != null) {
                 handoff.wakeAll();
             }
@@ -183,27 +211,46 @@ final class RowGroupFlush {
         }
         int claimed = Math.min(next.getAndSet(columns.length), columns.length);
         for (int c = 0; c < claimed; c++) {
-            encoded.get(c).exceptionally(t -> null).join();
+            await(c);
         }
     }
 
-    /// The encoded chunk, or its failure rethrown as raised.
-    private static Encoded join(CompletableFuture<Encoded> chunk) throws IOException {
-        try {
-            return chunk.join();
+    /// Waits on the calling thread until chunk `c` is settled, and returns how. The waiter is
+    /// registered before the result is read again, and a settler sets the result before it reads
+    /// the waiter, so a settlement after the read wakes this thread. The park is bounded because
+    /// the result write is what settles the chunk and the `unpark` after it may not happen: a
+    /// settler can fail between the two, as with a `StackOverflowError` where the failure it
+    /// settles is one.
+    private Encoded await(int c) {
+        Slot slot = slots[c];
+        Encoded result = slot.result;
+        while (result == null) {
+            slot.waiter = Thread.currentThread();
+            result = slot.result;
+            if (result == null) {
+                LockSupport.parkNanos(this, WAIT_NANOS);
+                result = slot.result;
+            }
         }
-        catch (CompletionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof IOException io) {
-                throw io;
-            }
-            if (cause instanceof RuntimeException runtime) {
-                throw runtime;
-            }
-            if (cause instanceof Error error) {
-                throw error;
-            }
-            throw e;
+        return result;
+    }
+
+    /// Chunk `c` once encoded, or its failure rethrown as raised.
+    private Encoded outcome(int c) throws IOException {
+        Encoded done = await(c);
+        if (done != FAILED) {
+            return done;
         }
+        Throwable failure = slots[c].failure;
+        if (failure instanceof IOException io) {
+            throw io;
+        }
+        if (failure instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw new IllegalStateException("Encoding column chunk " + c + " failed", failure);
     }
 }
