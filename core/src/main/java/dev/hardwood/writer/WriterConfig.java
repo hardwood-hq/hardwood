@@ -276,7 +276,9 @@ public final class WriterConfig {
         /// writer's memory control: where it cuts, a writer needs about twice it in heap, the
         /// buffers holding more than they are charged for while they grow and a row group's encoded
         /// chunks being held while it is written. A schema with enough columns that each one's share
-        /// falls below the floor under a column's buffers opens above the target.
+        /// falls below the floor under a column's buffers opens above the target. Each column's
+        /// starting buffers are also capped by [#rowGroupTargetRows], so a byte target above what
+        /// the row target can fill does not make every column open at its ceiling.
         /// `Long.MAX_VALUE` cuts on [#rowGroupTargetRows] alone.
         ///
         /// It is not the size the row group takes on disk. That is smaller by whatever the

@@ -36,6 +36,7 @@ The writer encodes a whole row group in memory before writing it, since a column
 - **Each writer** holds its own row group, so writers in one JVM need the sum of what each needs.
 - **The page index and Bloom filters** are held until `close()` and grow with the file: per data page a location and two bounds, and per row group, for each column with a Bloom filter, about 1.2 bytes per distinct value at the default false-positive probability, rounded up to a power of two. While a flush builds the filter of a column that wrote no dictionary, it holds up to about 2.4 bytes per non-null value, at most 128 MiB.
 - **A schema with many columns for its target** starts above the target, each column's buffers having a minimum size: for `INT64` columns, past about 12,000 columns at the default target, about 1,500 at 16 MiB and about 100 at 1 MiB. Measured, 50,000 columns hold about 560 MiB before the first record.
+- **Starting column buffers** are capped by the row target as well as the byte target, so a byte target above what the row target can fill does not open every column at its maximum starting size.
 
 A row group passes `rowGroupBufferTargetBytes` by at most one record, since a record cannot be split across row groups.
 

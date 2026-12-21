@@ -308,7 +308,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         int startingCapacity = ChunkValues.startingCapacity(budgetBytesPerColumn,
                 ChunkValues.eagerBytesPerValue(column,
                         encoding == ColumnEncoding.AUTO && EncodingSupport.dictionaryCapable(column.type()),
-                        this.levelBytesPerEntry));
+                        this.levelBytesPerEntry),
+                targetRows);
         this.values = ChunkValues.forColumn(column, encoding, statisticsTruncationLength, startingCapacity);
         this.valueEncoder = valueEncoder(storedEncoding(), type);
         this.boundedStatistics = StatisticsOrder.supportsBounds(column);

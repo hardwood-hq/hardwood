@@ -74,7 +74,7 @@ abstract class ChunkValues {
     }
 
     /// The capacity a column's value store starts at: an equal share of the row group's byte
-    /// budget, counted in values of this column's own width.
+    /// budget, counted in values of this column's own width, capped by the row target.
     ///
     /// A store that starts far below what a row group will hold reaches it by copying itself
     /// repeatedly, and geometric growth leaves behind about twice the store's final size in
@@ -83,15 +83,21 @@ abstract class ChunkValues {
     /// by the number the caller already set: every column starting at its share means the whole
     /// schema starts at one row group's worth, however many columns it has.
     ///
+    /// A flat column's row group holds at most `rowGroupTargetRows` values, so a byte target far
+    /// above what the row target can fill does not start every column at the ceiling: the
+    /// capacity is capped at the row target as well. A repeated column that needs more grows its
+    /// stores as usual.
+    ///
     /// Clamped at both ends. The floor keeps a column of a very wide schema, or of a very small
     /// target, from starting at a capacity it would immediately outgrow; the ceiling keeps a
     /// narrow schema with a large target from allocating a row group's worth for a file that may
     /// hold ten records.
     /// @param budgetBytesPerColumn the row group's byte target divided among its columns
     /// @param eagerBytesPerValue what one value costs across the column's eager buffers
-    static int startingCapacity(long budgetBytesPerColumn, long eagerBytesPerValue) {
-        long values = budgetBytesPerColumn / Math.max(1, eagerBytesPerValue);
-        return (int) Math.clamp(values, MIN_BUFFER_VALUES, MAX_BUFFER_VALUES);
+    /// @param targetRows the records at which the row group is cut
+    static int startingCapacity(long budgetBytesPerColumn, long eagerBytesPerValue, int targetRows) {
+        long values = Math.min(budgetBytesPerColumn / Math.max(1, eagerBytesPerValue), targetRows);
+        return (int) Math.clamp(values, Math.min(MIN_BUFFER_VALUES, targetRows), MAX_BUFFER_VALUES);
     }
 
     /// What one value of a column's starting capacity costs across every buffer the column
