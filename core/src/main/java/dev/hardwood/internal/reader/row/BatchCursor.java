@@ -28,6 +28,7 @@ import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
+import dev.hardwood.internal.reader.plan.RowGroupPruning.DecodedBounds;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.ReadProjection;
 import dev.hardwood.schema.ColumnSchema;
@@ -73,6 +74,8 @@ public final class BatchCursor implements Closeable {
     /// which go back to their holders at the next batch, rather than from column batches
     /// compacted to it.
     private final boolean inPlace;
+    private DecodedBounds range;
+    private long decoded;
     /// The records after the filter still to drop, and still to return.
     private long dropLeft;
     private long limitLeft;
@@ -207,8 +210,10 @@ public final class BatchCursor implements Closeable {
         for (int i = 0; i < cursors.length; i++) {
             cursors[i] = ColumnCursor.of(holders.get(i), nestedLayers.get(i) != null);
         }
-        return new BatchCursor(engine.exchange(), cursors, projection.payloadColumnCount(), selection, engine,
+        BatchCursor cursor = new BatchCursor(engine.exchange(), cursors, projection.payloadColumnCount(), selection, engine,
                 read.referenceFileName(), rows, drop, limit);
+        cursor.range = read.decodedBounds();
+        return cursor;
     }
 
     /// The holders of the column batches of `column`. A flat batch carries a
@@ -324,7 +329,7 @@ public final class BatchCursor implements Closeable {
         batch.select(0, null, 0, 0);
         int recordCount = 0;
         while (recordCount == 0) {
-            if (payloadCount == 0 || limitLeft == 0) {
+            if (payloadCount == 0 || limitLeft == 0 || range != null && decoded >= range.end()) {
                 // A projection of groups without a column reads no rows, even where a filter's
                 // columns are decoded. At the limit, the read's later batches are not taken, and
                 // its close stops it.
@@ -393,6 +398,21 @@ public final class BatchCursor implements Closeable {
     private int trim(int decodedCount, int selected) {
         long[] words = selected < 0 ? null : engine.words();
         int count = selected < 0 ? decodedCount : selected;
+        int prefix = 0;
+        int total = count;
+        if (range != null) {
+            int first = (int) Math.clamp(range.start() - decoded, 0L, decodedCount);
+            int end = (int) Math.clamp(range.end() - decoded, 0L, decodedCount);
+            decoded += decodedCount;
+            // Convert the physical boundaries to ranks in the existing selection.
+            if (first > 0) {
+                prefix = words == null ? first : BitmapWords.countSetBits(words, first);
+            }
+            if (end < decodedCount) {
+                count = words == null ? end : BitmapWords.countSetBits(words, end);
+            }
+            count -= prefix;
+        }
         int drop = (int) Math.min(dropLeft, count);
         dropLeft -= drop;
         int keep = (int) Math.min(count - drop, limitLeft);
@@ -402,8 +422,9 @@ public final class BatchCursor implements Closeable {
             // nothing of the batch is returned, or every decoded record is, in order
             return keep;
         }
+        drop += prefix;
         int from = drop == 0 ? 0 : positionOf(words, drop, decodedCount);
-        int to = drop + keep == count ? decodedCount : positionOf(words, drop + keep, decodedCount);
+        int to = drop + keep == total ? decodedCount : positionOf(words, drop + keep, decodedCount);
         if (inPlace) {
             batch.select(keep, words, from, to);
             return keep;

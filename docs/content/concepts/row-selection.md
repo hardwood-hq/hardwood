@@ -11,19 +11,15 @@
 -->
 # Row Selection
 
-Hardwood gives a `RowReader` five controls for
-narrowing what comes back: `filter`, `head`, `tail`, `skip`, and the `byteRange` row-group
-predicate. The column readers take the same controls except `tail`. **Row selection counts over
-the result set, not over the file.**
+The row and column readers first restrict the physical input, then apply a record
+filter, then count matching records for `skip` and `head`. Only the row reader supports
+`tail`.
 
 ## Two questions: which rows, and where they live
 
-Selection has two independent axes, and each control belongs to exactly one of them.
-
-- **Which rows you want: the logical result.** A `FilterPredicate` (`WHERE`), and the
-  positional controls `head`, `tail`, and `skip`.
-- **Where data lives in the file: the physical layout.** `RowGroupPredicate.byteRange(...)`,
-  at row-group granularity. This is the lever for splitting a file across parallel readers.
+- **Where to read.** Choose a physical interval of records with `rowRange` or a set of
+  whole row groups with `RowGroupPredicate.byteRange`.
+- **Which rows to return.** Apply a `FilterPredicate` and count positions in the result.
 
 ## The result set
 
@@ -44,7 +40,7 @@ combine with a filter; see [Supported combinations](#supported-combinations).)
 
 ## The no-filter coincidence
 
-With **no filter**, every row matches, so the result set *is* the whole file and a logical
+With **no filter or physical split**, every row matches, so the result set is the whole file and a logical
 position coincides with a physical one. That is the case where `skip(n)` can be a true seek:
 it begins at physical row `n`, and earlier row groups are never opened. It is an O(1-row-group) jump
 that fetches none of the bytes in between. `head(n)` is the first `n` rows of the file.
@@ -61,7 +57,15 @@ that parallel readers divide a file between them. It composes with the logical c
 intersection: under `byteRange(...).filter(p).skip(n).head(k)`, the result set is the matching rows
 *within this reader's row groups*, and `skip`/`head` count over that.
 
+A [physical row range](../how-to/query-controls.md#physical-row-range) can begin or end
+inside a row group. For example, if only even positions match, `rowRange(5, 12)` leaves
+matches at positions 6, 8 and 10. Adding `skip(1).head(2)` returns positions 8 and 10.
+A group rejected by statistics still occupies its physical positions.
+
 ## Supported combinations
+
+`rowRange` composes with a record predicate, `head` and `skip`. It cannot be combined
+with a row-group predicate or `tail`.
 
 `head`, `skip`, and `byteRange` each compose with a `FilterPredicate`. `tail` does not: statistics
 do not say how many rows match, so finding the *last* `n` matching rows would take a reverse scan over the

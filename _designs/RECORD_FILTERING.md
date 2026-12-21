@@ -199,6 +199,14 @@ Tests: `AlwaysMatchingRowGroupTest`, `BatchPlanTest`, `FilterOnlyColumnSkipTest`
 
 ## Row selection over the filtered relation
 
+`rowRange` restricts physical input before matching. For a repeated leaf without an
+offset index the planner can leave a prefix and suffix in decoded coordinates. Before
+applying the logical offset and limit, the cursor counts matching bits before each
+boundary in the current batch. Their difference gives the eligible match count.
+The prefix rank offsets the selected positions, so the same bitmap serves both row
+access and column compaction. See `RowRangeTest`.
+
+
 The **surviving relation** is the rows of the row groups kept by the `RowGroupPredicate`, intersected with the rows matching the `FilterPredicate`, in file order. `head`, `skip` and `tail` count over it (`LIMIT`, `OFFSET`, last `n`); there is no mode in which they count physical rows under a filter. The reader-facing explanation, including why physical positioning is `byteRange`'s job alone, is in [row-selection.md](../docs/content/concepts/row-selection.md).
 
 - **`byteRange`** keeps a row group when its midpoint (first chunk's start plus half the row group's compressed size) falls in `[start, end)`, so disjoint ranges partition a file's row groups. A row group with a chunk stored in another file has no midpoint in this one, and the read fails with `UnsupportedOperationException`. `ParquetFileReader` applies it before the engine, so statistics are asked only of the kept row groups.

@@ -177,6 +177,35 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
 }
 ```
 
+## Physical Row Range
+
+To resume at a physical checkpoint or read a candidate interval from an external index,
+call `rowRange(start, end)`. Positions start at zero and exclude the end. A record with
+a null or empty list occupies one position, as does a record with many list elements.
+
+```java
+try (RowReader rows = fileReader.buildRowReader()
+        .rowRange(10_000, 20_000)
+        .filter(FilterPredicate.gt("age", 21))
+        .skip(5).head(100).build()) {
+    while (rows.hasNext()) {
+        rows.next();
+        // Use the matching record.
+    }
+}
+```
+
+The reader searches positions 10,000 through 19,999, skips five matches and returns
+up to 100 more. Builder call order does not change this sequence. Without a predicate,
+`rowRange(a, b)` is equivalent to `skip(a).head(b - a)`.
+
+All three reader builders accept the same range. On a multi-file read, numbering
+continues across files in input order. A range may extend past EOF, and one starting
+at or beyond EOF returns no records. A second call replaces the previous range.
+The setter requires `0 <= start < end`. Combining a range with a row-group predicate
+throws `IllegalArgumentException` at the second setter, and combining it with `tail`
+throws the same exception at build time.
+
 ## Split-Aware Reading
 
 To partition a file across parallel readers, as Flink and Spark file sources do, give each reader a byte range. Pass `RowGroupPredicate.byteRange(start, end)` to any builder's `filter(...)`, and the reader reads only the row groups that belong to the range:
