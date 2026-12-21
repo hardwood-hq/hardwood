@@ -159,7 +159,8 @@ class PqStructByIndexTest {
                 addr.getStruct(2);
                 throw new AssertionError("expected IllegalArgumentException");
             } catch (IllegalArgumentException expected) {
-                assertThat(expected).hasMessage("Field 'zip' is not a struct");
+                assertThat(expected).hasMessage("[nested_struct_test.parquet] Column 'zip' is INT32, which cannot be read as a struct;"
+                            + " read it with getInt");
             }
         }
     }

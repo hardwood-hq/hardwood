@@ -235,7 +235,8 @@ class FileLogicalTypeTest {
 
             assertThatThrownBy(() -> rows.getFile("meta"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] Field 'meta' is not annotated as FILE");
+                    .hasMessage("[<memory>] Field 'meta' is a struct, which cannot be read as a file; read it with"
+                            + " getStruct");
         }
     }
 
@@ -260,10 +261,12 @@ class FileLogicalTypeTest {
 
             assertThatThrownBy(() -> rows.getList("tags").files())
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("The element of list 'tags' is not annotated as FILE");
+                    .hasMessage("[<memory>] The element of list 'tags' is INT32, which cannot be read as a file; read it"
+                            + " with ints()");
             assertThatThrownBy(() -> rows.getMap("labels").getEntries().get(0).getFileValue())
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("The value of map 'labels' is not annotated as FILE");
+                    .hasMessage("[<memory>] The value of map 'labels' is INT32, which cannot be read as a file; read it"
+                            + " with getIntValue");
         }
     }
 

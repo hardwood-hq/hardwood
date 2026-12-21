@@ -48,12 +48,10 @@ import dev.hardwood.schema.SchemaNode;
 /// path, unwrapping the leaf's `SchemaNode` and reading the stored primitive out of the
 /// batch without boxing it. `readDate`, `readString`, `readUuid` and `readInterval` apply
 /// their [LogicalAccessorKind] guard first; the caller checks the timestamp kind through
-/// [TimestampAccessorKind] before `readTimestamp` or `readLocalTimestamp`, and
-/// `readTime` and `readDecimal` rely on the cast of the annotation.
-///
-/// A column the accessor does not fit is caught by the cast on the way to the value,
-/// which is #971's population — except in the cases [LogicalAccessorKind] covers, where
-/// every cast succeeds and only a check on the annotation is left.
+/// [TimestampAccessorKind] before `readTimestamp` or `readLocalTimestamp`. `readTime`,
+/// `readTimestamp`, `readLocalTimestamp` and `readDecimal` cast the annotation, and the caller
+/// either restates a failed cast ([LogicalAccessorKind#restate]) or tests the annotation before
+/// the call, as `_designs/EXCEPTION_MODEL.md` describes.
 public final class LeafDecoder {
 
     private LeafDecoder() {

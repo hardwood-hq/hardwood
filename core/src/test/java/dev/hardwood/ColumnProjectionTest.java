@@ -583,10 +583,12 @@ public class ColumnProjectionTest {
             // A group accessor of another kind names the field's kind and the file
             assertThatThrownBy(() -> rows.getFile("tags"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[list_basic_test.parquet] Field 'tags' is not annotated as FILE");
+                    .hasMessage("[list_basic_test.parquet] Field 'tags' is a list, which cannot be read as a file; read"
+                            + " it with getList");
             assertThatThrownBy(() -> rows.getStruct("tags"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[list_basic_test.parquet] Field 'tags' is not a struct");
+                    .hasMessage("[list_basic_test.parquet] Field 'tags' is a list, which cannot be read as a struct; read"
+                            + " it with getList");
             assertThatThrownBy(() -> rows.getInt("tags"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[list_basic_test.parquet] Field 'tags' is a list, which cannot be read as an int; read it with getList");

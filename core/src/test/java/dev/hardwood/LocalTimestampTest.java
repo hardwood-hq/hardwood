@@ -72,10 +72,9 @@ class LocalTimestampTest {
              RowReader rows = reader.rowReader()) {
             rows.next();
             assertThatThrownBy(() -> rows.getTimestamp("local_micros"))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("[local_timestamp_test.parquet] Column 'local_micros' is a local-wall-clock TIMESTAMP "
-                             + "(isAdjustedToUTC=false)")
-                    ;
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[local_timestamp_test.parquet] Column 'local_micros' is INT64 annotated TIMESTAMP(MICROS, local), which cannot be read as a timestamp;"
+                            + " read it with getLocalTimestamp");
         }
     }
 
@@ -85,9 +84,9 @@ class LocalTimestampTest {
              RowReader rows = reader.rowReader()) {
             rows.next();
             assertThatThrownBy(() -> rows.getLocalTimestamp("utc_micros"))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("[local_timestamp_test.parquet] Column 'utc_micros' is a UTC-adjusted TIMESTAMP (isAdjustedToUTC=true)")
-                    ;
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[local_timestamp_test.parquet] Column 'utc_micros' is INT64 annotated TIMESTAMP(MICROS, UTC), which cannot be read as a local timestamp;"
+                            + " read it with getTimestamp");
         }
     }
 
@@ -126,14 +125,13 @@ class LocalTimestampTest {
                     .isEqualTo(ROW0_WALL.withNano(123_456_000));
             // wrong-kind rejection through PqStructImpl
             assertThatThrownBy(() -> nested.getTimestamp("local_ts"))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Column 'local_ts' is a local-wall-clock TIMESTAMP "
-                             + "(isAdjustedToUTC=false)")
-                    ;
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[local_timestamp_test.parquet] Column 'local_ts' is INT64 annotated TIMESTAMP(MICROS, local), which cannot be read as a timestamp;"
+                            + " read it with getLocalTimestamp");
             assertThatThrownBy(() -> nested.getLocalTimestamp("utc_ts"))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Column 'utc_ts' is a UTC-adjusted TIMESTAMP (isAdjustedToUTC=true)")
-                    ;
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[local_timestamp_test.parquet] Column 'utc_ts' is INT64 annotated TIMESTAMP(MICROS, UTC), which cannot be read as a local timestamp;"
+                            + " read it with getTimestamp");
         }
     }
 
@@ -147,8 +145,10 @@ class LocalTimestampTest {
                     .containsExactly(ROW0_WALL, LocalDateTime.of(2026, 3, 5, 10, 0, 0));
             // wrong-kind rejection through PqListImpl
             assertThatThrownBy(list::timestamps)
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Column 'element' is a local-wall-clock TIMESTAMP (isAdjustedToUTC=false)");
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[local_timestamp_test.parquet] The element of list 'local_ts_list' is INT64 annotated"
+                            + " TIMESTAMP(MICROS, local), which cannot be read as a timestamp; read it with"
+                            + " localTimestamps()");
         }
     }
 
@@ -167,8 +167,10 @@ class LocalTimestampTest {
             assertThat(second.getLocalTimestampValue()).isEqualTo(LocalDateTime.of(2026, 3, 5, 10, 0, 0));
             // wrong-kind rejection through PqMapImpl
             assertThatThrownBy(first::getTimestampValue)
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Column 'value' is a local-wall-clock TIMESTAMP (isAdjustedToUTC=false)");
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[local_timestamp_test.parquet] The value of map 'local_ts_map' is INT64 annotated"
+                            + " TIMESTAMP(MICROS, local), which cannot be read as a timestamp; read it with"
+                            + " getLocalTimestampValue");
         }
     }
 
@@ -184,12 +186,11 @@ class LocalTimestampTest {
             // (Spark / Hive convention).
             assertThat(rows.getTimestamp("ts"))
                     .isEqualTo(ROW0_WALL.withNano(123_456_000).toInstant(java.time.ZoneOffset.UTC));
-            // The companion accessor rejects INT96 cleanly (was NPE pre-review).
+            // the legacy INT96 timestamp is the UTC-adjusted kind
             assertThatThrownBy(() -> rows.getLocalTimestamp("ts"))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("[int96_timestamp_test.parquet] Column 'ts' is a legacy INT96 TIMESTAMP "
-                             + "(no isAdjustedToUTC field)")
-                    ;
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[int96_timestamp_test.parquet] Column 'ts' is INT96, which cannot be read as a local timestamp;"
+                            + " read it with getTimestamp");
         }
     }
 }

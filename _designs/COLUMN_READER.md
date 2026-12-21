@@ -77,7 +77,7 @@ Tests: `ValidityTest`, `ColumnReaderLayerModelTest`, `ColumnReadersTest`.
 
 ### Fixed-width
 
-`getInts()`, `getLongs()`, `getFloats()`, `getDoubles()` and `getBooleans()` return the typed leaf array. The accessor matching the column's physical type is the only one that succeeds, a `FLOAT16` column reading through `getFloats()`, as the read decodes it into floats ([VALUE_DECODE.md](VALUE_DECODE.md#batch-value-forms)); any other throws `IllegalStateException` naming the physical type. The returned array has length exactly `getValueCount()`: a batch's array, sized to its capacity, is trimmed with a copy when the batch is short, so a capacity tail is never exposed. Physical values only, apart from a `FLOAT16` widened to `float`; no other logical-type conversion is applied.
+`getInts()`, `getLongs()`, `getFloats()`, `getDoubles()` and `getBooleans()` return the typed leaf array. The accessor matching the column's physical type is the only one that succeeds, a `FLOAT16` column reading through `getFloats()`, as the read decodes it into floats ([VALUE_DECODE.md](VALUE_DECODE.md#batch-value-forms)); any other throws the `IllegalArgumentException` `LogicalAccessorKind` words for every accessor surface, naming the column, its type and the accessor that reads it. The returned array has length exactly `getValueCount()`: a batch's array, sized to its capacity, is trimmed with a copy when the batch is short, so a capacity tail is never exposed. Physical values only, apart from a `FLOAT16` widened to `float`; no other logical-type conversion is applied.
 
 ### Variable-length
 
@@ -88,7 +88,7 @@ Tests: `ValidityTest`, `ColumnReaderLayerModelTest`, `ColumnReadersTest`.
 - **No per-value string accessor.** Taking a batch's window lays out a view for every value (see **The window** below); `getStrings()` resolves strings through the dictionary without one and is the string accessor.
 - **A final class.** Its call sites in a caller's loop stay monomorphic and inline. A callback API would put one call site inside the library, megamorphic across callers.
 - Views are not contiguous or ordered, and may overlap. A dictionary value's view points at its entry in the dictionary's own bytes, so values naming one entry cover the same bytes; a value from a plain page is copied once, by its segment, into a chunk of the batch ([READ_PIPELINE.md](READ_PIPELINE.md#decoded-columns)).
-- `getBinaryValues()` throws `IllegalStateException` on a fixed-width column.
+- `getBinaryValues()`, `getBinaries()` and `getBinaryDictionary()` throw the same `IllegalArgumentException` on a fixed-width column.
 
 No dictionary value is copied into a batch. A batch of binary values draws on at most one dictionary ([Dictionary ids](#dictionary-ids)), whose chunks of entry bytes are held once for the column chunk; a view into them records a buffer id and two `int`s and copies no bytes. Views must stay free to overlap and to leave value order: that freedom is what lets a dictionary value point at its entry instead of being copied.
 

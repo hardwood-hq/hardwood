@@ -294,15 +294,28 @@ class FlatStructRowReaderTest {
                     .hasMessage("Field 'x' is null");
             assertThatThrownBy(() -> s.getLong(2))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Field 'inner' is not a primitive type");
+                    .hasMessage("[flat_structs.parquet] Field 'inner' is a struct, which cannot be read as a long; read"
+                            + " it with getStruct");
             assertThatThrownBy(() -> r.getInt(0))
-                    .isExactlyInstanceOf(ClassCastException.class)
-                    .hasMessage("class [J cannot be cast to class [I ([J and [I are in module java.base of loader "
-                            + "'bootstrap')");
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Column 'b' is INT64, which cannot be read as an int;"
+                            + " read it with getLong");
             assertThatThrownBy(() -> r.getBoolean(0))
-                    .isExactlyInstanceOf(ClassCastException.class)
-                    .hasMessage("class [J cannot be cast to class [Z ([J and [Z are in module java.base of loader "
-                            + "'bootstrap')");
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Column 'b' is INT64, which cannot be read as a boolean;"
+                            + " read it with getLong");
+            assertThatThrownBy(() -> r.getBinary(0))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Column 'b' is INT64, which cannot be read as bytes;"
+                            + " read it with getLong");
+            assertThatThrownBy(() -> r.getBinary("b"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Column 'b' is INT64, which cannot be read as bytes;"
+                            + " read it with getLong");
+            assertThatThrownBy(() -> r.getDouble(1))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Column 'flag' is BOOLEAN, which cannot be read as a double;"
+                            + " read it with getBoolean");
             assertThatThrownBy(() -> r.getDouble(7))
                     .isExactlyInstanceOf(IndexOutOfBoundsException.class)
                     .hasMessage("Field index 7 is out of bounds for a struct of 6 fields");
@@ -529,22 +542,27 @@ class FlatStructRowReaderTest {
 
             assertThatThrownBy(() -> rows.getStruct("id"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_struct_test.parquet] Field 'id' is not a struct");
+                    .hasMessage("[nested_struct_test.parquet] Column 'id' is INT32, which cannot be read as a struct;"
+                            + " read it with getInt");
             assertThatThrownBy(() -> rows.getList("address"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_struct_test.parquet] Field 'address' is not a list");
+                    .hasMessage("[nested_struct_test.parquet] Field 'address' is a struct, which cannot be read as a"
+                            + " list; read it with getStruct");
             assertThatThrownBy(() -> rows.getMap(1))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_struct_test.parquet] Field 'address' is not a map");
+                    .hasMessage("[nested_struct_test.parquet] Field 'address' is a struct, which cannot be read as a map;"
+                            + " read it with getStruct");
             assertThatThrownBy(() -> rows.getVariant("id"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_struct_test.parquet] Field 'id' is not a variant");
+                    .hasMessage("[nested_struct_test.parquet] Column 'id' is INT32, which cannot be read as a variant;"
+                            + " read it with getInt");
             assertThatThrownBy(() -> rows.getString("address"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("[nested_struct_test.parquet] Field 'address' is a struct, which cannot be read as a string; read it with getStruct");
             assertThatThrownBy(() -> rows.getFile("address"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_struct_test.parquet] Field 'address' is not annotated as FILE");
+                    .hasMessage("[nested_struct_test.parquet] Field 'address' is a struct, which cannot be read as a"
+                            + " file; read it with getStruct");
             assertThatThrownBy(() -> rows.getStruct(2))
                     .isInstanceOf(IndexOutOfBoundsException.class)
                     .hasMessage("[nested_struct_test.parquet] Field index 2 is out of bounds for a projection of 2 fields");

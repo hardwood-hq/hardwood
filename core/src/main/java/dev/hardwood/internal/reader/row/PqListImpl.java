@@ -18,10 +18,10 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.IntFunction;
 
-import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.row.TopLevelFieldMap.FieldDesc.ListOf;
+import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.row.PqBooleanList;
@@ -151,7 +151,7 @@ final class PqListImpl implements PqList {
         // is not a float.
         SchemaNode.PrimitiveNode leaf = primitiveViewElement("a float");
         if (leaf.type() != PhysicalType.FLOAT && !BatchValueForm.isFloat16(leaf.logicalType())) {
-            throw notReadableAs(leaf, "a float");
+            throw elementMismatch("a float");
         }
         return new PqFloatListImpl(batch, listDesc.firstLeafProjCol(), start, end);
     }
@@ -175,7 +175,7 @@ final class PqListImpl implements PqList {
     private int primitiveViewColumn(PhysicalType type, String wanted) {
         SchemaNode.PrimitiveNode leaf = primitiveViewElement(wanted);
         if (leaf.type() != type) {
-            throw notReadableAs(leaf, wanted);
+            throw elementMismatch(wanted);
         }
         return listDesc.firstLeafProjCol();
     }
@@ -187,34 +187,25 @@ final class PqListImpl implements PqList {
     /// rather than that column's values.
     private SchemaNode.PrimitiveNode primitiveViewElement(String wanted) {
         if (!(elementSchema instanceof SchemaNode.PrimitiveNode leaf)) {
-            throw new IllegalArgumentException(ExceptionContext.filePrefix(batch.fileName)
-                    + "The element of list '" + listDesc.schema().name()
-                    + "' is a group, which cannot be read as " + wanted
-                    + "; read it with " + groupView((SchemaNode.GroupNode) elementSchema));
+            throw elementMismatch(wanted);
         }
         return leaf;
     }
 
-    private IllegalArgumentException notReadableAs(SchemaNode.PrimitiveNode leaf, String wanted) {
-        return new IllegalArgumentException(ExceptionContext.filePrefix(batch.fileName)
-                + "The element of list '" + listDesc.schema().name() + "' is " + leaf.type()
-                + (leaf.logicalType() == null ? "" : " annotated " + leaf.logicalType())
-                + ", which cannot be read as " + wanted
-                + "; read it with " + LogicalAccessorKind.Surface.LIST_VIEW.accessor(leaf.type(), leaf.logicalType()));
+    /// The element's leaf schema, for a view that decodes the element's annotation, refused unless the
+    /// annotation is an `expected` one.
+    private SchemaNode.PrimitiveNode requireElementAnnotation(Class<? extends LogicalType> expected, String wanted) {
+        SchemaNode.PrimitiveNode leaf = primitiveViewElement(wanted);
+        if (!expected.isInstance(leaf.logicalType())) {
+            throw elementMismatch(wanted);
+        }
+        return leaf;
     }
 
-    /// The view that reads elements of the group `group`.
-    private static String groupView(SchemaNode.GroupNode group) {
-        if (group.isList()) {
-            return "lists()";
-        }
-        if (group.isMap()) {
-            return "maps()";
-        }
-        if (group.isVariant()) {
-            return "variants()";
-        }
-        return group.isFile() ? "files()" : "structs()";
+    /// The rejection of a view reading the element as `wanted`, which the element does not hold.
+    private IllegalArgumentException elementMismatch(String wanted) {
+        return LogicalAccessorKind.rejection(batch.fileName, "The element of list '" + listDesc.schema().name() + "'",
+                listDesc.elementDesc(), elementSchema, wanted, LogicalAccessorKind.Surface.LIST_VIEW);
     }
 
     // ==================== Object Type Accessors ====================
@@ -222,14 +213,19 @@ final class PqListImpl implements PqList {
     @Override
     public List<String> strings() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireText(batch.fileName, primitiveViewElement("a string"),
-                LogicalAccessorKind.Surface.LIST_VIEW);
+        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a string");
+        if (!TextColumns.holdsText(leaf.type(), leaf.logicalType())) {
+            throw elementMismatch("a string");
+        }
         return new LeafList<>(pos -> batch.getString(projCol, pos));
     }
 
     @Override
     public List<byte[]> binaries() {
-        primitiveViewElement("bytes");
+        SchemaNode.PrimitiveNode leaf = primitiveViewElement("bytes");
+        if (!BatchValueForm.of(leaf.type()).isBinary()) {
+            throw elementMismatch("bytes");
+        }
         int projCol = listDesc.firstLeafProjCol();
         return new LeafList<>(pos -> batch.getBinary(projCol, pos));
     }
@@ -237,15 +233,14 @@ final class PqListImpl implements PqList {
     @Override
     public List<LocalDate> dates() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireDate(batch.fileName, primitiveViewElement("a date"),
-                LogicalAccessorKind.Surface.LIST_VIEW);
+        requireElementAnnotation(LogicalType.DateType.class, "a date");
         return new LeafList<>(pos -> LeafDecoder.dateAt(batch.values[projCol], pos));
     }
 
     @Override
     public List<LocalTime> times() {
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a time");
+        SchemaNode.PrimitiveNode leaf = requireElementAnnotation(LogicalType.TimeType.class, "a time");
         PhysicalType type = leaf.type();
         LogicalType.TimeUnit unit = ((LogicalType.TimeType) leaf.logicalType()).unit();
         return new LeafList<>(pos -> LeafDecoder.timeAt(batch.values[projCol], pos, type, unit));
@@ -253,11 +248,16 @@ final class PqListImpl implements PqList {
 
     @Override
     public List<Instant> timestamps() {
-        TimestampAccessorKind.require(elementSchema, true);
+        if (TimestampAccessorKind.isOtherKind(elementSchema, true)) {
+            throw elementMismatch("a timestamp");
+        }
         int projCol = listDesc.firstLeafProjCol();
         SchemaNode.PrimitiveNode leaf = primitiveViewElement("a timestamp");
         if (LogicalTypeConverter.isLegacyInt96Timestamp(leaf.type(), leaf.logicalType())) {
             return new LeafList<>(pos -> LeafDecoder.int96TimestampAt(batch.values[projCol], pos));
+        }
+        if (!(leaf.logicalType() instanceof LogicalType.TimestampType)) {
+            throw elementMismatch("a timestamp");
         }
         PhysicalType type = leaf.type();
         LogicalType.TimeUnit unit = ((LogicalType.TimestampType) leaf.logicalType()).unit();
@@ -266,9 +266,12 @@ final class PqListImpl implements PqList {
 
     @Override
     public List<LocalDateTime> localTimestamps() {
-        TimestampAccessorKind.require(elementSchema, false);
+        if (TimestampAccessorKind.isOtherKind(elementSchema, false)) {
+            throw elementMismatch("a local timestamp");
+        }
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a timestamp");
+        SchemaNode.PrimitiveNode leaf = requireElementAnnotation(LogicalType.TimestampType.class,
+                "a local timestamp");
         PhysicalType type = leaf.type();
         LogicalType.TimeUnit unit = ((LogicalType.TimestampType) leaf.logicalType()).unit();
         return new LeafList<>(pos -> LeafDecoder.localTimestampAt(batch.values[projCol], pos, type, unit));
@@ -277,7 +280,7 @@ final class PqListImpl implements PqList {
     @Override
     public List<BigDecimal> decimals() {
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a decimal");
+        SchemaNode.PrimitiveNode leaf = requireElementAnnotation(LogicalType.DecimalType.class, "a decimal");
         PhysicalType type = leaf.type();
         int scale = ((LogicalType.DecimalType) leaf.logicalType()).scale();
         return new LeafList<>(pos -> LeafDecoder.decimalAt(batch.values[projCol], pos, type, scale));
@@ -286,16 +289,14 @@ final class PqListImpl implements PqList {
     @Override
     public List<UUID> uuids() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireUuid(batch.fileName, primitiveViewElement("a UUID"),
-                LogicalAccessorKind.Surface.LIST_VIEW);
+        requireElementAnnotation(LogicalType.UuidType.class, "a UUID");
         return new LeafList<>(pos -> LeafDecoder.uuidAt(batch.values[projCol], pos));
     }
 
     @Override
     public List<PqInterval> intervals() {
         int projCol = listDesc.firstLeafProjCol();
-        LogicalAccessorKind.requireInterval(batch.fileName, primitiveViewElement("an interval"),
-                LogicalAccessorKind.Surface.LIST_VIEW);
+        requireElementAnnotation(LogicalType.IntervalType.class, "an interval");
         return new LeafList<>(pos -> LeafDecoder.intervalAt(batch.values[projCol], pos));
     }
 
@@ -303,27 +304,41 @@ final class PqListImpl implements PqList {
 
     @Override
     public List<PqStruct> structs() {
+        if (!(listDesc.elementDesc() instanceof TopLevelFieldMap.FieldDesc.Struct)) {
+            throw elementMismatch("a struct");
+        }
         return new NestedList<>(this::createInnerStruct);
     }
 
     @Override
     public List<PqList> lists() {
+        if (!(listDesc.elementDesc() instanceof ListOf)) {
+            throw elementMismatch("a list");
+        }
         return new NestedList<>(this::createInnerGenericList);
     }
 
     @Override
     public List<PqMap> maps() {
+        if (!(listDesc.elementDesc() instanceof TopLevelFieldMap.FieldDesc.MapOf)) {
+            throw elementMismatch("a map");
+        }
         return new NestedList<>(this::createInnerMap);
     }
 
     @Override
     public List<PqVariant> variants() {
+        if (!(listDesc.elementDesc() instanceof TopLevelFieldMap.FieldDesc.Variant)) {
+            throw elementMismatch("a variant");
+        }
         return new NestedList<>(this::createInnerVariant);
     }
 
     @Override
     public List<PqFile> files() {
-        FileValues.fileDesc(listDesc.elementDesc(), "The element of list '" + listDesc.schema().name() + "'");
+        if (!(listDesc.elementDesc() instanceof TopLevelFieldMap.FieldDesc.Struct struct) || !struct.schema().isFile()) {
+            throw elementMismatch("a file");
+        }
         return new NestedList<>(this::createInnerFile);
     }
 
@@ -360,7 +375,7 @@ final class PqListImpl implements PqList {
         int valueIdx = start + index;
         TopLevelFieldMap.FieldDesc elementDesc = listDesc.elementDesc();
         if (!(elementDesc instanceof TopLevelFieldMap.FieldDesc.Struct structDesc)) {
-            throw new IllegalArgumentException("Element is not a struct");
+            throw elementMismatch("a struct");
         }
         if (batch.isNull(structDesc, valueIdx)) {
             return null;
@@ -380,14 +395,14 @@ final class PqListImpl implements PqList {
 
     private PqList createInnerGenericList(int index) {
         if (!(listDesc.elementDesc() instanceof ListOf innerListDesc)) {
-            throw new IllegalArgumentException("Element is not a list");
+            throw elementMismatch("a list");
         }
         return createGenericList(batch, innerListDesc, start + index);
     }
 
     private PqMap createInnerMap(int index) {
         if (!(listDesc.elementDesc() instanceof TopLevelFieldMap.FieldDesc.MapOf innerMapDesc)) {
-            throw new IllegalArgumentException("Element is not a map");
+            throw elementMismatch("a map");
         }
         return PqMapImpl.create(batch, innerMapDesc, start + index);
     }
@@ -395,7 +410,7 @@ final class PqListImpl implements PqList {
     private PqVariant createInnerVariant(int index) {
         TopLevelFieldMap.FieldDesc elementDesc = listDesc.elementDesc();
         if (!(elementDesc instanceof TopLevelFieldMap.FieldDesc.Variant variantDesc)) {
-            throw new IllegalArgumentException("Element is not a variant");
+            throw elementMismatch("a variant");
         }
         if (variantDesc.root().typed() != null) {
             // No fixture exercises a shredded variant in a list yet (hardwood#467), so such a

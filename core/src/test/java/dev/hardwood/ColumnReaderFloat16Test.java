@@ -106,8 +106,9 @@ class ColumnReaderFloat16Test {
              ColumnReader column = reader.columnReader("raw")) {
             assertThat(column.nextBatch()).isTrue();
             assertThatThrownBy(column::getFloats)
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("[<memory>] Column 'raw' is FIXED_LEN_BYTE_ARRAY, not float");
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[<memory>] Column 'raw' is FIXED_LEN_BYTE_ARRAY, which cannot be read as a float;"
+                            + " read it with getBinaryValues");
         }
     }
 

@@ -153,45 +153,98 @@ class NestedLogicalAccessorsTest {
             // what the rejection can name.
             assertThatThrownBy(rows.getList("plain_ints")::dates)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_logical_accessors.parquet] Column 'element' is INT32,"
-                            + " which cannot be read as a date; read it with ints()");
+                    .hasMessage("[nested_logical_accessors.parquet] The element of list 'plain_ints' is INT32, which"
+                            + " cannot be read as a date; read it with ints()");
             assertThatThrownBy(rows.getList("dec_flba")::uuids)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_logical_accessors.parquet] Column 'element' is"
-                            + " FIXED_LEN_BYTE_ARRAY annotated DECIMAL(20, 4),"
-                            + " which cannot be read as a UUID; read it with decimals()");
+                    .hasMessage("[nested_logical_accessors.parquet] The element of list 'dec_flba' is"
+                            + " FIXED_LEN_BYTE_ARRAY annotated DECIMAL(20, 4), which cannot be read as a UUID; read it"
+                            + " with decimals()");
             assertThatThrownBy(rows.getList("uuids")::intervals)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_logical_accessors.parquet] Column 'element' is"
-                            + " FIXED_LEN_BYTE_ARRAY annotated UUID,"
-                            + " which cannot be read as an interval; read it with uuids()");
+                    .hasMessage("[nested_logical_accessors.parquet] The element of list 'uuids' is FIXED_LEN_BYTE_ARRAY"
+                            + " annotated UUID, which cannot be read as an interval; read it with uuids()");
             assertThatThrownBy(entry(rows.getMap("uuid_map"))::getDateValue)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_logical_accessors.parquet] Column 'value' is"
-                            + " FIXED_LEN_BYTE_ARRAY annotated UUID, which cannot be read as a date"
-                            + "; read it with getUuidValue");
+                    .hasMessage("[nested_logical_accessors.parquet] The value of map 'uuid_map' is FIXED_LEN_BYTE_ARRAY"
+                            + " annotated UUID, which cannot be read as a date; read it with getUuidValue");
         }
     }
 
-    /// Every other typed accessor already fails on a cast the decode makes, so none
-    /// checks the annotation ahead of it — `_designs/EXCEPTION_MODEL.md` leaves that
-    /// validation out for its cost on every call, and #971 is the sweep that gives these failures
-    /// a message. The type is pinned rather than the text, which the JDK writes.
+    /// The accessors that decode an annotation name the column, what it holds and the accessor
+    /// that reads it, whether the column carries no annotation or another one.
     @Test
-    void theOtherTypedAccessorsFailOnTheCastTheyAlreadyMake() throws Exception {
+    void annotationDecodingAccessorsNameAColumnTheyCannotRead() throws Exception {
+        String prefix = "[nested_logical_accessors.parquet] ";
         try (ParquetFileReader file = ParquetFileReader.open(InputFile.of(FIXTURE));
              RowReader rows = file.rowReader()) {
             rows.next();
-            // No annotation to cast: the dereference below the cast is what throws.
             assertThatThrownBy(rows.getList("plain_ints")::times)
-                    .isInstanceOf(NullPointerException.class);
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The element of list 'plain_ints' is INT32, which cannot be read as a time; read it with"
+                            + " ints()");
+            assertThatThrownBy(rows.getList("plain_ints")::timestamps)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The element of list 'plain_ints' is INT32, which cannot be read as a timestamp; read it"
+                            + " with ints()");
+            assertThatThrownBy(rows.getList("plain_ints")::localTimestamps)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The element of list 'plain_ints' is INT32, which cannot be read as a local timestamp;"
+                            + " read it with ints()");
             assertThatThrownBy(rows.getList("plain_ints")::decimals)
-                    .isInstanceOf(NullPointerException.class);
-            // The wrong annotation: the cast to the expected one throws.
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The element of list 'plain_ints' is INT32, which cannot be read as a decimal; read it"
+                            + " with ints()");
             assertThatThrownBy(rows.getList("dates")::times)
-                    .isInstanceOf(ClassCastException.class);
-            assertThatThrownBy(entry(rows.getMap("date_map"))::getDecimalValue)
-                    .isInstanceOf(ClassCastException.class);
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The element of list 'dates' is INT32 annotated DATE, which cannot be read as a time;"
+                            + " read it with dates()");
+            assertThatThrownBy(rows.getList("plain_ints")::binaries)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The element of list 'plain_ints' is INT32, which cannot be read as bytes;"
+                            + " read it with ints()");
+            PqMap.Entry uuidEntry = entry(rows.getMap("uuid_map"));
+            assertThatThrownBy(uuidEntry::getIntValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The value of map 'uuid_map' is FIXED_LEN_BYTE_ARRAY annotated UUID,"
+                            + " which cannot be read as an int; read it with getUuidValue");
+            assertThatThrownBy(uuidEntry::getFloatValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The value of map 'uuid_map' is FIXED_LEN_BYTE_ARRAY annotated UUID,"
+                            + " which cannot be read as a float; read it with getUuidValue");
+            PqMap.Entry entry = entry(rows.getMap("date_map"));
+            assertThatThrownBy(entry::getLongValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The value of map 'date_map' is INT32 annotated DATE, which cannot be read as a long;"
+                            + " read it with getDateValue");
+            assertThatThrownBy(entry::getDoubleValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The value of map 'date_map' is INT32 annotated DATE, which cannot be read as a double;"
+                            + " read it with getDateValue");
+            assertThatThrownBy(entry::getBooleanValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The value of map 'date_map' is INT32 annotated DATE, which cannot be read as a boolean;"
+                            + " read it with getDateValue");
+            assertThatThrownBy(entry::getBinaryValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The value of map 'date_map' is INT32 annotated DATE, which cannot be read as bytes; read"
+                            + " it with getDateValue");
+            assertThatThrownBy(entry::getTimeValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The value of map 'date_map' is INT32 annotated DATE, which cannot be read as a time;"
+                            + " read it with getDateValue");
+            assertThatThrownBy(entry::getTimestampValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The value of map 'date_map' is INT32 annotated DATE, which cannot be read as a"
+                            + " timestamp; read it with getDateValue");
+            assertThatThrownBy(entry::getLocalTimestampValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The value of map 'date_map' is INT32 annotated DATE, which cannot be read as"
+                            + " a local timestamp; read it with getDateValue");
+            assertThatThrownBy(entry::getDecimalValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "The value of map 'date_map' is INT32 annotated DATE, which cannot be read as"
+                            + " a decimal; read it with getDateValue");
         }
     }
 
@@ -212,9 +265,24 @@ class NestedLogicalAccessorsTest {
                     .hasMessage("[wide_struct_test.parquet] Column 'i_time' is"
                             + " INT32 annotated TIME(MILLIS, local), which cannot be read as a date"
                             + "; read it with getTime");
-            // getDecimal is #971's population — it fails on its own annotation cast.
             assertThatThrownBy(() -> s.getDecimal("a_int"))
-                    .isInstanceOf(NullPointerException.class);
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[wide_struct_test.parquet] Column 'a_int' is INT32,"
+                            + " which cannot be read as a decimal; read it with getInt");
+            assertThatThrownBy(() -> s.getTime("a_int"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[wide_struct_test.parquet] Column 'a_int' is INT32,"
+                            + " which cannot be read as a time; read it with getInt");
+            assertThatThrownBy(() -> s.getTimestamp("i_time"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[wide_struct_test.parquet] Column 'i_time' is"
+                            + " INT32 annotated TIME(MILLIS, local), which cannot be read as a timestamp"
+                            + "; read it with getTime");
+            assertThatThrownBy(() -> s.getLocalTimestamp("i_time"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[wide_struct_test.parquet] Column 'i_time' is"
+                            + " INT32 annotated TIME(MILLIS, local), which cannot be read as a local timestamp"
+                            + "; read it with getTime");
         }
     }
 

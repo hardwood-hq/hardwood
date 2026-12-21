@@ -217,28 +217,28 @@ class PrimitiveListViewsTest {
             PqList matrix = rows.getList("matrix");
             assertThatThrownBy(matrix::ints)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'matrix' is a group, which cannot be read as an int"
-                            + "; read it with lists()");
+                    .hasMessage("[<memory>] The element of list 'matrix' is a list, which cannot be read as an int; read"
+                            + " it with lists()");
             assertThatThrownBy(rows.getList("items")::ints)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'items' is a group, which cannot be read as an int"
-                            + "; read it with structs()");
+                    .hasMessage("[<memory>] The element of list 'items' is a struct, which cannot be read as an int; read"
+                            + " it with structs()");
             assertThatThrownBy(rows.getList("items")::booleans)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'items' is a group, "
-                            + "which cannot be read as a boolean; read it with structs()");
+                    .hasMessage("[<memory>] The element of list 'items' is a struct, which cannot be read as a boolean;"
+                            + " read it with structs()");
             assertThatThrownBy(matrix::binaries)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'matrix' is a group, which cannot be read as bytes"
-                            + "; read it with lists()");
+                    .hasMessage("[<memory>] The element of list 'matrix' is a list, which cannot be read as bytes; read"
+                            + " it with lists()");
             assertThatThrownBy(rows.getList("items")::strings)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'items' is a group, "
-                            + "which cannot be read as a string; read it with structs()");
+                    .hasMessage("[<memory>] The element of list 'items' is a struct, which cannot be read as a string;"
+                            + " read it with structs()");
             assertThatThrownBy(rows.getList("items")::dates)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'items' is a group, which cannot be read as a date"
-                            + "; read it with structs()");
+                    .hasMessage("[<memory>] The element of list 'items' is a struct, which cannot be read as a date; read"
+                            + " it with structs()");
             PqIntList inner = matrix.lists().get(1).ints();
             assertThat(inner.toArray()).containsExactly(3, 4, 5);
         });
@@ -261,16 +261,16 @@ class PrimitiveListViewsTest {
         read(row -> row.setList("maps", l -> { }).setList("vectors", l -> { }).setList("files", l -> { }), rows -> {
             assertThatThrownBy(rows.getList("maps")::ints)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'maps' is a group, which cannot be read as an int"
-                            + "; read it with maps()");
+                    .hasMessage("[<memory>] The element of list 'maps' is a map, which cannot be read as an int; read it"
+                            + " with maps()");
             assertThatThrownBy(rows.getList("vectors")::ints)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'vectors' is a group, which cannot be read as an int"
-                            + "; read it with lists()");
+                    .hasMessage("[<memory>] The element of list 'vectors' is a list, which cannot be read as an int; read"
+                            + " it with lists()");
             assertThatThrownBy(rows.getList("files")::ints)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[<memory>] The element of list 'files' is a group, which cannot be read as an int"
-                            + "; read it with files()");
+                    .hasMessage("[<memory>] The element of list 'files' is a file, which cannot be read as an int; read"
+                            + " it with files()");
         });
     }
 

@@ -222,13 +222,12 @@ class TextAccessorTest {
             assertThat(rows.getList("bins").strings()).hasSize(2);
             assertThatThrownBy(rows.getList("uuids")::strings)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_logical_accessors.parquet] Column 'element' is"
-                            + " FIXED_LEN_BYTE_ARRAY annotated UUID, which cannot be read as a string"
-                            + "; read it with uuids()");
+                    .hasMessage("[nested_logical_accessors.parquet] The element of list 'uuids' is FIXED_LEN_BYTE_ARRAY"
+                            + " annotated UUID, which cannot be read as a string; read it with uuids()");
             assertThatThrownBy(rows.getList("plain_ints")::strings)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_logical_accessors.parquet] Column 'element' is INT32,"
-                            + " which cannot be read as a string; read it with ints()");
+                    .hasMessage("[nested_logical_accessors.parquet] The element of list 'plain_ints' is INT32, which"
+                            + " cannot be read as a string; read it with ints()");
         }
     }
 
@@ -241,9 +240,8 @@ class TextAccessorTest {
             assertThat(uuidEntry.getStringKey()).isEqualTo("a");
             assertThatThrownBy(uuidEntry::getStringValue)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_logical_accessors.parquet] Column 'value' is"
-                            + " FIXED_LEN_BYTE_ARRAY annotated UUID, which cannot be read as a string"
-                            + "; read it with getUuidValue");
+                    .hasMessage("[nested_logical_accessors.parquet] The value of map 'uuid_map' is FIXED_LEN_BYTE_ARRAY"
+                            + " annotated UUID, which cannot be read as a string; read it with getUuidValue");
         }
         try (ParquetFileReader file = ParquetFileReader.open(InputFile.of(STRUCT));
              RowReader rows = file.rowReader()) {

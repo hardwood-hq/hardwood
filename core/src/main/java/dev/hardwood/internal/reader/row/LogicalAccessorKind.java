@@ -7,6 +7,8 @@
  */
 package dev.hardwood.internal.reader.row;
 
+import java.util.Locale;
+
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.schema.AnnotationKind;
@@ -15,16 +17,18 @@ import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.schema.SchemaNode;
 
-/// The check `getDate`, `getUuid`, `getInterval`, `getString` and the `FLOAT16` branch of
-/// `getFloat` need, and no other accessor does.
+/// The rejection of an accessor asked for a type its column does not hold, worded alike on every
+/// surface.
 ///
-/// Asking a typed accessor for a type its column does not hold is normally caught by
-/// a cast the decode already performs, and #971 is the sweep that gives that failure
-/// a message; validating ahead of it would cost every accessor call
-/// (`_designs/EXCEPTION_MODEL.md`), so nothing here duplicates it.
+/// Validating ahead of every read would cost every accessor call (`_designs/EXCEPTION_MODEL.md`).
+/// An accessor that decodes an annotation (`getTime`, `getTimestamp`, `getLocalTimestamp`,
+/// `getDecimal`) casts it, so the failed cast, or the dereference of an annotation the column
+/// lacks, is where the mismatch shows: [#restate] turns that failure into the rejection after it
+/// has happened. A map value tests the annotation before its decode instead, and a list view once
+/// for all its elements; both build their rejection with [#rejection(String, String, TopLevelFieldMap.FieldDesc, SchemaNode, String, Surface)].
 ///
-/// These are the accessors no cast can catch. A `DATE`, a bare `INT32` and a `TIME(MILLIS)` are one
-/// `int[]`; every `FIXED_LEN_BYTE_ARRAY(16)` is one
+/// The other `require` checks are for the accessors no cast can catch. A `DATE`, a bare
+/// `INT32` and a `TIME(MILLIS)` are one `int[]`; every `FIXED_LEN_BYTE_ARRAY(16)` is one
 /// [dev.hardwood.internal.reader.batch.BinaryBatchValues], as is every 12-byte payload including an
 /// `INT96`. Each cast on the way to the value succeeds, and the accessor returns a decode of the
 /// wrong bytes. `getString` is the widest of them: every column held as bytes decodes to *some*
@@ -49,6 +53,16 @@ public final class LogicalAccessorKind {
         COLUMN,
         /// `BinaryDictionary`: `getBinary`
         DICTIONARY;
+
+        /// The accessor of this family that reads a group whose `RowReader` accessor is
+        /// `fieldAccessor`: `getStructValue` on a map value, `structs()` on a list view.
+        String groupAccessor(String fieldAccessor) {
+            return switch (this) {
+                case MAP_VALUE -> fieldAccessor + "Value";
+                case LIST_VIEW -> listView(fieldAccessor);
+                default -> fieldAccessor;
+            };
+        }
 
         /// The accessor of this family that reads a column of `type` annotated `logicalType` as
         /// what it holds.
@@ -138,6 +152,39 @@ public final class LogicalAccessorKind {
         return rejection(fileName, column, type, logicalType, "a string", surface);
     }
 
+    /// The failure of a decode that casts the leaf's annotation to `expected`, restated: see
+    /// [#restate(RuntimeException, String, String, PhysicalType, LogicalType, Class, String, Surface)].
+    static RuntimeException restate(RuntimeException e, String fileName, SchemaNode.PrimitiveNode leaf,
+                                    Class<? extends LogicalType> expected, String wanted, Surface surface) {
+        return restate(e, fileName, leaf.name(), leaf.type(), leaf.logicalType(), expected, wanted, surface);
+    }
+
+    /// The failure of a decode that casts the column's annotation to `expected`, restated as the
+    /// rejection of an accessor asked for `wanted` when the column carries no such annotation: the
+    /// cast fails on another annotation and the dereference on a missing one. Any other failure,
+    /// and any failure on a column that does carry the annotation, is returned unchanged.
+    static RuntimeException restate(RuntimeException e, String fileName, String column, PhysicalType type,
+                                    LogicalType logicalType, Class<? extends LogicalType> expected,
+                                    String wanted, Surface surface) {
+        if ((e instanceof ClassCastException || e instanceof NullPointerException)
+                && !expected.isInstance(logicalType)) {
+            return rejection(fileName, column, type, logicalType, wanted, surface);
+        }
+        return e;
+    }
+
+    /// The rejection of an accessor asked for `wanted` on a leaf that does not hold it.
+    static IllegalArgumentException mismatch(String fileName, SchemaNode.PrimitiveNode leaf, String wanted,
+                                             Surface surface) {
+        return rejection(fileName, leaf.name(), leaf.type(), leaf.logicalType(), wanted, surface);
+    }
+
+    /// The rejection of an accessor asked for `wanted` on a column that does not hold it.
+    public static IllegalArgumentException mismatch(String fileName, String column, PhysicalType type,
+                                                    LogicalType logicalType, String wanted, Surface surface) {
+        return rejection(fileName, column, type, logicalType, wanted, surface);
+    }
+
     private static IllegalArgumentException rejection(String fileName, String column, PhysicalType type,
                                                       LogicalType logicalType, String wanted, Surface surface) {
         return new IllegalArgumentException(ExceptionContext.filePrefix(fileName)
@@ -145,6 +192,46 @@ public final class LogicalAccessorKind {
                 + (logicalType == null ? "" : " annotated " + logicalType)
                 + ", which cannot be read as " + wanted
                 + "; read it with " + surface.accessor(type, logicalType));
+    }
+
+    /// The rejection of an accessor of `surface` asked for `wanted` on `subject`, which `desc`
+    /// describes, or the leaf `schema` where `desc` is `null` or a [TopLevelFieldMap.FieldDesc.Primitive]:
+    /// what it holds, and the accessor of the family that reads it.
+    ///
+    /// @param subject what the rejected call read, as the message names it: `"Field 'g'"`,
+    ///        `"The element of list 'l'"`, `"The value of map 'm'"`
+    static IllegalArgumentException rejection(String fileName, String subject, TopLevelFieldMap.FieldDesc desc,
+                                              SchemaNode schema, String wanted, Surface surface) {
+        String holds;
+        String accessor;
+        if (desc == null || desc instanceof TopLevelFieldMap.FieldDesc.Primitive) {
+            SchemaNode.PrimitiveNode leaf = desc instanceof TopLevelFieldMap.FieldDesc.Primitive primitive
+                    ? primitive.schema()
+                    : (SchemaNode.PrimitiveNode) schema;
+            holds = leaf.type() + (leaf.logicalType() == null ? "" : " annotated " + leaf.logicalType());
+            accessor = surface.accessor(leaf.type(), leaf.logicalType());
+        }
+        else {
+            String kind = switch (desc) {
+                case TopLevelFieldMap.FieldDesc.ListOf ignored -> "List";
+                case TopLevelFieldMap.FieldDesc.MapOf ignored -> "Map";
+                case TopLevelFieldMap.FieldDesc.Variant ignored -> "Variant";
+                case TopLevelFieldMap.FieldDesc.Struct struct -> struct.schema().isFile() ? "File" : "Struct";
+                default -> throw new IllegalStateException("Unexpected field descriptor " + desc);
+            };
+            holds = "a " + kind.toLowerCase(Locale.ROOT);
+            accessor = surface.groupAccessor("get" + kind);
+        }
+        return new IllegalArgumentException(ExceptionContext.filePrefix(fileName) + subject + " is " + holds
+                + ", which cannot be read as " + wanted + "; read it with " + accessor);
+    }
+
+    /// The rejection of a `RowReader` / `PqStruct` accessor asked for `wanted` on the field `desc`
+    /// describes: a leaf is named as a column, a group as a field.
+    static IllegalArgumentException fieldRejection(String fileName, TopLevelFieldMap.FieldDesc desc, String wanted) {
+        String subject = (desc instanceof TopLevelFieldMap.FieldDesc.Primitive ? "Column '" : "Field '")
+                + desc.name() + "'";
+        return rejection(fileName, subject, desc, null, wanted, Surface.FIELD);
     }
 
     /// The `RowReader` / `PqStruct` accessor that reads a column of `type` annotated `logicalType`

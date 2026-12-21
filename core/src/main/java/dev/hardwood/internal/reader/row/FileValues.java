@@ -23,23 +23,6 @@ final class FileValues {
     private FileValues() {
     }
 
-    /// The struct descriptor of a field read as `FILE`, rejecting a field whose group is not
-    /// annotated `FILE`.
-    static TopLevelFieldMap.FieldDesc.Struct fileDesc(TopLevelFieldMap.FieldDesc desc) {
-        return fileDesc(desc, "Field '" + desc.name() + "'");
-    }
-
-    /// The struct descriptor of a list element or map value read as `FILE`, `desc` being `null`
-    /// for a primitive one.
-    ///
-    /// @param subject what `desc` describes, for the message
-    static TopLevelFieldMap.FieldDesc.Struct fileDesc(TopLevelFieldMap.FieldDesc desc, String subject) {
-        if (desc instanceof TopLevelFieldMap.FieldDesc.Struct struct && struct.schema().isFile()) {
-            return struct;
-        }
-        throw new IllegalArgumentException(subject + " is not annotated as FILE");
-    }
-
     /// Reads the reference `group`'s children store.
     ///
     /// @param group the struct flyweight over the present group; its fields are the group's

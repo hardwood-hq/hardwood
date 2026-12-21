@@ -94,16 +94,14 @@ class LogicalAccessorRejectionHintTest {
             PqMap.Entry entry = entries.get(0);
             assertThatThrownBy(entry::getFloatValue)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage(PREFIX + "Column 'value' is INT32, which cannot be read as a float"
-                            + "; read it with getIntValue");
+                    .hasMessage(PREFIX + "The value of map 'm' is INT32, which cannot be read as a float; read it with getIntValue");
             assertThatThrownBy(entry::getUuidValue)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage(PREFIX + "Column 'value' is INT32, which cannot be read as a UUID"
-                            + "; read it with getIntValue");
+                    .hasMessage(PREFIX + "The value of map 'm' is INT32, which cannot be read as a UUID; read it with getIntValue");
             assertThatThrownBy(entry::getIntervalValue)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage(PREFIX + "Column 'value' is INT32, which cannot be read as an interval"
-                            + "; read it with getIntValue");
+                    .hasMessage(PREFIX + "The value of map 'm' is INT32, which cannot be read as an interval; read it with"
+                            + " getIntValue");
         }
     }
 
