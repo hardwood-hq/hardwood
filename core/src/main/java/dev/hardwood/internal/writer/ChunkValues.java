@@ -86,12 +86,18 @@ abstract class ChunkValues {
     /// Clamped at both ends. The floor keeps a column of a very wide schema, or of a very small
     /// target, from starting at a capacity it would immediately outgrow; the ceiling keeps a
     /// narrow schema with a large target from allocating a row group's worth for a file that may
-    /// hold ten records.
+    /// hold ten records. Above the floor, it is also held to the row target: a row group of
+    /// `targetRows` records gives a flat column at most that many values, so a byte target far
+    /// above what the row target lets a row group hold, as `Long.MAX_VALUE` for cutting on
+    /// records alone, does not start every column at the ceiling; a repeated column that needs
+    /// more grows its stores.
     /// @param budgetBytesPerColumn the row group's byte target divided among its columns
     /// @param eagerBytesPerValue what one value costs across the column's eager buffers
-    static int startingCapacity(long budgetBytesPerColumn, long eagerBytesPerValue) {
+    /// @param targetRows the records at which the row group is cut
+    static int startingCapacity(long budgetBytesPerColumn, long eagerBytesPerValue, int targetRows) {
         long values = budgetBytesPerColumn / Math.max(1, eagerBytesPerValue);
-        return (int) Math.clamp(values, MIN_BUFFER_VALUES, MAX_BUFFER_VALUES);
+        int fromBudget = (int) Math.clamp(values, MIN_BUFFER_VALUES, MAX_BUFFER_VALUES);
+        return Math.min(fromBudget, Math.max(targetRows, MIN_BUFFER_VALUES));
     }
 
     /// What one value of a column's starting capacity costs across every buffer the column

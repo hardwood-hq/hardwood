@@ -12,6 +12,7 @@ import java.lang.management.ManagementFactory;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -193,6 +194,29 @@ class WriterSizingMatrixTest {
                     .as("bytes allocated opening a %d-column %s writer against a %,d-byte target",
                             columns, type, target)
                     .isLessThan(allowedMultiple * target);
+            assertThat(writer).isNotNull();
+        }
+    }
+
+    /// A byte target far above what the row target lets a row group hold, as `Long.MAX_VALUE`
+    /// for cutting on records alone, does not start a column's buffers above what a row group of
+    /// `rowGroupTargetRows` records fills: 200 `INT64` columns against 1,000 records, where
+    /// starting at the byte target's share would take each column to 65,536 values, about 164 MB.
+    @Test
+    void anIdleWriterCutOnRecordsHoldsWhatItsRowTargetFills() throws IOException {
+        FileSchema schema = wideSchema(200, PhysicalType.INT64);
+        WriterConfig config = WriterConfig.builder()
+                .rowGroupBufferTargetBytes(Long.MAX_VALUE)
+                .rowGroupTargetRows(1_000)
+                .build();
+
+        long before = allocatedBytes();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {
+            long allocated = allocatedBytes() - before;
+            assertThat(allocated)
+                    .as("bytes allocated opening a 200-column writer cut on 1,000 records")
+                    .isLessThan(32L << 20);
             assertThat(writer).isNotNull();
         }
     }
