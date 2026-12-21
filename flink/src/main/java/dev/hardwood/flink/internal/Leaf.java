@@ -76,6 +76,10 @@ final class Leaf {
     private final Kind kind;
     private final boolean utcTimestamps;
     private final TimeZone zone;
+    /// Whether `zone` has had one offset at every instant, `fixedOffset`; then no instant's
+    /// offset needs looking up.
+    private final boolean fixed;
+    private final int fixedOffset;
     /// The dictionary of the batch last filled through dictionary ids, and its entries as the
     /// vector reads them: a new [BinaryDictionary] instance means a new dictionary.
     private BinaryDictionary dictionarySource;
@@ -86,6 +90,8 @@ final class Leaf {
         this.kind = kindOf(flinkType, reader.getColumnSchema());
         this.utcTimestamps = utcTimestamps;
         this.zone = TimeZone.getDefault();
+        this.fixed = isFixed(zone);
+        this.fixedOffset = zone.getRawOffset();
     }
 
     ColumnReader reader() {
@@ -385,15 +391,24 @@ final class Leaf {
     /// `utc-timezone`, read as local date-time in the JVM's default zone like Flink's `parquet`
     /// format, which converts through [Timestamp].
     private TimestampData timestamp(long millis, int nanoOfMilli) {
-        return utcTimestamps ? TimestampData.fromEpochMillis(millis, nanoOfMilli) : localTimestamp(millis, nanoOfMilli, zone);
+        if (utcTimestamps) {
+            return TimestampData.fromEpochMillis(millis, nanoOfMilli);
+        }
+        return localTimestamp(millis, nanoOfMilli, fixed ? fixedOffset : zone.getOffset(millis));
     }
 
-    /// The local date-time of the instant `millis` since the epoch plus `nanoOfMilli` in `zone`,
-    /// the JVM's default zone, as [Timestamp#toLocalDateTime()] gives it. A local date-time from
-    /// the Gregorian cutover on is the instant shifted by the zone's offset at it; before,
-    /// `Timestamp` counts in the Julian calendar, which only its own conversion reproduces.
-    static TimestampData localTimestamp(long millis, int nanoOfMilli, TimeZone zone) {
-        long local = millis + zone.getOffset(millis);
+    /// Whether `zone` has had one offset at every instant.
+    static boolean isFixed(TimeZone zone) {
+        return zone.toZoneId().getRules().isFixedOffset();
+    }
+
+    /// The local date-time of the instant `millis` since the epoch plus `nanoOfMilli`, where the
+    /// JVM's default zone has the offset `offset` at that instant, as
+    /// [Timestamp#toLocalDateTime()] gives it. A local date-time from the Gregorian cutover on
+    /// is the instant shifted by the offset; before, `Timestamp` counts in the Julian calendar,
+    /// which only its own conversion reproduces.
+    static TimestampData localTimestamp(long millis, int nanoOfMilli, int offset) {
+        long local = millis + offset;
         if (local >= GREGORIAN_CUTOVER_MILLIS) {
             return TimestampData.fromEpochMillis(local, nanoOfMilli);
         }

@@ -22,7 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// [Leaf#localTimestamp] gives the local date-time [java.sql.Timestamp] gives, as Flink's
 /// `parquet` format reads a timestamp without `utc-timezone`, in zones with daylight saving
-/// time, offsets of half and quarter hours and a skipped day.
+/// time, offsets of half and quarter hours and a skipped day, and in zones of one fixed offset,
+/// at every instant of which that offset is the zone's.
 class LeafTimestampTest {
 
     private static final long GREGORIAN_CUTOVER_MILLIS = -12_219_292_800_000L;
@@ -36,10 +37,12 @@ class LeafTimestampTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "UTC", "Europe/Berlin", "America/New_York", "Australia/Lord_Howe", "Asia/Kathmandu",
-            "Pacific/Apia" })
+    @ValueSource(strings = { "UTC", "Etc/GMT+5", "GMT+05:30", "Europe/Berlin", "America/New_York", "Australia/Lord_Howe",
+            "Asia/Kathmandu", "Pacific/Apia" })
     void readsLikeTimestamp(String zoneId) {
         TimeZone zone = TimeZone.getTimeZone(zoneId);
+        assertThat(zone.getID()).isEqualTo(zoneId);
+        assertThat(Leaf.isFixed(zone)).isEqualTo(zoneId.equals("UTC") || zoneId.startsWith("Etc/") || zoneId.startsWith("GMT"));
         TimeZone.setDefault(zone);
         Random random = new Random(zoneId.hashCode());
         for (int i = 0; i < 20_000; i++) {
@@ -63,7 +66,9 @@ class LeafTimestampTest {
     }
 
     private static void assertSame(long millis, int nanoOfMilli, TimeZone zone) {
-        assertThat(Leaf.localTimestamp(millis, nanoOfMilli, zone))
+        int offset = Leaf.isFixed(zone) ? zone.getRawOffset() : zone.getOffset(millis);
+        assertThat(offset).as("offset at %d ms in %s", millis, zone.getID()).isEqualTo(zone.getOffset(millis));
+        assertThat(Leaf.localTimestamp(millis, nanoOfMilli, offset))
                 .as("%d ms + %d ns in %s", millis, nanoOfMilli, zone.getID())
                 .isEqualTo(Leaf.throughTimestamp(millis, nanoOfMilli));
     }
