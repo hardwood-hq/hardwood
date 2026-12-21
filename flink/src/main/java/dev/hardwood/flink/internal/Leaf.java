@@ -180,30 +180,83 @@ final class Leaf {
         };
     }
 
-    /// Copies `count` leaf values of the reader's current batch, starting at leaf value `base`,
-    /// into `dst` from index 0, nulls from `nulls`.
+    /// Fills `dst` from index 0 with `count` leaf values of the reader's current batch, starting
+    /// at leaf value `base`, nulls from `nulls`.
+    ///
+    /// A fixed-width value array that starts at the batch's first value becomes the vector's own
+    /// array instead of being copied: [ColumnReader] allocates every array afresh for its batch
+    /// and never writes it again, and the vector, reused for the next batch, gets that batch's
+    /// array then.
     void fill(WritableColumnVector dst, int count, int base, Validity nulls) {
         switch (kind) {
-            case BOOLEAN -> System.arraycopy(reader.getBooleans(), base, ((HeapBooleanVector) dst).vector, 0, count);
+            case BOOLEAN -> fillBooleans((HeapBooleanVector) dst, count, base);
             case BYTE -> fillBytes(reader.getInts(), ((HeapByteVector) dst).vector, count, base);
             case SHORT -> fillShorts(reader.getInts(), ((HeapShortVector) dst).vector, count, base);
-            case INT -> System.arraycopy(reader.getInts(), base, ((HeapIntVector) dst).vector, 0, count);
-            case LONG -> System.arraycopy(reader.getLongs(), base, ((HeapLongVector) dst).vector, 0, count);
-            case FLOAT -> System.arraycopy(reader.getFloats(), base, ((HeapFloatVector) dst).vector, 0, count);
-            case DOUBLE -> System.arraycopy(reader.getDoubles(), base, ((HeapDoubleVector) dst).vector, 0, count);
+            case INT -> fillInts((HeapIntVector) dst, count, base);
+            case LONG -> fillLongs((HeapLongVector) dst, count, base);
+            case FLOAT -> fillFloats((HeapFloatVector) dst, count, base);
+            case DOUBLE -> fillDoubles((HeapDoubleVector) dst, count, base);
             case BYTES -> fillBinary((HeapBytesVector) dst, count, base, nulls);
             case TIME_MICROS -> fillTime(((HeapIntVector) dst).vector, count, base, MICROS_PER_MILLI);
             case TIME_NANOS -> fillTime(((HeapIntVector) dst).vector, count, base, NANOS_PER_MILLI);
             case TIMESTAMP_MILLIS, TIMESTAMP_MICROS, TIMESTAMP_NANOS ->
                 fillTimestamps((HeapTimestampVector) dst, count, base, nulls);
             case TIMESTAMP_INT96 -> fillInt96Timestamps((HeapTimestampVector) dst, count, base, nulls);
-            case DECIMAL_INT -> System.arraycopy(reader.getInts(), base,
-                    ((HeapIntVector) ((DecimalVector) dst).unscaled()).vector, 0, count);
-            case DECIMAL_LONG -> System.arraycopy(reader.getLongs(), base,
-                    ((HeapLongVector) ((DecimalVector) dst).unscaled()).vector, 0, count);
+            case DECIMAL_INT -> fillInts((HeapIntVector) ((DecimalVector) dst).unscaled(), count, base);
+            case DECIMAL_LONG -> fillLongs((HeapLongVector) ((DecimalVector) dst).unscaled(), count, base);
             case DECIMAL_BYTES -> fillBinary((HeapBytesVector) ((DecimalVector) dst).unscaled(), count, base, nulls);
         }
         setNulls(dst, count, base, nulls);
+    }
+
+    private void fillBooleans(HeapBooleanVector dst, int count, int base) {
+        boolean[] values = reader.getBooleans();
+        if (base == 0) {
+            dst.vector = values;
+        }
+        else {
+            System.arraycopy(values, base, dst.vector, 0, count);
+        }
+    }
+
+    private void fillInts(HeapIntVector dst, int count, int base) {
+        int[] values = reader.getInts();
+        if (base == 0) {
+            dst.vector = values;
+        }
+        else {
+            System.arraycopy(values, base, dst.vector, 0, count);
+        }
+    }
+
+    private void fillLongs(HeapLongVector dst, int count, int base) {
+        long[] values = reader.getLongs();
+        if (base == 0) {
+            dst.vector = values;
+        }
+        else {
+            System.arraycopy(values, base, dst.vector, 0, count);
+        }
+    }
+
+    private void fillFloats(HeapFloatVector dst, int count, int base) {
+        float[] values = reader.getFloats();
+        if (base == 0) {
+            dst.vector = values;
+        }
+        else {
+            System.arraycopy(values, base, dst.vector, 0, count);
+        }
+    }
+
+    private void fillDoubles(HeapDoubleVector dst, int count, int base) {
+        double[] values = reader.getDoubles();
+        if (base == 0) {
+            dst.vector = values;
+        }
+        else {
+            System.arraycopy(values, base, dst.vector, 0, count);
+        }
     }
 
     private static void fillBytes(int[] values, byte[] dst, int count, int base) {
