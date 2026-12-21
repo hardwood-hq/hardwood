@@ -14,7 +14,7 @@
 The `hardwood-parquet-java-compat` module runs code written against Apache parquet-java's `ParquetReader<Group>` API on Hardwood's reader. It implements the same `org.apache.parquet.*` interfaces and includes Hadoop shims (`Path`, `Configuration`), so no Hadoop dependency is required.
 
 !!! warning "Experimental"
-    The `hardwood-parquet-java-compat` module is experimental; its API surface and behavior may change in future releases without prior deprecation. This module is not available from Maven Central; build it from source.
+    The `hardwood-parquet-java-compat` module is experimental; its API surface and behavior may change in future releases without prior deprecation. See [Experimental API](../reference/compatibility.md#experimental-api). This module is not available from Maven Central; build it from source.
 
 !!! warning "Mutually exclusive with parquet-java"
     This module provides its own type shims in the `org.apache.parquet.*` namespace. It **cannot** be used alongside `parquet-java` on the same classpath; pick one or the other.

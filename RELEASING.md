@@ -27,6 +27,8 @@ gpg --export <FINGERPRINT> | curl -T - https://keys.openpgp.org
 
 Land the version's section of `docs/content/release-notes.md` on the branch to release from: `### <VERSION> (unreleased)` under its minor's `## <major>.<minor>` heading, opening with the `[API changes](/api-changes/<VERSION>/)` link, with the milestone link and the contributor line, which `tools/release/contributors.py <since-tag> [<until-tag>]` produces from the commit authors and `Co-authored-by` trailers (it needs an authenticated `gh`).
 
+Versions follow [Break Versioning](docs/content/reference/compatibility.md): a release that changes only the third version number breaks no API outside `@Experimental` API, so the japicmp report of `tools/api-report.sh <previous version>` shows no incompatible change outside it. The release notes of a minor or major release list every breaking change under **Breaking Changes**.
+
 ## Running the Release
 
 | Step | Command |

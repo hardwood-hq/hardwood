@@ -13,15 +13,7 @@
 
 Application code should import only from the packages marked **Public API**.
 
-API annotated `@Experimental`, such as `ColumnReader` and `ColumnWriter`, may change in any release.
-
-Always build values through the provided factory methods and builders; the canonical constructors of public records are not part of the public API. Reading a record through its accessors and matching on its type (`case LogicalType.DecimalType decimal`) are compatible like the rest of the public API. A minor release may add or restructure a record's components, keeping its accessors: code deconstructing a record (`case LogicalType.DecimalType(int precision, int scale)`) may then need adjusting, and what the record's `equals` compares changes with its components.
-
-An interface whose JavaDoc says it is not meant to be implemented outside Hardwood, such as `PqStruct`, `PqMap`, `PqFile`, `StructAccessor`, `RowReader` or `HardwoodContext`, may gain methods in a minor release. Obtain its instances from Hardwood; a reader or writer handed a `HardwoodContext` of the caller's own throws `IllegalArgumentException`. `OutputFile` may gain methods in a minor release as well; implement it by extending `AbstractOutputFile`, which is `@Experimental` to extend.
-
-A sealed interface may gain subtypes, and an enum constants, in a minor release. An exhaustive `switch` over one of them without a `default` branch then fails to compile until it handles the new case.
-
-The names of the JFR events in `dev.hardwood.jfr` and of their fields are stable. A minor release may add events, and fields to an event; what a field counts is defined by its description.
+[API Compatibility](compatibility.md) states which changes each kind of release may make to the public API.
 
 | Package | Visibility | Purpose |
 |---------|-----------|---------|

@@ -67,6 +67,7 @@ nav:
     - Error Handling: reference/error-handling.md
     - CLI: reference/cli.md
     - Package Structure: reference/packages.md
+    - API Compatibility: reference/compatibility.md
     - API (JavaDoc): /api/latest/
     - API Changes: /api-changes/latest/
   - Contributing: contributing.md
