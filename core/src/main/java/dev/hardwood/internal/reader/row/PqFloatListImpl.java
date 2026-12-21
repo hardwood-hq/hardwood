@@ -44,7 +44,7 @@ final class PqFloatListImpl implements PqFloatList {
         if (batch.isLeafNull(projectedCol, valueIdx)) {
             throw nullElement(index);
         }
-        return valueAt(batch.values[projectedCol], valueIdx);
+        return batch.floats[projectedCol][valueIdx];
     }
 
     @Override
@@ -57,23 +57,19 @@ final class PqFloatListImpl implements PqFloatList {
     public float[] toArray() {
         int size = size();
         float[] result = new float[size];
-        Object values = batch.values[projectedCol];
+        float[] values = batch.floats[projectedCol];
         if (batch.leafValidity[projectedCol] == null) {
             // every element of the column is present
-            System.arraycopy((float[]) values, start, result, 0, size);
+            System.arraycopy(values, start, result, 0, size);
             return result;
         }
         for (int i = 0; i < size; i++) {
             if (batch.isLeafNull(projectedCol, start + i)) {
                 throw nullElement(i);
             }
-            result[i] = valueAt(values, start + i);
+            result[i] = values[start + i];
         }
         return result;
-    }
-
-    private float valueAt(Object values, int valueIdx) {
-        return ((float[]) values)[valueIdx];
     }
 
     private void checkBounds(int index) {
@@ -88,14 +84,14 @@ final class PqFloatListImpl implements PqFloatList {
 
     @Override
     public String toString() {
-        Object values = batch.values[projectedCol];
+        float[] values = batch.floats[projectedCol];
         StringBuilder sb = new StringBuilder("[");
         for (int i = start; i < end; i++) {
             if (i > start) sb.append(", ");
             if (batch.isLeafNull(projectedCol, i)) {
                 sb.append("null");
             } else {
-                sb.append(valueAt(values, i));
+                sb.append(values[i]);
             }
         }
         sb.append(']');

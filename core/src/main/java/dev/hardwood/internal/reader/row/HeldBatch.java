@@ -44,8 +44,10 @@ final class HeldBatch {
     /// so a flyweight reads a primitive without a cast.
     final int[][] ints;
     final long[][] longs;
+    final float[][] floats;
     final double[][] doubles;
     final boolean[][] booleans;
+    final BinaryBatchValues[] binaries;
     final ColumnSchema[] columnSchemas; // [projectedCol] -> column schema
     /// `[projectedCol]`: the [LeafKind] of the column, which [#decodeLeaf] decodes its values by.
     private final LeafKind[] kinds;
@@ -73,14 +75,18 @@ final class HeldBatch {
         int columnCount = values.length;
         this.ints = new int[columnCount][];
         this.longs = new long[columnCount][];
+        this.floats = new float[columnCount][];
         this.doubles = new double[columnCount][];
         this.booleans = new boolean[columnCount][];
+        this.binaries = new BinaryBatchValues[columnCount];
         for (int col = 0; col < columnCount; col++) {
             switch (values[col]) {
                 case int[] typed -> ints[col] = typed;
                 case long[] typed -> longs[col] = typed;
+                case float[] typed -> floats[col] = typed;
                 case double[] typed -> doubles[col] = typed;
                 case boolean[] typed -> booleans[col] = typed;
+                case BinaryBatchValues typed -> binaries[col] = typed;
                 case null, default -> {
                 }
             }
@@ -172,7 +178,7 @@ final class HeldBatch {
 
     /// Get a UTF-8 decoded string for value `valueIndex` of a varlength column.
     String getString(int projectedCol, int valueIndex) {
-        return ((BinaryBatchValues) values[projectedCol]).stringAt(valueIndex);
+        return binaries[projectedCol].stringAt(valueIndex);
     }
 
     /// Decode value `valueIndex` of `projectedCol` to the value a generic accessor hands back, by
@@ -276,7 +282,12 @@ final class HeldBatch {
         if (projectedCol < 0) {
             return true;
         }
-        long[] validity = leafValidity[projectedCol];
+        return isNull(leafValidity[projectedCol], valueIndex);
+    }
+
+    /// Whether value `valueIndex` is null in `validity` (set bit = present), `null` where every value is
+    /// present: the test [#isLeafNull] makes, for a view that holds a column's validity itself.
+    static boolean isNull(long[] validity, int valueIndex) {
         return validity != null && (validity[valueIndex >>> 6] & (1L << valueIndex)) == 0L;
     }
 }

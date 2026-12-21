@@ -49,7 +49,7 @@ final class PqIntListImpl implements PqIntList {
         if (batch.isLeafNull(projectedCol, valueIdx)) {
             throw nullElement(index);
         }
-        return ((int[]) batch.values[projectedCol])[valueIdx];
+        return batch.ints[projectedCol][valueIdx];
     }
 
     @Override
@@ -74,19 +74,19 @@ final class PqIntListImpl implements PqIntList {
                     throw new NoSuchElementException();
                 }
                 if (batch.isLeafNull(projectedCol, pos)) {
-                    throw nullElement((pos - start));
+                    throw nullElement(pos - start);
                 }
-                return ((int[]) batch.values[projectedCol])[pos++];
+                return batch.ints[projectedCol][pos++];
             }
         };
     }
 
     @Override
     public void forEach(IntConsumer action) {
-        int[] values = (int[]) batch.values[projectedCol];
+        int[] values = batch.ints[projectedCol];
         for (int i = start; i < end; i++) {
             if (batch.isLeafNull(projectedCol, i)) {
-                throw nullElement((i - start));
+                throw nullElement(i - start);
             }
             action.accept(values[i]);
         }
@@ -96,7 +96,12 @@ final class PqIntListImpl implements PqIntList {
     public int[] toArray() {
         int size = size();
         int[] result = new int[size];
-        int[] values = (int[]) batch.values[projectedCol];
+        int[] values = batch.ints[projectedCol];
+        if (batch.leafValidity[projectedCol] == null) {
+            // every element of the column is present
+            System.arraycopy(values, start, result, 0, size);
+            return result;
+        }
         for (int i = 0; i < size; i++) {
             if (batch.isLeafNull(projectedCol, start + i)) {
                 throw nullElement(i);
@@ -118,7 +123,7 @@ final class PqIntListImpl implements PqIntList {
 
     @Override
     public String toString() {
-        int[] values = (int[]) batch.values[projectedCol];
+        int[] values = batch.ints[projectedCol];
         StringBuilder sb = new StringBuilder("[");
         for (int i = start; i < end; i++) {
             if (i > start) sb.append(", ");

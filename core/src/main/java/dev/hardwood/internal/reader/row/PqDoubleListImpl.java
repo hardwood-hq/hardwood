@@ -48,7 +48,7 @@ final class PqDoubleListImpl implements PqDoubleList {
         if (batch.isLeafNull(projectedCol, valueIdx)) {
             throw nullElement(index);
         }
-        return ((double[]) batch.values[projectedCol])[valueIdx];
+        return batch.doubles[projectedCol][valueIdx];
     }
 
     @Override
@@ -73,19 +73,19 @@ final class PqDoubleListImpl implements PqDoubleList {
                     throw new NoSuchElementException();
                 }
                 if (batch.isLeafNull(projectedCol, pos)) {
-                    throw nullElement((pos - start));
+                    throw nullElement(pos - start);
                 }
-                return ((double[]) batch.values[projectedCol])[pos++];
+                return batch.doubles[projectedCol][pos++];
             }
         };
     }
 
     @Override
     public void forEach(DoubleConsumer action) {
-        double[] values = (double[]) batch.values[projectedCol];
+        double[] values = batch.doubles[projectedCol];
         for (int i = start; i < end; i++) {
             if (batch.isLeafNull(projectedCol, i)) {
-                throw nullElement((i - start));
+                throw nullElement(i - start);
             }
             action.accept(values[i]);
         }
@@ -95,7 +95,12 @@ final class PqDoubleListImpl implements PqDoubleList {
     public double[] toArray() {
         int size = size();
         double[] result = new double[size];
-        double[] values = (double[]) batch.values[projectedCol];
+        double[] values = batch.doubles[projectedCol];
+        if (batch.leafValidity[projectedCol] == null) {
+            // every element of the column is present
+            System.arraycopy(values, start, result, 0, size);
+            return result;
+        }
         for (int i = 0; i < size; i++) {
             if (batch.isLeafNull(projectedCol, start + i)) {
                 throw nullElement(i);
@@ -117,7 +122,7 @@ final class PqDoubleListImpl implements PqDoubleList {
 
     @Override
     public String toString() {
-        double[] values = (double[]) batch.values[projectedCol];
+        double[] values = batch.doubles[projectedCol];
         StringBuilder sb = new StringBuilder("[");
         for (int i = start; i < end; i++) {
             if (i > start) sb.append(", ");

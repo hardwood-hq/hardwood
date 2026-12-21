@@ -295,7 +295,7 @@ final class PqMapImpl implements PqMap {
     private int indexOfIntKey(int key) {
         requireKeyType(PhysicalType.INT32, "an int");
         int keyProjCol = mapDesc.keyProjCol();
-        return indexOfInt(keyProjCol, (int[]) batch.values[keyProjCol], key);
+        return indexOfInt(keyProjCol, batch.ints[keyProjCol], key);
     }
 
     private int indexOfInt(int keyProjCol, int[] keys, int key) {
@@ -310,7 +310,7 @@ final class PqMapImpl implements PqMap {
     private int indexOfLongKey(long key) {
         requireKeyType(PhysicalType.INT64, "a long");
         int keyProjCol = mapDesc.keyProjCol();
-        return indexOfLong(keyProjCol, (long[]) batch.values[keyProjCol], key);
+        return indexOfLong(keyProjCol, batch.longs[keyProjCol], key);
     }
 
     private int indexOfLong(int keyProjCol, long[] keys, long key) {
@@ -751,7 +751,7 @@ final class PqMapImpl implements PqMap {
             if (batch.isLeafNull(keyProjCol, valueIdx)) {
                 throw nullKey();
             }
-            return ((int[]) batch.values[keyProjCol])[valueIdx];
+            return batch.ints[keyProjCol][valueIdx];
         }
 
         @Override
@@ -761,7 +761,7 @@ final class PqMapImpl implements PqMap {
             if (batch.isLeafNull(keyProjCol, valueIdx)) {
                 throw nullKey();
             }
-            return ((long[]) batch.values[keyProjCol])[valueIdx];
+            return batch.longs[keyProjCol][valueIdx];
         }
 
         @Override
@@ -885,7 +885,8 @@ final class PqMapImpl implements PqMap {
             if (batch.isLeafNull(valueProjCol, valueIdx)) {
                 return null;
             }
-            if (batch.values[valueProjCol] instanceof BinaryBatchValues values) {
+            BinaryBatchValues values = batch.binaries[valueProjCol];
+            if (values != null) {
                 return values.byteArrayAt(valueIdx);
             }
             if (!BatchValueForm.isFloat16(leaf.logicalType())) {
