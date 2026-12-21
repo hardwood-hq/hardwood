@@ -57,12 +57,6 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         return cols[fieldIndex];
     }
 
-    /// Whether the value of primitive column `col` is null at this struct's position.
-    private boolean absent(int col) {
-        long[] present = batch.leafPresence[col];
-        return (present[position >>> 6] & (1L << position)) == 0L;
-    }
-
     /// The batch values of the binary field at `fieldIndex`, or `null` for a null value.
     /// [#binaryIndexAt] gives the value's position in them. For a reader that copies the value only
     /// when it is asked for, and reads its bytes in place until then.
@@ -93,7 +87,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         if (values == null) {
             throw typeMismatch(fieldIndex, "an int");
         }
-        if (absent(col)) {
+        if (batch.isLeafNull(col, position)) {
             return readInt(primitiveAt(fieldIndex, "an int"));
         }
         return values[position];
@@ -111,7 +105,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         if (values == null) {
             throw typeMismatch(fieldIndex, "a long");
         }
-        if (absent(col)) {
+        if (batch.isLeafNull(col, position)) {
             return readLong(primitiveAt(fieldIndex, "a long"));
         }
         return values[position];
@@ -139,7 +133,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         if (values == null) {
             throw typeMismatch(fieldIndex, "a double");
         }
-        if (absent(col)) {
+        if (batch.isLeafNull(col, position)) {
             return readDouble(primitiveAt(fieldIndex, "a double"));
         }
         return values[position];
@@ -157,7 +151,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         if (values == null) {
             throw typeMismatch(fieldIndex, "a boolean");
         }
-        if (absent(col)) {
+        if (batch.isLeafNull(col, position)) {
             return readBoolean(primitiveAt(fieldIndex, "a boolean"));
         }
         return values[position];
@@ -349,7 +343,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     @Override
     public boolean isNull(int fieldIndex) {
         int col = leafCol(fieldIndex);
-        return col >= 0 ? absent(col) : isFieldNull(childAt(fieldIndex));
+        return col >= 0 ? batch.isLeafNull(col, position) : isFieldNull(childAt(fieldIndex));
     }
 
     @Override

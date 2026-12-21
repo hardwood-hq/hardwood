@@ -46,10 +46,6 @@ final class HeldBatch {
     final long[][] longs;
     final double[][] doubles;
     final boolean[][] booleans;
-    /// `[projectedCol]`: [#leafValidity], all set where every value is present
-    /// ([RowReaderImpl#ALL_PRESENT] where the column's leaves fit it), so a flyweight tests a value
-    /// without a check for a missing bitmap.
-    final long[][] leafPresence;
     final ColumnSchema[] columnSchemas; // [projectedCol] -> column schema
     /// `[projectedCol]`: the [LeafKind] of the column, which [#decodeLeaf] decodes its values by.
     private final LeafKind[] kinds;
@@ -79,7 +75,6 @@ final class HeldBatch {
         this.longs = new long[columnCount][];
         this.doubles = new double[columnCount][];
         this.booleans = new boolean[columnCount][];
-        this.leafPresence = new long[columnCount][];
         for (int col = 0; col < columnCount; col++) {
             switch (values[col]) {
                 case int[] typed -> ints[col] = typed;
@@ -89,7 +84,6 @@ final class HeldBatch {
                 case null, default -> {
                 }
             }
-            leafPresence[col] = leafValidity[col] != null ? leafValidity[col] : RowReaderImpl.ALL_PRESENT;
         }
         this.columnSchemas = columnSchemas;
         this.kinds = kinds;
@@ -118,14 +112,12 @@ final class HeldBatch {
         int[][][] layerOffsets = new int[colCount][][];
         long[][][] layerValidity = new long[colCount][][];
         long[][] leafValidity = new long[colCount][];
-        int[] leafCounts = new int[colCount];
 
         for (int col = 0; col < colCount; col++) {
             switch (batches[col]) {
                 case NestedColumnBatch batch -> {
                     NestedLevelComputer.RealView view = batch.realView;
                     values[col] = batch.values;
-                    leafCounts[col] = view.valueCount();
                     layerOffsets[col] = view.layerOffsets();
                     layerValidity[col] = view.layerValidity();
                     leafValidity[col] = view.leafValidity();
@@ -149,17 +141,8 @@ final class HeldBatch {
                         + check.group() + "'"));
             }
         }
-        HeldBatch batch = new HeldBatch(values, columnSchemas, kinds, layerOffsets, layerValidity,
+        return new HeldBatch(values, columnSchemas, kinds, layerOffsets, layerValidity,
                 leafValidity, layers, projectedSchema, fileName);
-        for (int col = 0; col < colCount; col++) {
-            // a nested column can hold more leaves than a batch has rows, past the sentinel
-            if (leafValidity[col] == null && leafCounts[col] > RowReaderImpl.ALL_PRESENT.length << 6) {
-                long[] present = new long[(leafCounts[col] + 63) >>> 6];
-                Arrays.fill(present, ~0L);
-                batch.leafPresence[col] = present;
-            }
-        }
-        return batch;
     }
 
     // ==================== Value Access ====================
