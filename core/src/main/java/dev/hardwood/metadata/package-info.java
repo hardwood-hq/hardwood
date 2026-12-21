@@ -18,10 +18,9 @@
 /// [ColumnChunk], [Statistics]) are **read-only views** of the metadata in a
 /// Parquet file: Hardwood constructs them while parsing, and callers consume
 /// them through their accessors. The [LogicalType] records, [FieldPath] and
-/// [SortingColumn] are built through their factories. As for every public
-/// record, the canonical constructors are not part of the supported API, and a
-/// minor release may add or restructure components, keeping the accessors.
+/// [SortingColumn] are built through their factories.
 ///
+/// @see <a href="https://hardwood.dev/reference/compatibility/#public-api">API Compatibility – Public API</a>
 /// @see <a href="https://parquet.apache.org/docs/file-format/metadata/">File Format – Metadata</a>
 /// @see <a href="https://github.com/apache/parquet-format/blob/master/src/main/thrift/parquet.thrift">parquet.thrift</a>
 package dev.hardwood.metadata;

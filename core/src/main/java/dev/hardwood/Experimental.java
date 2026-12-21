@@ -15,12 +15,14 @@ import java.lang.annotation.Target;
 
 /// Marks a public API as experimental.
 ///
-/// Experimental APIs may change incompatibly, or be removed altogether, in any future release —
-/// including patch releases — without going through the usual deprecation cycle. They are
-/// published so that users can try them and provide feedback, but should not be relied upon
-/// in code where source or binary stability matters.
+/// Experimental APIs may change incompatibly, or be removed altogether, in any release,
+/// a non-breaking release included, without being deprecated first. They are published so that
+/// users can try them and provide feedback, but should not be relied upon in code where
+/// source or binary stability matters.
 ///
 /// When applied to a type, every member of that type is implicitly experimental.
+///
+/// @see <a href="https://hardwood.dev/reference/compatibility/#experimental-api">API Compatibility – Experimental API</a>
 @Documented
 @Retention(RetentionPolicy.CLASS)
 @Target({ ElementType.TYPE, ElementType.METHOD, ElementType.CONSTRUCTOR, ElementType.FIELD })

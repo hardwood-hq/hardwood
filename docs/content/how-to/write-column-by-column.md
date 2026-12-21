@@ -14,7 +14,7 @@
 `ColumnWriter` takes an aligned slice of typed arrays — one per leaf column — through a `ColumnBatch`. It is the write-side mirror of `ColumnReader`, and the API to use when you already hold columns. Obtain one from `ParquetFileWriter.columnWriter()`; the file writer keeps ownership, so the view is not closeable.
 
 !!! warning "Experimental API"
-    `ColumnWriter`, `ColumnBatch` and `Validity` are annotated `@Experimental`: their shape may change in a future release.
+    `ColumnWriter`, `ColumnBatch` and `Validity` are annotated `@Experimental`: their shape may change in a future release. See [Experimental API](../reference/compatibility.md#experimental-api).
 
 ## Writing a File
 

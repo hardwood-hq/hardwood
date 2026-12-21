@@ -40,6 +40,7 @@ When a change adds or removes a capability listed in `docs/content/reference/for
 # Public API
 
 Every new or modified public API (factory method, record, enum, configuration option, etc.) must have a corresponding update to the usage documentation under `docs/content/` before the change is considered complete.
+A change that breaks code written against the latest `Final` release, as [API Compatibility](docs/content/reference/compatibility.md) defines a breaking change, adds its entry under **Breaking Changes** in the unreleased section of `docs/content/release-notes.md` in the same PR. So does an incompatible change to `@Experimental` API, although the compatibility rules exempt it.
 Minimize the surface of the public API, only make user-facing what needs to be user-facing. Keep anything else in an `internal` package.
 Similarly, only expose configuration options truly needed in the CLI.
 The public / internal split is for external library users; modules within this repository (e.g. `hardwood-cli`, `hardwood-avro`) may depend on `dev.hardwood.internal.*` packages directly. Don't promote internal APIs to public or duplicate them in a sibling module just to avoid the `internal` import.

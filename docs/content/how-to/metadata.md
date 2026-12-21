@@ -95,7 +95,7 @@ A column's or field's field id comes from `ColumnSchema.fieldId()` or `SchemaNod
 ## Reuse a parsed footer across readers
 
 !!! warning "Experimental API"
-    `MetadataSource`, `ParsedFooter`, `StaleMetadataException`, `HardwoodContext.builder()` and `InputFile.identity()` are annotated `@Experimental`: their shape may change in a future release.
+    `MetadataSource`, `ParsedFooter`, `StaleMetadataException`, `HardwoodContext.builder()` and `InputFile.identity()` are annotated `@Experimental`: their shape may change in a future release. See [Experimental API](../reference/compatibility.md#experimental-api).
 
 A reader opened against a context with a `MetadataSource` takes the footer of each file it reads from the source instead of reading and parsing it from the file. This saves the footer parse on every open of a file whose footer the source holds, and on S3 the extra request a footer outside the object's initial tail read costs (see the [S3 reference](../reference/s3.md)): install one in a process that opens the same files repeatedly, such as a lookup service opening a reader per request, an engine opening a file once per split, or a service reading the same dataset with `openAll` on every refresh.
 
@@ -186,7 +186,7 @@ file unchanged until the parent reader is closed.
 ## Read a column chunk's page index
 
 !!! warning "Experimental API"
-    `ParquetFileReader.getRowGroupIndexes(...)` and `RowGroupIndexes` are annotated `@Experimental`: their shape may change in a future release.
+    `ParquetFileReader.getRowGroupIndexes(...)` and `RowGroupIndexes` are annotated `@Experimental`: their shape may change in a future release. See [Experimental API](../reference/compatibility.md#experimental-api).
 
 `getRowGroupIndexes(fileIndex, rowGroupIndex)` returns a handle on a row group's page index, the file numbered as `getFileMetaData(int)` numbers files (`0` for a single-file reader). `getColumnIndex(column)` returns a chunk's `ColumnIndex`: each page's `min` / `max` (plain-encoded bytes, like `Statistics`), whether it holds only nulls, and its null count. `getOffsetIndex(column)` returns its `OffsetIndex`: each data page's location in the file and the first row it holds. Both return `null` for a chunk without that index.
 

@@ -86,7 +86,7 @@ Alternatively, [install the Hardwood CLI](getting-started.md#command-line-tool) 
 ## Status and Limitations
 
 The row-oriented APIs, `RowReader` for reading and `RowWriter` for writing, are stable and suitable for production use.
-The column-oriented APIs are annotated `@Experimental`, so their shape may still change: `ColumnReader` and `ColumnReaders` with their builders and types such as `Validity` and `LayerKind`, and `ColumnWriter` with its `ColumnBatch` (see [Choosing a Writer](how-to/index.md#choosing-a-writer)).
+The column-oriented APIs are annotated [`@Experimental`](reference/compatibility.md#experimental-api), so their shape may still change: `ColumnReader` and `ColumnReaders` with their builders and types such as `Validity` and `LayerKind`, and `ColumnWriter` with its `ColumnBatch` (see [Choosing a Writer](how-to/index.md#choosing-a-writer)).
 Footer caching through a `MetadataSource`, `getRowGroupIndexes(...)`, and extending `AbstractOutputFile` for custom destinations are `@Experimental` as well.
 
 Writing targets local files through `OutputFile.of(Path)`, the heap through `OutputFile.inMemory()`, and S3 through `S3Source.outputFile(...)` ([S3 writing](reference/s3.md#writing)).
