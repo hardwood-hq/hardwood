@@ -49,7 +49,6 @@ public final class BinaryDictionary implements ColumnDictionary {
     /// `equals`: calls from several threads may each decode the entry and return distinct, equal
     /// strings. The column has to hold text, as for [ColumnReader#getStrings()].
     ///
-    /// @throws IllegalArgumentException if the column does not hold text
     /// @throws IndexOutOfBoundsException if `entry` is not in `[0, size())`
     public String getString(int entry) {
         LogicalAccessorKind.requireText(fileName, column.name(), column.type(), column.logicalType(),

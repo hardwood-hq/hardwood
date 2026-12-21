@@ -286,6 +286,7 @@ public class ColumnReader implements Closeable {
 
     // ==================== Typed Value Arrays ====================
 
+    /// The values of an `INT32` column.
     public int[] getInts() {
         checkBatchAvailable();
         Object values = realLeafValues();
@@ -295,6 +296,7 @@ public class ColumnReader implements Closeable {
         return a;
     }
 
+    /// The values of an `INT64` column.
     public long[] getLongs() {
         checkBatchAvailable();
         Object values = realLeafValues();
@@ -306,8 +308,6 @@ public class ColumnReader implements Closeable {
 
     /// The values of a `FLOAT` column, or of a `FIXED_LEN_BYTE_ARRAY(2)` column annotated
     /// `FLOAT16`, each of whose values is widened to `float`.
-    ///
-    /// @throws IllegalStateException if the column is neither a `FLOAT` nor a `FLOAT16` column
     public float[] getFloats() {
         checkBatchAvailable();
         Object values = realLeafValues();
@@ -317,6 +317,7 @@ public class ColumnReader implements Closeable {
         return a;
     }
 
+    /// The values of a `DOUBLE` column.
     public double[] getDoubles() {
         checkBatchAvailable();
         Object values = realLeafValues();
@@ -326,6 +327,7 @@ public class ColumnReader implements Closeable {
         return a;
     }
 
+    /// The values of a `BOOLEAN` column.
     public boolean[] getBooleans() {
         checkBatchAvailable();
         Object values = realLeafValues();
@@ -339,8 +341,6 @@ public class ColumnReader implements Closeable {
 
     /// The values of a varlength leaf, read by value index. See [BinaryValues] for how a value's
     /// bytes are read.
-    ///
-    /// @throws IllegalStateException for non-byte-array leaves
     public BinaryValues getBinaryValues() {
         checkBatchAvailable();
         ensureRealBinary();
@@ -373,8 +373,6 @@ public class ColumnReader implements Closeable {
     /// The dictionary [#getDictionaryIds()] refers to, or `null` when the ids are
     /// `null`. Every batch drawn from the same dictionary returns the same instance, so
     /// comparing it with the previous batch's (`!=`) tells when the dictionary changed.
-    ///
-    /// @throws IllegalStateException for non-byte-array leaves
     public BinaryDictionary getBinaryDictionary() {
         checkBatchAvailable();
         ensureDictionary();
@@ -422,17 +420,14 @@ public class ColumnReader implements Closeable {
     /// The column has to hold text: a `BYTE_ARRAY` annotated `STRING`, `ENUM` or
     /// `JSON`, or one carrying no annotation. Every other binary column — a
     /// `DECIMAL`, a `UUID`, a `BSON`, an `INT96` — stores bytes that stand for
-    /// something other than characters, and reading them as text is refused with
-    /// an `IllegalArgumentException`; use [#getBinaries()] / [#getBinaryValues()]
-    /// for those.
+    /// something other than characters, and reading them as text is refused; use
+    /// [#getBinaries()] / [#getBinaryValues()] for those.
     ///
     /// The returned array has length [#getValueCount()] — i.e. the **real
     /// leaf count**, not [#getRecordCount()]. For a flat column the two
     /// coincide; for `list<string>` and similar nested chains they
     /// differ, and lookups must go through the appropriate layer offsets
     /// rather than indexing by record.
-    ///
-    /// @throws IllegalArgumentException if the column does not hold text
     public String[] getStrings() {
         checkBatchAvailable();
         if (cachedStrings != null) {

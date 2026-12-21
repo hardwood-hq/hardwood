@@ -82,18 +82,12 @@ public interface PqMap {
     /// fixed-width key, a `String` holding an unpaired surrogate.
     ///
     /// @throws NullPointerException if `key` is null
-    /// @throws IllegalArgumentException if `key` is not the form [Entry#getKey] returns for the
-    ///         map's key type, or is a group of another shape
     boolean containsKey(Object key);
 
     /// True if this map contains an entry with the given key, for a key stored as an `INT32`.
-    ///
-    /// @throws IllegalArgumentException if the map's key is not an `INT32`
     boolean containsKey(int key);
 
     /// True if this map contains an entry with the given key, for a key stored as an `INT64`.
-    ///
-    /// @throws IllegalArgumentException if the map's key is not an `INT64`
     boolean containsKey(long key);
 
     /// Look up the decoded value of the entry whose key matches `key`, as [#containsKey(Object)]
@@ -105,19 +99,16 @@ public interface PqMap {
     ///
     /// @return the decoded value, or `null` if the key is absent or its value is null
     /// @throws NullPointerException if `key` is null
-    /// @throws IllegalArgumentException as for [#containsKey(Object)]
     Object getValue(Object key);
 
     /// Look up the decoded value for an `INT32` key.
     ///
     /// @return the decoded value, or `null` if the key is absent or its value is null
-    /// @throws IllegalArgumentException if the map's key is not an `INT32`
     Object getValue(int key);
 
     /// Look up the decoded value for an `INT64` key.
     ///
     /// @return the decoded value, or `null` if the key is absent or its value is null
-    /// @throws IllegalArgumentException if the map's key is not an `INT64`
     Object getValue(long key);
 
     /// Look up the raw physical value of the entry whose key matches `key`, as
@@ -125,19 +116,16 @@ public interface PqMap {
     ///
     /// @return the raw value, or `null` if the key is absent or its value is null
     /// @throws NullPointerException if `key` is null
-    /// @throws IllegalArgumentException as for [#containsKey(Object)]
     Object getRawValue(Object key);
 
     /// Look up the raw physical value for an `INT32` key; mirrors [Entry#getRawValue].
     ///
     /// @return the raw value, or `null` if the key is absent or its value is null
-    /// @throws IllegalArgumentException if the map's key is not an `INT32`
     Object getRawValue(int key);
 
     /// Look up the raw physical value for an `INT64` key; mirrors [Entry#getRawValue].
     ///
     /// @return the raw value, or `null` if the key is absent or its value is null
-    /// @throws IllegalArgumentException if the map's key is not an `INT64`
     Object getRawValue(long key);
 
     /// Look up the entry whose key matches `key`, as [#containsKey(Object)] matches it.
@@ -151,19 +139,16 @@ public interface PqMap {
     ///
     /// @return the entry, or `null` if the key is absent
     /// @throws NullPointerException if `key` is null
-    /// @throws IllegalArgumentException as for [#containsKey(Object)]
     Entry getEntry(Object key);
 
     /// Look up the entry for an `INT32` key.
     ///
     /// @return the entry, or `null` if the key is absent
-    /// @throws IllegalArgumentException if the map's key is not an `INT32`
     Entry getEntry(int key);
 
     /// Look up the entry for an `INT64` key.
     ///
     /// @return the entry, or `null` if the key is absent
-    /// @throws IllegalArgumentException if the map's key is not an `INT64`
     Entry getEntry(long key);
 
     /// A single key-value entry in a map.
@@ -179,13 +164,11 @@ public interface PqMap {
         /// Get the key as an INT32.
         ///
         /// @return the int key value
-        /// @throws IllegalArgumentException if the key is not an `INT32`
         int getIntKey();
 
         /// Get the key as an INT64.
         ///
         /// @return the long key value
-        /// @throws IllegalArgumentException if the key is not an `INT64`
         long getLongKey();
 
         // ==================== Key Accessors - Objects ====================
@@ -193,15 +176,11 @@ public interface PqMap {
         /// Get the key as a String, decoded from UTF-8.
         ///
         /// @return the string key value
-        /// @throws IllegalArgumentException if the key is a group, or a column that does not
-        ///         hold text as [FieldAccessor#getString(String)] describes it
         String getStringKey();
 
         /// Get the key as a BINARY.
         ///
         /// @return the key's bytes, as a new array on each call
-        /// @throws IllegalArgumentException if the key is not a `BYTE_ARRAY` or
-        ///         `FIXED_LEN_BYTE_ARRAY`
         byte[] getBinaryKey();
 
         /// Get the key, decoded to its logical-type representation.
@@ -259,8 +238,6 @@ public interface PqMap {
         /// Get the value as a String, decoded from UTF-8.
         ///
         /// @return the string value, or null if the value is null
-        /// @throws IllegalArgumentException if the value column does not hold text, as
-        ///         [FieldAccessor#getString(String)] describes
         String getStringValue();
 
         /// Get the value as a BINARY.
@@ -282,14 +259,12 @@ public interface PqMap {
         /// For local-wall-clock TIMESTAMP values use [#getLocalTimestampValue].
         ///
         /// @return the instant value, or null if the value is null
-        /// @throws IllegalStateException if the value column is a local-wall-clock TIMESTAMP
         Instant getTimestampValue();
 
         /// Get the value as a local-wall-clock TIMESTAMP (`isAdjustedToUTC = false`).
         /// For UTC-adjusted TIMESTAMP values use [#getTimestampValue].
         ///
         /// @return the local timestamp value, or null if the value is null
-        /// @throws IllegalStateException if the value column is a UTC-adjusted TIMESTAMP
         LocalDateTime getLocalTimestampValue();
 
         /// Get the value as a DECIMAL.
@@ -336,7 +311,6 @@ public interface PqMap {
         /// Get the value as a `FILE` reference.
         ///
         /// @return the reference, or null if the value is null
-        /// @throws IllegalArgumentException if the value is not a group annotated `FILE`
         /// @throws dev.hardwood.reader.ParquetReadException if the stored value is not a valid
         ///         reference, as for [StructAccessor#getFile(String)]
         PqFile getFileValue();

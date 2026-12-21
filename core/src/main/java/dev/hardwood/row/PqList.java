@@ -25,8 +25,9 @@ import java.util.UUID;
 /// whatever the element's annotation; only [#floats()] converts, widening a `FLOAT16` to
 /// `float`. All other typed accessors return [List].
 ///
-/// A typed view of a list whose element is a group throws [IllegalArgumentException], except
-/// the views of nested types ([#structs()], [#lists()], [#maps()], [#variants()], [#files()]).
+/// A typed view fails when it is created on a list whose element it does not read: a leaf of
+/// another type, or a group, for every view but those of its kind ([#structs()], [#lists()],
+/// [#maps()], [#variants()], [#files()]).
 ///
 /// A `PqList` is a flyweight over the batch of rows it was read from: its `get(int)` and
 /// the lazy [List] views returned by the typed accessors read the column data on each
@@ -134,38 +135,24 @@ public interface PqList {
     // ==================== Primitive Type Accessors ====================
 
     /// View the elements as a [PqIntList] (no boxing).
-    ///
-    /// @throws IllegalArgumentException if the element is not an `INT32` column
     PqIntList ints();
 
     /// View the elements as a [PqLongList] (no boxing).
-    ///
-    /// @throws IllegalArgumentException if the element is not an `INT64` column
     PqLongList longs();
 
     /// View the elements as a [PqFloatList] (no boxing), widening a `FLOAT16` element to
     /// `float`.
-    ///
-    /// @throws IllegalArgumentException if the element is neither a `FLOAT` nor a `FLOAT16`
-    ///         column
     PqFloatList floats();
 
     /// View the elements as a [PqDoubleList] (no boxing).
-    ///
-    /// @throws IllegalArgumentException if the element is not a `DOUBLE` column
     PqDoubleList doubles();
 
     /// View the elements as a [PqBooleanList] (no boxing).
-    ///
-    /// @throws IllegalArgumentException if the element is not a `BOOLEAN` column
     PqBooleanList booleans();
 
     // ==================== Object Type Accessors ====================
 
     /// View the elements as a [List] of String values, decoded from UTF-8.
-    ///
-    /// @throws IllegalArgumentException if the element does not hold text, as
-    ///         [FieldAccessor#getString(String)] describes
     List<String> strings();
 
     /// View the elements as a [List] of binary (`byte[]`) values. Each `get` returns a
@@ -181,16 +168,12 @@ public interface PqList {
     /// View the elements as a [List] of [Instant] (timestamp) values. The element
     /// column must be a UTC-adjusted TIMESTAMP. For local-wall-clock element
     /// columns use [#localTimestamps].
-    ///
-    /// @throws IllegalStateException if the element column is a local-wall-clock TIMESTAMP
     List<Instant> timestamps();
 
     /// View the elements as a [List] of [LocalDateTime] (local-wall-clock
     /// timestamp) values. The element column must be a local-wall-clock
     /// TIMESTAMP (`isAdjustedToUTC = false`). For UTC-adjusted element columns
     /// use [#timestamps].
-    ///
-    /// @throws IllegalStateException if the element column is a UTC-adjusted TIMESTAMP
     List<LocalDateTime> localTimestamps();
 
     /// View the elements as a [List] of [BigDecimal] values.

@@ -75,7 +75,6 @@ public interface FieldAccessor {
     ///
     /// @param name the field name
     /// @return the string value, or null if the field is null
-    /// @throws IllegalArgumentException if the field does not hold text
     String getString(String name);
 
     /// Get a BINARY field value by name.
@@ -103,7 +102,6 @@ public interface FieldAccessor {
     ///
     /// @param name the field name
     /// @return the instant value, or null if the field is null
-    /// @throws IllegalStateException if the column is a local-wall-clock TIMESTAMP
     Instant getTimestamp(String name);
 
     /// Get a local-wall-clock TIMESTAMP field value by name. The column's
@@ -113,7 +111,6 @@ public interface FieldAccessor {
     ///
     /// @param name the field name
     /// @return the local timestamp value, or null if the field is null
-    /// @throws IllegalStateException if the column is a UTC-adjusted TIMESTAMP
     LocalDateTime getLocalTimestamp(String name);
 
     /// Get a DECIMAL field value by name.

@@ -28,7 +28,7 @@ Retrying a failed read may succeed after an `IOException`, or with a larger maxi
 
 | Exception | When |
 |-----------|------|
-| `IllegalArgumentException` | Accessing a column not in the projection, an invalid column name, or asking a column for a type it does not hold, such as `getFloat` on a column that is neither `FLOAT` nor `FLOAT16`, or `getFile` on a group not annotated `FILE` |
+| `IllegalArgumentException` | Accessing a column not in the projection, or an invalid column name |
 | `NullPointerException` | Passing `null` for an argument the method does not accept, or calling a primitive accessor (`getInt`, `getLong`, etc.) on a null field without checking `isNull()` first |
 | `IndexOutOfBoundsException` | A field index outside `[0, getFieldCount())` on `getFieldName(int)`, on a `RowReader` or on a `PqStruct` |
 | `NoSuchElementException` | Calling `next()` on a `RowReader` when `hasNext()` returns `false` |
@@ -36,8 +36,8 @@ Retrying a failed read may succeed after an `IOException`, or with a larger maxi
 | `VariantTypeException` | Calling a `PqVariant` `as*()` method whose type does not match the variant's type tag, such as `asInt()` on a string. Unchecked |
 
 Requesting the wrong type for a column, such as `getLong` on an `INT32` column, is a programming
-error whose exception type is deliberately unspecified, and is covered in
-[Type mismatches](accessors.md#type-mismatches).
+error; it fails with a runtime exception whose type is not specified, as
+[Type mismatches](accessors.md#type-mismatches) describes.
 
 Hardwood raises `UncheckedIOException` from no public method. Reading a `RowReader` inside a
 `Stream` or an `Iterator` means wrapping the checked exception at that boundary yourself and

@@ -103,9 +103,9 @@ etc., which avoid the boxed `Object` return of `getValue()`.
 
 `PqMap.Entry`'s typed key accessors are `getStringKey()` / `getIntKey()` / `getLongKey()` /
 `getBinaryKey()`. Other key types (DATE / TIME / TIMESTAMP / DECIMAL / UUID) and group keys are
-read through `getKey()` (decoded) and `getRawKey()` (raw). A typed key accessor throws
-`IllegalArgumentException` on a key of another physical type or a group key; the message names the
-key's type and the accessor that reads it.
+read through `getKey()` (decoded) and `getRawKey()` (raw). A typed key accessor fails on a
+key of another physical type or a group key, with a message naming the key's type and the accessor
+that reads it ([Type mismatches](#type-mismatches)).
 
 ## Map lookups by key
 
@@ -131,8 +131,8 @@ the form `Entry.getKey()` returns for the map's key type, without converting it:
 | any other value | as its `equals` compares it, against the decoded key |
 
 Within a group a null matches a null. An argument the key column cannot store matches no key: an `Instant` finer than the column's unit or outside its range, a `BigDecimal` with more fractional digits than the scale, a `byte[]` of another width on a fixed-width key, a `String` holding an unpaired surrogate. A `null` argument throws `NullPointerException`. An argument
-of a type the key does not take, and a group of another shape, throw `IllegalArgumentException`
-naming the key's type and the argument's.
+of a type the key does not take, and a group of another shape, fail with a message naming the key's
+type and the argument's ([Type mismatches](#type-mismatches)).
 
 A list of primitives reads without boxing through these views:
 
@@ -150,7 +150,7 @@ returns a new primitive array. `PqIntList`, `PqLongList` and `PqDoubleList` also
 an annotated element (the days of a `DATE`, the unscaled value of a `DECIMAL`); `floats()` alone
 converts. On a null element `get(int)`, `toArray()`, the iterator and `forEach` throw
 `NullPointerException`; `values()` returns `null` for it. A view of an element it does not read,
-a group element included, throws `IllegalArgumentException`. For nested `list<list<int>>`, iterate
+a group element included, fails when the view is created ([Type mismatches](#type-mismatches)). For nested `list<list<int>>`, iterate
 the outer list via `lists()` and call `ints()` on each inner `PqList`.
 
 ## Value lifetime
@@ -250,9 +250,9 @@ NaN or infinite element as stored.
 `BYTE_ARRAY` annotated `STRING`, `ENUM` or `JSON`, or one carrying no annotation, which older
 writers used for text before the annotation existed. On any other column — a `DECIMAL`, a
 `UUID`, an `INTERVAL`, a `FLOAT16`, a `BSON`, a `GEOMETRY` or `GEOGRAPHY`, an `INT96`, a
-fixed-width `FIXED_LEN_BYTE_ARRAY`, or a column not held as bytes at all — it throws
-`IllegalArgumentException` naming the column, its type and the accessor of the same kind that reads
-it, such as `getUuid`, `getUuidValue` or `uuids()` for a `UUID`.
+fixed-width `FIXED_LEN_BYTE_ARRAY`, or a column not held as bytes at all — it fails with a
+message naming the column, its type and the accessor of the same kind that reads it, such as
+`getUuid`, `getUuidValue` or `uuids()` for a `UUID` ([Type mismatches](#type-mismatches)).
 
 The same columns are the ones a `String` filter literal applies to; see
 [Query Controls](query-controls.md#binary-columns). The rule holds for every string accessor:
@@ -294,16 +294,13 @@ and the object accessors return `null`.
 ## Type mismatches
 
 Requesting the wrong type for a column (e.g. `getInt` on a `LONG` column, `getDate` on a `STRING`
-column) is a programming error; the call fails at runtime with an unchecked exception. The
-specific exception type is unspecified and may change between releases — do not catch it as part of
-normal control flow. Reading a column that does not hold text as a string is specified: the string
-accessors listed under [Text columns](#text-columns) throw `IllegalArgumentException`, as their
-`@throws` records, and so do `PqMap.Entry`'s typed key accessors and the `PqMap` key lookups on a
-key of another type or a group key. So does a typed view of a `PqList` whose element it does not
-read: every typed view of a list of groups (structs, lists, maps), other than `structs()`,
-`lists()`, `maps()`, `variants()` and `files()`, throws `IllegalArgumentException`, and so does a
-primitive view (`ints()`, `longs()`, `floats()`, `doubles()`, `booleans()`) of an element of another
-physical type. If the column type isn't known statically, check it up front via
+column) is a programming error, and the call fails with a runtime exception, typically
+`IllegalArgumentException` or `ClassCastException`. Its message usually names the column, what it
+holds and the accessor that reads it. The exception type and message may change between releases
+and should not be relied upon. A `PqVariantObject` getter on a Variant value of another type
+throws `VariantTypeException`.
+
+If the column type isn't known statically, check it up front via
 `reader.getFileSchema().getColumn(name)` and inspect the returned `ColumnSchema`'s `type()` /
 `logicalType()` — see [Inspect File Metadata](../how-to/metadata.md).
 
@@ -323,7 +320,7 @@ predicate on the column is rejected at reader creation.
 The `getTimestamp` / `getLocalTimestamp` pair is split along the column's `isAdjustedToUTC` flag:
 `getTimestamp` requires `isAdjustedToUTC = true` and returns `Instant`; `getLocalTimestamp`
 requires `isAdjustedToUTC = false` and returns `LocalDateTime`. Calling the wrong one for a column
-throws `IllegalStateException` naming the column and the actual flag value. If the kind isn't known
+fails with a message naming the column, its annotation and the accessor that reads it. If the kind isn't known
 statically, branch on `((LogicalType.TimestampType) column.logicalType()).isAdjustedToUTC()` before
 the accessor call, or use the generic `getValue` accessor, which returns `Instant` or
 `LocalDateTime` per the column's flag. For why the pair is split, see
