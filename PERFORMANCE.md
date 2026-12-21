@@ -84,6 +84,7 @@ The module is built only under `-Pperformance-test`. JMH 1.37 runs as an annotat
 |---------|----------|
 | `dev.hardwood.benchmarks` | Single-class benchmarks (decoders, page handling, dictionaries, SIMD, the write benchmarks) and the shared helpers: `Elem`, `NestedReads`, `BenchmarkWriter`, `BenchmarkData`, `FlatWriteFixture`, `MemoryOutputFile` |
 | `dev.hardwood.benchmarks.nested` | `LIST<primitive>` and `LIST<annotated>` read benchmarks, their corpus generators and correctness gates |
+| `dev.hardwood.benchmarks.accessors` | Row accessor benchmarks (the reader, structs, map values, lists) and their corpus generator |
 | `dev.hardwood.benchmarks.mixed` | Schema-composition read benchmarks (scalars beside lists, structs, multi-layer repetition), generator and gate |
 | `dev.hardwood.benchmarks.wide` | Wide-schema footer and schema-construction benchmarks, with a parquet-java counterpart |
 
@@ -157,6 +158,18 @@ java -cp performance-testing/micro-benchmarks/target/benchmarks.jar dev.hardwood
 ```
 
 Run the gate before trusting the timings of a change to the read path; a change that corrupts values then fails the gate instead of posting a fast wrong number.
+
+### Row Accessor Benchmarks
+
+The row accessor benchmarks time the typed accessors of `RowReader`, `PqStruct`, `PqMap.Entry` and `PqList` over one file of flat columns, a struct, a map and a list, read in full through `rowReader()`. The JIT compiles an accessor together with the code around its call, so how an accessor reaches a column's values and nullness shows as a difference between these contenders even where each accessor's code changes by a load or a test.
+
+| Benchmark | Contenders | Parameters |
+|-----------|------------|------------|
+| `StructAccessorReadBenchmark` | `flatPhysical`, `flatPhysicalByName`, `flatLogical` (the reader); `structPhysicalByName`, `structPhysicalByIndex`, `structLogicalByName`, `structLogicalByIndex`, `structBinary`, `structStringByName`, `structStringByIndex` (a struct's children); `mapPhysical`, `mapLogical` (a map value), `mapStringKey` (its key), `mapLookup` (an entry found by its key); `listLogical` (a list's decimals) | none; the file has no nulls |
+| `StructGuardedReadBenchmark` | `primitiveByName`, `primitiveByIndex`, `objectByName`, `objectByIndex`: each child read behind `isNull` | `nulls` ∈ {`none`, `half`}: the share of the struct's children that are null |
+| `NestedStructReadBenchmark` | `listOfStructs`, `mapOfStructs`, `structInStructByName`, `structInStructByIndex` | none |
+
+A guarded read costs no more than an unguarded one only where `isNull` and the accessor test presence through the same loads, which lets the JIT fold the two tests; at `nulls = half` a test it cannot fold is mispredicted on about every other value.
 
 ### Flat Write Benchmark
 

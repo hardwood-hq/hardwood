@@ -55,6 +55,9 @@ allocation profiling, `-rf json -rff out.json` for machine-readable results,
 | `masked/OvertureMaskedReadBenchmark` | Tails and bounding-box filters on the Overture Maps places file, against a full read | `generate_nested_masking_data.py` (Overture Maps places with a page index) |
 | `masked/WikipediaMaskedReadBenchmark` | Tails and `_id` filters on a Wikipedia shard with 1,024-float embeddings, against a full read | `generate_nested_masking_data.py --wikipedia` (downloads 221 MB) |
 | `masked/MaskedThenUnmaskedReadBenchmark` | Full reads of nested columns in a JVM that has or has not run masked reads first | `generate_nested_masking_data.py` (Overture Maps places with a page index) |
+| `accessors/StructAccessorReadBenchmark` | The row accessors on the reader, a struct (by name and by index), a map value and a list, physical and logical, without null tests | self-generating (`StructAccessorFileGenerator`) |
+| `accessors/StructGuardedReadBenchmark` | A struct's children read behind `isNull`, by name and by index, primitive and object accessors, without nulls and with half the values null | self-generating (`StructAccessorFileGenerator`) |
+| `accessors/NestedStructReadBenchmark` | Structs created below a list, a map and another struct, read through their children | self-generating (`StructAccessorFileGenerator`) |
 | `mixed/MixedSchemaReadBenchmark` | Schema-composition effects (scalars next to lists, structs, depth) on the nested path (#732) | self-generating (`MixedSchemaFileGenerator`) |
 | `wide/WideSchemaMetadataBenchmark` | Footer decode, schema build and `open()` for 10 … 100,000 `FLOAT64` columns (#919) | self-generating (`WideSchemaFileGenerator`) |
 | `wide/WideSchemaMetadataParquetJavaBenchmark` | The same three steps through parquet-java, over the same fixtures | self-generating (`WideSchemaFileGenerator`) |
