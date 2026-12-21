@@ -16,12 +16,15 @@ final class PqBooleanListImpl implements PqBooleanList {
     private final int projectedCol;
     private final int start;
     private final int end;
+    /// The dotted path of the list, which a failed access names.
+    private final String path;
 
-    PqBooleanListImpl(HeldBatch batch, int projectedCol, int start, int end) {
+    PqBooleanListImpl(HeldBatch batch, int projectedCol, int start, int end, String path) {
         this.batch = batch;
         this.projectedCol = projectedCol;
         this.start = start;
         this.end = end;
+        this.path = path;
     }
 
     @Override
@@ -39,7 +42,7 @@ final class PqBooleanListImpl implements PqBooleanList {
         checkBounds(index);
         int valueIdx = start + index;
         if (batch.isLeafNull(projectedCol, valueIdx)) {
-            throw new NullPointerException("Element at index " + index + " is null");
+            throw nullElement(index);
         }
         return ((boolean[]) batch.values[projectedCol])[valueIdx];
     }
@@ -57,7 +60,7 @@ final class PqBooleanListImpl implements PqBooleanList {
         boolean[] values = (boolean[]) batch.values[projectedCol];
         for (int i = 0; i < size; i++) {
             if (batch.isLeafNull(projectedCol, start + i)) {
-                throw new NullPointerException("Element at index " + i + " is null");
+                throw nullElement(i);
             }
             result[i] = values[start + i];
         }
@@ -66,8 +69,12 @@ final class PqBooleanListImpl implements PqBooleanList {
 
     private void checkBounds(int index) {
         if (index < 0 || index >= size()) {
-            throw new IndexOutOfBoundsException("Index " + index + " out of range [0, " + size() + ")");
+            throw RowMistakes.index(batch.fileName, index, size(), path);
         }
+    }
+
+    private NullPointerException nullElement(int index) {
+        return RowMistakes.nullElement(batch.fileName, index, path);
     }
 
     @Override

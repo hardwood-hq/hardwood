@@ -113,7 +113,7 @@ public class ColumnReaders implements Closeable {
                 throw new IllegalArgumentException("Column name '" + columnName
                         + "' is ambiguous: it is the dot-separated path of more than one requested column");
             }
-            throw new IllegalArgumentException("Column '" + columnName + "' was not requested");
+            throw new IllegalArgumentException("Column '" + columnName + "' not in projection");
         }
         return reader;
     }

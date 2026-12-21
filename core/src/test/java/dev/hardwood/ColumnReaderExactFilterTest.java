@@ -221,7 +221,7 @@ class ColumnReaderExactFilterTest {
             // the projection's.
             assertThatThrownBy(() -> columns.getColumnReader("address.zip"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Column 'address.zip' was not requested");
+                    .hasMessage("Column 'address.zip' not in projection");
         }
     }
 

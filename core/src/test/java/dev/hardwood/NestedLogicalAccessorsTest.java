@@ -258,29 +258,29 @@ class NestedLogicalAccessorsTest {
             // column's int[], and before the guard both decoded to a wrong LocalDate.
             assertThatThrownBy(() -> s.getDate("a_int"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[wide_struct_test.parquet] Column 'a_int' is INT32,"
+                    .hasMessage("[wide_struct_test.parquet] Column 'fields.a_int' is INT32,"
                             + " which cannot be read as a date; read it with getInt");
             assertThatThrownBy(() -> s.getDate("i_time"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[wide_struct_test.parquet] Column 'i_time' is"
+                    .hasMessage("[wide_struct_test.parquet] Column 'fields.i_time' is"
                             + " INT32 annotated TIME(MILLIS, local), which cannot be read as a date"
                             + "; read it with getTime");
             assertThatThrownBy(() -> s.getDecimal("a_int"))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[wide_struct_test.parquet] Column 'a_int' is INT32,"
+                    .hasMessage("[wide_struct_test.parquet] Column 'fields.a_int' is INT32,"
                             + " which cannot be read as a decimal; read it with getInt");
             assertThatThrownBy(() -> s.getTime("a_int"))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[wide_struct_test.parquet] Column 'a_int' is INT32,"
+                    .hasMessage("[wide_struct_test.parquet] Column 'fields.a_int' is INT32,"
                             + " which cannot be read as a time; read it with getInt");
             assertThatThrownBy(() -> s.getTimestamp("i_time"))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[wide_struct_test.parquet] Column 'i_time' is"
+                    .hasMessage("[wide_struct_test.parquet] Column 'fields.i_time' is"
                             + " INT32 annotated TIME(MILLIS, local), which cannot be read as a timestamp"
                             + "; read it with getTime");
             assertThatThrownBy(() -> s.getLocalTimestamp("i_time"))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[wide_struct_test.parquet] Column 'i_time' is"
+                    .hasMessage("[wide_struct_test.parquet] Column 'fields.i_time' is"
                             + " INT32 annotated TIME(MILLIS, local), which cannot be read as a local timestamp"
                             + "; read it with getTime");
         }

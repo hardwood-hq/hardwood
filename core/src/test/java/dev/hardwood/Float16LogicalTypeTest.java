@@ -272,7 +272,7 @@ class Float16LogicalTypeTest {
             // And a field one level down, read through the struct flyweight.
             assertThatThrownBy(() -> rowReader.getStruct("address").getFloat("city"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_struct_test.parquet] Column 'city' is BYTE_ARRAY"
+                    .hasMessage("[nested_struct_test.parquet] Column 'address.city' is BYTE_ARRAY"
                             + " annotated STRING, which cannot be read as a float; read it with getString");
         }
     }

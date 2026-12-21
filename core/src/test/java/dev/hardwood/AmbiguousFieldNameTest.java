@@ -88,7 +88,7 @@ class AmbiguousFieldNameTest {
             assertThat(s.getString(1)).isEqualTo("a");
             assertThatThrownBy(() -> s.getInt("v"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Field name 'v' is ambiguous: more than one field has it; access the field by index");
+                    .hasMessage("[duplicate_struct_field_names.parquet] Field name 's.v' is ambiguous: more than one field has it; access the field by index");
         }
     }
 

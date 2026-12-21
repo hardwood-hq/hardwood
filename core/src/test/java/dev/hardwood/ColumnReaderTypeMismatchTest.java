@@ -31,6 +31,8 @@ class ColumnReaderTypeMismatchTest {
     private static final FileSchema SCHEMA = FileSchema.builder("schema")
             .primitive("i", PhysicalType.INT32, RepetitionType.REQUIRED)
             .primitive("s", LogicalType.string(), RepetitionType.REQUIRED)
+            .primitive("h", LogicalType.float16(), RepetitionType.REQUIRED, col -> col.typeLength(2))
+            .struct("t", RepetitionType.REQUIRED, t -> t.primitive("v", PhysicalType.INT64, RepetitionType.REQUIRED))
             .build();
 
     @Test
@@ -65,6 +67,21 @@ class ColumnReaderTypeMismatchTest {
                         + " read it with getBinaryValues"));
     }
 
+    @Test
+    void aNestedColumnIsNamedByItsPath() throws IOException {
+        withColumn("t.v", column -> assertThatThrownBy(column::getInts)
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("[<memory>] Column 't.v' is INT64, which cannot be read as an int; read it with getLongs"));
+    }
+
+    @Test
+    void aFloat16ColumnIsReadWithGetFloats() throws IOException {
+        withColumn("h", column -> assertThatThrownBy(column::getInts)
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("[<memory>] Column 'h' is FIXED_LEN_BYTE_ARRAY annotated FLOAT16, which cannot be read"
+                        + " as an int; read it with getFloats"));
+    }
+
     private static void withColumn(String name, ThrowingConsumer<ColumnReader> check) throws IOException {
         try (ParquetFileReader file = ParquetFileReader.open(InputFile.of(written()));
              ColumnReader column = file.columnReader(name)) {
@@ -81,7 +98,8 @@ class ColumnReaderTypeMismatchTest {
     private static ByteBuffer written() throws IOException {
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, SCHEMA)) {
-            writer.rowWriter().writeRow(r -> r.setInt("i", 1).setString("s", "a"));
+            writer.rowWriter().writeRow(r -> r.setInt("i", 1).setString("s", "a").setFloat("h", 1.5f)
+                    .setStruct("t", t -> t.setLong("v", 1L)));
         }
         return out.buffer();
     }

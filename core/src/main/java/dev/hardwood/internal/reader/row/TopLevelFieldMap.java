@@ -14,7 +14,6 @@ import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.util.InternedNameMap;
-import dev.hardwood.internal.util.StringToIntMap;
 import dev.hardwood.internal.variant.ShredLevel;
 import dev.hardwood.metadata.ConvertedType;
 import dev.hardwood.metadata.RepetitionType;
@@ -31,6 +30,9 @@ final class TopLevelFieldMap {
         /// The schema node of the field this descriptor reads.
         SchemaNode field();
 
+        /// The dotted path of the field from the schema root, which caller-mistake messages name.
+        String path();
+
         default String name() {
             return field().name();
         }
@@ -40,6 +42,11 @@ final class TopLevelFieldMap {
             @Override
             public SchemaNode field() {
                 return schema;
+            }
+
+            @Override
+            public String path() {
+                return schema.column().fieldPath().toString();
             }
         }
 
@@ -87,45 +94,35 @@ final class TopLevelFieldMap {
         ///                          `firstLeafProjCol`, `-1` for a required group
         /// @param leafCols          ordinal → projected column of a primitive child, `-1` for a
         ///                          group child
+        /// @param path              dotted path of the struct
         record Struct(SchemaNode.GroupNode schema,
                       InternedNameMap nameToIndex,
                       FieldDesc[] children,
-                      int firstLeafProjCol, int layer, int[] leafCols) implements FieldDesc {
+                      int firstLeafProjCol, int layer, int[] leafCols, String path) implements FieldDesc {
 
             @Override
             public SchemaNode field() {
                 return schema;
             }
 
-            /// The child named `name`, or `null` when the struct has none.
-            ///
-            /// @throws IllegalArgumentException if more than one child has the name
-            FieldDesc getChild(String name) {
-                int idx = nameToIndex.get(name);
-                if (idx >= 0) {
-                    return children[idx];
-                }
-                if (idx == InternedNameMap.AMBIGUOUS) {
-                    throw new IllegalArgumentException(StringToIntMap.ambiguousFieldMessage(name));
-                }
-                return null;
-            }
         }
 
         /// @param field            the field the list reads: `schema` itself, or the bare
         ///                         `REPEATED` field that `schema` synthetically wraps
         /// @param layer            the list's `REPEATED` layer among the layers of `firstLeafProjCol`
         /// @param elementDesc      pre-built descriptor for struct/list/map elements, null for primitives
+        /// @param path             dotted path of the list
         record ListOf(SchemaNode field, SchemaNode.GroupNode schema, SchemaNode elementSchema,
                       int firstLeafProjCol, int leafColCount, int layer,
-                      FieldDesc elementDesc) implements FieldDesc {}
+                      FieldDesc elementDesc, String path) implements FieldDesc {}
 
         /// @param keyProjCol     projected column of the key's first leaf, whose layers count the entries
         /// @param layer          the map's `REPEATED` layer among the layers of `keyProjCol`
         /// @param keyDesc        pre-built descriptor for a group key, null for a primitive one
         /// @param valueDesc      pre-built descriptor for struct/list/map values, null for primitives
+        /// @param path           dotted path of the map
         record MapOf(SchemaNode.GroupNode schema, int keyProjCol, int valueProjCol, int layer,
-                     FieldDesc keyDesc, FieldDesc valueDesc) implements FieldDesc {
+                     FieldDesc keyDesc, FieldDesc valueDesc, String path) implements FieldDesc {
 
             @Override
             public SchemaNode field() {
@@ -162,12 +159,11 @@ final class TopLevelFieldMap {
         return siblingChecks;
     }
 
-    FieldDesc getByName(String name) {
+    /// @param fileName the file being read, which a failed lookup names
+    FieldDesc getByName(String name, String fileName) {
         int idx = nameToIndex.get(name);
         if (idx < 0) {
-            throw new IllegalArgumentException(idx == InternedNameMap.AMBIGUOUS
-                    ? StringToIntMap.ambiguousFieldMessage(name)
-                    : "Field '" + name + "' not in projection");
+            throw RowMistakes.unknownName(fileName, name, idx);
         }
         return byIndex[idx];
     }
@@ -197,8 +193,8 @@ final class TopLevelFieldMap {
             int projFieldIdx = projectedFieldIndices[i];
             SchemaNode topLevelNode = rootChildren.get(projFieldIdx);
             FieldDesc desc = topLevelNode.repetitionType() == RepetitionType.REPEATED
-                    ? buildBareRepeatedListDesc(topLevelNode, layers, projectedSchema)
-                    : buildDesc(topLevelNode, layers, projectedSchema);
+                    ? buildBareRepeatedListDesc(topLevelNode, topLevelNode.name(), layers, projectedSchema)
+                    : buildDesc(topLevelNode, topLevelNode.name(), layers, projectedSchema);
             names[i] = topLevelNode.name();
             byIndex[i] = desc;
             byOriginalIndex[projFieldIdx] = desc;
@@ -305,7 +301,19 @@ final class TopLevelFieldMap {
         }
     }
 
-    private static FieldDesc buildDesc(SchemaNode node, NestedLevelComputer.Layers[] layers, ProjectedSchema projectedSchema) {
+    /// The dotted path of `node`, a child of `group` or the child of its first child (a list's
+    /// element below its repeated group, a map's key or value below its `key_value` group).
+    private static String childPath(String groupPath, SchemaNode.GroupNode group, SchemaNode node) {
+        for (SchemaNode child : group.children()) {
+            if (child == node) {
+                return groupPath + "." + node.name();
+            }
+        }
+        return groupPath + "." + group.children().get(0).name() + "." + node.name();
+    }
+
+    private static FieldDesc buildDesc(SchemaNode node, String path, NestedLevelComputer.Layers[] layers,
+                                       ProjectedSchema projectedSchema) {
         return switch (node) {
             case SchemaNode.PrimitiveNode prim -> {
                 int projCol = projectedSchema.toProjectedIndex(prim.columnIndex());
@@ -316,13 +324,13 @@ final class TopLevelFieldMap {
                     yield buildVariantDesc(group, layers, projectedSchema);
                 }
                 else if (group.isList()) {
-                    yield buildListDesc(group, layers, projectedSchema);
+                    yield buildListDesc(group, path, layers, projectedSchema);
                 }
                 else if (group.isMap()) {
-                    yield buildMapDesc(group, layers, projectedSchema);
+                    yield buildMapDesc(group, path, layers, projectedSchema);
                 }
                 else {
-                    yield buildStructDesc(group, layers, projectedSchema);
+                    yield buildStructDesc(group, path, layers, projectedSchema);
                 }
             }
         };
@@ -341,7 +349,7 @@ final class TopLevelFieldMap {
                 path);
     }
 
-    static FieldDesc.Struct buildStructDesc(SchemaNode.GroupNode group,
+    static FieldDesc.Struct buildStructDesc(SchemaNode.GroupNode group, String path,
                                             NestedLevelComputer.Layers[] layers,
                                             ProjectedSchema projectedSchema) {
         // Children sit at the position the projection requested them in
@@ -351,8 +359,8 @@ final class TopLevelFieldMap {
         for (int idx = 0; idx < children.length; idx++) {
             SchemaNode child = projectedChildren.get(idx);
             children[idx] = child.repetitionType() == RepetitionType.REPEATED
-                    ? buildBareRepeatedListDesc(child, layers, projectedSchema)
-                    : buildDescForChild(child, layers, projectedSchema);
+                    ? buildBareRepeatedListDesc(child, path + "." + child.name(), layers, projectedSchema)
+                    : buildDescForChild(child, path + "." + child.name(), layers, projectedSchema);
             names[idx] = child.name();
         }
         // The first primitive child in schema order, independent of the request order
@@ -374,10 +382,10 @@ final class TopLevelFieldMap {
             leafCols[idx] = children[idx] instanceof FieldDesc.Primitive primitive ? primitive.projectedCol() : -1;
         }
         return new FieldDesc.Struct(group, new InternedNameMap(names), children, firstLeafProjCol,
-                structLayer(group, firstLeafProjCol, layers, projectedSchema), leafCols);
+                structLayer(group, firstLeafProjCol, layers, projectedSchema), leafCols, path);
     }
 
-    static FieldDesc.ListOf buildListDesc(SchemaNode.GroupNode listGroup,
+    static FieldDesc.ListOf buildListDesc(SchemaNode.GroupNode listGroup, String path,
                                           NestedLevelComputer.Layers[] layers,
                                           ProjectedSchema projectedSchema) {
         SchemaNode elementSchema = listGroup.getListElement();
@@ -400,13 +408,14 @@ final class TopLevelFieldMap {
         // Pre-build element descriptor for nested types
         FieldDesc elementDesc = null;
         if (elementSchema instanceof SchemaNode.GroupNode group) {
-            elementDesc = buildDescForChild(elementSchema, layers, projectedSchema);
+            elementDesc = buildDescForChild(elementSchema, childPath(path, listGroup, elementSchema), layers,
+                    projectedSchema);
         }
 
         int layer = layerOf(firstProjCol, LayerKind.REPEATED, listGroup.maxDefinitionLevel(), layers,
                 projectedSchema);
         return new FieldDesc.ListOf(listGroup, listGroup, elementSchema, firstProjCol, leafCount, layer,
-                elementDesc);
+                elementDesc, path);
     }
 
     /// Builds a list descriptor for a `REPEATED` field outside `LIST`/`MAP`
@@ -425,7 +434,7 @@ final class TopLevelFieldMap {
     ///
     /// Returns `null` when no leaf under `node` is part of the projection, so a
     /// caller can treat it the same as [#buildDescForChild] for projection filtering.
-    static FieldDesc.ListOf buildBareRepeatedListDesc(SchemaNode node,
+    static FieldDesc.ListOf buildBareRepeatedListDesc(SchemaNode node, String path,
                                                       NestedLevelComputer.Layers[] layers,
                                                       ProjectedSchema projectedSchema) {
         if (!isChildProjected(node, projectedSchema)) {
@@ -445,15 +454,15 @@ final class TopLevelFieldMap {
         FieldDesc elementDesc = null;
         if (node instanceof SchemaNode.GroupNode group) {
             elementDesc = group.isMap()
-                    ? buildMapDesc(group, layers, projectedSchema)
-                    : buildStructDesc(group, layers, projectedSchema);
+                    ? buildMapDesc(group, path, layers, projectedSchema)
+                    : buildStructDesc(group, path, layers, projectedSchema);
         }
 
         // A repeated field outside LIST or MAP scaffolding is a layer at the level outside it,
         // which is present wherever its parent is
         int layer = layerOf(firstProjCol, LayerKind.REPEATED, listGroup.maxDefinitionLevel(), layers,
                 projectedSchema);
-        return new FieldDesc.ListOf(node, listGroup, node, firstProjCol, leafCount, layer, elementDesc);
+        return new FieldDesc.ListOf(node, listGroup, node, firstProjCol, leafCount, layer, elementDesc, path);
     }
 
     /// Synthesizes the required `LIST`-annotated container wrapping an
@@ -472,7 +481,7 @@ final class TopLevelFieldMap {
                 null);
     }
 
-    static FieldDesc.MapOf buildMapDesc(SchemaNode.GroupNode mapGroup,
+    static FieldDesc.MapOf buildMapDesc(SchemaNode.GroupNode mapGroup, String path,
                                         NestedLevelComputer.Layers[] layers,
                                         ProjectedSchema projectedSchema) {
         if (mapGroup.getMapKey() == null) {
@@ -493,19 +502,19 @@ final class TopLevelFieldMap {
         // Pre-build key and value descriptors for nested types
         FieldDesc keyDesc = null;
         if (keyNode instanceof SchemaNode.GroupNode) {
-            keyDesc = buildDescForChild(keyNode, layers, projectedSchema);
+            keyDesc = buildDescForChild(keyNode, childPath(path, mapGroup, keyNode), layers, projectedSchema);
         }
         FieldDesc valueDesc = null;
         if (valueNode instanceof SchemaNode.GroupNode) {
-            valueDesc = buildDescForChild(valueNode, layers, projectedSchema);
+            valueDesc = buildDescForChild(valueNode, childPath(path, mapGroup, valueNode), layers, projectedSchema);
         }
 
         int layer = keyProjCol < 0 ? -1
                 : layerOf(keyProjCol, LayerKind.REPEATED, mapGroup.maxDefinitionLevel(), layers, projectedSchema);
-        return new FieldDesc.MapOf(mapGroup, keyProjCol, valueProjCol, layer, keyDesc, valueDesc);
+        return new FieldDesc.MapOf(mapGroup, keyProjCol, valueProjCol, layer, keyDesc, valueDesc, path);
     }
 
-    private static FieldDesc buildDescForChild(SchemaNode node, NestedLevelComputer.Layers[] layers,
+    private static FieldDesc buildDescForChild(SchemaNode node, String path, NestedLevelComputer.Layers[] layers,
                                                ProjectedSchema projectedSchema) {
         return switch (node) {
             case SchemaNode.PrimitiveNode prim -> {
@@ -523,13 +532,13 @@ final class TopLevelFieldMap {
                     yield buildVariantDesc(group, layers, projectedSchema);
                 }
                 else if (group.isList()) {
-                    yield buildListDesc(group, layers, projectedSchema);
+                    yield buildListDesc(group, path, layers, projectedSchema);
                 }
                 else if (group.isMap()) {
-                    yield buildMapDesc(group, layers, projectedSchema);
+                    yield buildMapDesc(group, path, layers, projectedSchema);
                 }
                 else {
-                    yield buildStructDesc(group, layers, projectedSchema);
+                    yield buildStructDesc(group, path, layers, projectedSchema);
                 }
             }
         };

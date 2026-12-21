@@ -21,12 +21,15 @@ final class PqIntListImpl implements PqIntList {
     private final int projectedCol;
     private final int start;
     private final int end;
+    /// The dotted path of the list, which a failed access names.
+    private final String path;
 
-    PqIntListImpl(HeldBatch batch, int projectedCol, int start, int end) {
+    PqIntListImpl(HeldBatch batch, int projectedCol, int start, int end, String path) {
         this.batch = batch;
         this.projectedCol = projectedCol;
         this.start = start;
         this.end = end;
+        this.path = path;
     }
 
     @Override
@@ -44,7 +47,7 @@ final class PqIntListImpl implements PqIntList {
         checkBounds(index);
         int valueIdx = start + index;
         if (batch.isLeafNull(projectedCol, valueIdx)) {
-            throw new NullPointerException("Element at index " + index + " is null");
+            throw nullElement(index);
         }
         return ((int[]) batch.values[projectedCol])[valueIdx];
     }
@@ -71,7 +74,7 @@ final class PqIntListImpl implements PqIntList {
                     throw new NoSuchElementException();
                 }
                 if (batch.isLeafNull(projectedCol, pos)) {
-                    throw new NullPointerException("Element at index " + (pos - start) + " is null");
+                    throw nullElement((pos - start));
                 }
                 return ((int[]) batch.values[projectedCol])[pos++];
             }
@@ -83,7 +86,7 @@ final class PqIntListImpl implements PqIntList {
         int[] values = (int[]) batch.values[projectedCol];
         for (int i = start; i < end; i++) {
             if (batch.isLeafNull(projectedCol, i)) {
-                throw new NullPointerException("Element at index " + (i - start) + " is null");
+                throw nullElement((i - start));
             }
             action.accept(values[i]);
         }
@@ -96,7 +99,7 @@ final class PqIntListImpl implements PqIntList {
         int[] values = (int[]) batch.values[projectedCol];
         for (int i = 0; i < size; i++) {
             if (batch.isLeafNull(projectedCol, start + i)) {
-                throw new NullPointerException("Element at index " + i + " is null");
+                throw nullElement(i);
             }
             result[i] = values[start + i];
         }
@@ -105,8 +108,12 @@ final class PqIntListImpl implements PqIntList {
 
     private void checkBounds(int index) {
         if (index < 0 || index >= size()) {
-            throw new IndexOutOfBoundsException("Index " + index + " out of range [0, " + size() + ")");
+            throw RowMistakes.index(batch.fileName, index, size(), path);
         }
+    }
+
+    private NullPointerException nullElement(int index) {
+        return RowMistakes.nullElement(batch.fileName, index, path);
     }
 
     @Override

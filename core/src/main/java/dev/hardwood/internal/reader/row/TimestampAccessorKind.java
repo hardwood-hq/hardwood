@@ -59,7 +59,8 @@ public final class TimestampAccessorKind {
     /// The same, for a caller holding the leaf's schema node.
     static IllegalArgumentException otherKind(String fileName, SchemaNode.PrimitiveNode leaf,
                                               boolean wantUtcAdjusted, LogicalAccessorKind.Surface surface) {
-        return otherKind(fileName, leaf.name(), leaf.type(), leaf.logicalType(), wantUtcAdjusted, surface);
+        return otherKind(fileName, LogicalAccessorKind.pathOf(leaf), leaf.type(), leaf.logicalType(), wantUtcAdjusted,
+                surface);
     }
 
     /// The kind of an unannotated `INT96` column, as a rejection names it.

@@ -370,7 +370,7 @@ public class ColumnReader implements Closeable {
         return cachedDictionaryIds;
     }
 
-    /// The dictionary [#getDictionaryIds()] refers to, or `null` when the ids are
+    /// The dictionary [#getDictionaryIds()] refers to, or `null` for a binary column whose ids are
     /// `null`. Every batch drawn from the same dictionary returns the same instance, so
     /// comparing it with the previous batch's (`!=`) tells when the dictionary changed.
     public BinaryDictionary getBinaryDictionary() {
@@ -433,8 +433,7 @@ public class ColumnReader implements Closeable {
         if (cachedStrings != null) {
             return cachedStrings;
         }
-        LogicalAccessorKind.requireText(currentFileName, column.name(), column.type(), column.logicalType(),
-                LogicalAccessorKind.Surface.COLUMN);
+        LogicalAccessorKind.requireText(currentFileName, column, LogicalAccessorKind.Surface.COLUMN);
         BinaryBatchValues bbv = realLeafBinary();
         int n = getValueCount();
         Validity validity = getLeafValidity();
@@ -668,7 +667,7 @@ public class ColumnReader implements Closeable {
     }
 
     private IllegalArgumentException typeMismatch(String wanted) {
-        return LogicalAccessorKind.mismatch(currentFileName, column.name(), column.type(), column.logicalType(),
-                wanted, LogicalAccessorKind.Surface.COLUMN);
+        return LogicalAccessorKind.mismatch(currentFileName, column.fieldPath().toString(), column.type(),
+                column.logicalType(), wanted, LogicalAccessorKind.Surface.COLUMN);
     }
 }

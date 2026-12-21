@@ -15,6 +15,7 @@ import dev.hardwood.internal.schema.AnnotationKind;
 import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.SchemaNode;
 
 /// The rejection of an accessor asked for a type its column does not hold, worded alike on every
@@ -47,6 +48,8 @@ public final class LogicalAccessorKind {
         FIELD,
         /// A `PqMap.Entry`'s value: `getIntValue`, `getDateValue`, …
         MAP_VALUE,
+        /// A `PqMap.Entry`'s key: `getIntKey`, `getStringKey`, …, `getKey`
+        MAP_KEY,
         /// A `PqList`'s views: `ints()`, `dates()`, …
         LIST_VIEW,
         /// `ColumnReader`: `getInts`, `getLongs`, …, `getBinaryValues`
@@ -59,6 +62,7 @@ public final class LogicalAccessorKind {
         String groupAccessor(String fieldAccessor) {
             return switch (this) {
                 case MAP_VALUE -> fieldAccessor + "Value";
+                case MAP_KEY -> "getKey";
                 case LIST_VIEW -> listView(fieldAccessor);
                 default -> fieldAccessor;
             };
@@ -70,8 +74,9 @@ public final class LogicalAccessorKind {
             return switch (this) {
                 case FIELD -> fieldAccessor(type, logicalType);
                 case MAP_VALUE -> fieldAccessor(type, logicalType) + "Value";
+                case MAP_KEY -> keyAccessor(type, logicalType);
                 case LIST_VIEW -> listView(fieldAccessor(type, logicalType));
-                case COLUMN -> columnAccessor(type);
+                case COLUMN -> BatchValueForm.isFloat16(logicalType) ? "getFloats" : columnAccessor(type);
                 case DICTIONARY -> "getBinary";
             };
         }
@@ -80,8 +85,16 @@ public final class LogicalAccessorKind {
     private LogicalAccessorKind() {
     }
 
+    /// The path of `leaf` from the schema root, which a rejection names. Built only once a check
+    /// has failed: a check that passes runs on every read.
+    static String pathOf(SchemaNode.PrimitiveNode leaf) {
+        return leaf.column().fieldPath().toString();
+    }
+
     static void requireDate(String fileName, SchemaNode.PrimitiveNode leaf, Surface surface) {
-        requireDate(fileName, leaf.name(), leaf.type(), leaf.logicalType(), surface);
+        if (!(leaf.logicalType() instanceof LogicalType.DateType)) {
+            throw rejection(fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), "a date", surface);
+        }
     }
 
     static void requireDate(
@@ -92,7 +105,9 @@ public final class LogicalAccessorKind {
     }
 
     static void requireUuid(String fileName, SchemaNode.PrimitiveNode leaf, Surface surface) {
-        requireUuid(fileName, leaf.name(), leaf.type(), leaf.logicalType(), surface);
+        if (!(leaf.logicalType() instanceof LogicalType.UuidType)) {
+            throw rejection(fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), "a UUID", surface);
+        }
     }
 
     static void requireUuid(
@@ -103,7 +118,9 @@ public final class LogicalAccessorKind {
     }
 
     static void requireInterval(String fileName, SchemaNode.PrimitiveNode leaf, Surface surface) {
-        requireInterval(fileName, leaf.name(), leaf.type(), leaf.logicalType(), surface);
+        if (!(leaf.logicalType() instanceof LogicalType.IntervalType)) {
+            throw rejection(fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), "an interval", surface);
+        }
     }
 
     static void requireInterval(
@@ -114,7 +131,9 @@ public final class LogicalAccessorKind {
     }
 
     static void requireFloat16(String fileName, SchemaNode.PrimitiveNode leaf, Surface surface) {
-        requireFloat16(fileName, leaf.name(), leaf.type(), leaf.logicalType(), surface);
+        if (!BatchValueForm.isFloat16(leaf.logicalType())) {
+            throw rejection(fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), "a float", surface);
+        }
     }
 
     /// Refuses a column `getFloat` cannot read, once its `FLOAT` fast path has been ruled
@@ -129,7 +148,17 @@ public final class LogicalAccessorKind {
     }
 
     static void requireText(String fileName, SchemaNode.PrimitiveNode leaf, Surface surface) {
-        requireText(fileName, leaf.name(), leaf.type(), leaf.logicalType(), surface);
+        if (!TextColumns.holdsText(leaf.type(), leaf.logicalType())) {
+            throw notText(fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), surface);
+        }
+    }
+
+    /// [#requireText(String, String, PhysicalType, LogicalType, Surface)] for `column`, naming it by its
+    /// path from the schema root, which is built only once the check has failed.
+    public static void requireText(String fileName, ColumnSchema column, Surface surface) {
+        if (!TextColumns.holdsText(column.type(), column.logicalType())) {
+            throw notText(fileName, column.fieldPath().toString(), column.type(), column.logicalType(), surface);
+        }
     }
 
     /// Refuses a column whose stored bytes are not the UTF-8 encoding of a string.
@@ -156,7 +185,7 @@ public final class LogicalAccessorKind {
     /// [#restate(RuntimeException, String, String, PhysicalType, LogicalType, Class, String, Surface)].
     static RuntimeException restate(RuntimeException e, String fileName, SchemaNode.PrimitiveNode leaf,
                                     Class<? extends LogicalType> expected, String wanted, Surface surface) {
-        return restate(e, fileName, leaf.name(), leaf.type(), leaf.logicalType(), expected, wanted, surface);
+        return restate(e, fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), expected, wanted, surface);
     }
 
     /// The failure of a decode that casts the column's annotation to `expected`, restated as the
@@ -176,7 +205,7 @@ public final class LogicalAccessorKind {
     /// The rejection of an accessor asked for `wanted` on a leaf that does not hold it.
     static IllegalArgumentException mismatch(String fileName, SchemaNode.PrimitiveNode leaf, String wanted,
                                              Surface surface) {
-        return rejection(fileName, leaf.name(), leaf.type(), leaf.logicalType(), wanted, surface);
+        return rejection(fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), wanted, surface);
     }
 
     /// The rejection of an accessor asked for `wanted` on a column that does not hold it.
@@ -188,8 +217,7 @@ public final class LogicalAccessorKind {
     private static IllegalArgumentException rejection(String fileName, String column, PhysicalType type,
                                                       LogicalType logicalType, String wanted, Surface surface) {
         return new IllegalArgumentException(ExceptionContext.filePrefix(fileName)
-                + "Column '" + column + "' is " + type
-                + (logicalType == null ? "" : " annotated " + logicalType)
+                + "Column '" + column + "' is " + describe(type, logicalType)
                 + ", which cannot be read as " + wanted
                 + "; read it with " + surface.accessor(type, logicalType));
     }
@@ -208,7 +236,7 @@ public final class LogicalAccessorKind {
             SchemaNode.PrimitiveNode leaf = desc instanceof TopLevelFieldMap.FieldDesc.Primitive primitive
                     ? primitive.schema()
                     : (SchemaNode.PrimitiveNode) schema;
-            holds = leaf.type() + (leaf.logicalType() == null ? "" : " annotated " + leaf.logicalType());
+            holds = describe(leaf.type(), leaf.logicalType());
             accessor = surface.accessor(leaf.type(), leaf.logicalType());
         }
         else {
@@ -230,7 +258,7 @@ public final class LogicalAccessorKind {
     /// describes: a leaf is named as a column, a group as a field.
     static IllegalArgumentException fieldRejection(String fileName, TopLevelFieldMap.FieldDesc desc, String wanted) {
         String subject = (desc instanceof TopLevelFieldMap.FieldDesc.Primitive ? "Column '" : "Field '")
-                + desc.name() + "'";
+                + desc.path() + "'";
         return rejection(fileName, subject, desc, null, wanted, Surface.FIELD);
     }
 
@@ -260,6 +288,28 @@ public final class LogicalAccessorKind {
         }
         String noun = accessor.substring("get".length());
         return Character.toLowerCase(noun.charAt(0)) + noun.substring(1) + "s()";
+    }
+
+    /// What a column of `type` annotated `logicalType` holds, as a rejection names it:
+    /// `INT64`, `INT32 annotated DATE`.
+    static String describe(PhysicalType type, LogicalType logicalType) {
+        return type + (logicalType == null ? "" : " annotated " + logicalType);
+    }
+
+    /// The `PqMap.Entry` key accessor that reads a key of `type` annotated `logicalType` as what it
+    /// holds: `getStringKey` for a text annotation, `getKey` for any other annotation but an integer
+    /// one, which decodes it, else the typed key accessor of its physical type, or `getKey` when there
+    /// is none.
+    private static String keyAccessor(PhysicalType type, LogicalType logicalType) {
+        if (logicalType != null && !(logicalType instanceof LogicalType.IntType)) {
+            return TextColumns.isAnnotatedText(type, logicalType) ? "getStringKey" : "getKey";
+        }
+        return switch (type) {
+            case INT32 -> "getIntKey";
+            case INT64 -> "getLongKey";
+            case BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY -> "getBinaryKey";
+            default -> "getKey";
+        };
     }
 
     /// The `ColumnReader` accessor that reads the values of a column of physical type `type`.

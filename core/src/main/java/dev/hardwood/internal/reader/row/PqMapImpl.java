@@ -80,8 +80,7 @@ final class PqMapImpl implements PqMap {
             @Override
             public Entry get(int index) {
                 if (index < 0 || index >= size()) {
-                    throw new IndexOutOfBoundsException(
-                            "Index " + index + " out of range [0, " + size() + ")");
+                    throw outOfRange(index);
                 }
                 return new ColumnarEntry(start + index);
             }
@@ -195,7 +194,7 @@ final class PqMapImpl implements PqMap {
     }
 
     private int indexOfDecodedKey(Object key) {
-        MapKeys.requireForm(mapDesc.keyDesc(), keySchema, key, "", batch.fileName, mapDesc.schema().name());
+        MapKeys.requireForm(mapDesc.keyDesc(), keySchema, key, "", batch.fileName, mapDesc.path());
         if (keySchema instanceof SchemaNode.PrimitiveNode leaf) {
             int stored = indexOfStoredKey(leaf, key);
             if (stored != NOT_STORED_AS_PRIMITIVE) {
@@ -530,10 +529,22 @@ final class PqMapImpl implements PqMap {
         return batch.getValue(valueProjCol, valueIdx);
     }
 
+    private IndexOutOfBoundsException outOfRange(int index) {
+        return RowMistakes.index(batch.fileName, index, size(), mapDesc.path());
+    }
+
+    private NullPointerException nullKey() {
+        return RowMistakes.nullKey(batch.fileName, mapDesc.path());
+    }
+
+    private NullPointerException nullValue() {
+        return RowMistakes.nullValue(batch.fileName, mapDesc.path());
+    }
+
     /// The rejection of a value accessor asked for `wanted` on a value that does not hold it, built
     /// in a method of its own once the accessor's check has failed.
     private IllegalArgumentException valueMismatch(String wanted) {
-        String subject = "The value of map '" + mapDesc.schema().name() + "'";
+        String subject = "The value of map '" + mapDesc.path() + "'";
         if (valueSchema == null) {
             return new IllegalArgumentException(ExceptionContext.filePrefix(batch.fileName) + subject
                     + " is absent, which cannot be read as " + wanted);
@@ -606,36 +617,8 @@ final class PqMapImpl implements PqMap {
     /// The failure of a typed key accessor for a type the key does not hold, worded as
     /// [LogicalAccessorKind] words its rejections, and naming the accessor that reads the key.
     private IllegalArgumentException keyMismatch(String wanted) {
-        String subject = ExceptionContext.filePrefix(batch.fileName) + "Key of map '" + mapDesc.schema().name() + "' is ";
-        if (!(keySchema instanceof SchemaNode.PrimitiveNode leaf)) {
-            String kind = switch (mapDesc.keyDesc()) {
-                case TopLevelFieldMap.FieldDesc.ListOf listDesc -> "a list";
-                case TopLevelFieldMap.FieldDesc.MapOf innerMapDesc -> "a map";
-                case TopLevelFieldMap.FieldDesc.Variant variantDesc -> "a variant";
-                case null, default -> "a struct";
-            };
-            return new IllegalArgumentException(subject + kind + ", which cannot be read as " + wanted
-                    + "; read it with getKey");
-        }
-        return new IllegalArgumentException(subject + leaf.type()
-                + (leaf.logicalType() == null ? "" : " annotated " + leaf.logicalType())
-                + ", which cannot be read as " + wanted + "; read it with " + fittingKeyAccessor(leaf));
-    }
-
-    /// The accessor that reads `leaf` as what it holds: `getStringKey` for a text annotation,
-    /// `getKey` for any other annotation but an integer one, which decodes it, else the typed key
-    /// accessor of its physical type, or `getKey` when there is none.
-    private static String fittingKeyAccessor(SchemaNode.PrimitiveNode leaf) {
-        LogicalType logicalType = leaf.logicalType();
-        if (logicalType != null && !(logicalType instanceof LogicalType.IntType)) {
-            return TextColumns.isAnnotatedText(leaf.type(), logicalType) ? "getStringKey" : "getKey";
-        }
-        return switch (leaf.type()) {
-            case INT32 -> "getIntKey";
-            case INT64 -> "getLongKey";
-            case BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY -> "getBinaryKey";
-            default -> "getKey";
-        };
+        return LogicalAccessorKind.rejection(batch.fileName, "The key of map '" + mapDesc.path() + "'",
+                mapDesc.keyDesc(), keySchema, wanted, LogicalAccessorKind.Surface.MAP_KEY);
     }
 
     /// `valueIdx` if the value at that position is present, -1 if it is null.
@@ -668,8 +651,7 @@ final class PqMapImpl implements PqMap {
     }
 
     /// The [Instant] a UTC-adjusted `TIMESTAMP` value holds, or the one a legacy
-    /// `INT96` value holds by convention. The caller has already established through
-    /// [TimestampAccessorKind] that the value column is the UTC-adjusted kind.
+    /// `INT96` value holds by convention. A null value is `null` whatever its kind.
     private Instant readTimestampValue(int valueIdx) {
         SchemaNode.PrimitiveNode leaf = requirePrimitiveValue("a timestamp");
         int idx = valueIndexOrNull(valueIdx);
@@ -677,7 +659,8 @@ final class PqMapImpl implements PqMap {
             return null;
         }
         if (!(leaf.logicalType() instanceof LogicalType.TimestampType)
-                && !LogicalTypeConverter.isLegacyInt96Timestamp(leaf.type(), leaf.logicalType())) {
+                && !LogicalTypeConverter.isLegacyInt96Timestamp(leaf.type(), leaf.logicalType())
+                || TimestampAccessorKind.isOtherKind(leaf, true)) {
             throw valueMismatch("a timestamp");
         }
         return LeafDecoder.readTimestamp(batch, mapDesc.valueProjCol(), idx, leaf);
@@ -689,7 +672,8 @@ final class PqMapImpl implements PqMap {
         if (idx < 0) {
             return null;
         }
-        if (!(leaf.logicalType() instanceof LogicalType.TimestampType)) {
+        if (!(leaf.logicalType() instanceof LogicalType.TimestampType)
+                || TimestampAccessorKind.isOtherKind(leaf, false)) {
             throw valueMismatch("a local timestamp");
         }
         return LeafDecoder.readLocalTimestamp(batch, mapDesc.valueProjCol(), idx, leaf);
@@ -765,7 +749,7 @@ final class PqMapImpl implements PqMap {
             requireKeyType(PhysicalType.INT32, "an int");
             int keyProjCol = mapDesc.keyProjCol();
             if (batch.isLeafNull(keyProjCol, valueIdx)) {
-                throw new NullPointerException("Key is null");
+                throw nullKey();
             }
             return ((int[]) batch.values[keyProjCol])[valueIdx];
         }
@@ -775,7 +759,7 @@ final class PqMapImpl implements PqMap {
             requireKeyType(PhysicalType.INT64, "a long");
             int keyProjCol = mapDesc.keyProjCol();
             if (batch.isLeafNull(keyProjCol, valueIdx)) {
-                throw new NullPointerException("Key is null");
+                throw nullKey();
             }
             return ((long[]) batch.values[keyProjCol])[valueIdx];
         }
@@ -792,7 +776,7 @@ final class PqMapImpl implements PqMap {
 
         @Override
         public byte[] getBinaryKey() {
-            requireBinaryKey("bytes");
+            requireStoredBytesKey();
             int keyProjCol = mapDesc.keyProjCol();
             if (batch.isLeafNull(keyProjCol, valueIdx)) {
                 return null;
@@ -818,10 +802,10 @@ final class PqMapImpl implements PqMap {
             int valueProjCol = mapDesc.valueProjCol();
             int[] values = valueProjCol < 0 ? null : batch.ints[valueProjCol];
             if (values == null) {
-                throw valueProjCol < 0 ? new NullPointerException("Value is null") : valueMismatch("an int");
+                throw valueProjCol < 0 ? nullValue() : valueMismatch("an int");
             }
             if (batch.isLeafNull(valueProjCol, valueIdx)) {
-                throw new NullPointerException("Value is null");
+                throw nullValue();
             }
             return values[valueIdx];
         }
@@ -832,10 +816,10 @@ final class PqMapImpl implements PqMap {
             int valueProjCol = mapDesc.valueProjCol();
             long[] values = valueProjCol < 0 ? null : batch.longs[valueProjCol];
             if (values == null) {
-                throw valueProjCol < 0 ? new NullPointerException("Value is null") : valueMismatch("a long");
+                throw valueProjCol < 0 ? nullValue() : valueMismatch("a long");
             }
             if (batch.isLeafNull(valueProjCol, valueIdx)) {
-                throw new NullPointerException("Value is null");
+                throw nullValue();
             }
             return values[valueIdx];
         }
@@ -848,7 +832,7 @@ final class PqMapImpl implements PqMap {
             }
             int valueProjCol = mapDesc.valueProjCol();
             if (batch.isLeafNull(valueProjCol, valueIdx)) {
-                throw new NullPointerException("Value is null");
+                throw nullValue();
             }
             return LeafDecoder.floatAt(batch.values[valueProjCol], valueIdx);
         }
@@ -859,10 +843,10 @@ final class PqMapImpl implements PqMap {
             int valueProjCol = mapDesc.valueProjCol();
             double[] values = valueProjCol < 0 ? null : batch.doubles[valueProjCol];
             if (values == null) {
-                throw valueProjCol < 0 ? new NullPointerException("Value is null") : valueMismatch("a double");
+                throw valueProjCol < 0 ? nullValue() : valueMismatch("a double");
             }
             if (batch.isLeafNull(valueProjCol, valueIdx)) {
-                throw new NullPointerException("Value is null");
+                throw nullValue();
             }
             return values[valueIdx];
         }
@@ -873,10 +857,10 @@ final class PqMapImpl implements PqMap {
             int valueProjCol = mapDesc.valueProjCol();
             boolean[] values = valueProjCol < 0 ? null : batch.booleans[valueProjCol];
             if (values == null) {
-                throw valueProjCol < 0 ? new NullPointerException("Value is null") : valueMismatch("a boolean");
+                throw valueProjCol < 0 ? nullValue() : valueMismatch("a boolean");
             }
             if (batch.isLeafNull(valueProjCol, valueIdx)) {
-                throw new NullPointerException("Value is null");
+                throw nullValue();
             }
             return values[valueIdx];
         }
@@ -922,17 +906,11 @@ final class PqMapImpl implements PqMap {
 
         @Override
         public Instant getTimestampValue() {
-            if (TimestampAccessorKind.isOtherKind(valueSchema, true)) {
-                throw valueMismatch("a timestamp");
-            }
             return readTimestampValue(valueIdx);
         }
 
         @Override
         public LocalDateTime getLocalTimestampValue() {
-            if (TimestampAccessorKind.isOtherKind(valueSchema, false)) {
-                throw valueMismatch("a local timestamp");
-            }
             return readLocalTimestampValue(valueIdx);
         }
 

@@ -196,7 +196,7 @@ final class FlyweightFields {
     }
 
     private TopLevelFieldMap.FieldDesc lookupField(String name) {
-        return fieldMap.getByName(name);
+        return fieldMap.getByName(name, currentFileName);
     }
 
     // ==================== Internal Helpers ====================

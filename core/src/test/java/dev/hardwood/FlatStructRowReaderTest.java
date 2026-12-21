@@ -291,34 +291,34 @@ class FlatStructRowReaderTest {
             assertThat(r.getBoolean(1)).isTrue();
             assertThatThrownBy(() -> inner.getDouble(0))
                     .isExactlyInstanceOf(NullPointerException.class)
-                    .hasMessage("Field 'x' is null");
+                    .hasMessage("[flat_structs.parquet] Field 's.inner.x' is null");
             assertThatThrownBy(() -> s.getLong(2))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[flat_structs.parquet] Field 'inner' is a struct, which cannot be read as a long; read"
+                    .hasMessage("[flat_structs.parquet] Field 's.inner' is a struct, which cannot be read as a long; read"
                             + " it with getStruct");
             assertThatThrownBy(() -> r.getInt(0))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[flat_structs.parquet] Column 'b' is INT64, which cannot be read as an int;"
+                    .hasMessage("[flat_structs.parquet] Column 'r.b' is INT64, which cannot be read as an int;"
                             + " read it with getLong");
             assertThatThrownBy(() -> r.getBoolean(0))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[flat_structs.parquet] Column 'b' is INT64, which cannot be read as a boolean;"
+                    .hasMessage("[flat_structs.parquet] Column 'r.b' is INT64, which cannot be read as a boolean;"
                             + " read it with getLong");
             assertThatThrownBy(() -> r.getBinary(0))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[flat_structs.parquet] Column 'b' is INT64, which cannot be read as bytes;"
+                    .hasMessage("[flat_structs.parquet] Column 'r.b' is INT64, which cannot be read as bytes;"
                             + " read it with getLong");
             assertThatThrownBy(() -> r.getBinary("b"))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[flat_structs.parquet] Column 'b' is INT64, which cannot be read as bytes;"
+                    .hasMessage("[flat_structs.parquet] Column 'r.b' is INT64, which cannot be read as bytes;"
                             + " read it with getLong");
             assertThatThrownBy(() -> r.getDouble(1))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[flat_structs.parquet] Column 'flag' is BOOLEAN, which cannot be read as a double;"
+                    .hasMessage("[flat_structs.parquet] Column 'r.flag' is BOOLEAN, which cannot be read as a double;"
                             + " read it with getBoolean");
             assertThatThrownBy(() -> r.getDouble(7))
                     .isExactlyInstanceOf(IndexOutOfBoundsException.class)
-                    .hasMessage("Field index 7 is out of bounds for a struct of 6 fields");
+                    .hasMessage("[flat_structs.parquet] Field index 7 is out of bounds for struct 'r' of 6 fields");
         }
     }
 
