@@ -266,7 +266,7 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
         long minDelta = readZigzagUleb128();
         int widths = readBitWidths();
         int shared = sharedBitWidth();
-        if (shared > 0) {
+        if (shared > 0 && blockFits(shared)) {
             // Every miniblock of the same width, whole bytes long: the block is one run of residuals
             decodeInBatches(shared, header.blockSize(), minDelta, dest, destOffset + produced, header.blockSize());
             valuesProduced += header.blockSize();
@@ -621,6 +621,13 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
             return 0;
         }
         return blockShared <= Integer.SIZE ? blockShared : 0;
+    }
+
+    /// Whether the page holds every byte of a block whose miniblocks are all `bitWidth` bits wide.
+    /// A block it cuts short is decoded a miniblock at a time instead, so that the error names the
+    /// miniblock the page ends in, as it does for a block whose widths differ.
+    private boolean blockFits(int bitWidth) {
+        return (long) header.blockSize() * bitWidth / Byte.SIZE <= limit - pos;
     }
 
     /// Unpacks the whole block's residuals, all `bitWidth` bits wide, into `dest` from
