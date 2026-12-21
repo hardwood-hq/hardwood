@@ -61,6 +61,8 @@ public class DecompressorFactory {
                 yield new BrotliDecompressor();
             }
             case LZO -> throw new UnsupportedOperationException("LZO compression is not supported");
+            case UNKNOWN -> throw new UnsupportedOperationException(
+                    "UNKNOWN compression is not supported: the file names a codec this release does not recognize");
         };
     }
 }

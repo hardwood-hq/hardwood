@@ -60,11 +60,11 @@ public class CompressorFactory {
                 CodecLibraries.require(Library.BROTLI, "BROTLI", "write");
                 yield level.isPresent() ? new BrotliCompressor(level.getAsInt()) : new BrotliCompressor();
             }
-            case LZ4, LZO -> throw refusal(codec);
+            case LZ4, LZO, UNKNOWN -> throw refusal(codec);
         };
     }
 
-    /// Why `codec`, `LZ4` or `LZO`, is not written.
+    /// Why `codec`, `LZ4`, `LZO` or `UNKNOWN`, is not written.
     public static UnsupportedOperationException refusal(CompressionCodec codec) {
         return switch (codec) {
             case LZ4 -> new UnsupportedOperationException(
@@ -73,6 +73,8 @@ public class CompressorFactory {
             case LZO -> new UnsupportedOperationException(
                     "LZO compression is not supported: there is no maintained JVM implementation under a "
                             + "licence this project can depend on. The read path refuses it for the same reason.");
+            case UNKNOWN -> new UnsupportedOperationException(
+                    "UNKNOWN is a placeholder for a codec this release does not recognize, so it cannot be written");
             default -> throw new IllegalArgumentException(codec + " is written");
         };
     }

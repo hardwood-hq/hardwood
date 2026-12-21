@@ -119,10 +119,10 @@ Tests: `MalformedMetadataValidationTest`.
 
 | Enum | Unknown value |
 |---|---|
-| `Encoding`, `EdgeInterpolationAlgorithm` | the `UNKNOWN` constant |
+| `Encoding`, `EdgeInterpolationAlgorithm`, `CompressionCodec` | the `UNKNOWN` constant; `CompressionCodec.UNKNOWN` is rejected when decompressing a page |
 | `PageType` | the `UNKNOWN` constant in `PageEncodingStats`; `ParquetReadException` in a page header |
 | `ConvertedType` | `null` |
-| `PhysicalType`, `RepetitionType`, `CompressionCodec` | `ParquetReadException` |
+| `PhysicalType`, `RepetitionType` | `ParquetReadException` |
 | `ColumnIndex.BoundaryOrder` | `UNORDERED` |
 
 An enum that raises in the footer parse makes the whole file's metadata unreadable, including every column that does not carry the value.
@@ -290,6 +290,5 @@ Tests: `MetadataSourceTest`, `SuppliedFooterReadFailureTest`, `MappedInputFileId
 
 ## Boundaries
 
-- **Unknown compression codec** (#967). A codec id past `LZ4_RAW` raises from the footer parse, so a file written with a codec the format adds later has unreadable metadata as well as unreadable data.
 - **Parquet Modular Encryption** (#128). Both encryption modes are refused at the footer.
 - **`DataPageHeaderV2.num_nulls = -1`** (#1225). parquet-java before 1.18.0 writes it for columns with statistics disabled; the non-negative rule rejects such pages.
