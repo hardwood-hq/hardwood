@@ -164,13 +164,13 @@ class Flba12TimestampReadTest {
              RowReader rows = reader.rowReader()) {
             rows.next();
             assertThatThrownBy(() -> rows.getLocalTimestamp("utc_ns"))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("[flba12_timestamp_test.parquet] Column 'utc_ns' is a UTC-adjusted TIMESTAMP "
-                            + "(isAdjustedToUTC=true)");
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flba12_timestamp_test.parquet] Column 'utc_ns' is FIXED_LEN_BYTE_ARRAY annotated TIMESTAMP(NANOS, UTC), which cannot be read as a local timestamp;"
+                            + " read it with getTimestamp");
             assertThatThrownBy(() -> rows.getTimestamp("local_us"))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("[flba12_timestamp_test.parquet] Column 'local_us' is a local-wall-clock TIMESTAMP "
-                            + "(isAdjustedToUTC=false)");
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flba12_timestamp_test.parquet] Column 'local_us' is FIXED_LEN_BYTE_ARRAY annotated TIMESTAMP(MICROS, local), which cannot be read as a timestamp;"
+                            + " read it with getLocalTimestamp");
         }
     }
 

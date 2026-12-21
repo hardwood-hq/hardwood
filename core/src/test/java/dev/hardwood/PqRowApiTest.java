@@ -466,7 +466,8 @@ public class PqRowApiTest {
             // address is a struct, not a list
             assertThatThrownBy(() -> rowReader.getList("address"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[nested_struct_test.parquet] Field 'address' is not a list");
+                    .hasMessage("[nested_struct_test.parquet] Field 'address' is a struct, which cannot be read as a"
+                            + " list; read it with getStruct");
         }
     }
 
@@ -483,48 +484,53 @@ public class PqRowApiTest {
             PqList intervals = rowReader.getList("intervals");
             assertThatThrownBy(intervals::dates)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("[typed_accessors_issue_445.parquet] Column 'element' is"
-                            + " FIXED_LEN_BYTE_ARRAY annotated INTERVAL, which cannot be read as a date"
-                            + "; read it with intervals()");
+                    .hasMessage("[typed_accessors_issue_445.parquet] The element of list 'intervals' is"
+                            + " FIXED_LEN_BYTE_ARRAY annotated INTERVAL, which cannot be read as a date; read it with"
+                            + " intervals()");
         }
     }
 
-    /// A typed accessor asked for a type its column does not hold fails on the cast of the
-    /// column's annotation its decode makes, or on dereferencing an absent annotation, with
-    /// the file named in front of the JVM's own message and the exception type kept.
+    /// A logical accessor asked for a type its column does not hold names the column, what it
+    /// holds and the accessor that reads it, whether the column carries no annotation or another.
     @Test
-    void flatTypedAccessorFailsOnItsCastNamingTheFile() throws Exception {
+    void flatLogicalAccessorOfAnotherTypeNamesTheColumn() throws Exception {
         Path parquetFile = Paths.get("src/test/resources/logical_types_test.parquet");
+        String prefix = "[logical_types_test.parquet] ";
 
         try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(parquetFile));
              RowReader rowReader = fileReader.rowReader()) {
             rowReader.next();
-            // No annotation to cast: the dereference below the cast is what throws.
-            assertFailsWithFileNamed(() -> rowReader.getDecimal("big_int"), NullPointerException.class);
-            assertFailsWithFileNamed(() -> rowReader.getTime("medium_int"), NullPointerException.class);
             // Only an unannotated INT96 is the legacy timestamp; an unannotated INT64 is no
             // timestamp of either kind, so neither accessor takes it for one.
-            assertFailsWithFileNamed(() -> rowReader.getTimestamp("big_int"), NullPointerException.class);
-            assertFailsWithFileNamed(() -> rowReader.getLocalTimestamp("big_int"), NullPointerException.class);
-            // The wrong annotation: the cast to the expected one throws.
-            assertFailsWithFileNamed(() -> rowReader.getDecimal("birth_date"), ClassCastException.class);
-            assertFailsWithFileNamed(() -> rowReader.getTime("balance"), ClassCastException.class);
-            assertFailsWithFileNamed(() -> rowReader.getTimestamp("wake_time_micros"), ClassCastException.class);
-            assertFailsWithFileNamed(() -> rowReader.getLocalTimestamp("birth_date"), ClassCastException.class);
+            assertThatThrownBy(() -> rowReader.getDecimal("big_int"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "Column 'big_int' is INT64, which cannot be read as a decimal;"
+                            + " read it with getLong");
+            assertThatThrownBy(() -> rowReader.getTimestamp("big_int"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "Column 'big_int' is INT64, which cannot be read as a timestamp;"
+                            + " read it with getLong");
+            assertThatThrownBy(() -> rowReader.getLocalTimestamp("big_int"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "Column 'big_int' is INT64, which cannot be read as a local timestamp;"
+                            + " read it with getLong");
+            assertThatThrownBy(() -> rowReader.getDecimal("birth_date"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "Column 'birth_date' is INT32 annotated DATE, which cannot be read as"
+                            + " a decimal; read it with getDate");
+            assertThatThrownBy(() -> rowReader.getTime("balance"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "Column 'balance' is FIXED_LEN_BYTE_ARRAY annotated DECIMAL(10, 2),"
+                            + " which cannot be read as a time; read it with getDecimal");
+            assertThatThrownBy(() -> rowReader.getTimestamp("wake_time_micros"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "Column 'wake_time_micros' is INT64 annotated TIME(MICROS, local),"
+                            + " which cannot be read as a timestamp; read it with getTime");
+            assertThatThrownBy(() -> rowReader.getLocalTimestamp("birth_date"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(prefix + "Column 'birth_date' is INT32 annotated DATE, which cannot be read as"
+                            + " a local timestamp; read it with getDate");
         }
-    }
-
-    private static void assertFailsWithFileNamed(Runnable accessor, Class<? extends RuntimeException> type) {
-        assertThatThrownBy(accessor::run)
-                .isExactlyInstanceOf(type)
-                .satisfies(e -> {
-                    assertThat(e.getCause()).isExactlyInstanceOf(type);
-                    // once the JIT compiles the throwing path, the JVM may raise a preallocated
-                    // exception without a message, which the context replaces by the type's name
-                    String causeMessage = e.getCause().getMessage();
-                    assertThat(e).hasMessage("[logical_types_test.parquet] "
-                            + (causeMessage != null ? causeMessage : type.getSimpleName()));
-                });
     }
 
     @Test

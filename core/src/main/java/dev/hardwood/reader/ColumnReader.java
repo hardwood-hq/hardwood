@@ -290,7 +290,7 @@ public class ColumnReader implements Closeable {
         checkBatchAvailable();
         Object values = realLeafValues();
         if (!(values instanceof int[] a)) {
-            throw typeMismatch("int");
+            throw typeMismatch("an int");
         }
         return a;
     }
@@ -299,7 +299,7 @@ public class ColumnReader implements Closeable {
         checkBatchAvailable();
         Object values = realLeafValues();
         if (!(values instanceof long[] a)) {
-            throw typeMismatch("long");
+            throw typeMismatch("a long");
         }
         return a;
     }
@@ -312,7 +312,7 @@ public class ColumnReader implements Closeable {
         checkBatchAvailable();
         Object values = realLeafValues();
         if (!(values instanceof float[] a)) {
-            throw typeMismatch("float");
+            throw typeMismatch("a float");
         }
         return a;
     }
@@ -321,7 +321,7 @@ public class ColumnReader implements Closeable {
         checkBatchAvailable();
         Object values = realLeafValues();
         if (!(values instanceof double[] a)) {
-            throw typeMismatch("double");
+            throw typeMismatch("a double");
         }
         return a;
     }
@@ -330,7 +330,7 @@ public class ColumnReader implements Closeable {
         checkBatchAvailable();
         Object values = realLeafValues();
         if (!(values instanceof boolean[] a)) {
-            throw typeMismatch("boolean");
+            throw typeMismatch("a boolean");
         }
         return a;
     }
@@ -616,7 +616,7 @@ public class ColumnReader implements Closeable {
         if (leaf instanceof float[] && BatchValueForm.isFloat16(column)) {
             return float16Bytes();
         }
-        throw typeMismatch("byte[]");
+        throw typeMismatch("bytes");
     }
 
     /// The stored bytes of the current batch's `FLOAT16` values, rebuilt once per batch from the
@@ -672,8 +672,8 @@ public class ColumnReader implements Closeable {
         }
     }
 
-    private IllegalStateException typeMismatch(String expected) {
-        return new IllegalStateException(prefix()
-                + "Column '" + column.name() + "' is " + column.type() + ", not " + expected);
+    private IllegalArgumentException typeMismatch(String wanted) {
+        return LogicalAccessorKind.mismatch(currentFileName, column.name(), column.type(), column.logicalType(),
+                wanted, LogicalAccessorKind.Surface.COLUMN);
     }
 }

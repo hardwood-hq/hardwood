@@ -232,7 +232,8 @@ final class FlyweightFields {
     }
 
     private PqFile readFile(TopLevelFieldMap.FieldDesc desc) {
-        TopLevelFieldMap.FieldDesc.Struct structDesc = FileValues.fileDesc(desc);
+        // RowReaderImpl.getFile has established that the field is a FILE group
+        TopLevelFieldMap.FieldDesc.Struct structDesc = (TopLevelFieldMap.FieldDesc.Struct) desc;
         return isStructNull(structDesc) ? null : createFile(structDesc);
     }
 

@@ -15,7 +15,6 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 
@@ -36,6 +35,7 @@ import dev.hardwood.internal.schema.ReadProjection;
 import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.internal.util.InternedNameMap;
 import dev.hardwood.internal.util.StringToIntMap;
+import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.RowReader;
@@ -563,7 +563,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
             return LeafDecoder.timeAt(valuesOf(fieldIndex), rowIndex, col.type(), col.logicalType());
         }
         catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
+            throw decodeFailure(e, fieldIndex, LogicalType.TimeType.class, "a time");
         }
     }
 
@@ -579,11 +579,14 @@ public final class RowReaderImpl implements FileAwareRowReader {
         }
         ColumnSchema col = leaf(fieldIndex, "a timestamp");
         try {
-            TimestampAccessorKind.require(col.name(), col.type(), col.logicalType(), true);
+            if (TimestampAccessorKind.isOtherKind(col.type(), col.logicalType(), true)) {
+                throw TimestampAccessorKind.otherKind(currentFileName, col.name(), col.type(), col.logicalType(), true,
+                        LogicalAccessorKind.Surface.FIELD);
+            }
             return LeafDecoder.timestampAt(valuesOf(fieldIndex), rowIndex, col.type(), col.logicalType());
         }
         catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
+            throw decodeFailure(e, fieldIndex, LogicalType.TimestampType.class, "a timestamp");
         }
     }
 
@@ -599,12 +602,15 @@ public final class RowReaderImpl implements FileAwareRowReader {
         }
         ColumnSchema col = leaf(fieldIndex, "a local timestamp");
         try {
-            TimestampAccessorKind.require(col.name(), col.type(), col.logicalType(), false);
+            if (TimestampAccessorKind.isOtherKind(col.type(), col.logicalType(), false)) {
+                throw TimestampAccessorKind.otherKind(currentFileName, col.name(), col.type(), col.logicalType(), false,
+                        LogicalAccessorKind.Surface.FIELD);
+            }
             return LeafDecoder.localTimestampAt(
                     valuesOf(fieldIndex), rowIndex, col.type(), col.logicalType());
         }
         catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
+            throw decodeFailure(e, fieldIndex, LogicalType.TimestampType.class, "a local timestamp");
         }
     }
 
@@ -623,7 +629,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
             return LeafDecoder.decimalAt(valuesOf(fieldIndex), rowIndex, col.type(), col.logicalType());
         }
         catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
+            throw decodeFailure(e, fieldIndex, LogicalType.DecimalType.class, "a decimal");
         }
     }
 
@@ -763,7 +769,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public PqStruct getStruct(int fieldIndex) {
         if (!(groupDescs[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.Struct struct)) {
-            throw notA(fieldIndex, "struct");
+            throw typeMismatch(fieldIndex, "a struct");
         }
         // built here rather than through the group fields: a struct read is the hot group read
         return isNull(fieldIndex) ? null : new PqStructImpl(heldBatch, struct, rowIndex);
@@ -777,7 +783,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public PqList getList(int fieldIndex) {
         if (!(groupDescs[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.ListOf)) {
-            throw notA(fieldIndex, "list");
+            throw typeMismatch(fieldIndex, "a list");
         }
         return flyweightFields().getList(fieldIndex);
     }
@@ -785,7 +791,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public PqMap getMap(int fieldIndex) {
         if (!(groupDescs[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.MapOf)) {
-            throw notA(fieldIndex, "map");
+            throw typeMismatch(fieldIndex, "a map");
         }
         return flyweightFields().getMap(fieldIndex);
     }
@@ -793,7 +799,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public PqVariant getVariant(int fieldIndex) {
         if (!(groupDescs[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.Variant)) {
-            throw notA(fieldIndex, "variant");
+            throw typeMismatch(fieldIndex, "a variant");
         }
         return flyweightFields().getVariant(fieldIndex);
     }
@@ -802,20 +808,9 @@ public final class RowReaderImpl implements FileAwareRowReader {
     public PqFile getFile(int fieldIndex) {
         if (!(groupDescs[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.Struct struct)
                 || !struct.schema().isFile()) {
-            throw notFile(fieldIndex);
+            throw typeMismatch(fieldIndex, "a file");
         }
         return flyweightFields().getFile(fieldIndex);
-    }
-
-    /// The failure of an accessor for a kind of field that `fieldIndex` is not, which fails as
-    /// the accessor of another primitive type does.
-    private IllegalArgumentException notA(int fieldIndex, String kind) {
-        return new IllegalArgumentException(prefix() + "Field '" + fieldNames[fieldIndex] + "' is not a " + kind);
-    }
-
-    private IllegalArgumentException notFile(int fieldIndex) {
-        return new IllegalArgumentException(prefix() + "Field '" + fieldNames[fieldIndex]
-                + "' is not annotated as FILE");
     }
 
     /// The leaf column of the primitive field at `fieldIndex`, for an accessor about to decode
@@ -833,15 +828,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// The failure of an accessor that reads a primitive, called on the group field at
     /// `fieldIndex`.
     private IllegalArgumentException structMismatch(int fieldIndex, String wanted) {
-        String kind = switch (groupDescs[fieldIndex]) {
-            case TopLevelFieldMap.FieldDesc.ListOf ignored -> "List";
-            case TopLevelFieldMap.FieldDesc.MapOf ignored -> "Map";
-            case TopLevelFieldMap.FieldDesc.Variant ignored -> "Variant";
-            case null, default -> "Struct";
-        };
-        return new IllegalArgumentException(prefix() + "Field '" + fieldNames[fieldIndex] + "' is a "
-                + kind.toLowerCase(Locale.ROOT) + ", which cannot be read as "
-                + wanted + "; read it with get" + kind);
+        return LogicalAccessorKind.fieldRejection(currentFileName, groupDescs[fieldIndex], wanted);
     }
 
     // ==================== Metadata ====================
@@ -974,6 +961,17 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// in [LeafDecoder] that take the array of whichever type the column holds.
     private Object valuesOf(int fieldIndex) {
         return fieldValues[fieldIndex];
+    }
+
+    /// The failure of a decode of the annotation of the column at `fieldIndex`, restated by
+    /// [LogicalAccessorKind#restate] when the column does not hold `wanted`, and carrying the file
+    /// name. It takes the index rather than the column, so that the accessor keeps nothing more live
+    /// across its decode than the index it reads by.
+    private RuntimeException decodeFailure(RuntimeException e, int fieldIndex,
+                                           Class<? extends LogicalType> expected, String wanted) {
+        ColumnSchema col = columnSchemas[fieldIndex];
+        return ExceptionContext.addFileContext(currentFileName, LogicalAccessorKind.restate(e, currentFileName,
+                col.name(), col.type(), col.logicalType(), expected, wanted, LogicalAccessorKind.Surface.FIELD));
     }
 
     /// The failure of a primitive accessor for a type the field at `fieldIndex` does not hold,

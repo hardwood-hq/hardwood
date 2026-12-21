@@ -234,8 +234,9 @@ class ColumnReaderDictionaryIdsTest {
             assertThat(col.nextBatch()).isTrue();
             assertThat(col.getDictionaryIds()).isNull();
             assertThatThrownBy(col::getBinaryDictionary)
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("[filter_pushdown_int.parquet] Column 'id' is INT64, not byte[]");
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[filter_pushdown_int.parquet] Column 'id' is INT64, which cannot be read as bytes;"
+                            + " read it with getLongs");
         }
     }
 

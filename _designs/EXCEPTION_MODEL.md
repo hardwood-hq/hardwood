@@ -1,6 +1,6 @@
 # Exception model
 
-Describes which exceptions Hardwood raises and what each tells a caller: the exception types and the two axes that sort them, the rule that no internal type reaches a caller, where an `IOException` may be declared or wrapped, the context an error message carries, how failures cross the read pipeline's threads, and why an annotation the reader cannot use is dropped rather than raised.
+Describes which exceptions Hardwood raises and what each tells a caller: the exception types and the two axes that sort them, the rule that no internal type reaches a caller, how a call asking an accessor for a type its column does not hold fails, where an `IOException` may be declared or wrapped, the context an error message carries, how failures cross the read pipeline's threads, and why an annotation the reader cannot use is dropped rather than raised.
 
 Related documents:
 
@@ -32,25 +32,80 @@ whether to fix their code or stop trusting the file.
 | `IllegalArgumentException`, `NullPointerException`, `IndexOutOfBoundsException`, `NoSuchElementException`, `IllegalStateException` | the reader was asked for something it never held, or the writer was handed input it does not accept, such as a schema or value the format does not allow | no |
 | `VariantTypeException` | unchecked: a Variant `as*` accessor called on a value of another type tag | no |
 
-The caller's side is stated except for one case: asking an accessor for a type the column
-does not hold. `RowReaderImpl`'s primitive accessors state it: each reads through a slot typed for
-it, so a column of another type raises an `IllegalArgumentException` naming the column, its type
-and the accessor that reads it, at no cost beyond the cast the slot replaces. Elsewhere, in the
-flyweights' accessors and in the logical accessors, validating ahead of the decode would cost every
-accessor call, so the call surfaces as whatever cast the decode makes raises. #971 covers putting
-a better error back there if it can be made free, which the exception path is: it runs only once
-the call has already failed.
+The caller's side is stated for every case but one, asking an accessor for a type its column
+does not hold, which [Wrong-type calls](#wrong-type-calls) covers.
 
-`getDate`, `getUuid`, `getInterval`, `getString` and the `FLOAT16` branch of `getFloat` are
-outside that, because no cast on their way to the value can fail. A `DATE`, a bare `INT32` and a `TIME(MILLIS)` are one `int[]`, and every
-`FIXED_LEN_BYTE_ARRAY` of the right width is one `BinaryBatchValues` — an `INT96` included,
-which is 12 bytes and so reads as an `INTERVAL`. Every byte column decodes to some text, and `getFloat` reads any byte column that is not a
-`FLOAT` two bytes at a time. Each of the five checks the annotation
-first (`LogicalAccessorKind`), since what it buys is not a better exception but the only one
-there is. Its rejection names the accessor of the called one's family that reads the column, as
-`RowReaderImpl`'s primitive accessors do: `getUuid` on `RowReader` and `PqStruct`, `getUuidValue`
-on a map value, `uuids()` on a list view, and the column reader's and dictionary's own accessors
-on those (`LogicalAccessorKind.Surface`).
+## Wrong-type calls
+
+A call asking an accessor for a type its column does not hold is a programming error. Four rules
+decide how it fails.
+
+1. **A check that prevents a wrong result is always made.** Where every step on the way to the
+   value succeeds on the wrong column, the accessor would return a wrong value instead of
+   failing, so it checks first, whatever the check costs.
+2. **No other check costs the read anything.** A rejection is built where the read already finds
+   the mismatch, or by a test that takes the place of a cast the read makes anyway. A check that
+   would cost the read is left out.
+3. **One exception type.** A rejected call raises `IllegalArgumentException` naming the column,
+   its type and annotation, and the accessor of the called one's family that reads it
+   (`LogicalAccessorKind`, `LogicalAccessorKind.Surface`). Where rule 2 leaves no check, the call
+   fails with the `ClassCastException` of the read's own cast. A wrong-type call raises no other
+   type, apart from the null test's `NullPointerException` the by-name accessors below answer first.
+4. **No exception type is documented.** The user docs state that a wrong-type call fails with a
+   runtime exception, typically `IllegalArgumentException` or `ClassCastException`, whose type
+   and message may change between releases, and no `@throws` names one. A caller has no reason
+   to catch the failure of its own call, and the freedom keeps every check open to removal, back
+   to the read's own cast, where a later change finds it costs the read.
+
+Rule 1 covers `getDate`, `getUuid`, `getInterval`, `getString` and the `FLOAT16` branch of
+`getFloat`. A `DATE`, a bare `INT32` and a
+`TIME(MILLIS)` are one `int[]`, and every `FIXED_LEN_BYTE_ARRAY` of the right width is one
+`BinaryBatchValues`, an `INT96` included, which is 12 bytes and so reads as an `INTERVAL`. Every
+byte column decodes to some text, and `getFloat` reads any byte column that is not a `FLOAT` two
+bytes at a time. `getTimestamp`
+and `getLocalTimestamp` read the same values on either `isAdjustedToUTC` kind, so they check the
+kind (`TimestampAccessorKind`).
+
+Rule 2 places the rejection as follows:
+
+- `RowReaderImpl`'s primitive accessors, `PqStructImpl`'s primitive accessors by index and
+  `PqMapImpl`'s primitive value accessors read through a slot typed for the accessor. A column of
+  another type leaves the slot empty, and the test of the slot replaces the cast the read would
+  otherwise make.
+- `getBinary` on `PqStruct` and `getBinaryValue` test the batch's value form in place of the cast
+  to it; `ColumnReader`'s value accessors test it once per batch.
+- The accessors that decode an annotation (`getTime`, `getTimestamp`, `getLocalTimestamp`,
+  `getDecimal`) cast it to the one they expect. On `RowReader` and `PqStruct` the failed cast, or
+  the dereference of an annotation the column lacks, is caught and restated
+  (`LogicalAccessorKind.restate`). The handler builds the rejection from the reader's fields and
+  from what the decode itself reads (the index, the field's descriptor), so the accessor keeps
+  nothing more live across its decode than it did without one; a handler that holds a local of
+  its own for the rejection makes the compiled accessor slower. Every check an accessor makes on
+  each call follows the same shape: the test is written in the accessor, and the rejection, with
+  the file name and wording it needs, is built in a method of its own once the test fails
+  (`TimestampAccessorKind.isOtherKind` and `otherKind`, `PqMapImpl.valueMismatch`,
+  `PqListImpl.elementMismatch`); a rejection built inside the accessor makes the compiled
+  accessor slower. A map value's accessors test the annotation before the decode, a test the
+  decode's own cast then repeats on a type already known.
+- The `PqList` views, the nested ones (`structs()` … `files()`) included, check their element
+  once, when the view is created, not once per value.
+- A primitive accessor tests the type ahead of the value's presence, so a null value of another
+  type is rejected as one; an object accessor answers the null test first and returns `null`,
+  except that `PqStructImpl`'s and `PqMapImpl`'s timestamp accessors test the `isAdjustedToUTC`
+  kind before it.
+- Every rejection names the column, or the field, list element or map value that holds it, in
+  `LogicalAccessorKind`'s wording, with the file name (`LogicalAccessorKind.rejection`).
+
+`PqStructImpl`'s `getInt`, `getLong`, `getDouble` and `getBoolean` by name are what rule 2
+leaves without a check. Any check there, a typed slot, a test ahead of the cast or a catch around
+it, changes the code the JIT compiles around a call made once per field per row, and costs the
+read the difference, so a mismatch there fails with the cast's own `ClassCastException`. They
+also answer the null test ahead of the cast, which a reordering would cost the read as well, so a
+null value of another type fails with the null test's `NullPointerException`.
+
+Tests: `RowReaderTypeMismatchTest`,
+`NestedLogicalAccessorsTest`, `FlatStructRowReaderTest`, `LocalTimestampTest`,
+`ColumnReaderTypeMismatchTest`, `PrimitiveListViewsTest`.
 
 ## Null arguments
 

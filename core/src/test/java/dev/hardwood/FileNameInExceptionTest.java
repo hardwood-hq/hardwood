@@ -113,10 +113,10 @@ class FileNameInExceptionTest {
 
             assertThat(reader.nextBatch()).isTrue();
 
-            // "id" is LONG — requesting INTs throws via typeMismatch
             assertThatThrownBy(reader::getInts)
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("[" + FILE_NAME + "] Column 'id' is INT64, not int");
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[" + FILE_NAME + "] Column 'id' is INT64, which cannot be read as an int;"
+                            + " read it with getLongs");
         }
     }
 
@@ -140,8 +140,9 @@ class FileNameInExceptionTest {
         Path secondFile = tempDir.resolve("second_file.parquet");
         Files.copy(TEST_FILE, secondFile);
 
-        String firstFileError = "[" + FILE_NAME + "] Column 'id' is INT64, not int";
-        String secondFileError = "[second_file.parquet] Column 'id' is INT64, not int";
+        String mismatch = "Column 'id' is INT64, which cannot be read as an int; read it with getLongs";
+        String firstFileError = "[" + FILE_NAME + "] " + mismatch;
+        String secondFileError = "[second_file.parquet] " + mismatch;
 
         try (Hardwood hardwood = Hardwood.create();
              ParquetFileReader parquet = hardwood.openAll(
@@ -156,12 +157,12 @@ class FileNameInExceptionTest {
             // from secondFile, each carrying its own file name.
             assertThat(columns.nextBatch()).isTrue();
             assertThatThrownBy(idReader::getInts)
-                    .isInstanceOf(IllegalStateException.class)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
                     .hasMessage(firstFileError);
 
             assertThat(columns.nextBatch()).isTrue();
             assertThatThrownBy(idReader::getInts)
-                    .isInstanceOf(IllegalStateException.class)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
                     .hasMessage(secondFileError);
 
             assertThat(columns.nextBatch()).isFalse();
