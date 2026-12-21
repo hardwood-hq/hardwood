@@ -56,8 +56,8 @@ class BoundedReadTest {
                 // One extra row touches the bad group. Its diagnostic keeps the file ordinal.
                 assertThatThrownBy(() -> ReadEngines.prepare(cache, context, file.schema(), groups, projection,
                         null, true, 402, 799))
-                        .isInstanceOf(ParquetReadException.class)
-                        .hasMessageContaining("Row group 3 lists column");
+                        .isExactlyInstanceOf(ParquetReadException.class)
+                        .hasMessage("[page_index_windows.parquet] Row group 3 lists column 'c01' where the schema declares 'c00'");
             }
             finally {
                 cache.close();

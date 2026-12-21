@@ -192,8 +192,6 @@ When combined with a filter, the limit applies to the number of **matching** row
 
 `ColumnReaderBuilder` and `ColumnReadersBuilder` take `head(long)` with the same meaning.
 
-For a single file with `head` and no row filter, the reader uses row counts to locate the requested range after any `skip`. Only row groups intersecting that range contribute to batch sizing and column chunk path checks. A path mismatch in a group wholly outside the range therefore does not fail the read.
-
 ## Split-Aware Reading
 
 When you partition a file across parallel readers (Flink `BulkFormat`, Spark file source, MapReduce-style splits), each reader is assigned a byte range and is responsible for only the row groups owned by it. Express this with `RowGroupPredicate.byteRange(start, end)`, passed to any builder's `filter(...)`:
