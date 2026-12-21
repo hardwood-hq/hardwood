@@ -63,7 +63,6 @@ public interface StructAccessor extends FieldAccessor {
     ///
     /// @param name the field name
     /// @return the reference, or null if the field is null
-    /// @throws IllegalArgumentException if the field is not a group annotated `FILE`
     /// @throws dev.hardwood.reader.ParquetReadException if the stored value is not a valid
     ///         reference: neither `inline` nor `uri` is set, `offset` or `size` is set without
     ///         `uri`, `offset` without `size`, or either is negative

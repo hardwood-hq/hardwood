@@ -14,7 +14,8 @@ package dev.hardwood.row;
 /// accessors from [FieldAccessor]. The typed getters narrow through the
 /// Variant type tag of each field — e.g. `getInt("age")` accepts a field whose
 /// Variant type is INT8/INT16/INT32, and throws [VariantTypeException]
-/// otherwise.
+/// otherwise. A field of another Variant type throws [VariantTypeException] from every typed
+/// getter.
 ///
 /// A Variant `NULL` is a value: [#getVariant(String)], [#getValue(String)] and
 /// [#getRawValue(String)] return a field holding one as a [PqVariant] of type
