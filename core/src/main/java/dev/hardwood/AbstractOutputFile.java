@@ -35,8 +35,9 @@ import dev.hardwood.internal.Failures;
 /// `doClose()` failure is rethrown. The file is discarded before `doDiscard()` runs and is not
 /// discarded again, so `doDiscard()` must release what it can before it throws.
 ///
-/// **This API is [Experimental]:** the shape may change in future releases.
-@Experimental
+/// **Extending this class is [Experimental]:** its constructor and protected methods may change
+/// in future releases. The public methods, which implement [OutputFile], are as stable as
+/// [OutputFile] is.
 public abstract class AbstractOutputFile implements OutputFile {
 
     private enum State {
@@ -58,6 +59,7 @@ public abstract class AbstractOutputFile implements OutputFile {
 
     /// @param destination the destination, as the `IllegalStateException`s name it, such as a
     ///        path or a URI
+    @Experimental
     protected AbstractOutputFile(String destination) {
         this.destination = Objects.requireNonNull(destination, "destination must not be null");
     }
@@ -144,6 +146,7 @@ public abstract class AbstractOutputFile implements OutputFile {
     /// Throws unless the file is published, for a subclass that hands out the finished file.
     ///
     /// @throws IllegalStateException if the file is not published
+    @Experimental
     protected final void requireClosed() {
         if (state != State.CLOSED) {
             throw rejection("is not closed");
@@ -154,21 +157,25 @@ public abstract class AbstractOutputFile implements OutputFile {
     /// default.
     ///
     /// @throws IOException if the resources cannot be acquired; the file then ends discarded
+    @Experimental
     protected void doCreate() throws IOException {
     }
 
     /// Appends the remaining bytes of `data`, consuming the buffer. Returning with bytes left in
     /// `data` makes `write` throw `IllegalStateException`, since `position()` would no longer
-    /// match the file.
+    /// match the file. The caller may reuse the buffer once this returns, so an implementation
+    /// that keeps the bytes past the call copies them.
     ///
     /// @param data the bytes to append
     /// @throws IOException if the write fails
+    @Experimental
     protected abstract void doWrite(ByteBuffer data) throws IOException;
 
     /// Publishes the file at the destination. May leave resources held when it fails, for
     /// [#doDiscard()] to release. Does nothing by default.
     ///
     /// @throws IOException if the file cannot be published; the file then ends discarded
+    @Experimental
     protected void doClose() throws IOException {
     }
 
@@ -177,6 +184,7 @@ public abstract class AbstractOutputFile implements OutputFile {
     /// Does nothing by default.
     ///
     /// @throws IOException if the resources cannot be released
+    @Experimental
     protected void doDiscard() throws IOException {
     }
 

@@ -31,9 +31,6 @@ import java.nio.ByteBuffer;
 /// The whole file is held on the heap, which costs the size of the finished file in addition
 /// to the memory the writer uses for the row group it has open. A file can be at most
 /// `Integer.MAX_VALUE - 8` bytes; a write past that fails with an `IOException`.
-///
-/// **This API is [Experimental]:** the shape may change in future releases.
-@Experimental
 public final class InMemoryOutputFile extends AbstractOutputFile {
 
     /// The largest array `ByteArrayOutputStream` can grow to, which bounds the file.

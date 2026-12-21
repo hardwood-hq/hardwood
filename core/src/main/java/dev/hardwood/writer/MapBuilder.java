@@ -15,7 +15,6 @@ import java.time.LocalTime;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-import dev.hardwood.Experimental;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
 
@@ -56,8 +55,7 @@ import dev.hardwood.row.PqInterval;
 /// The builder is valid only inside the lambda it was passed to. A retained one used while no
 /// scope of its field is open throws [IllegalStateException].
 ///
-/// **This API is [Experimental]:** the shape may change in future releases.
-@Experimental
+/// This interface is not meant to be implemented outside Hardwood.
 public interface MapBuilder {
 
     /// Starts an entry with an `INT32` key.
@@ -98,7 +96,8 @@ public interface MapBuilder {
     ValueStage addStringKey(String key);
 
     /// Starts an entry with a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` key. A `null` key fails
-    /// the record.
+    /// the record. The array is referenced rather than copied, as
+    /// [StructBuilder#setBinary(String, byte[])] describes.
     ///
     /// @see #addIntKey(int)
     /// @see StructBuilder#setBinary(String, byte[])
@@ -202,8 +201,7 @@ public interface MapBuilder {
     /// a second value for the same key, and [IllegalArgumentException] if the map declares
     /// no value or the setter does not fit the value's type.
     ///
-    /// **This API is [Experimental]:** the shape may change in future releases.
-    @Experimental
+    /// This interface is not meant to be implemented outside Hardwood.
     interface ValueStage {
 
         /// Completes the entry with an `INT32` value.
@@ -245,7 +243,8 @@ public interface MapBuilder {
         MapBuilder setStringValue(String value);
 
         /// Completes the entry with a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` value. A `null`
-        /// value writes a null value.
+        /// value writes a null value. The array is referenced rather than copied, as
+        /// [StructBuilder#setBinary(String, byte[])] describes.
         ///
         /// @see #setIntValue(int)
         /// @see StructBuilder#setBinary(String, byte[])

@@ -603,6 +603,7 @@ public class ParquetFileReader implements Closeable {
     /// Shortcut for [#buildColumnReader(String)].build() — read every row
     /// group of the named column with no filter. Single-file only.
     /// @throws NullPointerException if `columnName` is `null`
+    @Experimental
     public ColumnReader columnReader(String columnName) throws IOException {
         return buildColumnReader(columnName).build();
     }
@@ -610,12 +611,14 @@ public class ParquetFileReader implements Closeable {
     /// Shortcut for [#buildColumnReader(int)].build() — read every row
     /// group of the column at the given index with no filter. Single-file
     /// only.
+    @Experimental
     public ColumnReader columnReader(int columnIndex) throws IOException {
         return buildColumnReader(columnIndex).build();
     }
 
     /// Begin configuring a single-column [ColumnReader]. Single-file only.
     /// @throws NullPointerException if `columnName` is `null`
+    @Experimental
     public ColumnReaderBuilder buildColumnReader(String columnName) {
         Objects.requireNonNull(columnName, "columnName must not be null");
         return new ColumnReaderBuilder(this, columnName);
@@ -623,6 +626,7 @@ public class ParquetFileReader implements Closeable {
 
     /// Begin configuring a single-column [ColumnReader] by column index.
     /// Single-file only.
+    @Experimental
     public ColumnReaderBuilder buildColumnReader(int columnIndex) {
         return new ColumnReaderBuilder(this, columnIndex);
     }
@@ -634,6 +638,7 @@ public class ParquetFileReader implements Closeable {
     /// Shortcut for [#buildColumnReaders(ColumnProjection)].build() —
     /// every row group, no filter. Works for single- and multi-file.
     /// @throws NullPointerException if `projection` is `null`
+    @Experimental
     public ColumnReaders columnReaders(ColumnProjection projection) throws IOException {
         return buildColumnReaders(projection).build();
     }
@@ -641,6 +646,7 @@ public class ParquetFileReader implements Closeable {
     /// Begin configuring a [ColumnReaders] collection for batch-oriented
     /// access to a column projection. Works for single- and multi-file.
     /// @throws NullPointerException if `projection` is `null`
+    @Experimental
     public ColumnReadersBuilder buildColumnReaders(ColumnProjection projection) {
         return new ColumnReadersBuilder(this, projection);
     }
@@ -1265,6 +1271,9 @@ public class ParquetFileReader implements Closeable {
     ///         .filter(FilterPredicate.lt("id", 1000L))
     ///         .build();
     /// ```
+    ///
+    /// **This API is [Experimental]:** the shape may change in future releases.
+    @Experimental
     public static final class ColumnReaderBuilder {
 
         private final ParquetFileReader fileReader;
@@ -1367,6 +1376,9 @@ public class ParquetFileReader implements Closeable {
     ///     // ...
     /// }
     /// ```
+    ///
+    /// **This API is [Experimental]:** the shape may change in future releases.
+    @Experimental
     public static final class ColumnReadersBuilder {
 
         private final ParquetFileReader fileReader;

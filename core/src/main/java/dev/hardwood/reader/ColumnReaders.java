@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import dev.hardwood.Experimental;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.row.BatchCursor;
 import dev.hardwood.internal.reader.row.ColumnBatches;
@@ -49,6 +50,9 @@ import dev.hardwood.schema.FileSchema;
 ///     }
 /// }
 /// ```
+///
+/// **This API is [Experimental]:** the shape may change in future releases.
+@Experimental
 public class ColumnReaders implements Closeable {
 
     /// The pipeline every reader of this group is a view of.

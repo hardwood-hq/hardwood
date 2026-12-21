@@ -93,7 +93,7 @@ The columnar API takes physical values and converts nothing: a `STRING` column i
 
 An `OPTIONAL` column carries its nulls as a `Validity`, the same type the reader returns from `getLeafValidity()`, living in the neutral `dev.hardwood` package as shared read/write vocabulary. Because `Validity` is an interface, the caller picks the representation through its factory: `NO_NULLS` (a singleton), `of(long[])` for a packed present-bitmap, `ofNulls(boolean[])` to bridge a plain mask. The writer consumes any of them the same way (`isNull`, `nextNull(from, end)`), so a new representation is a drop-in with no change to the write API. The polarity is null-centric (`Validity.isNull`), matching the reader, so a value read back as null is written by marking that row null.
 
-The values array is full length, one slot per row, and the entry at a null row is ignored: it is never encoded and never checked. The mask-less setter is the all-present form for both `REQUIRED` and `OPTIONAL` columns. A `boolean[]` overload is convenience sugar over `Validity.ofNulls` (`nulls[i] == true` ⇒ null); it is the only null form whose length is validated against the values, since a `Validity` has no intrinsic length. A null mask is rejected on a `REQUIRED` column. `Validity` and every overload taking it are `@Experimental`.
+The values array is full length, one slot per row, and the entry at a null row is ignored: it is never encoded and never checked. The mask-less setter is the all-present form for both `REQUIRED` and `OPTIONAL` columns. A `boolean[]` overload is convenience sugar over `Validity.ofNulls` (`nulls[i] == true` ⇒ null); it is the only null form whose length is validated against the values, since a `Validity` has no intrinsic length. A null mask is rejected on a `REQUIRED` column. `Validity`, like all of `ColumnBatch`, is `@Experimental` ([API stability](#api-stability)).
 
 How a mask becomes a definition-level stream is in [Shredding](#shredding).
 
@@ -295,7 +295,7 @@ Tests: `WriterSortingColumnsTest`.
 
 `ParquetFileWriter.rowWriter()` returns a `RowWriter` beside the `ColumnWriter` that `columnWriter()` returns. `writeRow(Consumer<StructBuilder>)` follows the `writeBatch` idiom: the layer creates the builder bound to the schema, hands it to the filler, then stages the record, so there is no build or submit step to forget and no builder instance that outlives the record it describes.
 
-A row is a struct, so the top-level builder is a `StructBuilder`, the same type used for a nested struct, as `RowReader extends StructAccessor` on the read side. The public types in `dev.hardwood.writer`, all `@Experimental`:
+A row is a struct, so the top-level builder is a `StructBuilder`, the same type used for a nested struct, as `RowReader extends StructAccessor` on the read side. The public types in `dev.hardwood.writer`:
 
 | Type | Role |
 |---|---|
@@ -397,6 +397,14 @@ One rule keeps the surface open to typed overloads, and keeps the bulk list appe
 Each `RowNode` writes one instance of itself from a value (`writeValue`), so groups recurse without a type switch in the caller: a struct copies a `PqStruct` field by field, a list a `PqList` element by element, and a map a `PqMap` entry by entry into its key and value. A struct is matched by name and driven by the target: each declared field takes the source's field of that name, a field the source lacks stays unset and is subject to the usual `REQUIRED` check, and a source field the target does not declare is not written, which is what a projection needs. A source name occurring twice is rejected for a field that would take it.
 
 Tests: `RowWriterSetValueTest`, `ListBuilderAddValueTest`.
+
+## API stability
+
+The row layer is stable: `ParquetFileWriter.rowWriter()`, `RowWriter`, `StructBuilder`, `ListBuilder`, `MapBuilder` with its `ValueStage`, `RowWriteResult` and `PrecisionLossPolicy`, together with what its signatures pull in: `ParquetFileWriter.create` and the lifecycle methods, `WriterConfig` and its enums, the `FileSchema` builders and `OutputFile`. The builders are interfaces not meant to be implemented outside Hardwood, so a minor release can add setters to them, such as `setVariant` or a record copy, without breaking a caller.
+
+The binary setters hold the caller's array rather than copying it, until the staged batch is submitted. A caller cannot see that submission, so the stable contract is that the array stays unmodified until `endRowGroup()` or `close()` returns. Copying the bytes on staging relaxes that contract compatibly; going from a copy back to a held reference would not.
+
+The columnar API is `@Experimental`: `ParquetFileWriter.columnWriter()`, `ColumnWriter`, all of `ColumnBatch`, and `Validity`. It serves engine integrations, whose needs shape it, and its input vocabulary has open gaps: binary values only as `byte[][]`, columns addressed only by index or dotted string, and the group-oriented nesting listed under [Boundaries](#boundaries). The read side splits the same way: `RowReader` is stable and `ColumnReader` experimental.
 
 ## Boundaries
 

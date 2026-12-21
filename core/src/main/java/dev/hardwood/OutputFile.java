@@ -41,7 +41,8 @@ import dev.hardwood.internal.writer.ChannelOutputFile;
 /// footer and therefore no readable file.
 ///
 /// To implement an `OutputFile`, extend [AbstractOutputFile], which enforces this
-/// lifecycle and leaves only the work at the destination to the subclass.
+/// lifecycle and leaves only the work at the destination to the subclass. The interface may
+/// gain methods in a minor release, which [AbstractOutputFile] then implements.
 public interface OutputFile extends Closeable {
 
     /// Performs resource acquisition (e.g. opening a file channel).
@@ -113,10 +114,7 @@ public interface OutputFile extends Closeable {
     /// The buffer grows with the file, so no size has to be given up front; the length of a
     /// Parquet file is only known once it has been written.
     ///
-    /// **This API is [Experimental]:** the shape may change in future releases.
-    ///
     /// @return a new uncreated in-memory OutputFile
-    @Experimental
     static InMemoryOutputFile inMemory() {
         return new InMemoryOutputFile();
     }

@@ -13,6 +13,9 @@
 
 `ColumnWriter` takes an aligned slice of typed arrays — one per leaf column — through a `ColumnBatch`. It is the write-side mirror of `ColumnReader`, and the API to use when you already hold columns. Obtain one from `ParquetFileWriter.columnWriter()`; the file writer keeps ownership, so the view is not closeable.
 
+!!! warning "Experimental API"
+    `ColumnWriter`, `ColumnBatch` and `Validity` are annotated `@Experimental`: their shape may change in a future release.
+
 ## Writing a File
 
 Writing takes three objects: a `FileSchema` describing what the file holds, an `OutputFile` naming where it goes, and a `ParquetFileWriter` joining them.
@@ -90,9 +93,6 @@ columns.writeBatch(batch -> batch
 ```
 
 A null mask on a `REQUIRED` column is rejected. A `boolean[]` mask is length-checked against the values; a `Validity` has no intrinsic length, so it is not.
-
-!!! warning "Experimental API"
-    The null-mask overloads, taking a `Validity` or a `boolean[]`, and the `struct` / `list` / `map` / `vector` layer setters are annotated `@Experimental`: their shape may change in a future release.
 
 ## Binary and Fixed-Width Values
 

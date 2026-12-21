@@ -7,7 +7,6 @@
  */
 package dev.hardwood.writer;
 
-import dev.hardwood.Experimental;
 
 /// What [RowWriter] does with a value carrying more precision than the column it is written
 /// to can hold, such as an [java.time.Instant] with microseconds into a `TIMESTAMP(MILLIS)`
@@ -21,9 +20,6 @@ import dev.hardwood.Experimental;
 /// The policy applies to the row-oriented layer, which converts logical-type values to their
 /// physical representation. The columnar [ColumnBatch] API takes physical values and converts
 /// nothing, so nothing there can lose precision.
-///
-/// **This API is [Experimental]:** the shape may change in future releases.
-@Experimental
 public enum PrecisionLossPolicy {
 
     /// Reject the value, naming the field and the column's declared unit, scale or type. The
