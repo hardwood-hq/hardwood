@@ -322,6 +322,93 @@ class FlatStructRowReaderTest {
         }
     }
 
+    /// A struct's primitive accessors by name fail as those by index do, and test the field's type
+    /// before its value, so a null value of another type is rejected as that type.
+    @Test
+    void typedAccessorsByNameFailOnANullAGroupAndAnotherType() throws Exception {
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs));
+             RowReader rows = filtered(reader, FilterPredicate.eq("id", 2L), "id", "s", "r")) {
+            assertThat(rows.hasNext()).isTrue();
+            rows.next();
+            PqStruct s = rows.getStruct("s");
+            PqStruct inner = s.getStruct("inner");
+            PqStruct r = rows.getStruct("r");
+            assertThat(r.getLong("b")).isEqualTo(-2L);
+            assertThat(r.getBoolean("flag")).isTrue();
+            assertThatThrownBy(() -> inner.getDouble("x"))
+                    .isExactlyInstanceOf(NullPointerException.class)
+                    .hasMessage("Field 'x' is null");
+            assertThatThrownBy(() -> inner.getLong("x"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Column 'x' is DOUBLE, which cannot be read as a long;"
+                            + " read it with getDouble");
+            assertThatThrownBy(() -> s.getInt("inner"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Field 'inner' is a struct, which cannot be read as an int; read"
+                            + " it with getStruct");
+            assertThatThrownBy(() -> s.getLong("inner"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Field 'inner' is a struct, which cannot be read as a long; read"
+                            + " it with getStruct");
+            assertThatThrownBy(() -> s.getDouble("inner"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Field 'inner' is a struct, which cannot be read as a double;"
+                            + " read it with getStruct");
+            assertThatThrownBy(() -> s.getBoolean("inner"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Field 'inner' is a struct, which cannot be read as a boolean;"
+                            + " read it with getStruct");
+            assertThatThrownBy(() -> r.getInt("b"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Column 'b' is INT64, which cannot be read as an int;"
+                            + " read it with getLong");
+            assertThatThrownBy(() -> r.getBoolean("b"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Column 'b' is INT64, which cannot be read as a boolean;"
+                            + " read it with getLong");
+            assertThatThrownBy(() -> r.getDouble("flag"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[flat_structs.parquet] Column 'flag' is BOOLEAN, which cannot be read as a double;"
+                            + " read it with getBoolean");
+            assertThatThrownBy(() -> r.getInt("nope"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Field not found: nope");
+            assertThatThrownBy(() -> r.getLong("nope"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Field not found: nope");
+            assertThatThrownBy(() -> r.getDouble("nope"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Field not found: nope");
+            assertThatThrownBy(() -> r.getBoolean("nope"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Field not found: nope");
+        }
+    }
+
+    /// A struct's primitive accessors by name and by index fail on a null value of their type.
+    @Test
+    void typedAccessorsFailOnANullOfTheirType() throws Exception {
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(structs));
+             RowReader rows = filtered(reader, FilterPredicate.eq("id", 5L), "id", "s", "r")) {
+            assertThat(rows.hasNext()).isTrue();
+            rows.next(); // id 5: `s` holds a null `a`, `r` a null `flag`
+            PqStruct s = rows.getStruct("s");
+            PqStruct r = rows.getStruct("r");
+            assertThatThrownBy(() -> s.getInt("a"))
+                    .isExactlyInstanceOf(NullPointerException.class)
+                    .hasMessage("Field 'a' is null");
+            assertThatThrownBy(() -> s.getInt(0))
+                    .isExactlyInstanceOf(NullPointerException.class)
+                    .hasMessage("Field 'a' is null");
+            assertThatThrownBy(() -> r.getBoolean("flag"))
+                    .isExactlyInstanceOf(NullPointerException.class)
+                    .hasMessage("Field 'flag' is null");
+            assertThatThrownBy(() -> r.getBoolean(1))
+                    .isExactlyInstanceOf(NullPointerException.class)
+                    .hasMessage("Field 'flag' is null");
+        }
+    }
+
     /// `s.a` and `id` each appear in both arms of the `OR`, which no batch matcher can hold, so
     /// the row reader evaluates the leaf below `s` through its per-row matcher.
     @Test

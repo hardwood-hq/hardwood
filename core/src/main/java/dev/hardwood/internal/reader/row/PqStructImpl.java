@@ -17,6 +17,8 @@ import java.util.UUID;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
+import dev.hardwood.internal.util.InternedNameMap;
+import dev.hardwood.internal.util.StringToIntMap;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.row.PqFile;
@@ -83,7 +85,16 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public int getInt(String name) {
-        return readInt(lookupPrimitive(name, "an int"));
+        int fieldIndex = indexOf(name);
+        int col = leafCols[fieldIndex];
+        int[] values = col >= 0 ? batch.ints[col] : null;
+        if (values == null) {
+            throw typeMismatch(fieldIndex, "an int");
+        }
+        if (batch.isLeafNull(col, position)) {
+            throw nullField(fieldIndex);
+        }
+        return values[position];
     }
 
     @Override
@@ -94,14 +105,23 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
             throw typeMismatch(fieldIndex, "an int");
         }
         if (absent(col)) {
-            return readInt(primitiveAt(fieldIndex, "an int"));
+            throw nullField(fieldIndex);
         }
         return values[position];
     }
 
     @Override
     public long getLong(String name) {
-        return readLong(lookupPrimitive(name, "a long"));
+        int fieldIndex = indexOf(name);
+        int col = leafCols[fieldIndex];
+        long[] values = col >= 0 ? batch.longs[col] : null;
+        if (values == null) {
+            throw typeMismatch(fieldIndex, "a long");
+        }
+        if (batch.isLeafNull(col, position)) {
+            throw nullField(fieldIndex);
+        }
+        return values[position];
     }
 
     @Override
@@ -112,7 +132,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
             throw typeMismatch(fieldIndex, "a long");
         }
         if (absent(col)) {
-            return readLong(primitiveAt(fieldIndex, "a long"));
+            throw nullField(fieldIndex);
         }
         return values[position];
     }
@@ -129,7 +149,16 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public double getDouble(String name) {
-        return readDouble(lookupPrimitive(name, "a double"));
+        int fieldIndex = indexOf(name);
+        int col = leafCols[fieldIndex];
+        double[] values = col >= 0 ? batch.doubles[col] : null;
+        if (values == null) {
+            throw typeMismatch(fieldIndex, "a double");
+        }
+        if (batch.isLeafNull(col, position)) {
+            throw nullField(fieldIndex);
+        }
+        return values[position];
     }
 
     @Override
@@ -140,14 +169,23 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
             throw typeMismatch(fieldIndex, "a double");
         }
         if (absent(col)) {
-            return readDouble(primitiveAt(fieldIndex, "a double"));
+            throw nullField(fieldIndex);
         }
         return values[position];
     }
 
     @Override
     public boolean getBoolean(String name) {
-        return readBoolean(lookupPrimitive(name, "a boolean"));
+        int fieldIndex = indexOf(name);
+        int col = leafCols[fieldIndex];
+        boolean[] values = col >= 0 ? batch.booleans[col] : null;
+        if (values == null) {
+            throw typeMismatch(fieldIndex, "a boolean");
+        }
+        if (batch.isLeafNull(col, position)) {
+            throw nullField(fieldIndex);
+        }
+        return values[position];
     }
 
     @Override
@@ -158,7 +196,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
             throw typeMismatch(fieldIndex, "a boolean");
         }
         if (absent(col)) {
-            return readBoolean(primitiveAt(fieldIndex, "a boolean"));
+            throw nullField(fieldIndex);
         }
         return values[position];
     }
@@ -395,24 +433,6 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     // ==================== Primitive Read Helpers ====================
 
-    private int readInt(TopLevelFieldMap.FieldDesc.Primitive child) {
-        int projCol = child.projectedCol();
-        int idx = position;
-        if (batch.isLeafNull(projCol, idx)) {
-            throw new NullPointerException("Field '" + child.schema().name() + "' is null");
-        }
-        return ((int[]) batch.values[projCol])[idx];
-    }
-
-    private long readLong(TopLevelFieldMap.FieldDesc.Primitive child) {
-        int projCol = child.projectedCol();
-        int idx = position;
-        if (batch.isLeafNull(projCol, idx)) {
-            throw new NullPointerException("Field '" + child.schema().name() + "' is null");
-        }
-        return ((long[]) batch.values[projCol])[idx];
-    }
-
     private float readFloat(TopLevelFieldMap.FieldDesc.Primitive child) {
         if (child.schema().type() != PhysicalType.FLOAT) {
             LogicalAccessorKind.requireFloat16(batch.fileName, child.schema(),
@@ -424,24 +444,6 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
             throw new NullPointerException("Field '" + child.schema().name() + "' is null");
         }
         return LeafDecoder.floatAt(batch.values[projCol], idx);
-    }
-
-    private double readDouble(TopLevelFieldMap.FieldDesc.Primitive child) {
-        int projCol = child.projectedCol();
-        int idx = position;
-        if (batch.isLeafNull(projCol, idx)) {
-            throw new NullPointerException("Field '" + child.schema().name() + "' is null");
-        }
-        return ((double[]) batch.values[projCol])[idx];
-    }
-
-    private boolean readBoolean(TopLevelFieldMap.FieldDesc.Primitive child) {
-        int projCol = child.projectedCol();
-        int idx = position;
-        if (batch.isLeafNull(projCol, idx)) {
-            throw new NullPointerException("Field '" + child.schema().name() + "' is null");
-        }
-        return ((boolean[]) batch.values[projCol])[idx];
     }
 
     private String readString(TopLevelFieldMap.FieldDesc.Primitive child) {
@@ -597,11 +599,24 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     // ==================== Child Resolution ====================
 
     private TopLevelFieldMap.FieldDesc lookupChild(String name) {
-        TopLevelFieldMap.FieldDesc child = desc.getChild(name);
-        if (child == null) {
-            throw new IllegalArgumentException("Field not found: " + name);
+        return desc.children()[indexOf(name)];
+    }
+
+    /// The ordinal of the child named `name`.
+    ///
+    /// @throws IllegalArgumentException if the struct has no child of that name, or more than one
+    private int indexOf(String name) {
+        int idx = desc.nameToIndex().get(name);
+        if (idx < 0) {
+            throw missingChild(name, idx);
         }
-        return child;
+        return idx;
+    }
+
+    private static IllegalArgumentException missingChild(String name, int idx) {
+        return new IllegalArgumentException(idx == InternedNameMap.AMBIGUOUS
+                ? StringToIntMap.ambiguousFieldMessage(name)
+                : "Field not found: " + name);
     }
 
     private TopLevelFieldMap.FieldDesc.Primitive lookupPrimitive(String name, String wanted) {
@@ -615,11 +630,16 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
                 LogicalAccessorKind.Surface.FIELD);
     }
 
-    /// The failure of a primitive accessor by index whose field holds no `wanted`: a group child
-    /// fails as one in [#primitiveAt], a primitive of another type as a rejection naming it.
+    /// The failure of a primitive accessor whose field at `fieldIndex` holds no `wanted`: a group
+    /// child fails as one in [#primitiveAt], a primitive of another type as a rejection naming it.
     private IllegalArgumentException typeMismatch(int fieldIndex, String wanted) {
         return LogicalAccessorKind.mismatch(batch.fileName, primitiveAt(fieldIndex, wanted).schema(), wanted,
                 LogicalAccessorKind.Surface.FIELD);
+    }
+
+    /// The failure of a primitive accessor whose field at `fieldIndex` is null.
+    private NullPointerException nullField(int fieldIndex) {
+        return new NullPointerException("Field '" + childAt(fieldIndex).name() + "' is null");
     }
 
     private TopLevelFieldMap.FieldDesc.Primitive primitiveAt(int fieldIndex, String wanted) {

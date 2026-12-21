@@ -95,22 +95,7 @@ final class TopLevelFieldMap {
             @Override
             public SchemaNode field() {
                 return schema;
-            }
-
-            /// The child named `name`, or `null` when the struct has none.
-            ///
-            /// @throws IllegalArgumentException if more than one child has the name
-            FieldDesc getChild(String name) {
-                int idx = nameToIndex.get(name);
-                if (idx >= 0) {
-                    return children[idx];
-                }
-                if (idx == InternedNameMap.AMBIGUOUS) {
-                    throw new IllegalArgumentException(StringToIntMap.ambiguousFieldMessage(name));
-                }
-                return null;
-            }
-        }
+            }        }
 
         /// @param field            the field the list reads: `schema` itself, or the bare
         ///                         `REPEATED` field that `schema` synthetically wraps
