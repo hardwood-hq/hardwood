@@ -131,10 +131,10 @@ public final class ReadEngine implements Closeable {
                 read.pruning().prunesByMetadata() ? PageDropPredicates.byColumn(filter) : Map.of());
         planner = new RowGroupPlanner(scheduler, fetcher, publisher, readFailure, tracker, scanner, columns,
                 new BatchPlan(batchSize, BatchPlan.endsBatchesAtRowGroupBoundaries(forms),
-                        filter != null, BatchPlan.raiseCap(limit, read.leadingRows())), filterOnly,
+                        filter != null, read.pruning().ranged() ? 0 : BatchPlan.raiseCap(limit, read.leadingRows())), filterOnly,
                 read.pruning(), limit > 0 ? limit : Long.MAX_VALUE, filter != null, read.landing());
         footers = new FooterReader(read.files(), scheduler, planner, readFailure, read.compatibility(), filter,
-                read.pruning(), limit > 0, driver::submitOrAbandon);
+                read.pruning(), limit > 0 || read.pruning().ranged(), driver::submitOrAbandon);
         for (int c = 0; c < n; c++) {
             int column = c;
             if (readQueue != null) {

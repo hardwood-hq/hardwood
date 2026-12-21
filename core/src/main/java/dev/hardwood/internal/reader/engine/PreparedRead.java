@@ -102,31 +102,49 @@ public final class PreparedRead {
                                        FileSchema schema, List<RowGroup> rowGroups, ReadProjection projection,
                                        ResolvedPredicate filter, boolean metadataFiltering, long limit, long skip)
             throws IOException {
+        return prepare(files, context, tracking, schema, rowGroups, projection, filter, metadataFiltering, limit, skip, 0, 0);
+    }
+
+    public static PreparedRead prepare(FileMetadataCache files, HardwoodContextImpl context, Tracking tracking,
+                                       FileSchema schema, List<RowGroup> rowGroups, ReadProjection projection,
+                                       ResolvedPredicate filter, boolean metadataFiltering, long limit, long skip,
+                                       long rangeStart, long rangeEnd)
+            throws IOException {
         context.requireOffPool();
         List<RowGroup> first = rowGroups != null ? rowGroups : files.getFileMetaData(0).rowGroups();
         InputFile file = files.preparedInputFile(0);
         FileMetadataCache.PreparedFile firstFile = files.getFile(0);
-        // Only an unfiltered read counts physical rows. Locate its window by row counts before
-        // walking any chunks. A multi-file skip still has to carry across footer boundaries.
+        // A filter counts matches for skip and head, but a row range always counts physical rows.
+        // Across files, pruning carries the physical range from one footer to the next.
         int start = 0;
-        if (filter == null && limit > 0 && files.inputFiles().size() == 1) {
-            while (start < first.size() && skip >= first.get(start).numRows()) {
-                skip -= first.get(start).numRows();
+        boolean ranged = rangeEnd > 0;
+        if (files.inputFiles().size() == 1 && (ranged || filter == null && limit > 0)) {
+            long leading = ranged ? rangeStart : skip;
+            long length = ranged ? rangeEnd - rangeStart : limit;
+            while (start < first.size() && leading >= first.get(start).numRows()) {
+                leading -= first.get(start).numRows();
                 start++;
             }
             int end = start;
-            long remaining = limit;
+            long remaining = length;
             while (end < first.size() && remaining > 0) {
-                remaining -= first.get(end).numRows() - (end == start ? skip : 0);
+                remaining -= first.get(end).numRows() - (end == start ? leading : 0);
                 end++;
             }
             if (start != 0 || end != first.size()) {
                 first = first.subList(start, end);
             }
+            if (ranged) {
+                rangeStart = leading;
+                rangeEnd = leading + length;
+            }
+            else {
+                skip = leading;
+            }
         }
         SchemaCompatibility.validateFirstFile(file, schema, firstFile.unreadableGroups(),
                 projection.decoded(), first, start);
-        RowGroupPruning pruning = new RowGroupPruning(context, filter, metadataFiltering);
+        RowGroupPruning pruning = new RowGroupPruning(context, filter, metadataFiltering, rangeStart, rangeEnd);
         SchemaCompatibility compatibility = new SchemaCompatibility(schema, projection.decoded(), filter);
         FileColumnOrdinals firstOrdinals = FileColumnOrdinals.identity(schema.getColumnCount(), filter,
                 firstFile.boundsReadability());
@@ -241,6 +259,10 @@ public final class PreparedRead {
 
     SkipLanding landing() {
         return landing;
+    }
+
+    public RowGroupPruning.DecodedBounds decodedBounds() {
+        return pruning.decodedBounds();
     }
 
     RowGroupPruning pruning() {

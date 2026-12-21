@@ -174,7 +174,11 @@ final class RowGroupPlanner {
             long leading = landed ? landing.leading() : 0;
             // the leading rows of a skip the plan cannot mask are read, and the reader drops them
             long first = landed ? landing.maskedRows() : 0;
-            long end = leading + Math.min(rg.numRows() - leading, budget);
+            if (pruning.ranged()) {
+                leading = kept.start();
+                first = leading;
+            }
+            long end = leading + Math.min(kept.end() - leading, budget);
             ColumnChunk[] chunks = new ColumnChunk[columns.count()];
             for (int c = 0; c < columns.count(); c++) {
                 chunks[c] = rg.columns().get(ordinals.fileOrdinal(columns.schema(c).columnIndex()));
@@ -415,7 +419,7 @@ final class RowGroupPlanner {
 
     /// Whether the read's row limit leaves rows to list.
     boolean budgetLeft() {
-        return budget > 0;
+        return budget > 0 && !pruning.exhausted();
     }
 
     /// Every file is listed, or the listing failed: no unit follows those listed.
@@ -575,6 +579,11 @@ final class RowGroupPlanner {
             return;
         }
         // a unit with no parts (it keeps no row, or lies past the read's row limit) reads no page
+        if (pruning.ranged() && !u.rows().isAll() && planned.keptRows() > 0
+                && !UnitPlan.takesMask(columns.schemas(), u.chunks())) {
+            pruning.decodedBounds().include(parts.readRowsBefore(), planned.keptRows(),
+                    u.rows().intervalStart(0), u.rows().intervalEnd(0));
+        }
         Unit.Batched p = new Unit.Batched(u, parts.partCount() == 0
                 ? UnitPlan.empty(columns.count(), planned.plan().rows()) : planned.plan(), parts, planned.events());
         set(p);

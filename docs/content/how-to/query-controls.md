@@ -192,6 +192,35 @@ When combined with a filter, the limit applies to the number of **matching** row
 
 `ColumnReaderBuilder` and `ColumnReadersBuilder` take `head(long)` with the same meaning.
 
+## Physical Row Range
+
+To resume at a physical checkpoint or read a candidate interval from an external index,
+call `rowRange(start, end)`. Positions start at zero and exclude the end. A record with
+a null or empty list occupies one position, as does a record with many list elements.
+
+```java
+try (RowReader rows = fileReader.buildRowReader()
+        .rowRange(10_000, 20_000)
+        .filter(FilterPredicate.gt("age", 21))
+        .skip(5).head(100).build()) {
+    while (rows.hasNext()) {
+        rows.next();
+        // Use the matching record.
+    }
+}
+```
+
+The reader searches positions 10,000 through 19,999, skips five matches and returns
+up to 100 more. Builder call order does not change this sequence. Without a predicate,
+`rowRange(a, b)` is equivalent to `skip(a).head(b - a)`.
+
+All three reader builders accept the same range. On a multi-file read, numbering
+continues across files in input order. A range may extend past EOF, and one starting
+at or beyond EOF returns no records. A second call replaces the previous range.
+The setter requires `0 <= start < end`. Combining a range with a row-group predicate
+throws `IllegalArgumentException` at the second setter, and combining it with `tail`
+throws the same exception at build time.
+
 ## Split-Aware Reading
 
 When you partition a file across parallel readers (Flink `BulkFormat`, Spark file source, MapReduce-style splits), each reader is assigned a byte range and is responsible for only the row groups owned by it. Express this with `RowGroupPredicate.byteRange(start, end)`, passed to any builder's `filter(...)`:
@@ -245,7 +274,7 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
 }
 ```
 
-Tail mode reads a single file: on a reader opened with `openAll` over several files, `build()` throws `UnsupportedOperationException`. It cannot be combined with `head(long)`, `skip(long)`, a filter predicate (see [Supported combinations](../concepts/row-selection.md#supported-combinations)) or a `RowGroupPredicate`; `build()` throws `IllegalArgumentException` for any of these. For the last rows that match a filter, read the tail of the unfiltered file and test each row yourself, or read with the filter and keep the trailing matches.
+Tail mode reads a single file: on a reader opened with `openAll` over several files, `build()` throws `UnsupportedOperationException`. It cannot be combined with `head(long)`, `skip(long)`, `rowRange`, a filter predicate (see [Supported combinations](../concepts/row-selection.md#supported-combinations)) or a `RowGroupPredicate`; `build()` throws `IllegalArgumentException` for any of these. For the last rows that match a filter, read the tail of the unfiltered file and test each row yourself, or read with the filter and keep the trailing matches.
 
 ## Skipping Rows (`skip`)
 

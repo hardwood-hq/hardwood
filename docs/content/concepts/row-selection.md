@@ -11,22 +11,15 @@
 -->
 # Row Selection
 
-Hardwood gives a `RowReader` five controls for
-narrowing what comes back: `filter`, `head`, `tail`, `skip`, and the `byteRange` row-group
-predicate. The column readers take the same controls except `tail`. **Row selection counts over
-the result set, not over the file.**
+The row and column readers first restrict the physical input, then apply a record
+filter, then count matching records for `skip` and `head`. Only the row reader supports
+`tail`.
 
 ## Two questions: which rows, and where they live
 
-Selection has two independent axes, and each control belongs to exactly one of them.
-
-- **Which rows you want: the logical result.** A `FilterPredicate` (`WHERE`), and the
-  positional controls `head`, `tail`, and `skip`.
-- **Where data lives in the file: the physical layout.** `RowGroupPredicate.byteRange(...)`,
-  at row-group granularity. This is the lever for splitting a file across parallel readers.
-
-Keeping these apart is what makes the controls predictable: physical positioning is `byteRange`'s
-job, and nothing else's.
+- **Where to read.** Choose a physical interval of records with `rowRange` or a set of
+  whole row groups with `RowGroupPredicate.byteRange`.
+- **Which rows to return.** Apply a `FilterPredicate` and count positions in the result.
 
 ## The result set
 
@@ -64,7 +57,16 @@ them, though groups whose statistics prove no row can match are skipped wholesal
 logical controls by intersection: under `byteRange(...).filter(p).skip(n).head(k)`, the result
 set is the matching rows *within this reader's row groups*, and `skip`/`head` count over that.
 
+A [physical row range](../how-to/query-controls.md#physical-row-range) can begin or end
+inside a row group. For example, if only even positions match, `rowRange(5, 12)` leaves
+matches at positions 6, 8 and 10. Adding `skip(1).head(2)` returns positions 8 and 10.
+A group rejected by statistics still occupies its physical positions.
+
 ## Supported combinations
+
+`rowRange` composes with a record predicate, `head` and `skip`. It cannot be combined
+with a row-group predicate or `tail`.
+
 
 `head`, `skip`, and `byteRange` each compose with a `FilterPredicate`. `tail` + filter is rejected
 at `build()`: the *last* `n` matching rows have no row-group-statistics shortcut, so it would

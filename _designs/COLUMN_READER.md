@@ -169,10 +169,12 @@ Tests: `ColumnReadersTest`, `EngineTrackingTest`, `PrunedToEmptyReadTest`. The l
 
 ### Row selection
 
-`ColumnReaderBuilder` and `ColumnReadersBuilder` take `head` and `skip` with the row reader's meaning ([ROW_READER.md](ROW_READER.md#positioning-head-tail-skip), [RECORD_FILTERING.md](RECORD_FILTERING.md#row-selection-over-the-filtered-relation)). `ParquetFileReader` turns them into the read's row limit and physical skip (`PreparedRead.prepare`), as for a row read, and the cursor's drop and limit:
+`ColumnReaderBuilder` and `ColumnReadersBuilder` take `rowRange`, `head` and `skip` with the row reader's meaning ([ROW_READER.md](ROW_READER.md#positioning-head-tail-skip), [RECORD_FILTERING.md](RECORD_FILTERING.md#row-selection-over-the-filtered-relation)). `ParquetFileReader` turns them into the read's row limit and physical skip (`PreparedRead.prepare`), as for a row read, and the cursor's drop and limit:
 
 | Controls | Read | Cursor |
 |---|---|---|
+| `rowRange(a, b)`, no filter | intersect physical skip and limit with the interval | ordinary unfiltered cursor |
+| `rowRange(a, b)`, filter | restrict physical rows before pruning | trim unmasked boundaries before counting matches |
 | `head(n)`, `skip(m)`, no filter | row limit `n`, physical skip `m` | drops the rows before the skip that the read publishes (`PreparedRead.leadingRows()`) |
 | `head(n)`, `skip(m)`, a filter | a cap of `m + n` matching rows | drops the first `m` matching records and returns at most `n` |
 

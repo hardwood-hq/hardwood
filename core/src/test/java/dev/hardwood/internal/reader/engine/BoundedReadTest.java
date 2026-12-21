@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
+import dev.hardwood.internal.predicate.FilterPredicateResolver;
+import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.plan.FileMetadataCache;
 import dev.hardwood.internal.reader.plan.ReadEngines;
 import dev.hardwood.internal.reader.plan.RowGroupPruning.FilteredRowGroup;
@@ -23,6 +25,7 @@ import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.ReadProjection;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.RowGroup;
+import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnProjection;
 
@@ -52,6 +55,21 @@ class BoundedReadTest {
                         .containsExactly(1, 2);
                 assertThat(read.landing().rowGroup()).isEqualTo(1);
                 assertThat(read.landing().leading()).isEqualTo(399);
+
+                // A filtered range has the same physical bounds even when head asks for just one match.
+                ResolvedPredicate filter = FilterPredicateResolver.resolve(
+                        FilterPredicate.gtEq("c02", 0L), file.schema());
+                PreparedRead ranged = PreparedRead.prepare(cache, context, ReadEngines.closing(cache),
+                        file.schema(), groups, projection, filter, true, 1, 0, 799, 1200);
+                assertThat(ranged.sizingGroups()).containsExactly(groups.get(1), groups.get(2));
+                assertThat(ranged.firstKept().rowGroups()).extracting(FilteredRowGroup::fileRowGroupIndex)
+                        .containsExactly(1, 2);
+                assertThat(ranged.firstKept().rowGroups().getFirst().start()).isEqualTo(399);
+
+                PreparedRead pastEnd = PreparedRead.prepare(cache, context, ReadEngines.closing(cache),
+                        file.schema(), groups, projection, filter, true, 0, 0, 10_000, 20_000);
+                assertThat(pastEnd.sizingGroups()).isEmpty();
+                assertThat(pastEnd.firstKept().rowGroups()).isEmpty();
 
                 // One extra row touches the bad group. Its diagnostic keeps the file ordinal.
                 assertThatThrownBy(() -> ReadEngines.prepare(cache, context, file.schema(), groups, projection,

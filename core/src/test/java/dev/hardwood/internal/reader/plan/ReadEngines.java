@@ -97,7 +97,7 @@ public final class ReadEngines {
     }
 
     /// Tracks nothing, and closes `metadata` and its files as the engine closes.
-    private static PreparedRead.Tracking closing(FileMetadataCache metadata) {
+    public static PreparedRead.Tracking closing(FileMetadataCache metadata) {
         return new PreparedRead.Tracking() {
             @Override
             public void started(PreparedRead read, ReadEngine engine) {

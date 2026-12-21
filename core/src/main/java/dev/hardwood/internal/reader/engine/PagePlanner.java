@@ -106,7 +106,8 @@ final class PagePlanner {
         RowRanges matching = matching(p, indexes);
         // whether a predicate narrowed the pages, which is what a page filter event reports
         boolean pageFiltered = !matching.isAll();
-        RowRanges rows = matching.intersect(u.rows());
+        RowRanges rows = pruning.ranged() && !u.rows().isAll() && !UnitPlan.takesMask(columns.schemas(), u.chunks())
+                ? matching : matching.intersect(u.rows());
         int n = columns.count();
         List<NeededPage>[] pages = new List[n];
         DictionaryPlan[] dictionaries = new DictionaryPlan[n];

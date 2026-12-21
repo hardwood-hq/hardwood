@@ -47,10 +47,59 @@ public final class RowGroupPruning {
     private final ResolvedPredicate filterPredicate;
     private final boolean metadataFilteringEnabled;
 
+    private final DecodedBounds bounds;
+    private long skipPhysical;
+    private long remaining;
+
     public RowGroupPruning(HardwoodContextImpl context, ResolvedPredicate filterPredicate, boolean metadataFilteringEnabled) {
+        this(context, filterPredicate, metadataFilteringEnabled, 0, 0);
+    }
+
+    public RowGroupPruning(HardwoodContextImpl context, ResolvedPredicate filterPredicate,
+                           boolean metadataFilteringEnabled, long start, long end) {
+        bounds = end == 0 ? null : new DecodedBounds();
+        skipPhysical = start;
+        remaining = end - start;
         this.context = context;
         this.filterPredicate = filterPredicate;
         this.metadataFilteringEnabled = metadataFilteringEnabled;
+    }
+
+    public boolean ranged() {
+        return bounds != null;
+    }
+
+    public boolean exhausted() {
+        return ranged() && remaining == 0;
+    }
+
+    public DecodedBounds decodedBounds() {
+        return bounds;
+    }
+
+    /// A repeated leaf without an offset index can leave a prefix and a suffix to
+    /// discard after decoding. The planner sets each boundary at most once, before
+    /// publishing the first batch that needs it. Only the cursor reads them.
+    public static final class DecodedBounds {
+        private volatile long start;
+        private volatile long end = Long.MAX_VALUE;
+
+        public void include(long before, long rows, long first, long afterLast) {
+            if (first > 0) {
+                start = first;
+            }
+            if (afterLast < rows) {
+                end = before + afterLast;
+            }
+        }
+
+        public long start() {
+            return start;
+        }
+
+        public long end() {
+            return end;
+        }
     }
 
     /// Whether the read prunes by metadata: under a filter, with metadata filtering on.
@@ -232,7 +281,7 @@ public final class RowGroupPruning {
     /// the file's: the fetch log, the JFR events, the row group a failure names.
     public record FilteredRowGroup(RowGroup rowGroup, boolean alwaysMatches,
             int fileRowGroupIndex, RowGroupFilterEvaluator.LeafDecisions leafDecisions,
-            BitSet bloomFilterColumns) {}
+            BitSet bloomFilterColumns, long start, long end) {}
 
     /// The row groups of a file that pruning by statistics keeps, and the [RowGroupFilterEvent]
     /// reporting it, for the read to commit once it reaches the file; `null` when the read does not
@@ -246,22 +295,32 @@ public final class RowGroupPruning {
     }
 
     public FilteredRowGroups filterRowGroups(List<RowGroup> rowGroups, InputFile inputFile,
-                                             FileColumnOrdinals columnOrdinals, int start) throws IOException {
+                                             FileColumnOrdinals columnOrdinals, int firstGroup) throws IOException {
         // The metadata-filtering opt-out (#797) disables every metadata-driven prune,
         // dictionary membership included — with it off, no row group is dropped without
         // reading rows.
-        if (!prunesByMetadata()) {
-            List<FilteredRowGroup> unpruned = new ArrayList<>(rowGroups.size());
-            for (int rgIndex = 0; rgIndex < rowGroups.size(); rgIndex++) {
-                unpruned.add(new FilteredRowGroup(rowGroups.get(rgIndex), false, start + rgIndex, null,
-                        new BitSet()));
-            }
-            return new FilteredRowGroups(unpruned, null);
-        }
+        boolean prune = prunesByMetadata();
         List<FilteredRowGroup> filtered = new ArrayList<>(rowGroups.size());
         int fullyMatching = 0;
-        for (int rgIndex = 0; rgIndex < rowGroups.size(); rgIndex++) {
+        for (int rgIndex = 0; rgIndex < rowGroups.size() && !exhausted(); rgIndex++) {
             RowGroup rg = rowGroups.get(rgIndex);
+            long start = 0;
+            long end = rg.numRows();
+            // Charge physical rows even when statistics will reject the entire group.
+            if (ranged()) {
+                if (skipPhysical >= end) {
+                    skipPhysical -= end;
+                    continue;
+                }
+                start = skipPhysical;
+                skipPhysical = 0;
+                end = start + Math.min(remaining, end - start);
+                remaining -= end - start;
+            }
+            if (!prune) {
+                filtered.add(new FilteredRowGroup(rg, false, firstGroup + rgIndex, null, new BitSet(), start, end));
+                continue;
+            }
             FilterDecision decision;
             RowGroupFilterEvaluator.LeafDecisions leafDecisions = new RowGroupFilterEvaluator.LeafDecisions();
             // Planning reads nothing: it decides on statistics and records the columns whose
@@ -269,7 +328,7 @@ public final class RowGroupPruning {
             // read reaches the row group ([#read]).
             BloomFilterPruningPlan bloomFilterColumns = new BloomFilterPruningPlan(rg);
             decision = RowGroupFilterEvaluator.planRowGroup(columnOrdinals.filter(), rg,
-                    bloomFilterColumns, new LogContext(inputFile.name(), start + rgIndex),
+                    bloomFilterColumns, new LogContext(inputFile.name(), firstGroup + rgIndex),
                     columnOrdinals.boundsReadability(), leafDecisions);
             if (decision == FilterDecision.CANNOT_MATCH) {
                 continue;
@@ -280,10 +339,13 @@ public final class RowGroupPruning {
             }
             // A row group statistics proved to match in full is not pruned on entry, so it
             // fetches no bloom filter, although an open leaf before the deciding one asked for one.
-            filtered.add(new FilteredRowGroup(rg, alwaysMatches, start + rgIndex, leafDecisions,
-                    alwaysMatches ? new BitSet() : bloomFilterColumns.columns()));
+            filtered.add(new FilteredRowGroup(rg, alwaysMatches, firstGroup + rgIndex, leafDecisions,
+                    alwaysMatches ? new BitSet() : bloomFilterColumns.columns(), start, end));
         }
 
+        if (!prune) {
+            return new FilteredRowGroups(filtered, null);
+        }
         RowGroupFilterEvent event = new RowGroupFilterEvent();
         event.file = inputFile.name();
         event.totalRowGroups = rowGroups.size();
