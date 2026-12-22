@@ -15,7 +15,7 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 ## 1.1
 
-### 1.1.0.Final (unreleased)
+### 1.1.0.Final (2026-12-22)
 
 [API changes](/api-changes/1.1.0.Final/) ·
 [API changes since 1.0](/api-changes/1.1.0.Final/since-1.0/)
