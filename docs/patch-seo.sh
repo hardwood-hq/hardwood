@@ -20,6 +20,9 @@ set -euo pipefail
 #   pointing to /api/latest/.
 # - api/dev/: inject noindex.
 #
+# Also hides superseded releases from the version selector, through
+# hide-superseded-versions.py: the site's publish workflow runs this script only.
+#
 # Idempotent — files that already contain the relevant tag are skipped.
 #
 # Usage: patch-seo.sh <site-url>
@@ -73,3 +76,5 @@ if [ -d "api/dev/" ]; then
 fi
 
 echo "patch-seo: patched $patched file(s)"
+
+"$(dirname "$0")/hide-superseded-versions.py"
