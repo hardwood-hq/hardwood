@@ -90,6 +90,7 @@ The site is built with MkDocs and the Material theme, configured in `docs/mkdocs
 | Theme overrides | `docs/overrides/partials/` | Logo, and a footer that links the source commit |
 | Local preview | `docs/Dockerfile` | `mkdocs serve` with live reload; usage in `README.md` |
 | SEO patch | `docs/patch-seo.sh` | Post-build canonical and `noindex` tags (see below) |
+| Version selector | `docs/hide-superseded-versions.py` | Hides superseded releases, run by the SEO patch script (see below) |
 
 The `extra` block carries the values that change per release: `hardwood_version` (the Maven coordinates in examples), `cli_release_tag` and `cli_docker_tag` (the CLI download and image). Pages refer to them only through placeholders, never as literals, so that a release sets them by editing `docs/mkdocs.yml` alone: `hardwood_version` in the release's pull request, the CLI values on the commit tagged `v<VERSION>-docs` the versioned docs are built from (see [RELEASING.md](../RELEASING.md#publishing-the-documentation)); on `main` the CLI values point at the rolling `1.0-early-access` release.
 
@@ -117,6 +118,8 @@ The source repository never writes to the site repository. It sends a `repositor
 
 Versioned docs are published by hand after a release, from a `-docs` tag, so that post-release additions (the announcement link, release-note errata) reach the published version without moving the release tag. The procedure is in `RELEASING.md`.
 
+The version selector lists `dev`, the newest `Final` of each minor line, and the newest preview of a line without a `Final`. Every other version stays published at its URL but carries mike's `hidden` property in `versions.json`, which the Material theme's selector filters out. `docs/hide-superseded-versions.py` sets the property for all versions on every publish, `dev` included; it fails on a release version it cannot parse (untested). The release notes link the documentation of every release, so a hidden version remains reachable.
+
 The site repository's `publish.yml` checks out the site repository, checks out Hardwood at `SOURCE_REF` into `source/` with full history, and then:
 
 1. Builds the aggregated JavaDoc for the four published library modules (`hardwood-core`, `hardwood-avro`, `hardwood-s3`, `hardwood-aws-auth`) and strips non-deterministic metadata from its SVG diagrams with `tools/strip-svg-metadata.sh`.
@@ -125,7 +128,7 @@ The site repository's `publish.yml` checks out the site repository, checks out H
 4. Deploys the prose docs with mike under the version label; for a release with `update_latest`, it also moves the `latest` alias and sets it as the site default. `dev` never claims `latest`.
 5. Copies the JavaDoc to `api/<version>/` and the report to `api-changes/<version>/`, and to the `latest/` paths when `update_latest` is set for a release.
 6. Refreshes the `dive` web demo at `experiments/dive-web/` from the `1.0-early-access` release asset.
-7. Runs `docs/patch-seo.sh`: pages under versioned and `latest` directories get a canonical link to the same page under `/latest/` (and `/api/latest/` for JavaDoc); `dev` and `api/dev` get `noindex`. The script is idempotent.
+7. Runs `docs/patch-seo.sh`: pages under versioned and `latest` directories get a canonical link to the same page under `/latest/` (and `/api/latest/` for JavaDoc); `dev` and `api/dev` get `noindex`. It then runs `docs/hide-superseded-versions.py`. Both scripts are idempotent.
 8. Amends everything into mike's commit and pushes, so one publish is one `gh-pages` commit.
 
 Steps that depend on tooling a ref may predate (the SVG strip, the report generator) are skipped when the tool is absent at `SOURCE_REF`, so an old ref can be republished.
