@@ -17,26 +17,46 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 ### 1.1.0.Final (unreleased)
 
-**API stability:**
+[API changes](/api-changes/1.1.0.Final/) ·
+[API changes since 1.0](/api-changes/1.1.0.Final/since-1.0/)
 
-- Stable as of 1.1: the row writer (`ParquetFileWriter.create(...)`, `rowWriter()`, `RowWriter`, `StructBuilder`, `ListBuilder`, `MapBuilder`, `RowWriteResult`), `WriterConfig` with `Compression`, `ColumnEncoding`, `DataPageVersion` and `PrecisionLossPolicy`, the `FileSchema` builders, `OutputFile` with `InMemoryOutputFile`, `S3OutputFile`, `ReaderConfig`, `PqBooleanList`, `PqFloatList` and `LogicalType.finiteVector(...)` ([#2176](https://github.com/hardwood-hq/hardwood/issues/2176))
-- `@Experimental` as of 1.1: the column writer (`ParquetFileWriter.columnWriter()`, `ColumnWriter`, all of `ColumnBatch`), extending `AbstractOutputFile`, `ParquetFileReader.getRowGroupIndexes(...)` with `RowGroupIndexes`, and footer caching (`HardwoodContext.builder()`, `MetadataSource`, `ParsedFooter`, `StaleMetadataException`, `InputFile.identity()`), beside `ColumnReader` with its `LayerKind`, `BinaryValues`, `ColumnDictionary` and `BinaryDictionary`, and `Validity`; `ColumnReaders`, the column reader builders and `ParquetFileReader`'s `columnReader(...)`, `buildColumnReader(...)`, `columnReaders(...)` and `buildColumnReaders(...)`, unannotated in 1.0 although they return the experimental readers, are annotated as well ([#2176](https://github.com/hardwood-hq/hardwood/issues/2176))
+Highlights of this release:
+
+- `PqMap` looks up keys of every type, group keys included, through `containsKey`, `getValue` and `getRawValue`, and `getEntry(...)` returns the matching entry ([#2166](https://github.com/hardwood-hq/hardwood/issues/2166))
+- `ColumnReader.getFloats()` reads a `FLOAT16` column, widened to `float` ([#2210](https://github.com/hardwood-hq/hardwood/issues/2210))
+- Faster reads
+    - Validity bitmaps of flat nullable columns are built with the [Vector API](reference/configuration.md#simd-acceleration-with-vector-api-java-22), when it is enabled ([#2201](https://github.com/hardwood-hq/hardwood/issues/2201))
+    - A file of many small row groups without an offset index reads up to a third faster ([#2191](https://github.com/hardwood-hq/hardwood/issues/2191))
+    - An unfiltered `skip(...)` and `head(...)` read of one file sets up only the row groups it touches ([#2205](https://github.com/hardwood-hq/hardwood/issues/2205))
+    - Setting up a read of a file with many row groups takes less work per row group ([#2230](https://github.com/hardwood-hq/hardwood/issues/2230), [#2232](https://github.com/hardwood-hq/hardwood/issues/2232))
+- Writing a wide schema takes half the CPU, and a numeric dictionary-encoded column is charged up to half the memory per entry, so byte-bound row groups hold more rows ([#2193](https://github.com/hardwood-hq/hardwood/issues/2193))
 
 **Breaking Changes:**
 
-- `PqMap`'s `containsKey`, `getValue(key)` and `getRawValue(key)` take an `Object` key in place of their `String` and `byte[]` overloads and find keys of every type, group keys included, and the new `getEntry(key)` returns the matching entry; calls with a `String`, a `byte[]` or a boxed integer compile and return what they did, but code compiled against an earlier release fails with `NoSuchMethodError` until it is recompiled ([#2166](https://github.com/hardwood-hq/hardwood/issues/2166))
-- An exception thrown by an `S3CredentialsProvider` is retried like a network failure, and then fails the read or write with an `IOException` naming the object, with the provider's exception in its cause chain, instead of escaping unchanged; a provider returning `null` fails with `IllegalStateException` instead of `NullPointerException` ([#2175](https://github.com/hardwood-hq/hardwood/issues/2175))
-- A `null` argument the API does not accept throws `NullPointerException` whose message names the argument, as in `<parameter> must not be null`, and a non-null argument it rejects `IllegalArgumentException`: `Hardwood.create(null)`, a `null` projection given to the row and column reader builders of `ParquetFileReader` and `AvroReaders`, a `null` array or name given to `ColumnProjection.columns(...)`, a `null` list given to `openAll(...)` a `null` array given to `RowGroupPredicate.and(...)` and a `null` name given to `ColumnReaders.getColumnReader(...)` throw `NullPointerException` instead of `IllegalArgumentException`, and `S3Source.Builder.endpoint(null)` and `region(null)` throw it instead of storing the `null`, which for `endpoint` sent the requests to AWS ([#2174](https://github.com/hardwood-hq/hardwood/issues/2174))
-- `getTimestamp` and `getLocalTimestamp` on a column of the other `isAdjustedToUTC` kind, and `ColumnReader`'s typed value accessors and `getBinaryDictionary()` on a column of another type, no longer throw the `IllegalStateException` they documented; like every wrong-type accessor call they fail with a runtime exception whose type is not specified ([Type mismatches](reference/accessors.md#type-mismatches), [#2214](https://github.com/hardwood-hq/hardwood/issues/2214))
-- A typed accessor asked for a type its column does not hold, the group accessors on a field of another kind included, fails with a message naming the file, the column or field, what it holds and the accessor that reads it, where many failed with a bare `ClassCastException` or `NullPointerException` or a message naming neither, apart from `PqStruct`'s `getInt`, `getLong`, `getDouble` and `getBoolean` by name ([#2214](https://github.com/hardwood-hq/hardwood/issues/2214))
+- `PqMap`'s `containsKey`, `getValue` and `getRawValue` take an `Object` key in place of their `String` and `byte[]` overloads; calls compile unchanged, but code compiled against an earlier release needs recompiling ([#2166](https://github.com/hardwood-hq/hardwood/issues/2166))
+- An exception thrown by an `S3CredentialsProvider` is retried and then fails the read or write with an `IOException` ([#2175](https://github.com/hardwood-hq/hardwood/issues/2175))
+- A `null` argument the API rejects throws `NullPointerException`, where some methods threw `IllegalArgumentException` ([#2174](https://github.com/hardwood-hq/hardwood/issues/2174))
+- Wrong-type accessor calls no longer throw the `IllegalStateException` some of them documented ([Type mismatches](reference/accessors.md#type-mismatches), [#2214](https://github.com/hardwood-hq/hardwood/issues/2214))
+- `ColumnReader.getDictionaryIds()` and `getBinaryDictionary()` return `null` for a `FLOAT16` column ([#2210](https://github.com/hardwood-hq/hardwood/issues/2210))
 
 **Bug fixes:**
 
 - `PqMap.Entry`'s leaf value accessors on a map whose values are a group fail instead of returning the group's first leaf, as `getLongValue()` and `getBinaryValue()` did, or `null` where that leaf was null, as the logical value accessors did ([#2219](https://github.com/hardwood-hq/hardwood/issues/2219))
+- A write whose column chunk encode runs out of heap fails instead of hanging ([#2218](https://github.com/hardwood-hq/hardwood/issues/2218))
+- A writer whose `rowGroupBufferTargetBytes` is far above what `rowGroupTargetRows` fills, such as `Long.MAX_VALUE`, no longer sizes its column buffers from the byte target ([#2224](https://github.com/hardwood-hq/hardwood/issues/2224))
+- A truncated `INT64` `DELTA_BINARY_PACKED` page fails with the byte count of the miniblock it ends in instead of the whole block's ([#2238](https://github.com/hardwood-hq/hardwood/issues/2238))
+
+**Security:**
+
+- `hardwood-bom` manages zstd-jni 1.6.0-2, which fixes the advisories published against 1.6.0-1, and the CLI ships it; Hardwood's own use of zstd-jni reaches none of the affected code ([#2244](https://github.com/hardwood-hq/hardwood/issues/2244))
 
 **Changes to 1.1 preview API:**
 
-- A `null` argument to the writer API throws `NullPointerException` instead of `IllegalArgumentException`: the `FileSchema` builders, `WriterConfig.Builder`, `ParquetFileWriter.keyValueMetadata(...)` and `createdBy(...)`, `Compression.of(...)`, the `ColumnBatch` setters, a `null` field name given to the row writer's setters, `ListBuilder`'s bulk appends, `SortingColumn` and `RowWriteResult.Rejected`; so do `LogicalType.time(...)` and `timestamp(...)` for a `null` unit ([#2174](https://github.com/hardwood-hq/hardwood/issues/2174))
+- A `null` argument to the writer API throws `NullPointerException` instead of `IllegalArgumentException` ([#2174](https://github.com/hardwood-hq/hardwood/issues/2174))
+
+See the [1.1.0.Final milestone](https://github.com/hardwood-hq/hardwood/milestone/5?closed=1) on GitHub for the full list of resolved issues.
+
+Thank you to all contributors to this release: [Gunnar Morling](https://github.com/gunnarmorling), [Mingjie Zhao](https://github.com/ZhaoMJ).
 
 ### 1.1.0.CR2 (2026-12-15)
 
