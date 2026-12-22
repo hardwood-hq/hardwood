@@ -16,6 +16,7 @@ Available as a Java library and a command-line tool._
 
 !!! news "What's new"
 
+    - **2026-12-22** — [Hardwood 1.1](https://www.morling.dev/blog/now-it-writes-too-hardwood-1-1/): Parquet write support, faster reads and smarter filtering, vector columns
     - **2026-12-16** — [Hardwood 1.1.0.CR2](https://www.morling.dev/blog/vector-columns-faster-nested-reads-hardwood-1-1-0-cr2/): vector columns, more concise writer schemas, faster nested reads
     - **2026-11-24** — [Hardwood 1.1.0.CR1](https://www.morling.dev/blog/s3-writes-parallel-encoding-alp-hardwood-1-1-0-cr1/): writing to S3, parallel encoding, ALP, a rewritten read engine
     - **2026-10-12** — [Hardwood 1.1.0.Beta2](https://www.morling.dev/blog/row-group-control-faster-s3-reads-footer-caching-hardwood-1-1-0-beta2/): row group control in the writer, faster S3 reads, footer caching
