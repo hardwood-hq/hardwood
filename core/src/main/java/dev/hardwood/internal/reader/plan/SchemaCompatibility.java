@@ -269,14 +269,18 @@ public final class SchemaCompatibility {
                             + ": expected " + refRep + " but found " + fileRep);
         }
 
-        // The FLBA width drives every decode of the column's bytes.
-        Integer refLength = refColumn.typeLength();
-        Integer fileLength = fileColumn.typeLength();
-        if (!Objects.equals(refLength, fileLength)) {
-            throw new SchemaIncompatibleException(
-                    ExceptionContext.filePrefix(inputFile.name())
-                            + "Column '" + refColumn.fieldPath() + "' has incompatible type length"
-                            + ": expected " + refLength + " but found " + fileLength);
+        // The FLBA width drives every decode of the column's bytes. On any other physical type
+        // the field is only a maximum bit-length hint, which no decoder reads, so files that
+        // differ in it stay readable.
+        if (refType == PhysicalType.FIXED_LEN_BYTE_ARRAY) {
+            Integer refLength = refColumn.typeLength();
+            Integer fileLength = fileColumn.typeLength();
+            if (!Objects.equals(refLength, fileLength)) {
+                throw new SchemaIncompatibleException(
+                        ExceptionContext.filePrefix(inputFile.name())
+                                + "Column '" + refColumn.fieldPath() + "' has incompatible type length"
+                                + ": expected " + refLength + " but found " + fileLength);
+            }
         }
 
         // The leaf's own repetition type matching does not imply its ancestors' do,
