@@ -86,36 +86,23 @@ Alternatively, [install the Hardwood CLI](getting-started.md#command-line-tool) 
 
 ## Status and Limitations
 
-The row-oriented APIs, `RowReader` for reading and `RowWriter` for writing, are stable and suitable for production use.
-The column-oriented APIs are annotated [`@Experimental`](reference/compatibility.md#experimental-api), so their shape may still change: `ColumnReader` and `ColumnReaders` with their builders and types such as `Validity` and `LayerKind`, and `ColumnWriter` with its `ColumnBatch` (see [Choosing a Writer](how-to/index.md#choosing-a-writer)).
-Footer caching through a `MetadataSource`, `getRowGroupIndexes(...)`, and extending `AbstractOutputFile` for custom destinations are `@Experimental` as well.
+The row-oriented APIs, `RowReader` and `RowWriter`, are stable and suitable for production use.
+The column-oriented APIs, `ColumnReader` and `ColumnWriter`, and a few newer extension points are [`@Experimental`](reference/compatibility.md#experimental-api): their shape may still change.
 
-Writing targets local files through `OutputFile.of(Path)`, the heap through `OutputFile.inMemory()`, and S3 through `S3Source.outputFile(...)` ([S3 writing](reference/s3.md#writing)).
-Reads have no file-size ceiling, but a column chunk read without an OffsetIndex is capped at 2 GB, and some backends carry their own limits; see [Limits](reference/reader.md#limits).
+Files are read from and written to local disk, memory and S3.
+Reads have no file-size ceiling, though some setups have a 2 GB cap; see [Limits](reference/reader.md#limits).
 
 ## Roadmap
-
-1.1, in its release candidate phase:
-
-- **Write support**: `RowWriter` and `ColumnWriter` over nested structs, lists and maps, with the types, encodings and codecs listed in [Format Support](reference/format-support.md), statistics, page indexes and Bloom filters, written to local files, memory or S3, with column chunks encoded in parallel. ([#9](https://github.com/hardwood-hq/hardwood/issues/9))
-- **Substantially improved read performance**: a rebuilt read engine that decodes every column on the context's pool, structs read without nested record assembly, and dictionary-encoded batches on `ColumnReader`.
-- **Remote reads with fewer requests**: a file's footer and page index fetched with the request that opens it, later files of a multi-file read opened ahead, and parsed footers reused across readers through a `MetadataSource`.
-- **More predicate pushdown**: row groups skipped by Bloom filters and dictionary pages, predicates on dictionary-encoded columns evaluated once per dictionary entry, and null tests on struct, `LIST` and `MAP` groups.
-- **A reworked exception model**: a corrupt file raises `ParquetReadException`, and a read failure names the file and, where it has them, the row group and column it occurred in.
-- **Hardened reads of untrusted files**: a size, count or length a file's bytes cannot back fails the read before anything is allocated from it. ([#610](https://github.com/hardwood-hq/hardwood/issues/610))
-- **New format features**: the `ALP` encoding, read and written, `TIMESTAMP` over `FIXED_LEN_BYTE_ARRAY(12)`, and the `FILE` logical type.
 
 Planned for 1.2:
 
 - **Parquet Modular Encryption**: read files encrypted under the [Modular Encryption spec](https://github.com/apache/parquet-format/blob/master/Encryption.md). ([#128](https://github.com/hardwood-hq/hardwood/issues/128))
-- **Bounded read memory**: a heap quota per `HardwoodContext`, shared by the reads using it. ([#1859](https://github.com/hardwood-hq/hardwood/issues/1859))
-- **Copying and rewriting files**: copy a file through the column and row APIs without a hand-written bridge, and rewrite or merge files by copying unchanged row groups. ([#1291](https://github.com/hardwood-hq/hardwood/issues/1291))
-- **Complete Variant support**: writing Variant columns, and predicate pushdown and projection on shredded Variant paths. ([#1488](https://github.com/hardwood-hq/hardwood/issues/1488))
 - **Stable `ColumnReader` API**: move columnar access out of `@Experimental`. ([#522](https://github.com/hardwood-hq/hardwood/issues/522))
+- **Complete Variant support**: writing Variant columns, and predicate pushdown and projection on shredded Variant paths. ([#1488](https://github.com/hardwood-hq/hardwood/issues/1488))
+- **Apache Flink format**: a `hardwood-flink` module that reads Parquet files in Flink jobs. ([#2237](https://github.com/hardwood-hq/hardwood/issues/2237))
+- **Copying and rewriting files**: copy a file through the column and row APIs without a hand-written bridge, and rewrite or merge files by copying unchanged row groups. ([#1291](https://github.com/hardwood-hq/hardwood/issues/1291))
 
-Planned for a later release:
-
-- **Apache Arrow interop**: `ColumnReader` output as Arrow `FieldVector` / `VectorSchemaRoot`. ([#153](https://github.com/hardwood-hq/hardwood/issues/153))
+Potential further ideas for this or future releases include a heap quota per `HardwoodContext`, shared by the reads using it ([#1859](https://github.com/hardwood-hq/hardwood/issues/1859)), `ColumnReader` output as Apache Arrow `FieldVector` / `VectorSchemaRoot` ([#153](https://github.com/hardwood-hq/hardwood/issues/153)), and a `hardwood-iceberg` module that reads Apache Iceberg tables ([#1882](https://github.com/hardwood-hq/hardwood/issues/1882)).
 
 See the [GitHub milestones](https://github.com/hardwood-hq/hardwood/milestones) for the issues of past and upcoming releases, and [Format Support](reference/format-support.md) for the parts of the Parquet format Hardwood reads and writes.
 
