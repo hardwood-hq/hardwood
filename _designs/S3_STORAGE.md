@@ -39,8 +39,8 @@ Every protocol request goes through `S3Api` (`dev.hardwood.s3.internal`): creden
 | `pathStyle` | `false` | Selects path-style addressing (below). |
 | `credentials` | none | An `S3CredentialsProvider`, or static `S3Credentials` wrapped as one. Required unless `anonymous` is set; `build()` throws otherwise. |
 | `anonymous` | off | `true` sends every request unsigned. Mutually exclusive with `credentials`; `build()` throws when both are set. |
-| `connectTimeout` | 10 s | Applied to the `HttpClient` the source builds; ignored with a caller-supplied client. |
-| `requestTimeout` | 30 s | Per HTTP request, applied by `S3Api` to every request: up to the response headers, and then between bytes of the body (see [Errors and retries](#errors-and-retries)). |
+| `connectTimeout` | 10 s | Applied to the `HttpClient` the source builds; ignored with a caller-supplied client. Zero and negative durations are rejected by the setter. |
+| `requestTimeout` | 30 s | Per HTTP request, applied by `S3Api` to every request: up to the response headers, and then between bytes of the body (see [Errors and retries](#errors-and-retries)). Zero and negative durations are rejected by the setter. |
 | `maxRetries` | 3 | Retries per request, reads and writes alike (see [Errors and retries](#errors-and-retries)); negative values are rejected. |
 | `httpClient` | built by the source | A caller-supplied client is never closed by the source. |
 | `rangeBacking` | `NONE` | Range cache mode for every file from this source (see [Range backing](#range-backing)). |

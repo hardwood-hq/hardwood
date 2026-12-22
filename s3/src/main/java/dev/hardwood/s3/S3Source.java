@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
+import dev.hardwood.internal.http.HttpRangeClient;
 import dev.hardwood.s3.internal.S3Api;
 
 /// A configured connection to an S3-compatible object store, the source of the files read
@@ -239,17 +240,21 @@ public final class S3Source implements Closeable {
         }
 
         /// Sets the connect timeout for the HTTP client (default 10 seconds).
+        ///
+        /// @throws IllegalArgumentException if `connectTimeout` is zero or negative
         public Builder connectTimeout(Duration connectTimeout) {
-            this.connectTimeout = Objects.requireNonNull(connectTimeout, "connectTimeout must not be null");
+            this.connectTimeout = HttpRangeClient.requirePositive(connectTimeout, "connectTimeout");
             return this;
         }
 
         /// Sets the per-request timeout for individual HTTP requests (default 30 seconds). It bounds
         /// the time until a response's headers arrive, and then each gap between bytes of its body:
-        /// a body that stops sending bytes fails after one to two timeouts, and its request is
-        /// retried like a network error.
+        /// a body that stops sending bytes can take up to twice this time to fail, and its request
+        /// is retried like a network error.
+        ///
+        /// @throws IllegalArgumentException if `requestTimeout` is zero or negative
         public Builder requestTimeout(Duration requestTimeout) {
-            this.requestTimeout = Objects.requireNonNull(requestTimeout, "requestTimeout must not be null");
+            this.requestTimeout = HttpRangeClient.requirePositive(requestTimeout, "requestTimeout");
             return this;
         }
 
