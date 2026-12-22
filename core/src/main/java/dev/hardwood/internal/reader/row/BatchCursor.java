@@ -269,8 +269,8 @@ public final class BatchCursor implements Closeable {
     /// those the filter matches, less those the cursor's drop and limit leave out ([#trim]). A
     /// cursor that does not serve its selection in place compacts the payload column batches to
     /// it, and one that does first hands the previous batch's column batches back to their
-    /// exchanges. A filter-only column is not advanced in a batch statistics proved; it keeps an
-    /// earlier batch's column batch, or none in place, which nothing reads: the selection answers
+    /// exchanges. A filter-only column is not advanced in a batch statistics proved; a nested
+    /// one keeps an earlier batch's column batch in a column read, any other holds none. Nothing reads it: the selection answers
     /// the batch from the first column, a payload column. A batch that returns no record is
     /// passed over and the cursor advances again, so a batch the cursor holds always returns a
     /// record.
@@ -299,9 +299,26 @@ public final class BatchCursor implements Closeable {
                 return false;
             }
             recordCount = trim(decodedCount, engine == null ? -1 : select(decodedCount));
+            if (!inPlace) {
+                recycleUnseen(recordCount);
+            }
         }
         hasBatch = true;
         return true;
+    }
+
+    /// Hands back the flat column batches of a column read's batch that no reader sees: those
+    /// compacted into copies, the filter-only ones, and every one of a batch that returns no
+    /// record. Runs once the batch is trimmed, since the selection can be a column batch's own
+    /// `matches`.
+    private void recycleUnseen(int recordCount) {
+        for (int i = 0; i < cursors.length; i++) {
+            ColumnCursor cursor = cursors[i];
+            cursor.recycleOriginal();
+            if ((i >= payloadCount || recordCount == 0) && cursor.flatBatch() != null) {
+                cursor.recycle();
+            }
+        }
     }
 
     /// Computes the selection from the decoded (pre-compaction) column batches, before [#trim]
@@ -386,7 +403,7 @@ public final class BatchCursor implements Closeable {
             compaction.compact(nested, kept, count, words);
         }
         else {
-            compaction.compact(batch.flatBatch(column), kept, count, words);
+            cursors[column].replace(compaction.compact(batch.flatBatch(column), kept, count, words));
         }
     }
 

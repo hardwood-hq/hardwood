@@ -117,6 +117,23 @@ class BatchExchangeTest {
         }
     }
 
+    /// A flat batch returned to a detaching exchange is the next one a cell takes, without the bytes
+    /// of its last fill.
+    @Test
+    void aDetachingExchangeHandsOutAReturnedFlatBatchWithoutItsBytes() {
+        BatchExchange exchange = BatchExchange.detachingFlat("c", 8);
+        FlatColumnBatch returned = (FlatColumnBatch) exchange.newBatch();
+        BinaryBatchValues values = new BinaryBatchValues(8);
+        values.addBuffer(new byte[16]);
+        returned.values = values;
+
+        exchange.recycle(returned);
+
+        assertThat(values.bufferCount()).as("buffers left, the empty one of nulls").isEqualTo(1);
+        assertThat(exchange.newBatch()).isSameAs(returned);
+        assertThat(exchange.newBatch()).isNotSameAs(returned);
+    }
+
     /// A recycling exchange's bounded ready queue refuses a batch without waiting when it is full,
     /// and the consumer's next take runs the room listener, in recycling mode as in detaching mode.
     @Test

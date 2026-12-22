@@ -94,7 +94,7 @@ public final class FlatCell extends BatchCell<FlatColumnBatch> {
         return segment;
     }
 
-    /// Takes the holder the cell fills from `exchange` (a returned one, in recycling mode, or a
+    /// Takes the holder the cell fills from `exchange` (a returned one, or a
     /// new one) and gives it a value array of at least [#capacity] values, and a level array as
     /// large to a column that keeps its definition levels, unless a task already did: a returned
     /// holder's arrays when they are large enough, new ones otherwise. Runs on the first task that reaches the cell; another that reaches it
