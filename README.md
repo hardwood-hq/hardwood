@@ -4,22 +4,19 @@
 
 # Hardwood
 
-_A reader and writer for the Apache Parquet file format, optimized for minimal dependencies and great performance.
-Available as a Java library and a [command-line tool](https://hardwood.dev/latest/reference/cli/)._
+_A lightweight Java reader and writer for the [Apache Parquet](https://parquet.apache.org/) file format.
+Available as a library for the JVM (Java 21 or newer) and as a self-contained [command-line tool](https://hardwood.dev/latest/reference/cli/)._
 
-Hardwood gives applications fast and efficient support for reading and writing Parquet, without pulling in Hadoop, Avro, or the wider [parquet-java](https://github.com/apache/parquet-java) dependency tree.
+Hardwood reads and writes Parquet without pulling in Hadoop, Avro, or the wider [parquet-java](https://github.com/apache/parquet-java) dependency tree.
 It is built to be:
 
-* **Light-weight**: Zero transitive dependencies beyond optional compression libraries (Snappy, ZSTD, LZ4, Brotli)
-* **Fast**: Hardwood aims to be the fastest Parquet reader and writer for the JVM — see the [benchmark history](https://hardwood.dev/hardwood-benchmark-results/) and [hardwood-benchmarks](https://github.com/hardwood-hq/hardwood-benchmarks)
-* **Complete**: Read and write support for flat and nested schemas, every logical type, every primitive type in current use, and the encodings and codecs in current use, with new format additions tracked as they land
-* **Scalable**: Hardwood is multi-threaded at the core, pages are decoded in parallel, with cross-file prefetching for multi-file reads
-* **Embeddable**: The Hardwood library can be used in GraalVM native binaries; WASM support coming soon ([preview](https://hardwood.dev/experiments/dive-web/))
-* **Agent-friendly**: Hardwood's CLI comes with a skill which lets your agents inspect and analyse Parquet files
-* **Compatible**: Supports all Parquet files which the canonical `parquet-java` library supports, and a [drop-in shim module](https://hardwood.dev/latest/how-to/compat/) eases migration from it, with documented divergences where Hardwood applies stricter semantics (e.g. SQL three-valued `notEq`)
+* **Light-weight**: No mandatory dependencies, only optional compression libraries (Snappy, ZSTD, LZ4, Brotli); works in GraalVM native binaries
+* **Fast**: Decodes pages and encodes column chunks in parallel, aiming to be the fastest Parquet reader and writer for the JVM ([benchmarks](https://hardwood.dev/hardwood-benchmark-results/))
+* **Complete**: Reads and writes flat and nested schemas, with the types, encodings and codecs in current use (writing `VARIANT` is planned for 1.2); see [Format Support](https://hardwood.dev/latest/reference/format-support/)
+* **Cloud-ready**: Reads from and writes to [S3](https://hardwood.dev/latest/reference/s3/) without Hadoop, fetching only the row groups and pages a query needs
+* **Compatible**: A [drop-in shim](https://hardwood.dev/latest/how-to/compat/) eases migration of `parquet-java` readers
 
-Besides the core library, Hardwood provides a ready-to-use CLI for inspecting and analysing Parquet files,
-including an interactive TUI for exploring a file's schema, row groups, pages, and data.
+The [CLI](https://hardwood.dev/latest/reference/cli/) inspects and analyses Parquet files, with an interactive TUI for exploring a file's schema, row groups, pages, and data ([try it in the browser](https://hardwood.dev/experiments/dive-web/)). It comes with a skill for AI coding agents.
 
 Latest version: 1.1.0.Final, 2026-12-22
 
@@ -58,7 +55,7 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
 }
 ```
 
-And here's how you [write a file](https://hardwood.dev/dev/how-to/write-row-by-row/):
+And here's how you [write a file](https://hardwood.dev/latest/how-to/write-row-by-row/):
 
 ```java
 import dev.hardwood.OutputFile;
@@ -79,11 +76,13 @@ try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(path), sc
 
 See the [Getting Started](https://hardwood.dev/latest/getting-started/) guide for detailed setup instructions.
 
-## Limitations
+## Status and Limitations
 
-- **Local files** (memory-mapped via `InputFile.of(Path)`) may be arbitrarily large; each individual column chunk must be at most 2 GB of compressed data.
-- **In-memory** (`InputFile.of(ByteBuffer)`) and **object-store** sources are limited to 2 GB per file. Split larger datasets across multiple files and read them with `Hardwood.openAll(...)` or `ParquetFileReader.openAll(...)`.
-- **Writing** is under active development as of Hardwood 1.1, and is documented in the [development docs](https://hardwood.dev/dev/) until 1.1 is released. It targets local files, memory and S3.
+The row-oriented APIs, `RowReader` and `RowWriter`, are stable and suitable for production use.
+The column-oriented APIs, `ColumnReader` and `ColumnWriter`, and a few newer extension points are [`@Experimental`](https://hardwood.dev/latest/reference/compatibility/#experimental-api): their shape may still change.
+
+Files are read from and written to local disk, memory and S3.
+Reads have no file-size ceiling, though some setups have a 2 GB cap; see [Limits](https://hardwood.dev/latest/reference/reader/#limits).
 
 ---
 
@@ -118,7 +117,7 @@ Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for the full g
 
 LLM-assisted contributions are welcome, but vibe coding — accepting AI-generated changes without understanding them — is not. The aspiration is a high-quality, maintainable, performant, safe codebase.
 
-See [Format Support](https://hardwood.dev/dev/reference/format-support/) for the parts of the Parquet format Hardwood reads and writes, and the [roadmap](https://hardwood.dev/dev/#roadmap) for planned features.
+See [Format Support](https://hardwood.dev/latest/reference/format-support/) for the parts of the Parquet format Hardwood reads and writes, and the [roadmap](https://hardwood.dev/dev/#roadmap) for planned features.
 
 ---
 
