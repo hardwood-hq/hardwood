@@ -27,6 +27,7 @@ import org.apache.flink.table.data.columnar.vector.writable.WritableColumnVector
 import org.apache.flink.table.types.logical.LogicalType;
 
 import dev.hardwood.Validity;
+import dev.hardwood.internal.BackedValidity;
 import dev.hardwood.metadata.LogicalType.DecimalType;
 import dev.hardwood.metadata.LogicalType.TimeType;
 import dev.hardwood.metadata.LogicalType.TimestampType;
@@ -444,9 +445,34 @@ final class Leaf {
         if (!nulls.hasNulls()) {
             return;
         }
+        if (base == 0 && nulls instanceof BackedValidity backed) {
+            setNulls(dst, count, backed.words());
+            return;
+        }
         int end = base + count;
         for (int i = nulls.nextNull(base, end); i >= 0; i = nulls.nextNull(i + 1, end)) {
             dst.setNullAt(i - base);
+        }
+    }
+
+    /// Marks the nulls among the first `count` values whose presence bits `present` holds, a
+    /// word at a time: a word of nulls in one call, a word of some nulls by each null's bit.
+    private static void setNulls(WritableColumnVector dst, int count, long[] present) {
+        int words = (count + 63) >>> 6;
+        for (int w = 0; w < words; w++) {
+            int bits = Math.min(64, count - (w << 6));
+            long absent = ~present[w];
+            if (bits < 64) {
+                absent &= (1L << bits) - 1;
+            }
+            if (absent == -1L) {
+                dst.setNulls(w << 6, 64);
+                continue;
+            }
+            while (absent != 0) {
+                dst.setNullAt((w << 6) + Long.numberOfTrailingZeros(absent));
+                absent &= absent - 1;
+            }
         }
     }
 }
