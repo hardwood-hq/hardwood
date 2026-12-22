@@ -11,33 +11,29 @@
 -->
 # Hardwood
 
-_A modern lightweight Java reader and writer for the [Apache Parquet](https://parquet.apache.org/) file format.
-Available as a Java library and a command-line tool._
+_A lightweight Java reader and writer for the [Apache Parquet](https://parquet.apache.org/) file format.
+Available as a library for the JVM (Java 21 or newer) and as a self-contained command-line tool._
 
 !!! news "What's new"
 
     - **2026-12-22** — [Hardwood 1.1](https://www.morling.dev/blog/now-it-writes-too-hardwood-1-1/): Parquet write support, faster reads and smarter filtering, vector columns
-    - **2026-12-16** — [Hardwood 1.1.0.CR2](https://www.morling.dev/blog/vector-columns-faster-nested-reads-hardwood-1-1-0-cr2/): vector columns, more concise writer schemas, faster nested reads
-    - **2026-11-24** — [Hardwood 1.1.0.CR1](https://www.morling.dev/blog/s3-writes-parallel-encoding-alp-hardwood-1-1-0-cr1/): writing to S3, parallel encoding, ALP, a rewritten read engine
-    - **2026-10-12** — [Hardwood 1.1.0.Beta2](https://www.morling.dev/blog/row-group-control-faster-s3-reads-footer-caching-hardwood-1-1-0-beta2/): row group control in the writer, faster S3 reads, footer caching
-    - **2026-08-31** — [Hardwood 1.1.0.Beta1](https://www.morling.dev/blog/parquet-file-write-support-bloom-filters-improved-performance-hardwood-1-1-0-beta1/): Parquet write support, Bloom filter pruning, faster reads
     - **2026-06-25** — [Hardwood 1.0](https://www.morling.dev/blog/hardwood-1-0-fast-lightweight-apache-parquet-reader-for-the-jvm/): the release announcement and the story behind the project
     - **2026-06-01** — [Confluent Developer Podcast, Ep. 31](https://www.youtube.com/watch?v=9Ov0Cn_ArHE): Gunnar Morling on building a new Parquet parser with AI
 
+    See the [release notes](release-notes.md) for all releases, previews included.
+
 ## Why Hardwood
 
-Hardwood gives applications fast and efficient support for reading and writing Parquet, without pulling in Hadoop, Avro, or the wider [parquet-java](https://github.com/apache/parquet-java) dependency tree.
+Hardwood reads and writes Parquet without pulling in Hadoop, Avro, or the wider [parquet-java](https://github.com/apache/parquet-java) dependency tree.
 It is built to be:
 
-* **Light-weight**: Zero transitive dependencies beyond optional compression libraries (Snappy, ZSTD, LZ4, Brotli)
-* **Fast**: Hardwood aims to be the fastest Parquet reader and writer for the JVM ([1.0 read benchmarks](https://www.morling.dev/blog/hardwood-1-0-fast-lightweight-apache-parquet-reader-for-the-jvm/#_performance))
-* **Complete**: Read and write support for flat and nested schemas, every logical type, every primitive type in current use, and the encodings and codecs in current use, with new format additions tracked as they land
-* **Scalable**: Hardwood is multi-threaded at the core, pages are decoded in parallel, with cross-file prefetching for multi-file reads
-* **Embeddable**: The Hardwood library can be used in GraalVM native binaries; a WASM build of `dive` runs in the browser as a [preview](/experiments/dive-web/)
-* **Agent-friendly**: Hardwood's CLI comes with a skill which lets your agents inspect and analyse Parquet files
-* **Compatible**: A [drop-in shim module](how-to/compat.md) facilitates migration from `parquet-java`, with documented divergences where Hardwood applies stricter semantics (e.g. SQL three-valued `notEq`)
+* **Light-weight**: No mandatory dependencies, only optional compression libraries (Snappy, ZSTD, LZ4, Brotli); works in GraalVM native binaries
+* **Fast**: Decodes pages and encodes column chunks in parallel, aiming to be the fastest Parquet reader and writer for the JVM ([benchmarks](https://hardwood.dev/hardwood-benchmark-results/))
+* **Complete**: Reads and writes flat and nested schemas, with the types, encodings and codecs in current use (writing `VARIANT` is planned for 1.2); see [Format Support](reference/format-support.md)
+* **Cloud-ready**: Reads from and writes to [S3](reference/s3.md) without Hadoop, fetching only the row groups and pages a query needs
+* **Compatible**: A [drop-in shim](how-to/compat.md) eases migration of `parquet-java` readers
 
-The [CLI](reference/cli.md) inspects and analyses Parquet files and includes an interactive TUI for exploring a file's schema, row groups, pages, and data.
+The [CLI](reference/cli.md) inspects and analyses Parquet files, with an interactive TUI for exploring a file's schema, row groups, pages, and data ([try it in the browser](/experiments/dive-web/)). It comes with a skill for AI coding agents.
 
 ## Quick Example
 
