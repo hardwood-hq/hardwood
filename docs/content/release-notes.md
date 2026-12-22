@@ -31,6 +31,7 @@ Code written against 1.0 may need changes in these places. The **Breaking Change
 
 ### 1.1.0.Final (2026-12-22)
 
+[Announcement blog post](https://www.morling.dev/blog/now-it-writes-too-hardwood-1-1/) ·
 [API changes](/api-changes/1.1.0.Final/) ·
 [API changes since 1.0](/api-changes/1.1.0.Final/since-1.0/)
 
