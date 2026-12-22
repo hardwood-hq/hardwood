@@ -42,6 +42,7 @@ flowchart LR
 
     subgraph consumers["Consumers"]
         AVRO_BINDING
+        FLINK_FORMAT
         CLI_VALUE_RENDERING
         CLI_LOGGING
         DIVE_ARCHITECTURE
@@ -66,6 +67,7 @@ flowchart LR
     PREDICATE_MODEL --> STATISTICS_PRUNING
     RECORD_FILTERING -. runs inside .-> READ_PIPELINE
     ROW_READER --> AVRO_BINDING
+    COLUMN_READER --> FLINK_FORMAT
     ROW_READER --> CLI_VALUE_RENDERING
     FILE_METADATA --> DIVE_ARCHITECTURE
     ROW_READER --> DIVE_ARCHITECTURE
@@ -86,6 +88,7 @@ flowchart LR
 | Threading | [THREADING.md](_designs/THREADING.md) (which thread runs a read's and a writer's work: the context's pool, virtual threads for I/O, contexts of zero threads) |
 | Writer | [WRITER.md](_designs/WRITER.md) (write model, row-group lifecycle, memory), [WRITER_INPUT.md](_designs/WRITER_INPUT.md) (schema builder, `ColumnBatch`, shredding, `RowWriter`), [WRITER_ENCODING.md](_designs/WRITER_ENCODING.md) (page layout, dictionary selection, codecs, statistics), [WRITER_VALIDATION.md](_designs/WRITER_VALIDATION.md) (interop gate) |
 | Types | [LOGICAL_TYPES.md](_designs/LOGICAL_TYPES.md) (annotations, timestamps, Variant, geospatial), [AVRO_BINDING.md](_designs/AVRO_BINDING.md) (`hardwood-avro`) |
+| Integrations | [FLINK_FORMAT.md](_designs/FLINK_FORMAT.md) (`hardwood-flink`) |
 | CLI | [DIVE_ARCHITECTURE.md](_designs/DIVE_ARCHITECTURE.md), [DIVE_UI_RULES.md](_designs/DIVE_UI_RULES.md), [CLI_VALUE_RENDERING.md](_designs/CLI_VALUE_RENDERING.md), [CLI_LOGGING.md](_designs/CLI_LOGGING.md) (stdout, stderr and log records) |
 | Project | [DOCUMENTATION.md](_designs/DOCUMENTATION.md), [BUILD_INFRASTRUCTURE.md](_designs/BUILD_INFRASTRUCTURE.md), [TESTING.md](TESTING.md), [PERFORMANCE.md](PERFORMANCE.md), [NATIVE_BUILD.md](NATIVE_BUILD.md), [FORMAT_COVERAGE.md](FORMAT_COVERAGE.md) |
 
@@ -116,6 +119,7 @@ Each read, a `ReadEngine`, is built from parts that each own their state, under 
 | `s3` | Reading from and writing to S3-compatible object storage |
 | `aws-auth` | Bridges the AWS SDK credential chain to Hardwood's credential types |
 | `avro` | Reading rows as Avro `GenericRecord`s |
+| `flink` | The Apache Flink Parquet format `hardwood-parquet` |
 | `cli` | The `hardwood` command-line tool, including the `dive` TUI |
 | `parquet-java-compat` | parquet-java API compatibility layer without parquet-java or Hadoop dependencies |
 | `integration-test` | Tests of `hardwood-core` consumed as a packaged dependency, on the Java 21 baseline |

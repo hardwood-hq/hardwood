@@ -71,6 +71,12 @@
         <artifactId>log4j-slf4j2-impl</artifactId>
         <version>2.26.1</version>
       </dependency>
+      <!-- The binding for SLF4J 1.x, which Flink logs through -->
+      <dependency>
+        <groupId>org.apache.logging.log4j</groupId>
+        <artifactId>log4j-slf4j-impl</artifactId>
+        <version>2.26.1</version>
+      </dependency>
 
       <!-- Parquet reference implementation -->
       <dependency>

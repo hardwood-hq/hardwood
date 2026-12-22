@@ -157,11 +157,11 @@ jobs:
 
       - name: 'Build the dependencies'
         id: deps
-        run: ./mvnw -ntp -B -Dquick install -pl :hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat -am
+        run: ./mvnw -ntp -B -Dquick install -pl :hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat,:hardwood-flink -am
 
-      - name: 'Build and install avro, parquet-testing-runner, s3, aws-auth, cli and parquet-java-compat'
+      - name: 'Build and install avro, parquet-testing-runner, s3, aws-auth, cli, parquet-java-compat and flink'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: ./mvnw -B -fae clean install -pl :hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat
+        run: ./mvnw -B -fae clean install -pl :hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat,:hardwood-flink
 
       - name: 'Compile predicate-audit'
         # The tool is in the reactor only under `-Ppredicate-audit`, and the `predicate-audit`
@@ -301,6 +301,12 @@ jobs:
         # installed on the runner does not change what this run exercises.
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: ./mvnw -B clean verify -pl :hardwood-integration-test
+
+      - name: 'Run the Flink S3A integration test (Java 21)'
+        # flink-s3-fs-hadoop of Flink 2.3 runs on Java 21 to 23 only, so the Java 25 build skips this test.
+        # The enforcer's Java 25 rule guards the multi-release JAR of core, which this module does not build.
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ./mvnw -B verify -pl :hardwood-flink -Denforcer.skip=true -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=FlinkHadoopS3IT
 
   # Verify the native CLI build on PRs
   native-build-check:

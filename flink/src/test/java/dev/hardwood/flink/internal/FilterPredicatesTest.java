@@ -1,0 +1,157 @@
+/*
+ *  SPDX-License-Identifier: Apache-2.0
+ *
+ *  Copyright The original authors
+ *
+ *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
+ */
+package dev.hardwood.flink.internal;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+
+import org.apache.flink.table.api.DataTypes;
+import org.apache.flink.table.expressions.CallExpression;
+import org.apache.flink.table.expressions.FieldReferenceExpression;
+import org.apache.flink.table.expressions.ResolvedExpression;
+import org.apache.flink.table.expressions.ValueLiteralExpression;
+import org.apache.flink.table.functions.BuiltInFunctionDefinition;
+import org.apache.flink.table.functions.BuiltInFunctionDefinitions;
+import org.apache.flink.table.types.DataType;
+import org.apache.flink.table.types.logical.RowType;
+import org.junit.jupiter.api.Test;
+
+import dev.hardwood.metadata.LogicalType;
+import dev.hardwood.metadata.LogicalType.TimeUnit;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.reader.FilterPredicate;
+import dev.hardwood.schema.FileSchema;
+import dev.hardwood.schema.SchemaNode.GroupNode;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Flink expressions to [Filter]s ([FilterExpressions]) to Hardwood predicates
+/// ([FilterPredicates]), against one file schema.
+class FilterPredicatesTest {
+
+    private static final GroupNode FILE = FileSchema.builder("t")
+            .primitive("i", PhysicalType.INT32, RepetitionType.OPTIONAL)
+            .primitive("d", PhysicalType.DOUBLE, RepetitionType.OPTIONAL)
+            .primitive("s", LogicalType.string(), RepetitionType.OPTIONAL)
+            .primitive("u", LogicalType.intType(32, false), RepetitionType.OPTIONAL)
+            .primitive("amount", LogicalType.decimal(10, 2), RepetitionType.OPTIONAL)
+            .primitive("ts", LogicalType.timestamp(false, TimeUnit.MICROS), RepetitionType.OPTIONAL)
+            .primitive("tsu", LogicalType.timestamp(true, TimeUnit.MILLIS), RepetitionType.OPTIONAL)
+            .build()
+            .getRootNode();
+
+    private static final RowType ROW = (RowType) DataTypes.ROW(
+            DataTypes.FIELD("i", DataTypes.INT()), DataTypes.FIELD("d", DataTypes.DOUBLE()),
+            DataTypes.FIELD("s", DataTypes.STRING()), DataTypes.FIELD("u", DataTypes.INT()),
+            DataTypes.FIELD("amount", DataTypes.DECIMAL(10, 2)), DataTypes.FIELD("ts", DataTypes.TIMESTAMP(6)),
+            DataTypes.FIELD("tsu", DataTypes.TIMESTAMP(3)), DataTypes.FIELD("absent", DataTypes.INT()))
+            .getLogicalType();
+
+    private static final LocalDateTime NOON = LocalDateTime.of(2025, 1, 1, 12, 0);
+
+    @Test
+    void comparesAFieldWithALiteralInEitherOrder() {
+        assertThat(predicate(call(BuiltInFunctionDefinitions.EQUALS, field("i", DataTypes.INT()), literal(5))))
+                .isEqualTo(FilterPredicate.eq("i", 5));
+        assertThat(predicate(call(BuiltInFunctionDefinitions.LESS_THAN, literal(5), field("i", DataTypes.INT()))))
+                .isEqualTo(FilterPredicate.gt("i", 5));
+    }
+
+    @Test
+    void dropsAComparisonOfACastField() {
+        ResolvedExpression cast = call(BuiltInFunctionDefinitions.CAST, field("i", DataTypes.INT()));
+        assertThat(FilterExpressions.convert(call(BuiltInFunctionDefinitions.EQUALS, cast, literal(5L)))).isEmpty();
+    }
+
+    @Test
+    void keepsTheConjunctsItCanExpress() {
+        List<ResolvedExpression> conjuncts = List.of(
+                call(BuiltInFunctionDefinitions.GREATER_THAN, field("i", DataTypes.INT()), literal(5)),
+                call(BuiltInFunctionDefinitions.LIKE, field("s", DataTypes.STRING()), literal("a%")),
+                call(BuiltInFunctionDefinitions.EQUALS, field("absent", DataTypes.INT()), literal(1)),
+                call(BuiltInFunctionDefinitions.EQUALS, field("u", DataTypes.INT()), literal(1)));
+        assertThat(FilterPredicates.toPredicate(FilterExpressions.convert(conjuncts), FILE, ROW, ZoneOffset.UTC))
+                .isEqualTo(FilterPredicate.gt("i", 5));
+    }
+
+    @Test
+    void dropsAnOrOrANotWithAnOperandItCannotExpress() {
+        ResolvedExpression known = call(BuiltInFunctionDefinitions.GREATER_THAN, field("i", DataTypes.INT()), literal(5));
+        ResolvedExpression unsigned = call(BuiltInFunctionDefinitions.EQUALS, field("u", DataTypes.INT()), literal(1));
+        assertThat(predicate(call(BuiltInFunctionDefinitions.OR, known, unsigned))).isNull();
+        assertThat(predicate(call(BuiltInFunctionDefinitions.NOT, call(BuiltInFunctionDefinitions.AND, known, unsigned)))).isNull();
+        assertThat(predicate(call(BuiltInFunctionDefinitions.NOT, known))).isEqualTo(FilterPredicate.not(FilterPredicate.gt("i", 5)));
+    }
+
+    @Test
+    void widensDoubleComparisonsToZeroAndNaN() {
+        assertThat(predicate(doubleComparison(BuiltInFunctionDefinitions.EQUALS, -0.0))).isEqualTo(FilterPredicate.in("d", 0.0, -0.0));
+        assertThat(predicate(doubleComparison(BuiltInFunctionDefinitions.LESS_THAN_OR_EQUAL, -0.0))).isEqualTo(FilterPredicate.ltEq("d", 0.0));
+        assertThat(predicate(doubleComparison(BuiltInFunctionDefinitions.GREATER_THAN, 0.0))).isEqualTo(FilterPredicate.gt("d", -0.0));
+        assertThat(predicate(doubleComparison(BuiltInFunctionDefinitions.NOT_EQUALS, Double.NaN))).isNull();
+        assertThat(predicate(call(BuiltInFunctionDefinitions.NOT, doubleComparison(BuiltInFunctionDefinitions.GREATER_THAN, 1.0)))).isNull();
+    }
+
+    @Test
+    void dropsAnEqualityTheColumnCannotStore() {
+        ResolvedExpression amount = field("amount", DataTypes.DECIMAL(10, 2));
+        assertThat(predicate(call(BuiltInFunctionDefinitions.EQUALS, amount, literal(new BigDecimal("12.505"))))).isNull();
+        assertThat(predicate(call(BuiltInFunctionDefinitions.LESS_THAN, amount, literal(new BigDecimal("12.505")))))
+                .isEqualTo(FilterPredicate.lt("amount", new BigDecimal("12.505")));
+        ResolvedExpression tsu = field("tsu", DataTypes.TIMESTAMP(3));
+        assertThat(predicate(call(BuiltInFunctionDefinitions.EQUALS, tsu, literal(NOON.plusNanos(500_000))))).isNull();
+    }
+
+    @Test
+    void shiftsTimestampsByTheProducedOffset() {
+        ZoneOffset plusTwo = ZoneOffset.ofHours(2);
+        ResolvedExpression ts = call(BuiltInFunctionDefinitions.GREATER_THAN_OR_EQUAL, field("ts", DataTypes.TIMESTAMP(6)), literal(NOON));
+        ResolvedExpression tsu = call(BuiltInFunctionDefinitions.LESS_THAN, field("tsu", DataTypes.TIMESTAMP(3)), literal(NOON));
+        assertThat(predicate(ts, plusTwo)).isEqualTo(FilterPredicate.gtEq("ts", NOON.minusHours(2)));
+        assertThat(predicate(tsu, plusTwo)).isEqualTo(FilterPredicate.lt("tsu", Instant.parse("2025-01-01T10:00:00Z")));
+        assertThat(predicate(ts, null)).isNull();
+    }
+
+    @Test
+    void producesTimestampsAtAFixedOffsetOnlyInZonesOfOne() {
+        assertThat(FilterPredicates.timestampOffset(true, ZoneId.of("Europe/Berlin"))).isEqualTo(ZoneOffset.UTC);
+        assertThat(FilterPredicates.timestampOffset(false, ZoneId.of("+02:00"))).isEqualTo(ZoneOffset.ofHours(2));
+        assertThat(FilterPredicates.timestampOffset(false, ZoneId.of("Europe/Berlin"))).isNull();
+    }
+
+    private static FilterPredicate predicate(ResolvedExpression expression) {
+        return predicate(expression, ZoneOffset.UTC);
+    }
+
+    private static FilterPredicate predicate(ResolvedExpression expression, ZoneOffset timestampOffset) {
+        Optional<Filter> filter = FilterExpressions.convert(expression);
+        return filter.isEmpty() ? null : FilterPredicates.toPredicate(List.of(filter.get()), FILE, ROW, timestampOffset);
+    }
+
+    private static ResolvedExpression doubleComparison(BuiltInFunctionDefinition comparison, double literal) {
+        return call(comparison, field("d", DataTypes.DOUBLE()), literal(literal));
+    }
+
+    private static FieldReferenceExpression field(String name, DataType type) {
+        return new FieldReferenceExpression(name, type, 0, 0);
+    }
+
+    private static ValueLiteralExpression literal(Object value) {
+        return new ValueLiteralExpression(value);
+    }
+
+    private static CallExpression call(BuiltInFunctionDefinition function, ResolvedExpression... args) {
+        return CallExpression.permanent(function, List.of(args), DataTypes.BOOLEAN());
+    }
+}

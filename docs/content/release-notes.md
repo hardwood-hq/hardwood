@@ -13,6 +13,15 @@
 
 See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for downloads and more information.
 
+## 1.2
+
+### 1.2.0 (unreleased)
+
+Highlights of this release:
+
+- New API
+    - Flink jobs read Parquet through the `hardwood-flink` module: the table format `hardwood-parquet` and a `BulkFormat` for `FileSource`, with filter pushdown and nesting to any depth ([Flink](how-to/flink.md), [#2237](https://github.com/hardwood-hq/hardwood/issues/2237))
+
 ## 1.1
 
 ### 1.1.0.Final (2026-12-22)
