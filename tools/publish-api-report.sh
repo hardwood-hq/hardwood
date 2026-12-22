@@ -26,6 +26,11 @@
 # regardless of which ref the repository is checked out at. A version with no
 # predecessor (the very first release) produces no report; the script prints a
 # notice and exits 0.
+#
+# The first Final of a minor or major line (<major>.<minor>.0.Final) gets a
+# second report, against the highest Final of the preceding line, staged as
+# <outputDir>/since-<major>.<minor>/index.html (e.g. 1.1.0.Final vs 1.0.1.Final
+# under since-1.0/), so users upgrading across lines have one page to read.
 
 set -euo pipefail
 
@@ -98,3 +103,23 @@ mkdir -p "$OUT"
 cp "$REPORT_DIR/api-report.html" "$OUT/index.html"
 
 echo "Staged report for /api-changes/$VERSION/ in $OUT"
+
+# The first Final of a line is also compared with the highest Final of the
+# preceding line: the releases before it in version order that are a Final of
+# another <major>.<minor>.
+if [[ "$VERSION" =~ ^([0-9]+\.[0-9]+)\.0\.Final$ ]]; then
+  LINE="${BASH_REMATCH[1]}"
+  PREV_FINAL="$(printf '%s\n' "$RELEASES" \
+    | awk -v v="$VERSION" '$0 == v { exit } { print }' \
+    | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.Final$' \
+    | awk -v l="$LINE." 'index($0, l) != 1' \
+    | tail -1 || true)"
+  if [ -n "$PREV_FINAL" ]; then
+    PREV_LINE="$(printf '%s' "$PREV_FINAL" | cut -d. -f1-2)"
+    echo "Generating line report: $VERSION vs $PREV_FINAL"
+    tools/api-report.sh "$PREV_FINAL" "$VERSION"
+    mkdir -p "$OUT/since-$PREV_LINE"
+    cp "$REPORT_DIR/api-report.html" "$OUT/since-$PREV_LINE/index.html"
+    echo "Staged report for /api-changes/$VERSION/since-$PREV_LINE/ in $OUT"
+  fi
+fi

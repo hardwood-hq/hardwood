@@ -138,6 +138,7 @@ The resulting URL space:
 | `/latest/`, `/<version>/`, `/dev/` | Prose docs |
 | `/api/latest/`, `/api/<version>/`, `/api/dev/` | JavaDoc |
 | `/api-changes/latest/`, `/api-changes/<version>/`, `/api-changes/dev/` | API change reports |
+| `/api-changes/<major>.<minor>.0.Final/since-<line>/` | API change report against the preceding line's highest Final |
 
 ## API change reports
 
@@ -147,6 +148,7 @@ Each report compares the public API of two builds of the four published library 
 |---|---|---|
 | `dev` | The local snapshot | The highest release |
 | Release `V` | Published JARs of `V` | Published JARs of the release immediately before `V` in version order |
+| First Final of a line, `<major>.<minor>.0.Final`, second report under `since-<line>/` | Published JARs of `V` | Published JARs of the highest Final of another line before `V` in version order |
 
 Release versions come from `v<maven-version>` git tags; `-docs` re-tags and the rolling `1.0-early-access` tag are excluded. Release branches are tagged as siblings of one another, so the predecessor is the version-order predecessor rather than a git ancestor: a bugfix release compares against its own line's prior release even when a newer line's pre-release was tagged in between. A version with no predecessor produces no report and the generator exits successfully.
 
