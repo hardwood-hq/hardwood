@@ -27,5 +27,8 @@ public enum CompressionCodec {
     /// Zstandard compression.
     ZSTD,
     /// LZ4 raw block compression (no Hadoop framing).
-    LZ4_RAW
+    LZ4_RAW,
+    /// Placeholder for a codec id found in metadata that this release does not recognize. The
+    /// metadata stays readable; decompressing a page of such a column fails.
+    UNKNOWN
 }

@@ -334,7 +334,7 @@ WriterConfig config = WriterConfig.builder()
         .build();
 ```
 
-`Compression.of(CompressionCodec)` returns a codec chosen at runtime at its default level. It refuses `LZ4` and `LZO` with `UnsupportedOperationException`: `LZ4` files are read but not written, and `LZO` files are neither read nor written. A missing library fails when the writer is created rather than mid-file.
+`Compression.of(CompressionCodec)` returns a codec chosen at runtime at its default level. It refuses `LZ4`, `LZO` and `UNKNOWN` with `UnsupportedOperationException`: `LZ4` files are read but not written, and `LZO` files are neither read nor written. A missing library fails when the writer is created rather than mid-file.
 
 ## Physical Types and Columnar Setters
 
@@ -595,7 +595,7 @@ Every other failure throws and fails the writer, as it does under `writeRow`: a 
 
 | Exception | When |
 |---|---|
-| `UnsupportedOperationException` | Something the format allows and the writer does not produce, such as a schema with no columns, an `INT96` column, the `LZ4` or `LZO` codec, or a [schema shape](#schema-shapes) outside what it writes. For a codec whose library is missing, the message names the dependency to add |
+| `UnsupportedOperationException` | Something the format allows and the writer does not produce, such as a schema with no columns, an `INT96` column, the `LZ4`, `LZO` or `UNKNOWN` codec, or a [schema shape](#schema-shapes) outside what it writes. For a codec whose library is missing, the message names the dependency to add |
 | `IllegalArgumentException` | The input does not fit the schema, the schema is one the format does not allow, or a configuration value lies outside what it accepts, such as a `MAP` key that is not `REQUIRED`, a `MAP` entry of more than two fields, a setter that does not fit the column's type, a column left unset or set twice, a value outside the range its annotation declares, a `REQUIRED` field a record leaves unset, a row out of the declared sort order, or a compression level outside the codec's range |
 | `IndexOutOfBoundsException` | A leaf-column index outside `[0, leaf column count)` on a `ColumnBatch` setter, or a field index outside `[0, getFieldCount())` on a `StructBuilder` setter |
 | `IllegalStateException` | A call the writer's state does not allow at that point, such as a write after `close()` or after the writer has failed, using both write APIs on one file, using a `ColumnBatch` after it has been submitted, or a `MapBuilder` call out of order ([Logical Types and Row Setters](#logical-types-and-row-setters)) |

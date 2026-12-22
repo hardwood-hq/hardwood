@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.thrift.ThriftCompactConstants.FieldType;
 import dev.hardwood.metadata.ColumnMetaData;
+import dev.hardwood.metadata.CompressionCodec;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -65,6 +66,27 @@ class ColumnMetaDataReaderTest {
         ColumnMetaData metaData = read(baseColumn().stop().build());
 
         assertThat(metaData.sizeStatistics()).isNull();
+    }
+
+    @Test
+    void mapsAnUnknownCompressionCodecToUnknown() throws IOException {
+        // Codec 99 is past the last codec this release knows; metadata still parses, and the
+        // page read path refuses the codec when it tries to decompress a page.
+        byte[] thrift = struct()
+                .field(1, FieldType.I32).i32(1)
+                .field(2, FieldType.LIST).i32List(0)
+                .field(3, FieldType.LIST).binaryList("col".getBytes(StandardCharsets.UTF_8))
+                .field(4, FieldType.I32).i32(99)
+                .field(5, FieldType.I64).i64(100)
+                .field(6, FieldType.I64).i64(1000)
+                .field(7, FieldType.I64).i64(900)
+                .field(9, FieldType.I64).i64(4)
+                .stop()
+                .build();
+
+        ColumnMetaData metaData = read(thrift);
+
+        assertThat(metaData.codec()).isEqualTo(CompressionCodec.UNKNOWN);
     }
 
     @Test

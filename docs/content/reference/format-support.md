@@ -61,6 +61,8 @@ The format specification marks `ALP` as Preview: its layout is final, and reader
 | `LZ4`, Hadoop-framed or as raw blocks (legacy) | Yes | No |
 | `LZO` | No | No |
 
+An unrecognized codec id in file metadata reads as `CompressionCodec.UNKNOWN`, so metadata-only commands (`hardwood info`, `hardwood schema`, `hardwood footer`) still read the file. Reading a page of such a column fails because this release has no decompressor for it.
+
 Codecs other than `UNCOMPRESSED` and `GZIP` need their library on the classpath; see [Compression Codecs](writer.md#compression-codecs).
 
 ## Pages

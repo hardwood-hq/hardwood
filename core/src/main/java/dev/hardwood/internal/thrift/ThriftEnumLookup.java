@@ -168,11 +168,14 @@ class ThriftEnumLookup {
         return PageType.UNKNOWN;
     }
 
+    /// Maps a Thrift `CompressionCodec` value, yielding [CompressionCodec#UNKNOWN] for one this
+    /// release does not recognize. Metadata stays readable; callers that must decompress a page
+    /// reject `UNKNOWN` themselves.
     static CompressionCodec compressionCodec(int value) {
         if (value >= 0 && value < COMPRESSION_CODECS.length) {
             return COMPRESSION_CODECS[value];
         }
-        throw new ParquetReadException("Unknown compression codec: " + value);
+        return CompressionCodec.UNKNOWN;
     }
 
     static int thriftValue(PageType type) {

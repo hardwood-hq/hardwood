@@ -30,8 +30,9 @@ import dev.hardwood.reader.ParquetReadException;
 ///   legacy formats, or one whose blocks write more than the format allows, can exceed it and fails.
 /// - `UNCOMPRESSED`: the stored bytes are the uncompressed ones, so the sizes are equal.
 ///
-/// `BROTLI` expands a few bytes further than a bound would usefully limit, and `LZO` is not read,
-/// so a page of theirs is bounded by the read's working-set limit alone.
+/// `BROTLI` expands a few bytes further than a bound would usefully limit, `LZO` is not read,
+/// and `UNKNOWN` stands for a codec this release does not recognize, so a page of theirs is
+/// bounded by the read's working-set limit alone.
 public final class CodecExpansion {
 
     /// Bytes a `SNAPPY` copy with a two-byte offset writes at most, from [#SNAPPY_COPY_BYTES].
@@ -61,7 +62,7 @@ public final class CodecExpansion {
             case LZ4, LZ4_RAW -> compressedBytes * LZ4_BYTES_PER_BYTE;
             case GZIP -> compressedBytes * DEFLATE_BYTES_PER_BYTE;
             case ZSTD -> compressedBytes * ZSTD_BYTES_PER_BYTE;
-            case BROTLI, LZO -> Long.MAX_VALUE;
+            case BROTLI, LZO, UNKNOWN -> Long.MAX_VALUE;
         };
     }
 

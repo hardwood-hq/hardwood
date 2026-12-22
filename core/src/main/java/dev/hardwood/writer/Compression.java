@@ -84,8 +84,9 @@ public sealed interface Compression permits Compression.Fixed, Compression.Level
     /// @return the compression
     /// @throws NullPointerException if `codec` is `null`
     /// @throws UnsupportedOperationException if `codec` is `LZ4`, whose Hadoop framing the format
-    ///         has deprecated in favour of `LZ4_RAW`, or `LZO`, which has no maintained JVM
-    ///         implementation; neither is written
+    ///         has deprecated in favour of `LZ4_RAW`, `LZO`, which has no maintained JVM
+    ///         implementation, or `UNKNOWN`, which stands for a codec this release does not
+    ///         recognize; none is written
     static Compression of(CompressionCodec codec) {
         if (codec == null) {
             throw new NullPointerException("codec must not be null");
@@ -97,7 +98,7 @@ public sealed interface Compression permits Compression.Fixed, Compression.Level
             case ZSTD -> zstd();
             case LZ4_RAW -> lz4Raw();
             case BROTLI -> brotli();
-            case LZ4, LZO -> throw CompressorFactory.refusal(codec);
+            case LZ4, LZO, UNKNOWN -> throw CompressorFactory.refusal(codec);
         };
     }
 
