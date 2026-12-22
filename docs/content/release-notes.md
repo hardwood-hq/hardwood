@@ -15,6 +15,20 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 ## 1.1
 
+### Upgrading from 1.0
+
+Code written against 1.0 may need changes in these places. The **Breaking Changes** of each release below list every incompatible change, and [API changes since 1.0](/api-changes/1.1.0.Final/since-1.0/) every signature.
+
+- **Projection order:** index-based accessors on `RowReader`, `PqStruct` and `ColumnReaders` follow the order in which `ColumnProjection.columns(...)` names the columns, instead of the schema order. Code that accesses projected columns by index can read a different column without an error; see [Index order](reference/query-controls.md#index-order) ([#1066](https://github.com/hardwood-hq/hardwood/issues/1066))
+- **Filter literals:** a literal must be a value the column's accessors return, such as a `String` for text columns only. Other literals fail when the reader is created; see [Predicate literals by column type](reference/query-controls.md#predicate-literals-by-column-type) ([#1198](https://github.com/hardwood-hq/hardwood/issues/1198))
+- **Exceptions:** a corrupt file raises the unchecked `ParquetReadException` instead of `IOException`, which signals transport failures only. The reader's build, iteration and close methods, such as `RowReader.hasNext()` and `next()`, declare `IOException`; see [Error Handling](reference/error-handling.md) ([#1104](https://github.com/hardwood-hq/hardwood/issues/1104))
+- **`PqList`:** `floats()` and `booleans()` return a `PqFloatList` and a `PqBooleanList` instead of a boxed `List`. `get(i)` returns the primitive, and `toArray()` a `float[]` or `boolean[]`; both throw `NullPointerException` on a null element ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
+- **`ColumnReader`** (`@Experimental`):
+    - The layer model replaces the raw `getDefinitionLevels()` and `getRepetitionLevels()` ([#9](https://github.com/hardwood-hq/hardwood/issues/9), [#749](https://github.com/hardwood-hq/hardwood/issues/749))
+    - `getBinaryValues()` returns a `BinaryValues` with each value's `buffer(i)`, `start(i)` and `end(i)`, instead of a `byte[]` with `getBinaryOffsets()` beside it ([#1578](https://github.com/hardwood-hq/hardwood/issues/1578))
+    - `Validity` is in the `dev.hardwood` package ([#9](https://github.com/hardwood-hq/hardwood/issues/9))
+    - A reader obtained from `ColumnReaders` advances only through `ColumnReaders.nextBatch()` ([#1336](https://github.com/hardwood-hq/hardwood/issues/1336))
+
 ### 1.1.0.Final (2026-12-22)
 
 [API changes](/api-changes/1.1.0.Final/) ·
