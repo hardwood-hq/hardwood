@@ -10,8 +10,8 @@ package dev.hardwood.internal.reader.batch;
 import java.util.Arrays;
 
 /// A flat column's batch: the column's values for one batch of the read's batch plan. The
-/// column's cell fills it and its exchange publishes it to the consumer, which reads from it; a
-/// recycling exchange reuses it.
+/// column's cell fills it and its exchange publishes it to the consumer, which reads from it; an
+/// exchange it is returned to gives it to a later cell.
 ///
 /// `validity` carries set-bit-= -present semantics: a set bit at position
 /// `i` means the leaf value at that position is present. Packed into

@@ -7,16 +7,39 @@
  */
 package dev.hardwood;
 
+import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Function;
+import java.util.function.LongPredicate;
+import java.util.stream.LongStream;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import com.sun.management.ThreadMXBean;
+
+import dev.hardwood.metadata.LogicalType;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.reader.BinaryDictionary;
 import dev.hardwood.reader.BinaryValues;
 import dev.hardwood.reader.ColumnReader;
+import dev.hardwood.reader.ColumnReaders;
+import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.schema.ColumnProjection;
+import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ParquetFileWriter;
+import dev.hardwood.writer.WriterConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -45,6 +68,9 @@ class ColumnReaderBatchArrayIdentityTest {
 
     private static final Path FILE =
             Paths.get("src/test/resources/batch_array_identity_test.parquet");
+    /// Three row groups of 100 rows, `id` and `value` from 1 to 300.
+    private static final Path FILTER_FILE =
+            Paths.get("src/test/resources/filter_pushdown_int.parquet");
 
     @Test
     void intArrayFreshPerBatch() throws Exception {
@@ -148,6 +174,187 @@ class ColumnReaderBatchArrayIdentityTest {
             // The retained batch-0 array is untouched by the advance.
             assertThat(batch0[0]).isEqualTo(10);
         }
+    }
+
+    /// A filtered read fills the arrays of the column batches no reader sees again. What it returned
+    /// for a batch keeps its contents until the read's end, for a filter that keeps some records of
+    /// every batch, every record of some batches, and none of others. `value` equals `id`, and
+    /// `label` is `rg<row group>_<id>`.
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("filters")
+    void retainedArraysOfAFilteredReadAreNotOverwritten(String name, FilterPredicate filter, LongPredicate matches)
+            throws Exception {
+        List<long[]> values = new ArrayList<>();
+        List<BinaryValues> labels = new ArrayList<>();
+        List<Integer> counts = new ArrayList<>();
+        // on a context without threads the read decodes as it is polled, so later row groups are
+        // decoded into what earlier batches handed back
+        try (HardwoodContext context = HardwoodContext.create(0);
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(FILTER_FILE), context);
+             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns("value", "label"))
+                     .filter(filter).batchSize(8).build()) {
+            while (columns.nextBatch()) {
+                counts.add(columns.getRecordCount());
+                values.add(columns.getColumnReader("value").getLongs());
+                labels.add(columns.getColumnReader("label").getBinaryValues());
+            }
+        }
+
+        List<Long> readValues = new ArrayList<>();
+        List<String> readLabels = new ArrayList<>();
+        for (int b = 0; b < counts.size(); b++) {
+            for (int i = 0; i < counts.get(b); i++) {
+                readValues.add(values.get(b)[i]);
+                BinaryValues binary = labels.get(b);
+                int start = binary.start(i);
+                readLabels.add(new String(binary.buffer(i), start, binary.end(i) - start, StandardCharsets.UTF_8));
+            }
+        }
+        List<Long> expected = LongStream.rangeClosed(1, 300).filter(matches).boxed().toList();
+        assertThat(readValues).isEqualTo(expected);
+        assertThat(readLabels).isEqualTo(expected.stream().map(id -> "rg" + ((id - 1) / 100 + 1) + "_" + id).toList());
+    }
+
+    static Stream<Arguments> filters() {
+        long[] thirds = LongStream.rangeClosed(1, 300).filter(id -> id % 3 == 0).toArray();
+        return Stream.of(
+                Arguments.of("some of every batch, filter-only column", FilterPredicate.in("id", thirds),
+                        (LongPredicate) id -> id % 3 == 0),
+                Arguments.of("some of every batch, projected column", FilterPredicate.in("value", thirds),
+                        (LongPredicate) id -> id % 3 == 0),
+                Arguments.of("whole batches and none", FilterPredicate.or(FilterPredicate.lt("id", 60L),
+                        FilterPredicate.gt("id", 230L)), (LongPredicate) id -> id < 60 || id > 230));
+    }
+
+    /// What a filtered read returned of columns with nulls, of dictionary ids and of a struct's
+    /// leaf: values, validity, layer validity and ids keep their contents until the read's end.
+    @Test
+    void retainedValidityAndIdsOfAFilteredReadAreNotOverwritten() throws Exception {
+        int rows = 3_000;
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL)
+                .primitive("city", LogicalType.string(), RepetitionType.OPTIONAL)
+                .struct("s", RepetitionType.OPTIONAL, s -> s
+                        .primitive("x", PhysicalType.INT64, RepetitionType.OPTIONAL))
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,
+                WriterConfig.builder().rowGroupTargetRows(500).build())) {
+            for (int i = 0; i < rows; i++) {
+                int id = i;
+                writer.rowWriter().writeRow(row -> {
+                    row.setLong("id", id);
+                    if (id % 5 == 0) {
+                        row.setNull("v");
+                    }
+                    else {
+                        row.setInt("v", id);
+                    }
+                    if (id % 7 == 0) {
+                        row.setNull("city");
+                    }
+                    else {
+                        row.setString("city", "city" + id % 11);
+                    }
+                    if (id % 4 == 0) {
+                        row.setNull("s");
+                    }
+                    else if (id % 9 == 0) {
+                        row.setStruct("s", s -> s.setNull("x"));
+                    }
+                    else {
+                        row.setStruct("s", s -> s.setLong("x", -id));
+                    }
+                });
+            }
+        }
+
+        List<Retained> batches = new ArrayList<>();
+        long[] ids = LongStream.range(0, rows).filter(id -> id % 3 == 0).toArray();
+        try (HardwoodContext context = HardwoodContext.create(0);
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()), context);
+             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns("v", "city", "s.x"))
+                     .filter(FilterPredicate.in("id", ids)).batchSize(100).build()) {
+            while (columns.nextBatch()) {
+                ColumnReader v = columns.getColumnReader("v");
+                ColumnReader city = columns.getColumnReader("city");
+                ColumnReader x = columns.getColumnReader("s.x");
+                batches.add(new Retained(columns.getRecordCount(), v.getInts(), v.getLeafValidity(),
+                        city.getBinaryDictionary(), city.getDictionaryIds(), city.getBinaryValues(), city.getLeafValidity(),
+                        x.getLongs(), x.getLayerValidity(0), x.getLeafValidity()));
+            }
+        }
+
+        List<String> read = new ArrayList<>();
+        for (Retained batch : batches) {
+            for (int i = 0; i < batch.count(); i++) {
+                read.add(batch.row(i));
+            }
+        }
+        List<String> expected = new ArrayList<>();
+        for (long id : ids) {
+            String x = id % 4 == 0 ? "no struct" : id % 9 == 0 ? "null" : String.valueOf(-id);
+            String city = id % 7 == 0 ? "null/null" : "city" + id % 11 + "/city" + id % 11;
+            expected.add((id % 5 == 0 ? "null" : id) + "/" + city + "/" + x);
+        }
+        assertThat(read).isEqualTo(expected);
+    }
+
+    /// What a caller retained of one batch of `v`, `city` and `s.x`.
+    private record Retained(int count, int[] v, Validity vValidity, BinaryDictionary dictionary, int[] cityIds,
+                            BinaryValues cities, Validity cityValidity, long[] x, Validity structValidity, Validity xValidity) {
+
+        /// Row `i`, with its city both by value and by dictionary id.
+        String row(int i) {
+            String city = cityValidity.isNull(i) ? "null/null"
+                    : new String(cities.getBinary(i), StandardCharsets.UTF_8) + "/" + dictionary.getString(cityIds[i]);
+            String xText = structValidity.isNull(i) ? "no struct" : xValidity.isNull(i) ? "null" : String.valueOf(x[i]);
+            return (vValidity.isNull(i) ? "null" : v[i]) + "/" + city + "/" + xText;
+        }
+    }
+
+    /// A filtered read fills the arrays of the batches no reader sees again: a column's arrays, for
+    /// a filter that keeps few records, take a fraction of the column's size.
+    @Test
+    void aFilteredReadAllocatesLessThanItDecodes() throws Exception {
+        int rows = 400_000;
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("a", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .primitive("b", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,
+                WriterConfig.builder().rowGroupTargetRows(50_000).build())) {
+            for (int i = 0; i < rows; i++) {
+                long value = i % 100;
+                writer.rowWriter().writeRow(row -> row.setLong("a", value).setLong("b", value));
+            }
+        }
+        FilterPredicate filter = FilterPredicate.eq("b", 42L);
+        // the first read loads classes
+        assertThat(sumOfA(out, filter)).isEqualTo(42L * rows / 100);
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        long before = threads.getCurrentThreadAllocatedBytes();
+        sumOfA(out, filter);
+        long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+
+        assertThat(allocated).isLessThan((long) rows * Long.BYTES);
+    }
+
+    /// The sum of `a` over the rows `filter` keeps, read and decoded on the calling thread.
+    private static long sumOfA(InMemoryOutputFile file, FilterPredicate filter) throws IOException {
+        long sum = 0;
+        try (HardwoodContext context = HardwoodContext.create(0);
+             ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file.buffer()), context);
+             ColumnReader a = reader.buildColumnReader("a").filter(filter).batchSize(4096).build()) {
+            while (a.nextBatch()) {
+                for (long value : a.getLongs()) {
+                    sum += value;
+                }
+            }
+        }
+        return sum;
     }
 
     /// Reads two batches of `column` and asserts that the backing storage

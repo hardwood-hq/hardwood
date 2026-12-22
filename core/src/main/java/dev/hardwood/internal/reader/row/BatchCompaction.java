@@ -40,28 +40,34 @@ final class BatchCompaction {
 
     /// Compacts a flat `batch` to the `count` records whose ascending positions occupy
     /// `kept[0..count)`, which are the set bits of `words` between the first and the last of
-    /// them, or every position between them where `words` is `null`. The fixed-width value array is gathered in place:
-    /// `kept` is strictly ascending with `kept[j] >= j`, so `values[j] = values[kept[j]]` never
-    /// overwrites a slot still to be read, and the batch is detached and not yet observed by a
-    /// reader. A variable-length leaf gets a compacted copy ([BinaryBatchValues#compact]).
-    void compact(FlatColumnBatch batch, int[] kept, int count, long[] words) {
+    /// them, or every position between them where `words` is `null`. The result is a batch of its
+    /// own with arrays of the size it holds; `batch` is left as published, so its arrays can be
+    /// filled again. A variable-length leaf shares its byte chunks with the result, which no later
+    /// fill writes ([BinaryBatchValues#compact]).
+    FlatColumnBatch compact(FlatColumnBatch batch, int[] kept, int count, long[] words) {
+        FlatColumnBatch out = new FlatColumnBatch();
         Object values = batch.values;
         if (values instanceof BinaryBatchValues binary) {
-            batch.values = binary.compact(kept, count);
+            out.values = binary.compact(kept, count);
         }
         else {
-            gatherInPlace(values, kept, count);
+            out.values = gather(values, kept, count);
         }
-        batch.validity = gatherValidity(batch.validity, kept, count, words);
+        out.validity = gatherValidity(batch.validity, kept, count, words);
         long[][] layerValidity = batch.layerValidity;
         if (layerValidity != null) {
+            out.layerValidity = new long[layerValidity.length][];
             for (int k = 0; k < layerValidity.length; k++) {
-                layerValidity[k] = gatherValidity(layerValidity[k], kept, count, words);
+                out.layerValidity[k] = gatherValidity(layerValidity[k], kept, count, words);
             }
         }
-        // the layers' validity holds all the levels told
-        batch.definitionLevels = null;
-        batch.recordCount = count;
+        // no definition levels: the layers' validity holds all they told
+        out.layerThresholds = batch.layerThresholds;
+        out.capacity = count;
+        out.recordCount = count;
+        out.fileName = batch.fileName;
+        out.filterAlwaysMatches = batch.filterAlwaysMatches;
+        return out;
     }
 
     /// The validity of the `count` kept records, `kept[0..count)`, which are the set bits of
@@ -133,15 +139,55 @@ final class BatchCompaction {
         return present == count ? null : out;
     }
 
-    private static void gatherInPlace(Object values, int[] kept, int count) {
-        switch (values) {
-            case int[] a -> { for (int j = 0; j < count; j++) a[j] = a[kept[j]]; }
-            case long[] a -> { for (int j = 0; j < count; j++) a[j] = a[kept[j]]; }
-            case float[] a -> { for (int j = 0; j < count; j++) a[j] = a[kept[j]]; }
-            case double[] a -> { for (int j = 0; j < count; j++) a[j] = a[kept[j]]; }
-            case boolean[] a -> { for (int j = 0; j < count; j++) a[j] = a[kept[j]]; }
+    private static Object gather(Object values, int[] kept, int count) {
+        return switch (values) {
+            case int[] a -> gatherIntsAt(a, kept, count);
+            case long[] a -> gatherLongsAt(a, kept, count);
+            case float[] a -> gatherFloatsAt(a, kept, count);
+            case double[] a -> gatherDoublesAt(a, kept, count);
+            case boolean[] a -> gatherBooleansAt(a, kept, count);
             default -> throw new IllegalStateException("Unexpected leaf array type: " + values.getClass());
+        };
+    }
+
+    private static int[] gatherIntsAt(int[] a, int[] kept, int count) {
+        int[] out = new int[count];
+        for (int j = 0; j < count; j++) {
+            out[j] = a[kept[j]];
         }
+        return out;
+    }
+
+    private static long[] gatherLongsAt(long[] a, int[] kept, int count) {
+        long[] out = new long[count];
+        for (int j = 0; j < count; j++) {
+            out[j] = a[kept[j]];
+        }
+        return out;
+    }
+
+    private static float[] gatherFloatsAt(float[] a, int[] kept, int count) {
+        float[] out = new float[count];
+        for (int j = 0; j < count; j++) {
+            out[j] = a[kept[j]];
+        }
+        return out;
+    }
+
+    private static double[] gatherDoublesAt(double[] a, int[] kept, int count) {
+        double[] out = new double[count];
+        for (int j = 0; j < count; j++) {
+            out[j] = a[kept[j]];
+        }
+        return out;
+    }
+
+    private static boolean[] gatherBooleansAt(boolean[] a, int[] kept, int count) {
+        boolean[] out = new boolean[count];
+        for (int j = 0; j < count; j++) {
+            out[j] = a[kept[j]];
+        }
+        return out;
     }
 
     /// Compacts a nested `batch` in place to the `count` records whose ascending positions occupy

@@ -30,6 +30,9 @@ public final class ColumnCursor {
     private final boolean nested;
 
     private DecodedColumnBatch batch;
+    /// The full-size column batch that [#replace] swapped for its compacted copy, held until
+    /// [#recycleOriginal] hands it back to the exchange; `null` otherwise.
+    private FlatColumnBatch awaitingRecycle;
     private boolean exhausted;
     /// The failure of an advance this cursor led, which every later advance raises again.
     private Throwable failure;
@@ -208,8 +211,24 @@ public final class ColumnCursor {
         return nested ? (NestedColumnBatch) batch : null;
     }
 
-    /// Hands the current column batch back to a recycling exchange, for a later cell to reuse; a
-    /// detaching exchange's consumer keeps its column batches and does not call this.
+    /// Serves `compacted`, a copy sharing no array a later fill writes, in place of the current flat
+    /// column batch, which [#recycleOriginal] hands back.
+    public void replace(FlatColumnBatch compacted) {
+        awaitingRecycle = flatBatch();
+        batch = compacted;
+    }
+
+    /// Hands the column batch [#replace] took out back to the exchange, if there is one. Its `matches`
+    /// can be the batch's selection, so every column is compacted before any is handed back.
+    public void recycleOriginal() {
+        if (awaitingRecycle != null) {
+            exchange.recycle(awaitingRecycle);
+            awaitingRecycle = null;
+        }
+    }
+
+    /// Hands the current column batch back to its exchange, for a later cell to reuse. A detaching
+    /// exchange takes back only a flat column batch no reader has seen.
     public void recycle() {
         if (batch != null) {
             exchange.recycle(batch);

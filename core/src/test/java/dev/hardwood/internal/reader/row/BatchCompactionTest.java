@@ -9,6 +9,7 @@ package dev.hardwood.internal.reader.row;
 
 import java.util.Random;
 import java.util.function.IntPredicate;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.params.ParameterizedTest;
@@ -73,13 +74,15 @@ class BatchCompactionTest {
         batch.layerValidity = new long[][]{ layer.clone() };
         batch.recordCount = RECORDS;
 
-        new BatchCompaction().compact(batch, kept, count, words);
+        FlatColumnBatch compacted = new BatchCompaction().compact(batch, kept, count, words);
 
-        assertThat(batch.recordCount).isEqualTo(count);
+        assertThat(batch.values).as("the published values are left as they were").isEqualTo(IntStream.range(0, RECORDS).toArray());
+        assertThat((int[]) compacted.values).hasSize(count);
+        assertThat(compacted.recordCount).isEqualTo(count);
         for (int j = 0; j < count; j++) {
-            assertThat(((int[]) batch.values)[j]).isEqualTo(kept[j]);
-            assertThat(bit(batch.validity, j)).as("validity of record %d", kept[j]).isEqualTo(bit(validity, kept[j]));
-            assertThat(bit(batch.layerValidity[0], j)).as("layer validity of record %d", kept[j])
+            assertThat(((int[]) compacted.values)[j]).isEqualTo(kept[j]);
+            assertThat(bit(compacted.validity, j)).as("validity of record %d", kept[j]).isEqualTo(bit(validity, kept[j]));
+            assertThat(bit(compacted.layerValidity[0], j)).as("layer validity of record %d", kept[j])
                     .isEqualTo(bit(layer, kept[j]));
         }
     }
