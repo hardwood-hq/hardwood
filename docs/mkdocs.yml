@@ -144,7 +144,7 @@ extra:
   # Latest released version, substituted into Maven/Gradle examples in the
   # docs via the {{hardwood_version}} placeholder. Set by each release's
   # pull request.
-  hardwood_version: 1.1.0.CR2
+  hardwood_version: 1.1.0.Final
   # GitHub release tag the CLI download link points at (git tag, v-prefixed).
   # Set on a release's v<version>-docs tag; main keeps it at the rolling
   # early-access tag.
