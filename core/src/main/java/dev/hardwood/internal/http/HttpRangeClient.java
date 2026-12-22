@@ -13,6 +13,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 
 /// Sends HTTP requests with retries, and range `GET`s whose bodies a [RangeBodyHandler] receives.
@@ -68,6 +69,19 @@ public final class HttpRangeClient {
         this.requestTimeout = requestTimeout;
         this.maxRetries = maxRetries;
         this.idleTimer = idleTimer;
+    }
+
+    /// Checks a timeout a source is configured with, where it is set.
+    ///
+    /// @param name the option, as named in the message
+    /// @throws NullPointerException if `timeout` is `null`
+    /// @throws IllegalArgumentException if `timeout` is zero or negative
+    public static Duration requirePositive(Duration timeout, String name) {
+        Objects.requireNonNull(timeout, name + " must not be null");
+        if (timeout.isZero() || timeout.isNegative()) {
+            throw new IllegalArgumentException(name + " must be positive: " + timeout);
+        }
+        return timeout;
     }
 
     /// The timeout a backend sets on each request it builds, or `null` for none.

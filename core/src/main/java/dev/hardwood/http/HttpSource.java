@@ -166,7 +166,7 @@ public final class HttpSource implements Closeable {
         ///
         /// @throws IllegalArgumentException if `connectTimeout` is zero or negative
         public Builder connectTimeout(Duration connectTimeout) {
-            this.connectTimeout = requirePositive(connectTimeout, "connectTimeout");
+            this.connectTimeout = HttpRangeClient.requirePositive(connectTimeout, "connectTimeout");
             return this;
         }
 
@@ -177,16 +177,8 @@ public final class HttpSource implements Closeable {
         ///
         /// @throws IllegalArgumentException if `requestTimeout` is zero or negative
         public Builder requestTimeout(Duration requestTimeout) {
-            this.requestTimeout = requirePositive(requestTimeout, "requestTimeout");
+            this.requestTimeout = HttpRangeClient.requirePositive(requestTimeout, "requestTimeout");
             return this;
-        }
-
-        private static Duration requirePositive(Duration duration, String name) {
-            Objects.requireNonNull(duration, name + " must not be null");
-            if (duration.isZero() || duration.isNegative()) {
-                throw new IllegalArgumentException(name + " must be positive: " + duration);
-            }
-            return duration;
         }
 
         /// Sets the maximum number of retries per request on transient failures (HTTP 500/503

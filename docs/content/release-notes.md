@@ -13,6 +13,14 @@
 
 See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for downloads and more information.
 
+## 1.2
+
+### 1.2.0 (unreleased)
+
+**Breaking Changes:**
+
+- `S3Source.Builder` rejects a zero or negative `connectTimeout` or `requestTimeout` when it is set ([#2254](https://github.com/hardwood-hq/hardwood/issues/2254))
+
 ## 1.1
 
 ### Upgrading from 1.0
