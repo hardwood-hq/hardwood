@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2025-vs2026 ]
+        os: [ ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2025 ]
     runs-on: ${{ matrix.os }}
     # Git Bash on the Windows runners has no unzip, so the bash ./mvnw falls back to the
     # .tar.gz distribution and fails the SHA-256 pinned for the .zip; mvnw.cmd unpacks the .zip.

@@ -140,7 +140,7 @@ Every input the build downloads is pinned. The JDKs are pinned by major version,
 | Input | Pinned by | Updated by |
 |---|---|---|
 | GitHub Actions | Full commit SHA, with the release tag in a trailing comment | Dependabot, one weekly pull request for all actions |
-| Runner images | A versioned label (`ubuntu-24.04`, `windows-2025-vs2026`, `macos-26`); no `-latest` label | Hand |
+| Runner images | A versioned label (`ubuntu-24.04`, `windows-2025`, `macos-26`); no `-latest` label | Hand |
 | Maven | The wrapper's `distributionUrl` and `distributionSha256Sum`; the wrapper refuses to unpack a downloaded distribution with another SHA-256; a distribution restored from the Actions cache is not checked again, and the cache is trusted as `~/.m2/repository` is | Hand, the sum taken from a distribution checked against Apache's published SHA-512 and release signature |
 | JReleaser | Version and SHA-256 of `jreleaser-tool-provider` in `release.yml`; the `stage` job refuses a download with another SHA-256 | Hand, the sum taken from a JAR whose release signature was checked |
 | Maven artifacts | Their versions in the POMs; `--strict-checksums` fails the build on an artifact whose checksum is missing or wrong | Dependabot, weekly, minor and patch updates grouped |
