@@ -23,7 +23,7 @@ Classify every updated artifact by where it ends up, checked in the POMs (scope,
 | Build | Maven (wrapper), Maven plug-ins, Error Prone |
 | Test dependencies | `test-bom/pom.xml`, test-scoped dependencies, modules that are not deployed |
 
-The actions PR touches `.github/workflows/`, which cannot be pushed from the container. Review its majors' release notes against the workflows (`hardwood-supply-chain-check`, area 1) and let the user merge it as is.
+The actions PR touches only `.github/workflows/` and needs no grouping. Review its majors' release notes against the workflows (`hardwood-supply-chain-check`, area 1) and let the user merge it as is.
 
 ## 2. Issue and branch
 
