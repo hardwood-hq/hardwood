@@ -15,8 +15,23 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 ## 1.1
 
-### 1.1.0.Final (unreleased)
+### Upgrading from 1.0
 
+Code written against 1.0 may need changes in these places. The **Breaking Changes** of each release below list every incompatible change, and [API changes since 1.0](/api-changes/1.1.0.Final/since-1.0/) every signature.
+
+- **Projection order:** index-based accessors on `RowReader`, `PqStruct` and `ColumnReaders` follow the order in which `ColumnProjection.columns(...)` names the columns, instead of the schema order. Code that accesses projected columns by index can read a different column without an error; see [Index order](reference/query-controls.md#index-order) ([#1066](https://github.com/hardwood-hq/hardwood/issues/1066))
+- **Filter literals:** a literal must be a value the column's accessors return, such as a `String` for text columns only. Other literals fail when the reader is created; see [Predicate literals by column type](reference/query-controls.md#predicate-literals-by-column-type) ([#1198](https://github.com/hardwood-hq/hardwood/issues/1198))
+- **Exceptions:** a corrupt file raises the unchecked `ParquetReadException` instead of `IOException`, which signals transport failures only. The reader's build, iteration and close methods, such as `RowReader.hasNext()` and `next()`, declare `IOException`; see [Error Handling](reference/error-handling.md) ([#1104](https://github.com/hardwood-hq/hardwood/issues/1104))
+- **`PqList`:** `floats()` and `booleans()` return a `PqFloatList` and a `PqBooleanList` instead of a boxed `List`. `get(i)` returns the primitive, and `toArray()` a `float[]` or `boolean[]`; both throw `NullPointerException` on a null element ([#1419](https://github.com/hardwood-hq/hardwood/issues/1419))
+- **`ColumnReader`** (`@Experimental`):
+    - The layer model replaces the raw `getDefinitionLevels()` and `getRepetitionLevels()` ([#9](https://github.com/hardwood-hq/hardwood/issues/9), [#749](https://github.com/hardwood-hq/hardwood/issues/749))
+    - `getBinaryValues()` returns a `BinaryValues` with each value's `buffer(i)`, `start(i)` and `end(i)`, instead of a `byte[]` with `getBinaryOffsets()` beside it ([#1578](https://github.com/hardwood-hq/hardwood/issues/1578))
+    - `Validity` is in the `dev.hardwood` package ([#9](https://github.com/hardwood-hq/hardwood/issues/9))
+    - A reader obtained from `ColumnReaders` advances only through `ColumnReaders.nextBatch()` ([#1336](https://github.com/hardwood-hq/hardwood/issues/1336))
+
+### 1.1.0.Final (2026-12-22)
+
+[Announcement blog post](https://www.morling.dev/blog/now-it-writes-too-hardwood-1-1/) ·
 [API changes](/api-changes/1.1.0.Final/) ·
 [API changes since 1.0](/api-changes/1.1.0.Final/since-1.0/)
 
@@ -316,7 +331,7 @@ Highlights of this release:
 
 See the [1.1.0.Beta1 milestone](https://github.com/hardwood-hq/hardwood/milestone/8?closed=1) on GitHub for the full list of resolved issues.
 
-Thank you to all contributors to this release: [Arnab Nandy](https://github.com/arnabnandy7), [Chandan Dhamande](https://github.com/nitrogen404), [Fawzi Essam](https://github.com/iifawzi), [Florian Meyer](https://github.com/alloutflo), [Gunnar Morling](https://github.com/gunnarmorling), [Hursh](https://github.com/hurshh), [Hyungun](https://github.com/chlgusrbs0), [Joshua Buss](https://github.com/chicagobuss), [Karen Barseghyan](https://github.com/k-barseghyan), [Kohinoor Gupta](https://github.com/kogupta), [Mehmet Turac](https://github.com/mturac), [Mingjie Zhao](https://github.com/ZhaoMJ), [Morax](https://github.com/fzlzjerry), [Nikulin Nikita](https://github.com/w3lld1), [Rion Williams](https://github.com/rionmonster), [Sebastian Legarraga](https://github.com/slegarraga), [Semyon Sinchenko](https://github.com/SemyonSinchenko), [Shaik Sameer](https://github.com/samsameer2804-cloud), [Shril Kumar](https://github.com/shril), [Ståle Pedersen](https://github.com/stalep).
+Thank you to all contributors to this release: [Arnab Nandy](https://github.com/arnabnandy7), [Chandan Dhamande](https://github.com/nitrogen404), [Fawzi Essam](https://github.com/iifawzi), [Florian Meyer](https://github.com/alloutflo), [Gunnar Morling](https://github.com/gunnarmorling), [Hursh](https://github.com/hurshh), [Hyungun](https://github.com/chlgusrbs0), [Joshua Buss](https://github.com/chicagobuss), [Karen Barseghyan](https://github.com/k-barseghyan), [Kohinoor Gupta](https://github.com/kogupta), Mehmet Turac, [Mingjie Zhao](https://github.com/ZhaoMJ), [Morax](https://github.com/fzlzjerry), [Nikulin Nikita](https://github.com/w3lld1), [Rion Williams](https://github.com/rionmonster), [Sebastian Legarraga](https://github.com/slegarraga), [Semyon Sinchenko](https://github.com/SemyonSinchenko), [Shaik Sameer](https://github.com/samsameer2804-cloud), [Shril Kumar](https://github.com/shril), [Ståle Pedersen](https://github.com/stalep).
 
 ## 1.0
 
