@@ -32,6 +32,7 @@ Code written against 1.0 may need changes in these places. The **Breaking Change
 ### 1.1.0.Final (2026-12-22)
 
 [Announcement blog post](https://www.morling.dev/blog/now-it-writes-too-hardwood-1-1/) ·
+[Documentation](/1.1.0.Final/) ·
 [API changes](/api-changes/1.1.0.Final/) ·
 [API changes since 1.0](/api-changes/1.1.0.Final/since-1.0/)
 
@@ -76,6 +77,7 @@ Thank you to all contributors to this release: [Gunnar Morling](https://github.c
 ### 1.1.0.CR2 (2026-12-15)
 
 [Announcement blog post](https://www.morling.dev/blog/vector-columns-faster-nested-reads-hardwood-1-1-0-cr2/) ·
+[Documentation](/1.1.0.CR2/) ·
 [API changes](/api-changes/1.1.0.CR2/)
 
 Highlights of this release:
@@ -139,6 +141,7 @@ Thank you to all contributors to this release: [Cody Dudley](https://github.com/
 ### 1.1.0.CR1 (2026-11-24)
 
 [Announcement blog post](https://www.morling.dev/blog/s3-writes-parallel-encoding-alp-hardwood-1-1-0-cr1/) ·
+[Documentation](/1.1.0.CR1/) ·
 [API changes](/api-changes/1.1.0.CR1/)
 
 Highlights of this release:
@@ -219,6 +222,8 @@ Thank you to all contributors to this release: [Alex Petrov](https://github.com/
 
 ### 1.1.0.Beta3 (2026-10-21)
 
+[Documentation](/1.1.0.Beta3/)
+
 **Bug fixes:**
 
 - The native CLI rejects TLS certificates issued under intermediate CAs whose private keys have been compromised, including with a trust store passed via `-Djavax.net.ssl.trustStore` ([#1604](https://github.com/hardwood-hq/hardwood/issues/1604))
@@ -226,6 +231,7 @@ Thank you to all contributors to this release: [Alex Petrov](https://github.com/
 ### 1.1.0.Beta2 (2026-10-11)
 
 [Announcement blog post](https://www.morling.dev/blog/row-group-control-faster-s3-reads-footer-caching-hardwood-1-1-0-beta2/) ·
+[Documentation](/1.1.0.Beta2/) ·
 [API changes](/api-changes/1.1.0.Beta2/)
 
 Highlights of this release:
@@ -292,6 +298,7 @@ Thank you to all contributors to this release: [Arnab Nandy](https://github.com/
 ### 1.1.0.Beta1 (2026-08-31)
 
 [Announcement blog post](https://www.morling.dev/blog/parquet-file-write-support-bloom-filters-improved-performance-hardwood-1-1-0-beta1/) ·
+[Documentation](/1.1.0.Beta1/) ·
 [API changes](/api-changes/1.1.0.Beta1/)
 
 Highlights of this release:
@@ -337,13 +344,15 @@ Thank you to all contributors to this release: [Arnab Nandy](https://github.com/
 
 ### 1.0.1.Final (2026-10-21)
 
+[Documentation](/1.0.1.Final/)
+
 **Bug fixes:**
 
 - The native CLI rejects TLS certificates issued under intermediate CAs whose private keys have been compromised, including with a trust store passed via `-Djavax.net.ssl.trustStore` ([#1604](https://github.com/hardwood-hq/hardwood/issues/1604))
 
 ### 1.0.0.Final (2026-06-25)
 
-[Announcement blog post](https://www.morling.dev/blog/hardwood-1-0-fast-lightweight-apache-parquet-reader-for-the-jvm/) · [API changes](/api-changes/1.0.0.Final/)
+[Announcement blog post](https://www.morling.dev/blog/hardwood-1-0-fast-lightweight-apache-parquet-reader-for-the-jvm/) · [Documentation](/1.0.0.Final/) · [API changes](/api-changes/1.0.0.Final/)
 
 Highlights of this release:
 
@@ -364,7 +373,7 @@ Thank you to all contributors to this release: [Fawzi Essam](https://github.com/
 
 ### 1.0.0.CR2 (2026-06-07)
 
-[API changes](/api-changes/1.0.0.CR2/)
+[Documentation](/1.0.0.CR2/) · [API changes](/api-changes/1.0.0.CR2/)
 
 Highlights of this release:
 
@@ -385,7 +394,7 @@ Thank you to all contributors to this release: [Alexei Zenin](https://github.com
 
 ### 1.0.0.CR1 (2026-05-31)
 
-[Announcement blog post](https://www.morling.dev/blog/improved-column-reader-api-geospatial-support-hardwood-1-0-0-cr1-available/) · [API changes](/api-changes/1.0.0.CR1/)
+[Announcement blog post](https://www.morling.dev/blog/improved-column-reader-api-geospatial-support-hardwood-1-0-0-cr1-available/) · [Documentation](/1.0.0.CR1/) · [API changes](/api-changes/1.0.0.CR1/)
 
 Highlights of this release:
 
@@ -405,7 +414,7 @@ Thank you to all contributors to this release: [Carlos Sousa](https://github.com
 
 ### 1.0.0.Beta2 (2026-04-29)
 
-[Announcement blog post](https://www.morling.dev/blog/variant-support-interactive-parquet-file-tui-hardwood-1.0.0.beta2-is-out/) · [API changes](/api-changes/1.0.0.Beta2/)
+[Announcement blog post](https://www.morling.dev/blog/variant-support-interactive-parquet-file-tui-hardwood-1.0.0.beta2-is-out/) · [Documentation](/1.0.0.Beta2/) · [API changes](/api-changes/1.0.0.Beta2/)
 
 Highlights of this release:
 
@@ -423,7 +432,7 @@ Thank you to all contributors to this release: [André Rouél](https://github.co
 
 ### 1.0.0.Beta1 (2026-04-02)
 
-[Announcement blog post](https://www.morling.dev/blog/hardwood-reaches-beta-s3-predicate-push-down-cli/) · [API changes](/api-changes/1.0.0.Beta1/)
+[Announcement blog post](https://www.morling.dev/blog/hardwood-reaches-beta-s3-predicate-push-down-cli/) · [Documentation](/1.0.0.Beta1/) · [API changes](/api-changes/1.0.0.Beta1/)
 
 Highlights of this release:
 
@@ -441,7 +450,7 @@ Thank you to all contributors to this release: [Arnav Balyan](https://github.com
 
 ### 1.0.0.Alpha1 (2026-02-26)
 
-[Announcement blog post](https://www.morling.dev/blog/hardwood-new-parser-for-apache-parquet/)
+[Announcement blog post](https://www.morling.dev/blog/hardwood-new-parser-for-apache-parquet/) · [Documentation](/1.0.0.Alpha1/)
 
 Highlights of this release:
 
