@@ -21,7 +21,7 @@ The `OutputFile` a writer is created with decides where the file is written.
 | `OutputFile.inMemory()` | The heap, up to `Integer.MAX_VALUE - 8` bytes. Returns an `InMemoryOutputFile`, whose `buffer()` returns the finished file |
 | `S3Source.outputFile(...)` | An S3 object, uploaded as the file is written and published when the writer closes (`hardwood-s3`; see [S3 Reference](s3.md#writing)) |
 
-An `OutputFile` writes one file. `ParquetFileWriter.create` throws `IllegalStateException` for an `OutputFile` another writer has already used.
+An `OutputFile` writes one file. `ParquetFileWriter.create` rejects an `OutputFile` another writer has already used.
 
 An in-memory file can be written and read back without a filesystem: `buffer()` returns the whole file as a `ByteBuffer` positioned at its first byte, which is what `InputFile.of(ByteBuffer)` expects.
 
@@ -39,14 +39,14 @@ try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()
 
 The buffer grows with the file, so no size has to be given up front; the length of a Parquet file is only known once it has been written. The whole file is held on the heap, which costs the size of the finished file in addition to the memory the writer uses for the open row group. Each call to `buffer()` returns a buffer with its own position and limit, so reading the file back leaves it intact. The buffer's contents must not be modified; whether a change shows in the buffers other calls return is unspecified.
 
-The file is complete only after the writer is closed, and `buffer()` throws `IllegalStateException` before that, or if the destination was discarded.
+The file is complete only after the writer is closed, and `buffer()` fails before that, or if the destination was discarded.
 
-To write anywhere else, extend `AbstractOutputFile`, which is `@Experimental` to extend. Its public methods are final: each rejects a call the file's state does not allow with `IllegalStateException`, then calls the protected method that does the work. `position()` counts the bytes `doWrite` accepted, and `length()` returns that count once the file is published. A subclass implements `doWrite` and overrides the other methods it needs; they do nothing by default.
+To write anywhere else, extend `AbstractOutputFile`, which is `@Experimental` to extend. Its public methods are final: each rejects a call the file's state does not allow, then calls the protected method that does the work. `position()` counts the bytes `doWrite` accepted, and `length()` returns that count once the file is published. A subclass implements `doWrite` and overrides the other methods it needs; they do nothing by default.
 
 | Method | Called by, while the file is open | Does |
 |---|---|---|
 | `doCreate()` | `create()` | Acquires the destination's resources. When it throws, the file is discarded without a call to `doDiscard()`, so it must leave nothing held |
-| `doWrite(ByteBuffer)` | `write` | Appends all of the buffer's remaining bytes; `write` throws `IllegalStateException` if any are left. The buffer may be reused once it returns, so bytes kept past the call are copied. Required |
+| `doWrite(ByteBuffer)` | `write` | Appends all of the buffer's remaining bytes; `write` fails if any are left. The buffer may be reused once it returns, so bytes kept past the call are copied. Required |
 | `doClose()` | `close()` | Publishes the file. When it throws, `doDiscard()` runs, its failure is attached as suppressed, and the file is discarded |
 | `doDiscard()` | `discard()`, or `close()` when `doClose()` throws | Releases the resources and throws away what was written. It is not called again after it throws, so it releases what it can first |
 
@@ -83,7 +83,7 @@ An annotated column is declared by its annotation alone, and takes the physical 
 
 `LIST`, `MAP`, `FINITE_VECTOR`, `VARIANT` and `FILE` annotate a group and are rejected in a primitive's type position; `list`, `map`, `finiteVector` and `file` declare their groups, and the writer does not build a `VARIANT` group.
 
-A `FileSchema.PrimitiveBuilder` sets the optional attributes of one unannotated primitive leaf, and a `FileSchema.AnnotatedPrimitiveBuilder` those of one annotated leaf. Each attribute can be set one time; a second call throws `IllegalArgumentException`.
+A `FileSchema.PrimitiveBuilder` sets the optional attributes of one unannotated primitive leaf, and a `FileSchema.AnnotatedPrimitiveBuilder` those of one annotated leaf. Each attribute can be set one time; a second call is rejected.
 
 | Method | Sets | On |
 |---|---|---|
@@ -93,9 +93,9 @@ A `FileSchema.PrimitiveBuilder` sets the optional attributes of one unannotated 
 
 A `FileSchema.GroupBuilder` sets the optional attributes of a `LIST`, `FINITE_VECTOR`, `MAP` or `FILE` group itself, with the same one-time rule. Its only method is `fieldId(fieldId)`.
 
-The writer requires at least one column: `build()` rejects a schema with no fields, and `ParquetFileWriter.create` rejects one built another way, such as the childless root a file that declares no columns is read as, both with `UnsupportedOperationException`.
+The writer requires at least one column: `build()` rejects a schema with no fields, and `ParquetFileWriter.create` rejects one built another way, such as the childless root a file that declares no columns is read as.
 
-Each method throws `NullPointerException` for a `null` argument, and `IllegalArgumentException` for a field name that is empty or already declared among the same group's fields. `repetition` is `REQUIRED` or `OPTIONAL`; `REPEATED` is rejected, repetition being what `list` and `map` express. A message names a nested field by its dotted path, a list element as `<list>.list.element` and a map key or value as `<map>.key_value.key` or `<map>.key_value.value`. `typeLength` is rejected for every type but `FIXED_LEN_BYTE_ARRAY`, and a `FIXED_LEN_BYTE_ARRAY` column has a positive one. An annotated column declared without one takes the length its annotation implies:
+Arguments must not be `null`, and a field name must not be empty or already declared among the same group's fields. `repetition` is `REQUIRED` or `OPTIONAL`; `REPEATED` is rejected, repetition being what `list` and `map` express. A message names a nested field by its dotted path, a list element as `<list>.list.element` and a map key or value as `<map>.key_value.key` or `<map>.key_value.value`. `typeLength` is rejected for every type but `FIXED_LEN_BYTE_ARRAY`, and a `FIXED_LEN_BYTE_ARRAY` column has a positive one. An annotated column declared without one takes the length its annotation implies:
 
 | Annotation | Implied `typeLength` |
 |---|---|
@@ -139,7 +139,7 @@ FileSchema schema = FileSchema.builder("shape")
 
 The element of a `FINITE_VECTOR` is declared on a `FileSchema.VectorElementBuilder`, whose `primitive(type[, column])` takes a physical type or an annotation and declares the element `REQUIRED`; the lambda declares it exactly once.
 
-`finiteVector` throws `IllegalArgumentException` for a `numElements` that is not positive, for an `element` lambda that declares no element or declares it twice, and for an element type the annotation does not admit, such as a `BYTE_ARRAY` or a `DATE`:
+`finiteVector` rejects a `numElements` that is not positive, an `element` lambda that declares no element or declares it twice, and an element type the annotation does not admit, such as a `BYTE_ARRAY` or a `DATE`:
 
 ```java
 FileSchema schema = FileSchema.builder("item")
@@ -159,7 +159,7 @@ A field id identifies a field independently of its name. Table formats such as I
 | a `struct` group, also as a list element, map key or map value | `StructBuilder.fieldId(int)` in its filler |
 | a `LIST`, `FINITE_VECTOR`, `MAP` or `FILE` group | `GroupBuilder.fieldId(int)` in its `group` lambda |
 
-The synthetic `list` and `key_value` groups, the root and the children of a `FILE` group carry no field id; `fieldId` on the `StructBuilder` that declares the root's fields throws `IllegalArgumentException`. The builder does not check that field ids are unique.
+The synthetic `list` and `key_value` groups, the root and the children of a `FILE` group carry no field id; `fieldId` on the `StructBuilder` that declares the root's fields is rejected. The builder does not check that field ids are unique.
 
 ```java
 FileSchema schema = FileSchema.builder("event")
@@ -198,14 +198,14 @@ An annotation is built with the `LogicalType` static factory of the same name. T
 | `LogicalType.list()` | `LIST` |
 | `LogicalType.map()` | `MAP` |
 | `LogicalType.intType(bitWidth, isSigned)` | `INT_8` … `UINT_64` — `bitWidth` is 8, 16, 32 or 64 |
-| `LogicalType.decimal(precision, scale)` | `DECIMAL(precision, scale)` — `precision` is positive and `scale` lies in `[0, precision]`; other values throw `IllegalArgumentException` |
+| `LogicalType.decimal(precision, scale)` | `DECIMAL(precision, scale)` — `precision` is positive and `scale` lies in `[0, precision]` |
 | `LogicalType.time(isAdjustedToUTC, unit)` | `TIME` — `unit` is `TimeUnit.MILLIS`, `MICROS` or `NANOS` |
 | `LogicalType.timestamp(isAdjustedToUTC, unit)` | `TIMESTAMP` — same units, over an `INT64` or a `FIXED_LEN_BYTE_ARRAY(12)` |
 | `LogicalType.variant(specVersion)` | `VARIANT` — `specVersion` is `1`; the writer rejects a column carrying it |
 | `LogicalType.geometry(crs)` | `GEOMETRY` — `crs` defaults to `OGC:CRS84` when `null` |
 | `LogicalType.geography(crs, edgeInterpolation)` | `GEOGRAPHY` — `edgeInterpolation` is an `EdgeInterpolationAlgorithm` |
 | `LogicalType.file()` | `FILE` — annotates a group; declared with `file(name, repetition)`, and rejected on a column |
-| `LogicalType.finiteVector(numElements)` | `FINITE_VECTOR(numElements)` — annotates a group; declared with `finiteVector(...)`, and rejected on a column; a `numElements` that is not positive throws `IllegalArgumentException` |
+| `LogicalType.finiteVector(numElements)` | `FINITE_VECTOR(numElements)` — annotates a group; declared with `finiteVector(...)`, and rejected on a column; `numElements` is positive |
 
 Which Java value each annotation accepts is listed under [Logical Types and Row Setters](#logical-types-and-row-setters); a pairing of annotation and physical type the format does not define is rejected when the schema is built.
 
@@ -272,7 +272,7 @@ Values compare in their column's order, the order its statistics use:
 | `DECIMAL` on `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` | By the number it holds |
 | Other `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` | Unsigned, byte by byte; a prefix before the values it starts |
 
-The writer checks the order within each row group as rows are written. The first row that sorts before the row ahead of it fails the write with an `IllegalArgumentException` naming the row, its row group and the column, and the writer accepts no more rows. Under `RowWriter`, rows are checked when their staged batch is written, which can be a later `writeRow`, `endRowGroup()` or `close()`. A new row group starts the order again.
+The writer checks the order within each row group as rows are written. The first row that sorts before the row ahead of it fails the write, and the writer accepts no more rows. Under `RowWriter`, rows are checked when their staged batch is written, which can be a later `writeRow`, `endRowGroup()` or `close()`. A new row group starts the order again.
 
 When the writer is created, it rejects a sorting column that:
 
@@ -326,7 +326,7 @@ A `Compression` names the codec and, for the codecs that have them, a level. Eac
 | `Compression.lz4Raw()` | `LZ4_RAW` | `at.yawk.lz4:lz4-java` | 1 to 17, through LZ4's high compressor (LZ4 HC) | LZ4's fast compressor |
 | `Compression.brotli()` | `BROTLI` | `com.aayushatharva.brotli4j:brotli4j` | 0 to 11 | 11 |
 
-`level(int)` on the factories of codecs with levels returns the codec at that level; a level outside the codec's range is rejected with `IllegalArgumentException`. A higher level writes a smaller file and takes longer to write; reading the file takes about as long at any level. The level is not recorded in the file.
+`level(int)` on the factories of codecs with levels returns the codec at that level; a level outside the codec's range is rejected. A higher level writes a smaller file and takes longer to write; reading the file takes about as long at any level. The level is not recorded in the file.
 
 ```java
 WriterConfig config = WriterConfig.builder()
@@ -334,7 +334,7 @@ WriterConfig config = WriterConfig.builder()
         .build();
 ```
 
-`Compression.of(CompressionCodec)` returns a codec chosen at runtime at its default level. It refuses `LZ4` and `LZO` with `UnsupportedOperationException`: `LZ4` files are read but not written, and `LZO` files are neither read nor written. A missing library fails when the writer is created rather than mid-file.
+`Compression.of(CompressionCodec)` returns a codec chosen at runtime at its default level. It rejects `LZ4` and `LZO`: `LZ4` files are read but not written, and `LZO` files are neither read nor written. A missing library fails when the writer is created rather than mid-file.
 
 ## Physical Types and Columnar Setters
 
@@ -384,16 +384,16 @@ A `byte[]` handed to the row writer (`setBinary`, `addBinary`, `addBinaryKey`, `
 
 `MapBuilder` writes an entry in two calls. An `addXKey` call (`addIntKey`, `addStringKey`, `addStructKey`, `addFileKey`, …, `addKey`) takes the key and returns a `MapBuilder.ValueStage`; one `setXValue` call on it (`setIntValue`, `setStringValue`, `setStructValue`, `setFileValue`, `setNullValue`, …, `setValue`) takes the value and returns the `MapBuilder`. `X` is the same set of types the `StructBuilder` setters take, and `addKey` / `setValue` take the forms `setValue` takes. The key is the first field of the map's `key_value` group and the value the second, whatever their names. A `null` key fails the record.
 
-| Call | Throws `IllegalStateException` |
+| Call | Fails when |
 |---|---|
 | `addXKey` | the previous key's value is pending |
 | `setXValue` | no key awaits a value, such as a second value for one key |
 | the filler returning | the last key's value is pending |
-| any `MapBuilder` or `ValueStage` call from within one of the map's key or value fillers | always |
+| any `MapBuilder` or `ValueStage` call from within one of the map's key or value fillers | in every case |
 
-A map whose `key_value` group holds only a key completes an entry with its key, and its `setXValue` calls throw `IllegalArgumentException`.
+A map whose `key_value` group holds only a key completes an entry with its key, and its `setXValue` calls fail.
 
-`ListBuilder` also appends a whole array of primitives in one call. Each element of the array is appended in order, with the checks of the single-element form; an empty array appends nothing, and a `null` array fails with `NullPointerException`. An array holds no null entry; `addNull()` appends one.
+`ListBuilder` also appends a whole array of primitives in one call. Each element of the array is appended in order, with the checks of the single-element form; an empty array appends nothing, and a `null` array is rejected. An array holds no null entry; `addNull()` appends one.
 
 | Element | `ListBuilder` bulk append | Java type |
 |---|---|---|
@@ -411,7 +411,7 @@ The columnar API also takes a `FINITE_VECTOR` without offsets, through `vector(p
 
 Timestamp columns split by `isAdjustedToUTC`, mirroring the reader's split between `getTimestamp` and `getLocalTimestamp`: using the wrong setter throws. Both APIs also accept every setter by field index; see [Addressing fields by index](../how-to/write-row-by-row.md#addressing-fields-by-index).
 
-`setValue(String, Object)` and `setValue(int, Object)` take the value in the form `getValue` returns for the field's type and write it through that type's setter, with its checks. A `null` sets the field null; a value of any other Java type fails with `IllegalArgumentException`, and nothing is converted.
+`setValue(String, Object)` and `setValue(int, Object)` take the value in the form `getValue` returns for the field's type and write it through that type's setter, with its checks. A `null` sets the field null; a value of any other Java type is rejected, and nothing is converted.
 
 | Field | `setValue` takes |
 |---|---|
@@ -427,7 +427,7 @@ Timestamp columns split by `isAdjustedToUTC`, mirroring the reader's split betwe
 
 A `PqStruct` is copied by name: each field the target struct declares takes the source's field of that name, a field the source lacks stays unset, and a source field the target does not declare is not written. A `PqList`'s elements and a `PqMap`'s entries are copied in order the same way. A `PqVariant` is rejected.
 
-`ListBuilder.addValue(Object)` appends one element in the form `PqList.get` returns for the element type, which is the form `setValue` takes for a field of that type, and writes it through that type's `addX`, with its checks. A `null` appends a null element, as `addNull()` does; a value of any other Java type fails with `IllegalArgumentException`.
+`ListBuilder.addValue(Object)` appends one element in the form `PqList.get` returns for the element type, which is the form `setValue` takes for a field of that type, and writes it through that type's `addX`, with its checks. A `null` appends a null element, as `addNull()` does; a value of any other Java type is rejected.
 
 A timestamp column's physical type sets the range of values it holds; its unit sets the precision on either:
 
@@ -524,7 +524,7 @@ Reading the field back is covered in [Read File Metadata](../how-to/metadata.md)
 
 ### The written footer
 
-After `close()` has published the file, `getFileMetaData()` returns the `FileMetaData` it wrote: the row count, the row groups with their column chunks' offsets, sizes and statistics, the schema and the key-value metadata, as a reader of the file sees them. Before `close()`, and after a failed write, a failed `close()` or `abort()`, `getFileMetaData()` throws `IllegalStateException`. The file's length in bytes is the destination's `OutputFile.length()`, which likewise throws until the file is published.
+After `close()` has published the file, `getFileMetaData()` returns the `FileMetaData` it wrote: the row count, the row groups with their column chunks' offsets, sizes and statistics, the schema and the key-value metadata, as a reader of the file sees them. Before `close()`, and after a failed write, a failed `close()` or `abort()`, `getFileMetaData()` fails. The file's length in bytes is the destination's `OutputFile.length()`, which likewise fails until the file is published.
 
 ```java
 ParquetFileWriter writer = ParquetFileWriter.create(out, schema);
@@ -552,7 +552,7 @@ hardwood version <version> (build <commit>)
 
 The row-group targets close row groups as well; a row group ends at a target or at a call, whichever comes first. A row group closed by a call is written exactly as one a target closes after the same records.
 
-`endRowGroup()` and `close()` throw `IllegalStateException` when called from inside a `writeBatch` or `writeRow` filler. Any exception from `endRowGroup()` fails the writer.
+`endRowGroup()` and `close()` fail when called from inside a `writeBatch` or `writeRow` filler. Any exception from `endRowGroup()` fails the writer.
 
 ## Writer Threads
 
@@ -606,8 +606,8 @@ Every other failure throws and fails the writer, as it does under `writeRow`: a 
 
 Repetition is writable wherever a `LIST` or `MAP` annotation accounts for it. An annotated group is `REQUIRED` or `OPTIONAL` and holds exactly one `REPEATED` entry, which for a `MAP` is a group of `key` and `value`. That admits the canonical three-level `LIST` and two-level `MAP` layouts `FileSchema.builder` declares, and the legacy two-level lists a schema read from an existing file may carry: `LIST { repeated element }`, whose entry is the element, and `LIST { repeated group element { … } }`, whose entry is an element struct.
 
-A `repeated` field outside a `LIST` or `MAP` group is rejected with `UnsupportedOperationException` when the writer is created. An annotated group that is itself `REPEATED`, holds other than one field, or holds an entry that is not `REPEATED` (or for a `MAP`, is not a group), a `MAP` whose entry group has no fields, more than two fields, or a key that is not `REQUIRED`, a `FILE` group with no children, and a `VARIANT` group whose children are not `metadata`, `value` and an optional `typed_value` are rejected with `IllegalArgumentException`. A key-only map needs a `REQUIRED` key too, and an `OPTIONAL` key is rejected even if every key value would be present. These rules apply to schemas read from existing files as well as built ones.
+A `repeated` field outside a `LIST` or `MAP` group is rejected when the writer is created. An annotated group that is itself `REPEATED`, holds other than one field, or holds an entry that is not `REPEATED` (or for a `MAP`, is not a group), a `MAP` whose entry group has no fields, more than two fields, or a key that is not `REQUIRED`, a `FILE` group with no children, and a `VARIANT` group whose children are not `metadata`, `value` and an optional `typed_value` are rejected as well. A key-only map needs a `REQUIRED` key too, and an `OPTIONAL` key is rejected even if every key value would be present. These rules apply to schemas read from existing files as well as built ones.
 
 The row API reaches a list's values through an element node below the entry, which the legacy two-level lists do not have, so `rowWriter()` refuses those two shapes and `columnWriter()` writes them. `rowWriter()` also requires sibling field names to be unique, which the `ColumnBatch` indices and dotted paths do not.
 
-A column's maximum definition level and maximum repetition level must each be at most 255. A schema nested deeper is rejected with `UnsupportedOperationException` when the writer is created.
+A column's maximum definition level and maximum repetition level must each be at most 255. A schema nested deeper is rejected when the writer is created.

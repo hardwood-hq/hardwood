@@ -15,7 +15,7 @@ A row maps to an object of your own type by reading each field with an accessor 
 
 ## Map a schema known at compile time
 
-Read each field with the typed accessor of its type. Object accessors (`getString`, `getDate`, `getTimestamp`, `getDecimal`, …) return `null` for a null field; primitive accessors throw `NullPointerException` on one, so test `isNull` first for an optional primitive field.
+Read each field with the typed accessor of its type. Object accessors (`getString`, `getDate`, `getTimestamp`, `getDecimal`, …) return `null` for a null field; primitive accessors fail on one, so test `isNull` first for an optional primitive field.
 
 ```java
 record Trip(long id, Instant pickup, BigDecimal fare, Address dropoff, List<String> tags) {}

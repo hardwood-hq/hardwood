@@ -57,7 +57,7 @@ A batch is an atomic, aligned slice, and every rule below is checked as the valu
 
 - **Every leaf column of the schema must be set**, exactly once, by either index or name. A batch missing a column, or setting one twice, is rejected.
 - **Every flat column's array must have the same length**, which is the batch's row count. A ragged batch is rejected. A leaf under a `LIST` or `MAP` is exempt: its array holds the concatenated entries of every row, and its length is what the offsets account for (see [Nested Columns](#nested-columns)).
-- **The setter must fit the column's physical type.** `ints` on a `DOUBLE` column is rejected, as is an unknown column name. A leaf-column index outside `[0, leaf column count)` raises `IndexOutOfBoundsException`.
+- **The setter must fit the column's physical type.** `ints` on a `DOUBLE` column is rejected, as are an unknown column name and a leaf-column index outside `[0, leaf column count)`.
 - **Arrays are referenced, not copied.** Do not mutate an array until the batch has been written.
 
 Columns can be addressed by name or by zero-based leaf-column index, which is the column's position in the schema as declared:

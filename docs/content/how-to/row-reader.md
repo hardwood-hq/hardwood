@@ -139,7 +139,7 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
 
 ### Typed Accessor Methods
 
-Every accessor takes either a column name (`getInt("column_name")`) or a field index (`getInt(fieldIndex)`). The accessor for each Parquet type and the null- and type-mismatch contracts are listed in [Typed Accessors](../reference/accessors.md). Primitive accessors (`getInt`, `getLong`, `getFloat`, `getDouble`, `getBoolean`) throw `NullPointerException` on a null field, so check `isNull()` first.
+Every accessor takes either a column name (`getInt("column_name")`) or a field index (`getInt(fieldIndex)`). The accessor for each Parquet type and the null- and type-mismatch contracts are listed in [Typed Accessors](../reference/accessors.md). Primitive accessors (`getInt`, `getLong`, `getFloat`, `getDouble`, `getBoolean`) fail on a null field, so check `isNull()` first.
 
 #### Index-based access
 

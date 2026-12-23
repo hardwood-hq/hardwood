@@ -80,7 +80,7 @@ for (RowGroup rowGroup : reader.getFileMetaData().rowGroups()) {
 
 ### Spatial Filter Pushdown
 
-`FilterPredicate.intersects(column, xmin, ymin, xmax, ymax)` produces a predicate that drops row groups whose stored bounding box does not overlap the query box. The argument order follows the GeoJSON / WKT convention (bottom-left corner, then top-right corner). Antimeridian wrapping is handled both for a stored box and for a query box with `xmin > xmax`, which covers `x >= xmin` or `x <= xmax` on a `GEOMETRY` column as on a `GEOGRAPHY` one. A `NaN` bound throws `IllegalArgumentException` when the predicate is built.
+`FilterPredicate.intersects(column, xmin, ymin, xmax, ymax)` produces a predicate that drops row groups whose stored bounding box does not overlap the query box. The argument order follows the GeoJSON / WKT convention (bottom-left corner, then top-right corner). Antimeridian wrapping is handled both for a stored box and for a query box with `xmin > xmax`, which covers `x >= xmin` or `x <= xmax` on a `GEOMETRY` column as on a `GEOGRAPHY` one. A `NaN` bound is rejected when the predicate is built.
 
 ```java
 import dev.hardwood.reader.FilterPredicate;
@@ -114,7 +114,7 @@ FilterPredicate.and(
 
 `intersects` is **coarse-grained**: Hardwood drops row groups whose bounding box is disjoint from the query box, but every row in a surviving row group is returned. Apply your own per-row check on the WKB payload (e.g. via JTS) when you need exact geometric filtering.
 
-Negation of `intersects` is **not supported**: `FilterPredicate.not(FilterPredicate.intersects(...))`, or `not` over any predicate holding one, throws `IllegalArgumentException` at reader creation, naming the column. If you need "geometries outside this box", read without a spatial filter and apply the negation yourself against `getBinary("location")`.
+Negation of `intersects` is **not supported**: `FilterPredicate.not(FilterPredicate.intersects(...))`, or `not` over any predicate holding one, is rejected at reader creation. If you need "geometries outside this box", read without a spatial filter and apply the negation yourself against `getBinary("location")`.
 
 Both limitations are tracked by [hardwood#414](https://github.com/hardwood-hq/hardwood/issues/414).
 

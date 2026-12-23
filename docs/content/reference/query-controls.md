@@ -22,8 +22,8 @@ see [Predicate Pushdown, Projection, Limits, and Splits](../how-to/query-control
 | Set operators | `in`, over every literal type but `boolean` |
 | Null operators | `isNull`, `isNotNull` (any type) |
 | Spatial operators | `intersects`, on a `GEOMETRY` or `GEOGRAPHY` column, by row-group bounding-box overlap (see [Geospatial](../how-to/geospatial.md#spatial-filter-pushdown)) |
-| Combinators | `and`, `or`, `not` (`and` / `or` accept varargs for three or more conditions, and throw `IllegalArgumentException` when given none) |
-| Column form | By name or dot-separated path (`address.city`). Comparison predicates take leaf columns only; `isNull` / `isNotNull` also take the name of a group — a struct, a `LIST` or a `MAP`. Any name below a repeated path is rejected, and so is a name that is the path of more than one field. A filter that tests columns under two sibling fields of one name throws `IllegalArgumentException` when the reader is built |
+| Combinators | `and`, `or`, `not` (`and` / `or` accept varargs for three or more conditions, and require at least one) |
+| Column form | By name or dot-separated path (`address.city`). Comparison predicates take leaf columns only; `isNull` / `isNotNull` also take the name of a group — a struct, a `LIST` or a `MAP`. Any name below a repeated path is rejected, and so is a name that is the path of more than one field. A filter that tests columns under two sibling fields of one name is rejected when the reader is built |
 
 All predicates, including those wrapped in `not`, are pushed down for row-group and page
 skipping. Filters work with all reader types — `RowReader`, `ColumnReader`,
@@ -37,9 +37,8 @@ not compose this way: it filters a `STRING`, an `ENUM`, a `JSON` and an unannota
 and no other binary column. Where both rows apply, the annotation names the order: a `UINT_32`
 column matches the `INT32` row and the `INT(32, isSigned = false)` row, and compares by unsigned
 magnitude. Set membership follows the same mapping: `in` takes each literal type below but
-`boolean`, and each of its values is an equality literal. An empty set throws
-`IllegalArgumentException` when the predicate is built. A literal a column does not take throws
-`IllegalArgumentException` at reader creation.
+`boolean`, and each of its values is an equality literal. An empty set is
+rejected when the predicate is built, a literal a column does not take at reader creation.
 
 For columns `d DATE`, `ts TIMESTAMP(MICROS, isAdjustedToUTC = true)`, `dec DECIMAL(9, 2)` over
 `BYTE_ARRAY`, whose row A stores `1.25` as `7D` and row B as `00 7D`, and `u INT(32, isSigned = false)`:
@@ -58,11 +57,11 @@ lt("dec", new byte[] { 0x7D })      // ✗ throws: a DECIMAL does not order as i
 lt("u", -1)                         // ✓ -1 is 0xFFFFFFFF, compared unsigned
 
 lt("ts", Instant.parse("2026-01-01T00:00:00.000000500Z"))   // ✓ rows up to 00:00:00.000000
-eq("ts", Instant.parse("2026-01-01T00:00:00.000000500Z"))   // ✗ throws: finer than the column's MICROS
+eq("ts", Instant.parse("2026-01-01T00:00:00.000000500Z"))   // ✗ rejected: finer than the column's MICROS
 ```
 
-The ordered operators `lt`, `ltEq`, `gt` and `gtEq` throw `IllegalArgumentException` at reader
-creation on an `INTERVAL`, `GEOMETRY`, `GEOGRAPHY` or `UNKNOWN` column, and with a `byte[]` literal
+The ordered operators `lt`, `ltEq`, `gt` and `gtEq` are rejected at reader creation
+on an `INTERVAL`, `GEOMETRY`, `GEOGRAPHY` or `UNKNOWN` column, and with a `byte[]` literal
 where [Binary columns](#binary-columns) says so. `BOOLEAN` has no set form, since `eq`, `notEq` and
 `isNotNull` express every set of two values.
 
@@ -95,8 +94,8 @@ where [Binary columns](#binary-columns) says so. `BOOLEAN` has no set form, sinc
 A predicate on a `VARIANT` column reaches the group's presence, not the values inside it. The
 `metadata` and `value` leaves below the group, and a shredded variant's `typed_value` leaves, hold
 the encoded variant, which [`getVariant`](accessors.md) reads off the group; they take `isNull` and
-`isNotNull` only, which test the leaf itself, and any other predicate on one throws
-`IllegalArgumentException` at reader creation. So does a null predicate on a group below the
+`isNotNull` only, which test the leaf itself, and any other predicate on one is
+rejected at reader creation. So is a null predicate on a group below the
 variant, such as a shredded `typed_value` group. Filtering on a shredded variant's sub-paths is in
 progress, tracked by [#309](https://github.com/hardwood-hq/hardwood/issues/309).
 
@@ -143,8 +142,8 @@ A `byte[]` literal matches the rows storing exactly its bytes, on every binary c
 columns the values order as their bytes, unsigned, and a `byte[]` takes every operator. A
 `DECIMAL`, a `FLOAT16`, an `INT96` and a `TIMESTAMP` over `FIXED_LEN_BYTE_ARRAY(12)` order by the
 value their bytes encode, and there a `byte[]` takes `eq`, `notEq` and `in` only; `lt`, `ltEq`, `gt`
-and `gtEq` with a `byte[]` throw `IllegalArgumentException` at reader creation, naming the
-`BigDecimal`, `float`, `Instant` or `LocalDateTime` literal that takes them.
+and `gtEq` with a `byte[]` are rejected at reader creation. Pass them a `BigDecimal`, `float`,
+`Instant` or `LocalDateTime` literal instead.
 
 | Column | `byte[]` literal | Matches |
 |---|---|---|
@@ -154,14 +153,12 @@ and `gtEq` with a `byte[]` throw `IllegalArgumentException` at reader creation, 
 | `INT96` | 12 bytes | the rows storing these bytes; another encoding of the same instant is a different literal |
 | `TIMESTAMP` over `FIXED_LEN_BYTE_ARRAY(12)` | 12 bytes | the rows storing these bytes, which is the one encoding of the value |
 
-A `byte[]` literal of another length than the table gives throws `IllegalArgumentException` at
-reader creation.
+A `byte[]` literal of another length than the table gives is rejected at reader creation.
 
 On a text column, the columns [`getString`](accessors.md#text-columns) reads, a `String`
 literal's UTF-8 encoding is exactly the stored bytes. On any other binary column a `String`
-literal throws `IllegalArgumentException` at reader creation, naming the literals the column
-does take. A `String` that is not well-formed UTF-16, such as one holding an unpaired surrogate, has
-no UTF-8 encoding and throws `IllegalArgumentException` when the predicate is built. A row whose
+literal is rejected at reader creation. A `String` that is not well-formed UTF-16, such as one holding an unpaired surrogate, has
+no UTF-8 encoding and is rejected when the predicate is built. A row whose
 stored bytes are not well-formed UTF-8 matches no `String` literal: `getString` replaces each
 malformed sequence with U+FFFD, so the string it returns for such a row does not match it. Filter
 such a row with its `byte[]`.
@@ -170,8 +167,7 @@ An `INTERVAL` column's other literal is the `PqInterval` that [`getInterval`](ac
 returns, for example `PqInterval.of(0, 1, 3_600_000)`. Each of its three components is stored
 as an unsigned 32-bit value.
 
-Every factory rejects a null column name or literal, and `and`, `or` and `not` a null child, with a
-`NullPointerException` naming the argument.
+Every factory rejects a null column name or literal, and `and`, `or` and `not` a null child.
 
 ## Literals the column cannot hold
 
@@ -184,7 +180,7 @@ component outside `[0, 4294967295]`, or an `Instant` later or earlier than every
 
 Equality (`eq`, `notEq`, a set form and its negation) asks whether a stored value *is* the
 literal. Against a value the column cannot store, `eq` could never match and `notEq` always
-would, so it throws `IllegalArgumentException` when the reader is built, naming the column, what
+would, so it is rejected when the reader is built, naming the column, what
 bounds it and the literal:
 
 ```java
@@ -310,9 +306,4 @@ Over a schema `id, address STRUCT<street, city, zip>`:
 
 A column listed after a group in `columns(...)` sits at a `ColumnReaders` index that counts the group's leaf columns, so it moves when the group gains or loses a field. By-name accessors do not depend on the order.
 
-A `RowReader`'s accessors reach the projected columns only. A filter column outside the projection is decoded where the filter needs its values and is not readable through the row:
-
-| Access | Raises |
-|---|---|
-| By name, on the row or on a `PqStruct` | `IllegalArgumentException` |
-| By index at or past `getFieldCount()`, on the row or on a `PqStruct` | `IndexOutOfBoundsException` |
+A `RowReader`'s accessors reach the projected columns only. A filter column outside the projection is decoded where the filter needs its values and is not readable through the row: an accessor fails on its name, and on an index at or past `getFieldCount()`, on the row and on a `PqStruct`.

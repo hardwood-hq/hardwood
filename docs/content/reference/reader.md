@@ -41,9 +41,9 @@ Options are string-keyed and keys are matched case-sensitively; boolean option v
 | Call | Threads |
 |---|---|
 | `HardwoodContext.create()` | A pool of one thread per available processor |
-| `HardwoodContext.create(n)`, `HardwoodContext.builder().threads(n)` | A pool of `n` threads; `n = 0` creates a context without a pool, whose reads run on the threads calling the readers. A negative `n` fails with an `IllegalArgumentException` |
+| `HardwoodContext.create(n)`, `HardwoodContext.builder().threads(n)` | A pool of `n` threads; `n = 0` creates a context without a pool, whose reads run on the threads calling the readers. `n` must not be negative |
 
-On a context of zero threads, `executor()` throws an `UnsupportedOperationException`, and the reads of files not in memory fetch bytes ahead on virtual threads. See [A context of zero threads](../concepts/concurrency-model.md#a-context-of-zero-threads).
+On a context of zero threads, `executor()` fails, and the reads of files not in memory fetch bytes ahead on virtual threads. See [A context of zero threads](../concepts/concurrency-model.md#a-context-of-zero-threads).
 
 ## Limits
 

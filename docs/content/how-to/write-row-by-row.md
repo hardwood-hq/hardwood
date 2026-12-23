@@ -198,7 +198,7 @@ rows.writeRow(row -> row
 
 `rowWriter()` rejects the legacy two-level lists, naming the group; [Column by Column](write-column-by-column.md) writes them. See [Schema Shapes](../reference/writer.md#schema-shapes).
 
-A builder is valid only inside the filler it was handed to. A retained one used while no filler of its field is running throws `IllegalStateException`.
+A builder is valid only inside the filler it was handed to. A retained one used while no filler of its field is running fails.
 
 ## Addressing Fields by Index
 
