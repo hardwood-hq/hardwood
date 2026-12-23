@@ -132,9 +132,9 @@ FilterPredicate filter = FilterPredicate.lt("pickup_time",
 FilterPredicate filter = FilterPredicate.gtEq("amount", new BigDecimal("99.99"));
 ```
 
-The literal types each column takes, and the order it compares in, are listed under [Predicate literals by column type](../reference/query-controls.md#predicate-literals-by-column-type); a literal of another type throws `IllegalArgumentException` at reader creation. A literal the column cannot store follows [Literals the column cannot hold](../reference/query-controls.md#literals-the-column-cannot-hold). Which predicates the Bloom filter and dictionary sharpen is listed under [Bloom filter and dictionary pruning](../reference/query-controls.md#bloom-filter-and-dictionary-pruning).
+The literal types each column takes, and the order it compares in, are listed under [Predicate literals by column type](../reference/query-controls.md#predicate-literals-by-column-type); a literal of another type is rejected at reader creation. A literal the column cannot store follows [Literals the column cannot hold](../reference/query-controls.md#literals-the-column-cannot-hold). Which predicates the Bloom filter and dictionary sharpen is listed under [Bloom filter and dictionary pruning](../reference/query-controls.md#bloom-filter-and-dictionary-pruning).
 
-A predicate on a column or group nested inside a `LIST` or a `MAP` has no single answer per row, and is rejected with `IllegalArgumentException` at reader creation.
+A predicate on a column or group nested inside a `LIST` or a `MAP` has no single answer per row, and is rejected at reader creation.
 
 ## Column Projection
 
@@ -159,15 +159,15 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
         String name = rowReader.getString("name");
         Instant createdAt = rowReader.getTimestamp("created_at");
 
-        // Accessing non-projected columns throws IllegalArgumentException
-        // rowReader.getInt("age");  // throws "Field 'age' not in projection"
+        // Accessing a column outside the projection fails
+        // rowReader.getInt("age");
     }
 }
 ```
 
 `ColumnProjection.all()` reads every column (the default); `ColumnProjection.columns(...)` selects by name, including a whole struct and its children or a dot-notation nested field. See [Query Controls](../reference/query-controls.md#column-projection-forms) for the full list of forms.
 
-A filter column does not need to be in the projection. A filter column outside the projection is not a field of the row at any depth (see [Query Controls](../reference/query-controls.md#column-projection-forms) for the exceptions an accessor raises); project a column you intend to read.
+A filter column does not need to be in the projection. A filter column outside the projection is not a field of the row at any depth, and an accessor fails on it; project a column you intend to read.
 
 ## Row Limit
 
@@ -225,7 +225,7 @@ ColumnReader col = fileReader.buildColumnReader("price")
 
 The same `filter(RowGroupPredicate)` overload is available on `RowReaderBuilder` and `ColumnReadersBuilder`. On `RowReaderBuilder`, `skip(N)` and `head(N)` index over the *row-group-filtered* sequence. Combining `RowGroupPredicate` with `tail(N)` is rejected, since tail mode requires a known total row count.
 
-A byte range names positions in one file, so `RowGroupPredicate` applies to a reader opened on a single file. On a reader opened with `openAll` over several files, `build()` throws `UnsupportedOperationException`; open one reader per split's file instead.
+A byte range names positions in one file, so `RowGroupPredicate` applies to a reader opened on a single file. On a reader opened with `openAll` over several files, `build()` fails; open one reader per split's file instead.
 
 `byteRange(start, end)` where `end < start` is an empty range, for which the reader yields zero rows. A tail split whose `splitStart + splitLength` overflows `long` therefore reads nothing.
 
@@ -245,7 +245,7 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
 }
 ```
 
-Tail mode reads a single file: on a reader opened with `openAll` over several files, `build()` throws `UnsupportedOperationException`. It cannot be combined with `head(long)`, `skip(long)`, a filter predicate (see [Supported combinations](../concepts/row-selection.md#supported-combinations)) or a `RowGroupPredicate`; `build()` throws `IllegalArgumentException` for any of these. For the last rows that match a filter, read the tail of the unfiltered file and test each row yourself, or read with the filter and keep the trailing matches.
+Tail mode reads a single file: on a reader opened with `openAll` over several files, `build()` fails. It cannot be combined with `head(long)`, `skip(long)`, a filter predicate (see [Supported combinations](../concepts/row-selection.md#supported-combinations)) or a `RowGroupPredicate`; `build()` rejects any of these. For the last rows that match a filter, read the tail of the unfiltered file and test each row yourself, or read with the filter and keep the trailing matches.
 
 ## Skipping Rows (`skip`)
 

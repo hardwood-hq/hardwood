@@ -63,9 +63,8 @@ decode — see [Reading the physical value](../how-to/row-reader.md#reading-the-
 
 `getValue` on a signed `INT(8)` or `INT(16)` column returns a `Byte` or a `Short`, and on an
 unsigned one the stored `Integer`. A file can store a value outside the range its annotation
-states (a stored `1000` on an `INT(8)` column): `getValue` fails on such a value with a
-`ParquetReadException` naming the value and the range, while `getInt` returns it as stored. Filter
-predicates compare the value `getInt` returns.
+states (a stored `1000` on an `INT(8)` column): `getValue` fails on such a value
+with a `ParquetReadException`, while `getInt` returns it as stored. Filter predicates compare the value `getInt` returns.
 
 ## Generic accessors
 
@@ -130,7 +129,7 @@ the form `Entry.getKey()` returns for the map's key type, without converting it:
 | `PqFile` | a `FILE` key with equal fields |
 | any other value | as its `equals` compares it, against the decoded key |
 
-Within a group a null matches a null. An argument the key column cannot store matches no key: an `Instant` finer than the column's unit or outside its range, a `BigDecimal` with more fractional digits than the scale, a `byte[]` of another width on a fixed-width key, a `String` holding an unpaired surrogate. A `null` argument throws `NullPointerException`. An argument
+Within a group a null matches a null. An argument the key column cannot store matches no key: an `Instant` finer than the column's unit or outside its range, a `BigDecimal` with more fractional digits than the scale, a `byte[]` of another width on a fixed-width key, a `String` holding an unpaired surrogate. The argument must not be `null`. An argument
 of a type the key does not take, and a group of another shape, fail with a message naming the key's
 type and the argument's ([Type mismatches](#type-mismatches)).
 
@@ -148,8 +147,8 @@ Each view has `size()`, `isEmpty()`, `isNull(int)`, a primitive `get(int)`, and 
 returns a new primitive array. `PqIntList`, `PqLongList` and `PqDoubleList` also have a
 `PrimitiveIterator.OfInt` / `OfLong` / `OfDouble` and `forEach`. A view returns the stored value of
 an annotated element (the days of a `DATE`, the unscaled value of a `DECIMAL`); `floats()` alone
-converts. On a null element `get(int)`, `toArray()`, the iterator and `forEach` throw
-`NullPointerException`; `values()` returns `null` for it. A view of an element it does not read,
+converts. On a null element `get(int)`, `toArray()`, the iterator and `forEach` fail;
+`values()` returns `null` for it. A view of an element it does not read,
 a group element included, fails when the view is created ([Type mismatches](#type-mismatches)). For nested `list<list<int>>`, iterate
 the outer list via `lists()` and call `ints()` on each inner `PqList`.
 
@@ -188,8 +187,8 @@ a group may define any of them, in any order, or none, and each is `OPTIONAL`:
 | `inline` | `BYTE_ARRAY` | none | `inline()` |
 
 A field is set when its child is present and non-null; a string child holding the empty string is
-not set. `offset()` returns `0` when no offset is set; `size()` throws `IllegalStateException` when
-no size is set. A `PqFile` the reader returns can be held after the reader moves on; what it keeps
+not set. `offset()` returns `0` when no offset is set; `size()` fails when no size is
+set. A `PqFile` the reader returns can be held after the reader moves on; what it keeps
 in memory is listed under [Value lifetime](#value-lifetime).
 
 A value is valid when:
@@ -266,7 +265,7 @@ refuse it once for a whole run of values.
 ## Fields that share a name
 
 Parquet allows sibling fields to share a name. Such a name is ambiguous, and every lookup by it
-throws `IllegalArgumentException`:
+fails:
 
 - the by-name accessors of `RowReader` and `PqStruct`, for a name that more than one of the row's or
   the struct's fields has;
@@ -351,7 +350,7 @@ read both carriers alike and return the same `Instant` or `LocalDateTime`. `getB
 `getRawValue` and `ColumnReader` return the 12 stored bytes.
 
 A stored count outside the range of `Instant` or `LocalDateTime`, about a billion years either
-side of the epoch, throws `DateTimeException` naming the stored bytes; `getBinary` reads it.
+side of the epoch, throws `DateTimeException`; `getBinary` reads it.
 
 ## Legacy INT96 timestamps
 

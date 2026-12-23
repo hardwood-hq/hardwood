@@ -128,9 +128,9 @@ When the read includes a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` column,
 
 The batch size caps the number of **records** per batch, never the number of leaf values. A batch boundary always falls between records: a record, including all the leaf values a repeated column holds for it, is never split across two batches. A consequence for repeated columns is that `getValueCount()` can exceed the configured batch size, since one record may carry many leaf values; size any per-value buffers off `getValueCount()`, not the batch size.
 
-`ColumnReaders.nextBatch()` advances every underlying reader to the next batch and returns `false` when the readers are exhausted. The aligned record count is exposed via `ColumnReaders.getRecordCount()`. As a defensive guard, mismatched per-column record counts throw `IllegalStateException`.
+`ColumnReaders.nextBatch()` advances every underlying reader to the next batch and returns `false` when the readers are exhausted. The aligned record count is exposed via `ColumnReaders.getRecordCount()`. As a defensive guard, mismatched per-column record counts fail the call.
 
-The readers from `getColumnReader(...)` show the group's current batch. `ColumnReaders.nextBatch()` is the only way to advance them: `ColumnReader.nextBatch()` on one of them throws `IllegalStateException`. Close the group with `ColumnReaders.close()`; closing one of its readers has no effect.
+The readers from `getColumnReader(...)` show the group's current batch. `ColumnReaders.nextBatch()` is the only way to advance them: `ColumnReader.nextBatch()` on one of them fails. Close the group with `ColumnReaders.close()`; closing one of its readers has no effect.
 
 ### Retaining and Handing Off Batch Arrays
 

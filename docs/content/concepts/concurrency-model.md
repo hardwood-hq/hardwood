@@ -88,7 +88,7 @@ A read of local files, or of files in memory, starts no thread. A read of other 
   with an `InterruptedIOException`.
 - **Read on your own threads, never on the pool's.** A read waits for work only the pool's
   threads run, so a reader built in a task submitted to its context's `executor()` would wait
-  for the thread it holds; building one there fails with an `IllegalStateException`.
+  for the thread it holds; building one there fails.
 - **For your own parallelism, read in parallel at the file or row-group grain.** To use more
   than one consumer thread, give each its own reader over a different file, or partition one file
   across readers by byte range with
