@@ -40,6 +40,15 @@ class NullLogicalTypeTest {
             while (rowReader.hasNext()) {
                 rowReader.next();
                 assertThat(rowReader.isNull("nothing")).isTrue();
+                assertThat(rowReader.getString("nothing")).isNull();
+                assertThat(rowReader.getBinary("nothing")).isNull();
+                assertThat(rowReader.getDate("nothing")).isNull();
+                assertThat(rowReader.getTime("nothing")).isNull();
+                assertThat(rowReader.getTimestamp("nothing")).isNull();
+                assertThat(rowReader.getLocalTimestamp("nothing")).isNull();
+                assertThat(rowReader.getDecimal("nothing")).isNull();
+                assertThat(rowReader.getUuid("nothing")).isNull();
+                assertThat(rowReader.getInterval("nothing")).isNull();
                 rows++;
             }
             assertThat(rows).isEqualTo(3);

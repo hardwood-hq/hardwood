@@ -40,32 +40,32 @@ does not hold, which [Wrong-type calls](#wrong-type-calls) covers.
 A call asking an accessor for a type its column does not hold is a programming error. Four rules
 decide how it fails.
 
-1. **A check that prevents a wrong result is always made.** Where every step on the way to the
-   value succeeds on the wrong column, the accessor would return a wrong value instead of
-   failing, so it checks first, whatever the check costs.
-2. **No other check costs the read anything.** A rejection is built where the read already finds
-   the mismatch, or by a test that takes the place of a cast the read makes anyway. A check that
-   would cost the read is left out.
+1. **Every wrong-type call fails, null or not.** Where every step on the way to the value succeeds
+   on the wrong column, the accessor would return a wrong value instead of failing; where the value
+   is null, it would return `null` and leave the mistake to the first non-null row. So every
+   accessor tests the type first, ahead of the null test.
+2. **The test costs the read as little as it can.** It takes the place of a cast the read makes
+   anyway (a typed slot), is a bit computed once per leaf (an object accessor), or is made once per
+   view; the rejection is built only once the test has failed.
 3. **One exception type.** A rejected call raises `IllegalArgumentException` naming the column,
    its type and annotation, and the accessor of the called one's family that reads it
-   (`LogicalAccessorKind`, `LogicalAccessorKind.Surface`). Where rule 2 leaves no check, the call
-   fails with the `ClassCastException` of the read's own cast. A wrong-type call raises no other
+   (`LogicalAccessorKind`, `LogicalAccessorKind.Surface`). A wrong-type call raises no other
    type.
 4. **No exception type is documented.** The user docs state that a wrong-type call fails with a
-   runtime exception, typically `IllegalArgumentException` or `ClassCastException`, whose type
-   and message may change between releases, and no `@throws` names one. A caller has no reason
+   runtime exception, typically `IllegalArgumentException`, whether or not the value is null,
+   whose type and message may change between releases, and no `@throws` names one. A caller has no reason
    to catch the failure of its own call, and the freedom keeps every check open to removal, back
    to the read's own cast, where a later change finds it costs the read.
 
-Rule 1 covers `getDate`, `getUuid`, `getInterval`, `getString`, the `FLOAT16` branch of
-`getFloat`, and the leaf accessors of a map value that is a group. A `DATE`, a bare `INT32` and a
+Without the test, a wrong value would come from `getDate`, `getUuid`, `getInterval`, `getString`,
+the `FLOAT16` branch of `getFloat`, and the leaf accessors of a map value that is a group. A `DATE`, a bare `INT32` and a
 `TIME(MILLIS)` are one `int[]`, and every `FIXED_LEN_BYTE_ARRAY` of the right width is one
 `BinaryBatchValues`, an `INT96` included, which is 12 bytes and so reads as an `INTERVAL`. Every
 byte column decodes to some text, and `getFloat` reads any byte column that is not a `FLOAT` two
 bytes at a time. A map value that is a group has the group's first leaf column as its column, so
-a leaf accessor on it would return that leaf (`PqMapImpl.requirePrimitiveValue`). `getTimestamp`
-and `getLocalTimestamp` read the same values on either `isAdjustedToUTC` kind, so they check the
-kind (`TimestampAccessorKind`).
+a leaf accessor on it would return that leaf (`PqMapImpl.requirePrimitiveValue` for a primitive accessor, `FieldDesc.MapOf.valueReads` for an object one). `getTimestamp`
+and `getLocalTimestamp` read the same values on either `isAdjustedToUTC` kind, so their bits
+separate the kinds.
 
 Rule 2 places the rejection as follows:
 
@@ -74,31 +74,28 @@ Rule 2 places the rejection as follows:
   ordinal and reads through the accessor by index. A column of
   another type leaves the slot empty, and the test of the slot replaces the cast the read would
   otherwise make.
-- `getBinary` on `PqStruct` and `getBinaryValue` test the batch's value form in place of the cast
-  to it; `ColumnReader`'s value accessors test it once per batch.
-- The accessors that decode an annotation (`getTime`, `getTimestamp`, `getLocalTimestamp`,
-  `getDecimal`) cast it to the one they expect. On `RowReader` and `PqStruct` the failed cast, or
-  the dereference of an annotation the column lacks, is caught and restated
-  (`LogicalAccessorKind.restate`). The handler builds the rejection from the reader's fields and
-  from what the decode itself reads (the index, the field's descriptor), so the accessor keeps
-  nothing more live across its decode than it did without one; a handler that holds a local of
-  its own for the rejection makes the compiled accessor slower. Every check an accessor makes on
-  each call follows the same shape: the test is written in the accessor, and the rejection, with
-  the file name and wording it needs, is built in a method of its own once the test fails
-  (`TimestampAccessorKind.isOtherKind` and `otherKind`, `PqMapImpl.valueMismatch`,
-  `PqListImpl.elementMismatch`); a rejection built inside the accessor makes the compiled
-  accessor slower. A map value's accessors test the annotation before the decode, a test the
-  decode's own cast then repeats on a type already known.
+- `getBinary` on `RowReader` and `PqStruct` tests the bytes slot as a primitive accessor tests its
+  typed slot, and the `AS_BYTES` bit only where the slot is empty, for a `FLOAT16`; `getBinaryValue`
+  tests the bit, since a group value's column is its first leaf's. `ColumnReader`'s value accessors
+  test the value form once per batch.
+- The object accessors of `RowReaderImpl`, `PqStructImpl` and `PqMapImpl`'s values test a bit of
+  `LogicalAccessorKind.objectReads`: per leaf, the object accessors that read it, computed once
+  where the leaf's descriptor is built (`RowReaderImpl.objectReads`, `FieldDesc.Struct.leafSlots`,
+  `FieldDesc.MapOf.valueReads`, and once per view `FieldDesc.ListOf.elementReads`), a group's bits
+  being none and an `UNKNOWN` leaf's, which holds no value, all. The test is one load and a mask, and it
+  takes the place of the annotation tests and casts each accessor made after its null test. Every
+  check an accessor makes on each call follows the same shape: the test is written in the accessor,
+  and the rejection, with the file name and wording it needs, is built in a method of its own once
+  the test fails (`RowReaderImpl.objectMismatch`, `PqMapImpl.valueMismatch`,
+  `PqListImpl.elementMismatch`); a rejection built inside the accessor makes the compiled accessor
+  slower.
 - The `PqList` views, the nested ones (`structs()` … `files()`) included, check their element
   once, when the view is created, not once per value.
-- A primitive accessor tests the type ahead of the value's presence, so a null value of another
-  type is rejected as one; an object accessor on a leaf answers the null test first and returns
-  `null`, on every surface, the timestamp accessors' `isAdjustedToUTC` test included. A group is
-  refused by its kind first: a group accessor tests the kind ahead of the null test, and an object
-  accessor on a null group field, struct child or map value raises the rejection rather than
-  returning `null` (`RowReaderImpl` tests it on the null branch only, so a present value pays
-  nothing for it). A map's typed key accessors test the key's type first as well, since a key's
-  type is the one a caller cannot see from the accessor it holds.
+- Every accessor tests the type ahead of the value's presence, on every surface: a wrong-type
+  call fails whatever the value, so a mistake shows on the first row it is made on rather than on
+  the first non-null one. A null value of another type, the other `isAdjustedToUTC` kind included,
+  is rejected as a present one is, and a group, null or not, is refused by its kind. A map's typed
+  key accessors and key lookups test the key's type the same way.
 - Every rejection names the column, or the field, list element or map value that holds it, in
   `LogicalAccessorKind`'s wording, with the file name (`LogicalAccessorKind.rejection`).
 
