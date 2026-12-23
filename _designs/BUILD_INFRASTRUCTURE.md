@@ -29,7 +29,7 @@ Related documents:
 
 The checks reach `javac` through the compiler plugin's `annotationProcessorPaths` (see [The `qa` profile](#the-qa-profile)), and the Maven reactor does not read a processor path when it orders modules. In a parallel build nothing would then keep a module from compiling while the checks are still being built, and a build against a local repository without the checks artifact would fail to resolve them.
 
-Every module that compiles Java in the default reactor (`core`, `s3`, `aws-auth`, `avro`, `cli`, `test-support`, `parquet-java-compat`, `integration-test`, `parquet-testing-runner`) therefore declares `hardwood-error-prone-checks` as a `test`-scoped dependency. No code imports it. The dependency is an edge the reactor orders on, and test scope keeps the build tool off the main compile classpath and out of the flattened POM. The parent POM cannot carry the dependency, because the checks module inherits from it and would then depend on itself. Modules outside the default reactor (`performance-testing/*`, `tools/predicate-audit`) depend on `hardwood-core` and are ordered after the checks through it.
+Every module that compiles Java in the default reactor (`core`, `s3`, `aws-auth`, `avro`, `arrow`, `cli`, `test-support`, `parquet-java-compat`, `integration-test`, `parquet-testing-runner`) therefore declares `hardwood-error-prone-checks` as a `test`-scoped dependency. No code imports it. The dependency is an edge the reactor orders on, and test scope keeps the build tool off the main compile classpath and out of the flattened POM. The parent POM cannot carry the dependency, because the checks module inherits from it and would then depend on itself. Modules outside the default reactor (`performance-testing/*`, `tools/predicate-audit`) depend on `hardwood-core` and are ordered after the checks through it.
 
 A new module that compiles Java and does not depend on another Hardwood module must declare the same dependency. Untested: only a cold local repository exposes a missing edge.
 
@@ -101,7 +101,7 @@ The job that owns a module is the one that verifies it under `qa` and runs its t
 | Job | Owns |
 |---|---|
 | `build-core` | `error-prone-checks`, the BOMs, `test-support`, `core` |
-| `build-modules` | `avro`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`; compiles `predicate-audit` and `performance-testing` (see below) |
+| `build-modules` | `avro`, `arrow`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`; compiles `predicate-audit` and `performance-testing` (see below) |
 | `javadoc-and-integration-tests` | `integration-test`; runs `javadoc:javadoc` over the reactor |
 | `native-build-check` | The native CLI binary and the `native`-tagged integration tests |
 | `predicate-audit` (PR only) | The predicate audit, run only when a change can move its findings |
@@ -172,7 +172,7 @@ Next to the secrets run only JReleaser and, in `resolve`, Maven with the depende
 
 `release-cli.yml`, run by hand on the tag after publishing and apart from `release.yml`, so that nothing that run uploaded reaches it, builds the native CLI on each platform without write access and runs each archive against `tools/release/smoke-test/smoke.parquet` (`cli-smoke-test.sh`); builds and runs each architecture's image, pushed by digest only; then tags the image, attests archives and image, creates the GitHub release with the version's release notes (`release-notes.sh`, which pins the site links to the version) and closes the milestone.
 
-No job of either workflow restores a cache; the jobs that run Maven retry the wrapper's download of it instead, which checks it against its pinned SHA-256. Not protected: the artifacts themselves against a compromise of what both `build` and `rebuild` run, such as a dependency or a plugin, since `stage` signs what `build` staged; the CLI, whose packaging runs its own Maven build; and `hardwood-avro` and `hardwood-aws-auth`, which the release neither resolves nor runs. Untested: `rebuild`, `stage` and the publishing jobs of `release-cli.yml` run only in a release.
+No job of either workflow restores a cache; the jobs that run Maven retry the wrapper's download of it instead, which checks it against its pinned SHA-256. Not protected: the artifacts themselves against a compromise of what both `build` and `rebuild` run, such as a dependency or a plugin, since `stage` signs what `build` staged; the CLI, whose packaging runs its own Maven build; and `hardwood-avro`, `hardwood-arrow` and `hardwood-aws-auth`, which the release neither resolves nor runs. Untested: `rebuild`, `stage` and the publishing jobs of `release-cli.yml` run only in a release.
 
 ### Release outputs
 
