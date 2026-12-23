@@ -9,7 +9,6 @@ package dev.hardwood.internal.encoding;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Arrays;
 
 import dev.hardwood.metadata.Encoding;
 
@@ -59,17 +58,30 @@ public final class PlainEncoder implements ValueEncoder {
     /// begins on a byte boundary wherever the page was cut.
     @Override
     public void encodeBooleans(long[] values, int from, int count, ByteArrayBuilder out) {
-        int length = (count + Byte.SIZE - 1) / Byte.SIZE;
-        int at = out.reserve(length);
-        byte[] dest = out.array();
-        // Reserved bytes hold whatever was there before, and the bits are or-ed in.
-        Arrays.fill(dest, at, at + length, (byte) 0);
-        for (int i = 0; i < count; i++) {
-            int index = from + i;
-            if ((values[index >>> 6] & (1L << index)) != 0) {
-                dest[at + (i >> 3)] |= (byte) (1 << (i & 7));
+        ByteBuffer dest = littleEndian(out, (count + Byte.SIZE - 1) / Byte.SIZE);
+        int i = 0;
+        for (; count - i >= Long.SIZE; i += Long.SIZE) {
+            dest.putLong(bits(values, from + i, Long.SIZE));
+        }
+        if (i < count) {
+            long tail = bits(values, from + i, count - i);
+            while (dest.hasRemaining()) {
+                dest.put((byte) tail);
+                tail >>>= Byte.SIZE;
             }
         }
+    }
+
+    /// The `count` bits of `values` from bit `from`, 1 to 64 of them, in the low bits of the
+    /// result; the bits above them are zero.
+    private static long bits(long[] values, int from, int count) {
+        int word = from >>> 6;
+        int shift = from & 63;
+        long bits = values[word] >>> shift;
+        if (shift + count > Long.SIZE) {
+            bits |= values[word + 1] << -shift;
+        }
+        return bits & (-1L >>> -count);
     }
 
     @Override

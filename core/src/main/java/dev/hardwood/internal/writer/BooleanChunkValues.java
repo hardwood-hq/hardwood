@@ -59,13 +59,18 @@ final class BooleanChunkValues extends ChunkValues {
     }
 
     private boolean valueAt(int index) {
+        fillWindow(index);
+        return window[index - windowBase];
+    }
+
+    /// Refills the window from `index` where it ends before it.
+    private void fillWindow(int index) {
         if (index >= windowBase + windowLength) {
             checkIndex(index, end);
             windowBase = index;
             windowLength = Math.min(window.length, end - index);
             source.copyInto(windowBase, window, 0, windowLength);
         }
-        return window[index - windowBase];
     }
 
     @Override
@@ -85,8 +90,38 @@ final class BooleanChunkValues extends ChunkValues {
 
     @Override
     void storeRun(int from, int count) {
+        checkRun(from, count, end);
+        ensureCapacity(plainCount + count);
+        int to = from + count;
+        int index = from;
+        while (index < to) {
+            fillWindow(index);
+            int at = index - windowBase;
+            int bit = plainCount & 63;
+            int taken = Math.min(Math.min(Long.SIZE - bit, to - index), windowLength - at);
+            // Cleared before it is set, as the word may hold bits of the previous chunk
+            long mask = (-1L >>> -taken) << bit;
+            int word = plainCount >>> 6;
+            plain[word] = plain[word] & ~mask | pack(window, at, taken) << bit;
+            plainCount += taken;
+            index += taken;
+        }
+    }
+
+    /// The `count` values of `values` from `from`, at most 64, one bit each from the lowest up.
+    private static long pack(boolean[] values, int from, int count) {
+        long word = 0;
         for (int i = 0; i < count; i++) {
-            store(from + i);
+            word |= (values[from + i] ? 1L : 0L) << i;
+        }
+        return word;
+    }
+
+    /// Grows the store to hold at least `needed` values.
+    private void ensureCapacity(int needed) {
+        if (needed > plainCapacity) {
+            plainCapacity = grownCapacity(plainCapacity, needed);
+            plain = Arrays.copyOf(plain, wordsFor(plainCapacity));
         }
     }
 
@@ -165,10 +200,7 @@ final class BooleanChunkValues extends ChunkValues {
 
     @Override
     void store(int valueIndex) {
-        if (plainCount == plainCapacity) {
-            plainCapacity = grownCapacity(plainCapacity);
-            plain = Arrays.copyOf(plain, wordsFor(plainCapacity));
-        }
+        ensureCapacity(plainCount + 1);
         // Both arms are written: the store keeps the words it grew across chunks, so a `false`
         // that only skipped setting its bit would read back as whatever the previous chunk left.
         long bit = 1L << plainCount;
