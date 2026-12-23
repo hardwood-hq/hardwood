@@ -7,6 +7,9 @@
  */
 package dev.hardwood.internal.reader.batch;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -68,16 +71,25 @@ class BatchExchangeRowLimitTest {
     }
 
     @Test
-    void reusingFlatBatchesKeepsTheRowLimit() throws Exception {
+    void manyShortBatchesCanQueueButOnlyAFewHoldersAreKept() throws Exception {
         BatchExchange exchange = BatchExchange.detachingFlat("c", CAPACITY);
         for (int i = 0; i < 2 * CAPACITY; i++) {
             assertThat(exchange.tryPublish(flatBatch(1, 1))).isTrue();
         }
         assertThat(exchange.tryPublish(flatBatch(1, 1))).isFalse();
-        DecodedColumnBatch first = exchange.poll();
-        exchange.recycle(first);
-        assertThat(exchange.newBatch()).isSameAs(first);
-        assertThat(exchange.tryPublish(first)).isTrue();
+        List<DecodedColumnBatch> returned = new ArrayList<>();
+        for (int i = 0; i < 2 * CAPACITY; i++) {
+            DecodedColumnBatch batch = exchange.poll();
+            returned.add(batch);
+            exchange.recycle(batch);
+        }
+
+        for (int i = 0; i < BatchExchange.READY_QUEUE_CAPACITY + 1; i++) {
+            DecodedColumnBatch reused = exchange.newBatch();
+            assertThat(reused).isIn(returned);
+            assertThat(exchange.tryPublish(reused)).isTrue();
+        }
+        assertThat(exchange.newBatch()).isNotIn(returned);
     }
 
     @Test

@@ -33,8 +33,8 @@ public final class ColumnCursor {
     /// The full-size column batch that [#replace] swapped for its compacted copy, held until
     /// [#recycleOriginal] hands it back to the exchange; `null` otherwise.
     private FlatColumnBatch awaitingRecycle;
-    /// Whether [#batch] is a compacted copy created by [#replace] rather than a holder taken from
-    /// the exchange (which may lack `matches` or `keepsDefinitionLevels` and is never recycled).
+    /// A compacted copy created by [#replace] may lack `matches` or `keepsDefinitionLevels`.
+    /// Only its original holder can go back to the exchange.
     private boolean compacted;
     private boolean exhausted;
     /// The failure of an advance this cursor led, which every later advance raises again.

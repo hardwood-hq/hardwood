@@ -236,7 +236,9 @@ public class BatchExchange {
             batch.layerThresholds = layerThresholds;
             return batch;
         } : FlatColumnBatch::new;
-        return detaching(columnName, new LinkedBlockingQueue<>(), factory,
+        // A burst of short batches can queue many holders. Each can grow to full capacity
+        // on its next fill, so keep only enough for one fill and two full queued batches.
+        return detaching(columnName, new ArrayBlockingQueue<>(READY_QUEUE_CAPACITY + 1), factory,
                 batch -> ((FlatColumnBatch) batch).capacity, batchCapacity);
     }
 
@@ -589,7 +591,7 @@ public class BatchExchange {
 
     /// Returns a consumed batch to the free pool so a later cell can reuse it.
     /// Not valid on a detaching exchange of nested batches. The caller must no longer read the
-    /// batch, nor have handed out any of its arrays. On a detaching exchange, whose binary batches
+    /// batch and no caller may retain its arrays. On a detaching exchange, whose binary batches
     /// keep no chunks for their next fill, the batch lets go of its chunks and its dictionary here
     /// rather than when a later cell takes it, which may be never.
     public void recycle(DecodedColumnBatch batch) {
@@ -600,6 +602,7 @@ public class BatchExchange {
         if (batchRows != null && ((FlatColumnBatch) batch).values instanceof BinaryBatchValues binary) {
             binary.prepareForFill();
         }
+        // A full pool drops the surplus holder without blocking the consumer.
         freeQueue.offer(batch);
     }
 

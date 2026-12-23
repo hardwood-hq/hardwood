@@ -65,9 +65,7 @@ public final class BatchCursor implements Closeable {
     private final SelectionEngine engine;
     /// The read the cursors' columns run on, whose close stops them.
     private final Closeable read;
-    /// Whether the reader serves each batch's selection from the column batches as published,
-    /// which go back to their exchanges at the next batch, rather than from column batches
-    /// compacted to it.
+    /// How the reader consumes and returns batches.
     private final Reader reader;
     /// The records after the filter still to drop, and still to return.
     private long dropLeft;
