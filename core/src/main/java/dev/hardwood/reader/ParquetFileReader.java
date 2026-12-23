@@ -783,28 +783,28 @@ public class ParquetFileReader implements Closeable {
 
     ColumnReader buildColumnReader(
             String columnName, FilterPredicate filter, RowGroupPredicate rowGroupFilter, int batchSize,
-            long head, long skip) throws IOException {
+            long head, long skip, BatchCursor.Reader mode) throws IOException {
         ensureSingleFile("columnReader(String)");
         // Rejects a name that is not a leaf column's path, such as a group's, which the
         // projection below would otherwise expand to every leaf under it.
         schema.getColumn(columnName);
         return buildSingleColumnReader(ColumnRequests.of(ColumnProjection.columns(columnName)), filter,
-                rowGroupFilter, batchSize, head, skip);
+                rowGroupFilter, batchSize, head, skip, mode);
     }
 
     ColumnReader buildColumnReader(
             int columnIndex, FilterPredicate filter, RowGroupPredicate rowGroupFilter, int batchSize,
-            long head, long skip) throws IOException {
+            long head, long skip, BatchCursor.Reader mode) throws IOException {
         ensureSingleFile("columnReader(int)");
         return buildSingleColumnReader(ColumnRequests.ofColumns(columnIndex), filter, rowGroupFilter, batchSize,
-                head, skip);
+                head, skip, mode);
     }
 
     /// A single-column read is the one view of a one-column cursor, and advances that cursor itself.
     private ColumnReader buildSingleColumnReader(
             ColumnRequests requests, FilterPredicate filter, RowGroupPredicate rowGroupFilter, int batchSize,
-            long head, long skip) throws IOException {
-        ColumnRead read = openColumnRead(requests, filter, rowGroupFilter, batchSize, head, skip);
+            long head, long skip, BatchCursor.Reader mode) throws IOException {
+        ColumnRead read = openColumnRead(requests, filter, rowGroupFilter, batchSize, head, skip, mode);
         int payloadIndex = read.payload().requestedColumn(0);
         ColumnSchema column = schema.getColumn(read.payload().toOriginalIndex(payloadIndex));
         return new ColumnReader(read.cursor(), payloadIndex, read.layers()[column.columnIndex()], column, false);
@@ -816,9 +816,9 @@ public class ParquetFileReader implements Closeable {
             RowGroupPredicate rowGroupFilter,
             int batchSize,
             long head,
-            long skip) throws IOException {
+            long skip, BatchCursor.Reader mode) throws IOException {
         ColumnRead read = openColumnRead(ColumnRequests.of(projection), filter, rowGroupFilter, batchSize, head,
-                skip);
+                skip, mode);
         return new ColumnReaders(read.cursor(), schema, read.payload(), read.layers());
     }
 
@@ -833,8 +833,8 @@ public class ParquetFileReader implements Closeable {
             RowGroupPredicate rowGroupFilter,
             int batchSize,
             long head,
-            long skip) throws IOException {
-        return buildChild(() -> openColumnReadUnderLock(requests, filter, rowGroupFilter, batchSize, head, skip));
+            long skip, BatchCursor.Reader mode) throws IOException {
+        return buildChild(() -> openColumnReadUnderLock(requests, filter, rowGroupFilter, batchSize, head, skip, mode));
     }
 
     private ColumnRead openColumnReadUnderLock(
@@ -843,14 +843,14 @@ public class ParquetFileReader implements Closeable {
             RowGroupPredicate rowGroupFilter,
             int batchSize,
             long head,
-            long skip) throws IOException {
+            long skip, BatchCursor.Reader mode) throws IOException {
         ResolvedPredicate resolved = resolveFilter(filter);
         List<RowGroup> rowGroups = filterRowGroups(rowGroupFilter);
         RowBounds bounds = RowBounds.of(head, skip, resolved != null);
 
         if (resolved == null) {
             return openRead(ReadProjection.of(ProjectedSchema.create(paths, requests, ContainerGroups.NONE)), null,
-                    rowGroups, batchSize, bounds);
+                    rowGroups, batchSize, bounds, mode);
         }
 
         // Exact filtering (#624): decode the payload columns *and* the predicate
@@ -860,7 +860,7 @@ public class ParquetFileReader implements Closeable {
         // The columnar paths read individual leaves, so the projection stays literal.
         ReadProjection readProjection = ReadProjection.withPredicateColumns(paths, requests,
                 PredicateView.predicateColumns(resolved), ContainerGroups.NONE);
-        return openRead(readProjection, resolved, rowGroups, batchSize, bounds);
+        return openRead(readProjection, resolved, rowGroups, batchSize, bounds, mode);
     }
 
     /// A column read of `projection` driven by the [ReadEngine], filtered by `resolved` unless it
@@ -870,13 +870,13 @@ public class ParquetFileReader implements Closeable {
     /// first batch finds it. The cursor drops the rows before a physical skip that the read cannot
     /// mask out, and the matching rows a filtered read's offset covers.
     private ColumnRead openRead(ReadProjection projection, ResolvedPredicate resolved,
-                                      List<RowGroup> rowGroups, int batchSize, RowBounds bounds)
+                                      List<RowGroup> rowGroups, int batchSize, RowBounds bounds, BatchCursor.Reader mode)
             throws IOException {
         PreparedRead read = prepare(rowGroups, projection, resolved, resolved == null || metadataFilteringEnabled,
                 bounds.limit(), bounds.skip());
         ProjectedSchema decoded = projection.decoded();
         NestedLevelComputer.Layers[] layers = this.layers.get();
-        BatchCursor cursor = trackedChild(read, BatchCursor.open(read, BatchCursor.Reader.COLUMNS,
+        BatchCursor cursor = trackedChild(read, BatchCursor.open(read, mode,
                 fixedListFastPathEnabled, schema, layers, projection, BatchCursor.layersOfColumnRead(schema, decoded),
                 resolved, resolveBatchSize(batchSize, decoded, read.sizingGroups()),
                 readAheadBudgetRows(decoded, read.sizingGroups()),
@@ -1284,6 +1284,7 @@ public class ParquetFileReader implements Closeable {
         private int batchSize = AUTO_BATCH_SIZE;
         private long head;
         private long skip;
+        private BatchCursor.Reader mode = BatchCursor.Reader.COLUMNS;
 
         private ColumnReaderBuilder(ParquetFileReader fileReader, String columnName) {
             this.fileReader = fileReader;
@@ -1353,11 +1354,19 @@ public class ParquetFileReader implements Closeable {
             return this;
         }
 
+        /// Allow flat columns to reuse their batch arrays. Consume or copy all batch data
+        /// before the next [ColumnReader#nextBatch()] or close. This includes validity, dictionary
+        /// ids and binary views. By default callers may keep arrays across advances.
+        public ColumnReaderBuilder reuseArrays() {
+            mode = BatchCursor.Reader.REUSING_COLUMNS;
+            return this;
+        }
+
         public ColumnReader build() throws IOException {
             if (byName) {
-                return fileReader.buildColumnReader(columnName, filter, rowGroupFilter, batchSize, head, skip);
+                return fileReader.buildColumnReader(columnName, filter, rowGroupFilter, batchSize, head, skip, mode);
             }
-            return fileReader.buildColumnReader(columnIndex, filter, rowGroupFilter, batchSize, head, skip);
+            return fileReader.buildColumnReader(columnIndex, filter, rowGroupFilter, batchSize, head, skip, mode);
         }
     }
 
@@ -1387,6 +1396,7 @@ public class ParquetFileReader implements Closeable {
         private int batchSize = AUTO_BATCH_SIZE;
         private long head;
         private long skip;
+        private BatchCursor.Reader mode = BatchCursor.Reader.COLUMNS;
 
         private ColumnReadersBuilder(ParquetFileReader fileReader, ColumnProjection projection) {
             if (projection == null) {
@@ -1452,8 +1462,16 @@ public class ParquetFileReader implements Closeable {
             return this;
         }
 
+        /// Allow flat columns to reuse their batch arrays. Consume or copy all batch data
+        /// before the next [ColumnReaders#nextBatch()] or close. This includes validity, dictionary
+        /// ids and binary views. By default callers may keep arrays across advances.
+        public ColumnReadersBuilder reuseArrays() {
+            mode = BatchCursor.Reader.REUSING_COLUMNS;
+            return this;
+        }
+
         public ColumnReaders build() throws IOException {
-            return fileReader.buildColumnReaders(projection, filter, rowGroupFilter, batchSize, head, skip);
+            return fileReader.buildColumnReaders(projection, filter, rowGroupFilter, batchSize, head, skip, mode);
         }
     }
 

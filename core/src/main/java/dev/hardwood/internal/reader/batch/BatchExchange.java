@@ -39,8 +39,9 @@ import dev.hardwood.jfr.BatchWaitEvent;
 /// - **Detaching** (`BatchExchange.detaching()`): a cell takes a new batch from the
 ///   `batchFactory`, or for a flat column one the consumer returned. The consumer keeps ownership
 ///   of each batch; only a flat batch it returns ([#recycle]) is filled again. Back-pressure comes
-///   from a limit on the rows the ready queue holds. Used by [ColumnReader] where the caller retains the arrays
-///   between batches.
+///   from a limit on the rows the ready queue holds. Used by [ColumnReader], where by default the
+///   caller retains the arrays between batches and only unseen batches are returned, or with
+///   `reuseArrays()` every flat batch is returned on advance.
 ///
 /// The detaching limit counts rows rather than batches because a batch can be cut short, at a
 /// row group or a file, and a read over small row groups publishes many short batches: counted in
@@ -77,8 +78,8 @@ public class BatchExchange {
     private final Supplier<? extends DecodedColumnBatch> batchFactory;
     private final String columnName;
 
-    /// Detaching mode only: the rows a batch's arrays were allocated for, and the rows the ready
-    /// queue may hold. `null` and zero in recycling mode, where the bounded ready queue is the
+    /// Column reads: the rows a batch's arrays were allocated for, and the rows the ready
+    /// queue may hold. `null` and zero for row reads, where the bounded ready queue is the
     /// limit.
     private final ToIntFunction<DecodedColumnBatch> batchRows;
     private final long readyRowLimit;
@@ -200,7 +201,8 @@ public class BatchExchange {
     /// arrays.
     ///
     /// The consumer may return a batch it hands to nobody ([#recycle]), such as a filter-only
-    /// column's or one it compacted into arrays of their own; a later cell fills its arrays again.
+    /// column's or one it compacted into arrays of their own, or any flat batch on advance when
+    /// array reuse is enabled; a later cell fills its arrays again.
     ///
     /// @param columnName column name for error messages
     /// @param batchCapacity the most rows a batch holds
@@ -234,7 +236,9 @@ public class BatchExchange {
             batch.layerThresholds = layerThresholds;
             return batch;
         } : FlatColumnBatch::new;
-        return detaching(columnName, new LinkedBlockingQueue<>(), factory,
+        // A burst of short batches can queue many holders. Each can grow to full capacity
+        // on its next fill, so keep only enough for one fill and two full queued batches.
+        return detaching(columnName, new ArrayBlockingQueue<>(READY_QUEUE_CAPACITY + 1), factory,
                 batch -> ((FlatColumnBatch) batch).capacity, batchCapacity);
     }
 
@@ -250,9 +254,9 @@ public class BatchExchange {
 
     // ==================== Column Side ====================
 
-    /// Queues the batch without waiting, if the ready queue has room: in detaching mode, if it
-    /// keeps the queue within `readyRowLimit` rows, an empty queue taking any batch; in recycling
-    /// mode, if the bounded queue has a free slot. For one publisher at a time: the consumer only
+    /// Queues the batch without waiting, if the ready queue has room: for column reads, if it
+    /// keeps the queue within `readyRowLimit` rows, an empty queue taking any batch; for row
+    /// reads, if the bounded queue has a free slot. For one publisher at a time: the consumer only
     /// ever takes batches out, so the room this checks is still there when it queues.
     ///
     /// @return whether the batch was queued; if not, the [#setRoomListener] listener runs once
@@ -348,7 +352,7 @@ public class BatchExchange {
     ///
     /// The offer is deliberately non-blocking and its result deliberately ignored. A consumer is
     /// only ever left waiting when it found the queue empty, and in that state the offer has room
-    /// and succeeds. It fails only when the queue is full, which only the recycling mode's bounded
+    /// and succeeds. It fails only when the queue is full, which only a row read's bounded
     /// queue can be, and a consumer with batches still to take is not waiting for anything: by the
     /// time it has taken them, the stream has ended and [#poll()] returns without waiting at all.
     ///
@@ -587,7 +591,7 @@ public class BatchExchange {
 
     /// Returns a consumed batch to the free pool so a later cell can reuse it.
     /// Not valid on a detaching exchange of nested batches. The caller must no longer read the
-    /// batch, nor have handed out any of its arrays. On a detaching exchange, whose binary batches
+    /// batch and no caller may retain its arrays. On a detaching exchange, whose binary batches
     /// keep no chunks for their next fill, the batch lets go of its chunks and its dictionary here
     /// rather than when a later cell takes it, which may be never.
     public void recycle(DecodedColumnBatch batch) {
@@ -598,6 +602,7 @@ public class BatchExchange {
         if (batchRows != null && ((FlatColumnBatch) batch).values instanceof BinaryBatchValues binary) {
             binary.prepareForFill();
         }
+        // A full pool drops the surplus holder without blocking the consumer.
         freeQueue.offer(batch);
     }
 

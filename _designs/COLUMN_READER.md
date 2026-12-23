@@ -182,7 +182,9 @@ Tests: `DifferentialColumnReadTest`, `ColumnReaderRowSelectionTest`, `BuilderCom
 
 ## Lifetime and ownership of batch buffers
 
-Column-reader cursors publish through a **detaching** `BatchExchange`: a batch a reader hands out is never recycled, and back-pressure comes from a limit on the rows the ready queue holds ([READ_PIPELINE.md](READ_PIPELINE.md#batchexchange)). Every array and `Validity` a `ColumnReader` accessor returns belongs to the current batch and is never reused or overwritten by a later `nextBatch()`, except `Validity.NO_NULLS`; the `BinaryDictionary` from `getBinaryDictionary()`, and the array `BinaryValues.buffer(i)` returns for a dictionary-encoded value, are shared by the batches of one dictionary, whose entries never change ([Dictionary ids](#dictionary-ids)). A consumer may keep a returned array after advancing and hand it to another thread. The public contract is stated in the `ColumnReader` JavaDoc and the how-to.
+With `reuseArrays()` the cursor also returns each flat payload column batch it handed out when advancing to the next batch (except compacted copies, whose originals were already returned). The next fill may overwrite their arrays, so the lifetime of all batch data ends at the next advance or close. Nested columns still detach.
+
+By default column-reader cursors publish through a **detaching** `BatchExchange`: a batch a reader hands out is never recycled, and back-pressure comes from a limit on the rows the ready queue holds ([READ_PIPELINE.md](READ_PIPELINE.md#batchexchange)). Every array and `Validity` a `ColumnReader` accessor returns belongs to the current batch and is never reused or overwritten by a later `nextBatch()`, except `Validity.NO_NULLS`; the `BinaryDictionary` from `getBinaryDictionary()`, and the array `BinaryValues.buffer(i)` returns for a dictionary-encoded value, are shared by the batches of one dictionary, whose entries never change ([Dictionary ids](#dictionary-ids)). A consumer may keep a returned array after advancing and hand it to another thread. The public contract is stated in the `ColumnReader` JavaDoc and the how-to.
 
 Two mechanisms rely on this ownership and must keep it:
 

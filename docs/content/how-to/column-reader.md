@@ -134,7 +134,7 @@ The readers from `getColumnReader(...)` show the group's current batch. `ColumnR
 
 ### Retaining and Handing Off Batch Arrays
 
-Each `nextBatch()` allocates new arrays and `Validity` objects for the batch, and never reuses or overwrites those returned for an earlier batch. You can keep a returned array after advancing and process it later, including on another thread:
+By default each `nextBatch()` allocates new arrays and `Validity` objects for the batch, and never reuses or overwrites those returned for an earlier batch. You can keep a returned array after advancing and process it later, including on another thread:
 
 ```java
 while (columns.nextBatch()) {
@@ -153,6 +153,25 @@ Three returned objects are shared across batches instead of allocated per batch:
 - `Validity.NO_NULLS` is one immutable instance.
 - The `BinaryDictionary` from `getBinaryDictionary()` is the column chunk's dictionary, whose entries never change (see [Dictionary-Encoded Columns](#dictionary-encoded-columns)).
 - For a dictionary-encoded value, `getBinaryValues().buffer(i)` returns one of the arrays holding the dictionary's entries, the one holding the value's entry, which every batch using that dictionary shares. Do not write to it.
+
+### Reusing Batch Arrays
+
+If you finish processing each batch before advancing, call `reuseArrays()` on either column builder.
+Read or copy every value you need before the next `nextBatch()` or `close()`.
+This lifetime applies to the entire batch, including validity, dictionary ids and binary views.
+For the asynchronous hand-off above, keep the default.
+
+```java
+try (ColumnReader column = file.buildColumnReader("trip_distance").reuseArrays().build()) {
+    while (column.nextBatch()) {
+        double[] distances = column.getDoubles();
+        process(column.getRecordCount(), distances);
+    }
+}
+```
+
+Flat columns can refill earlier arrays. Nested columns still allocate their values per batch.
+A filtered batch may also allocate a compacted copy.
 
 ### Dictionary-Encoded Columns
 
