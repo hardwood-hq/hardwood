@@ -14,6 +14,11 @@ import java.nio.ByteOrder;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.reader.ParquetReadException;
 
+import static dev.hardwood.internal.encoding.ByteTranspose.BYTES_1;
+import static dev.hardwood.internal.encoding.ByteTranspose.BYTES_2;
+import static dev.hardwood.internal.encoding.ByteTranspose.BYTES_4;
+import static dev.hardwood.internal.encoding.ByteTranspose.swapped;
+
 /// Decoder for BYTE_STREAM_SPLIT, the layout [ByteStreamSplitEncoder] writes: byte `b` of value
 /// `i` sits at `at + b * stride + i`, where `stride` is the number of values the streams hold.
 ///
@@ -23,12 +28,6 @@ import dev.hardwood.reader.ParquetReadException;
 public final class ByteStreamSplitDecoder implements ValueDecoder {
 
     private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
-
-    /// The masks of a transpose's three stages: every other byte, every other two bytes, every
-    /// other four bytes.
-    private static final long BYTES_1 = 0x00FF00FF00FF00FFL;
-    private static final long BYTES_2 = 0x0000FFFF0000FFFFL;
-    private static final long BYTES_4 = 0x00000000FFFFFFFFL;
 
     private final byte[] data;
     private final int at;
@@ -114,20 +113,18 @@ public final class ByteStreamSplitDecoder implements ValueDecoder {
     /// Writes values `[0, n)` of `width` byte streams `stride` apart from `at` end to end into
     /// `dest` from `destOffset`, `width` bytes each: the layout `PLAIN` gives them.
     public static void decodeFixed(byte[] data, int at, int stride, int width, int n, byte[] dest, int destOffset) {
-        for (int b = 0; b < width; b++) {
+        int transposed = width & -Long.BYTES;
+        if (transposed > 0) {
+            ByteTranspose.transpose(data, at, stride, transposed, n, dest, destOffset, width);
+        }
+        // The streams after the last eight, one at a time: a transpose of fewer gains nothing
+        for (int b = transposed; b < width; b++) {
             int from = at + b * stride;
             int to = destOffset + b;
             for (int v = 0; v < n; v++) {
                 dest[to + v * width] = data[from + v];
             }
         }
-    }
-
-    /// The bits a transpose stage swaps between words `a` and `b`: the blocks of `a` at the odd
-    /// positions of `mask`'s pattern against those of `b` at its even ones, `shift` bits apart.
-    /// The stage is `a ^= t << shift` and `b ^= t`.
-    private static long swapped(long a, long b, int shift, long mask) {
-        return ((a >>> shift) ^ b) & mask;
     }
 
     // The bulk methods below write values `[0, length)` of the streams from `at` to `out` from

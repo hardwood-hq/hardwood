@@ -12,6 +12,8 @@ import java.util.Arrays;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.hardwood.internal.reader.decode.ReferencePageDecoder;
 import dev.hardwood.metadata.Encoding;
@@ -215,5 +217,65 @@ class ByteStreamSplitEncoderTest {
         for (int i = 0; i < padding; i++) {
             assertThat(dest[i]).as("byte %d before the destination offset", i).isEqualTo((byte) 0xEE);
         }
+    }
+
+    // ==================== Groups of eight and the values after them ====================
+
+    /// Every type's streams against ones gathered a byte at a time, for every count through two
+    /// groups of eight, from a value that is not the store's first.
+    @ParameterizedTest(name = "{0} bytes wide")
+    @ValueSource(ints = { 1, 2, 3, 7, 8, 9, 12, 16, 17 })
+    void writesEveryByteOfEveryValueToItsStream(int width) {
+        int from = 3;
+        byte[] plain = new byte[(from + 19) * width];
+        new Random(20261223L).nextBytes(plain);
+        for (int count = 0; count <= 19; count++) {
+            assertThat(EncodedValues.byteStreamSplit(plain, from * width, count, width))
+                    .as("%d values", count).isEqualTo(streams(plain, from, count, width));
+        }
+    }
+
+    @Test
+    void writesEveryByteOfEveryNumberToItsStream() {
+        int from = 3;
+        Random random = new Random(20261223L);
+        int[] ints = random.ints(from + 19).toArray();
+        long[] longs = random.longs(from + 19).toArray();
+        // NaNs with a payload, one within a group of eight and one after the last
+        ints[from + 2] = 0x7FC01234;
+        ints[from + 17] = 0x7FC01234;
+        longs[from + 2] = 0x7FF8000000001234L;
+        longs[from + 17] = 0x7FF8000000001234L;
+        float[] floats = new float[ints.length];
+        double[] doubles = new double[longs.length];
+        for (int i = 0; i < ints.length; i++) {
+            floats[i] = Float.intBitsToFloat(ints[i]);
+            doubles[i] = Double.longBitsToDouble(longs[i]);
+        }
+        byte[] plainInts = EncodedValues.plainInts(ints, 0, ints.length);
+        byte[] plainLongs = EncodedValues.plainLongs(longs, 0, longs.length);
+        byte[] plainFloats = EncodedValues.plainFloats(floats, 0, floats.length);
+        byte[] plainDoubles = EncodedValues.plainDoubles(doubles, 0, doubles.length);
+        for (int count = 0; count <= 19; count++) {
+            assertThat(EncodedValues.byteStreamSplitInts(ints, from, count))
+                    .as("%d ints", count).isEqualTo(streams(plainInts, from, count, Integer.BYTES));
+            assertThat(EncodedValues.byteStreamSplitLongs(longs, from, count))
+                    .as("%d longs", count).isEqualTo(streams(plainLongs, from, count, Long.BYTES));
+            assertThat(EncodedValues.byteStreamSplitFloats(floats, from, count))
+                    .as("%d floats", count).isEqualTo(streams(plainFloats, from, count, Float.BYTES));
+            assertThat(EncodedValues.byteStreamSplitDoubles(doubles, from, count))
+                    .as("%d doubles", count).isEqualTo(streams(plainDoubles, from, count, Double.BYTES));
+        }
+    }
+
+    /// The streams of values `[from, from + count)` of `plain`, a byte at a time.
+    private static byte[] streams(byte[] plain, int from, int count, int width) {
+        byte[] streams = new byte[count * width];
+        for (int i = 0; i < count; i++) {
+            for (int k = 0; k < width; k++) {
+                streams[k * count + i] = plain[(from + i) * width + k];
+            }
+        }
+        return streams;
     }
 }

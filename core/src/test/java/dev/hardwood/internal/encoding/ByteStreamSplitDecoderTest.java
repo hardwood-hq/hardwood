@@ -8,6 +8,7 @@
 package dev.hardwood.internal.encoding;
 
 import java.util.Arrays;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.params.ParameterizedTest;
@@ -102,10 +103,16 @@ class ByteStreamSplitDecoderTest {
                 .isEqualTo(Arrays.copyOfRange(values, start, count));
     }
 
-    @ParameterizedTest(name = "{0} values from {1}")
-    @MethodSource("runs")
-    void decodesFixedWidth(int count, int start) {
-        int width = 3;
+    /// Widths below eight streams, of whole groups of eight and with streams left over after them.
+    static Stream<Arguments> fixedWidthRuns() {
+        return IntStream.of(1, 3, 8, 12, 16, 17)
+                .boxed()
+                .flatMap(width -> runs().map(run -> Arguments.of(run.get()[0], run.get()[1], width)));
+    }
+
+    @ParameterizedTest(name = "{0} values from {1}, {2} bytes wide")
+    @MethodSource("fixedWidthRuns")
+    void decodesFixedWidth(int count, int start, int width) {
         byte[] plain = new byte[count * width];
         for (int i = 0; i < plain.length; i++) {
             plain[i] = (byte) (i * 29 + 7);
