@@ -131,7 +131,13 @@ Tests: `PqRowApiTest`, `NoColumnsFileReadTest`, `EngineTrackingTest`, `MultiFile
 |---|---|
 | `head(n)` or `tail(n)` with `n <= 0`; `skip(n)` with `n < 0` | `IllegalArgumentException` from the setter |
 | `head` + `tail`, `tail` + `skip`, `tail` + `FilterPredicate`, `tail` + `RowGroupPredicate` | `IllegalArgumentException` from `build()` |
+| `rowRange(a, b)` with `a < 0` or `b <= a`, or combined with a row-group predicate | `IllegalArgumentException` from the setter |
+| `rowRange` with `tail` | `IllegalArgumentException` from `build()` |
 | `tail` on a reader over several files | `UnsupportedOperationException` from `build()` |
+
+For an unfiltered `rowRange(a, b)`, fold the skip into the start and cap the head at the
+remaining width. A skip consuming the range leaves no groups to list. The internal
+head value zero means unlimited, so it cannot represent an empty result.
 
 `skip(0)` is the default and changes nothing. The semantics users rely on (the controls count over the surviving relation, in file order) are in [row-selection.md](../docs/content/concepts/row-selection.md); how `head` and `skip` count under a `FilterPredicate` is in [RECORD_FILTERING.md](RECORD_FILTERING.md#row-selection-over-the-filtered-relation). This section covers the unfiltered case, where a logical position is a physical one. The column readers take `head` and `skip` with the same meaning, through the same read ([COLUMN_READER.md](COLUMN_READER.md#row-selection)).
 

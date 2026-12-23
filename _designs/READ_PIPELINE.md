@@ -275,7 +275,7 @@ Tests: `BatchSizingTest`, `BatchArrayBoundTest`, `WideListBatchBoundTest`.
 
 The read's units are its row groups that statistics keep, in file order and row-group order: a unit holds its file, its row group and its index in the file, its base (the sequence number of the first row of it the read publishes), its always-match flag, its page-index window and, once planned, its pages and ranges. Listing a file (`FooterReader`, then `RowGroupPlanner.addFile`) takes place once its footer is loaded and the files before it are listed: it validates the file's schema against the reference schema (the first file's), matching columns by path and, where sibling fields of one name give several columns one path, the `k`-th of the path to the `k`-th (`SchemaCompatibility`), resolves the file's own leaf ordinals for the touched columns, checks that the chunk at each touched ordinal carries that leaf's path, prunes row groups on their statistics ([STATISTICS_PRUNING.md](STATISTICS_PRUNING.md)), applies the physical skip and the row budget, and forms the file's page-index windows. A unit's Bloom filters, dictionaries and page index are read as its window's fetches reach it ([FETCH_PLANNING.md](FETCH_PLANNING.md#per-row-group)), and the unit is planned on a plan job once they have arrived.
 
-For a single file with `head` and no row filter, `PreparedRead` first walks row counts to find the groups that intersect the requested range. Only these groups participate in chunk path checks, planning, batch sizing and read-ahead estimates. Each keeps its index among the row groups the read lists, and the skip within the first group is what remains after dropping whole groups.
+For a single file with a physical `rowRange` or an unfiltered `head`, `PreparedRead` first walks row counts to find the groups that intersect the requested range. Only these groups participate in chunk path checks, planning, batch sizing and read-ahead estimates. Each keeps its index among the row groups the read lists, and the physical start is relative to the first remaining group. A filtered skip still counts matches within the range.
 
 Units are planned in any order and batched in unit order: a unit is batched, its batches taken from the batch plan, and its ranges and pages handed to `PageTracker`, once it and every unit before it are planned, so batches stay in row order whichever plan finishes first.
 
@@ -345,6 +345,18 @@ The always-match decision travels from the unit to the column in the row group's
 ## Row limits, failures and close
 
 ### Row limits
+
+For a filtered physical range, count every input group in file order before statistics
+pruning. Retain the file ordinal and intersect the local interval with page selection.
+A guaranteed match consumes only its interval width from the listing budget.
+A decoded-row cap could charge rows outside the range, so the cursor enforces the
+matching-row limit. Stop listing further files at the physical end.
+
+When a repeated column lacks an offset index, the planner records the unmasked
+boundaries in decoded coordinates before publishing the affected batch. Only the
+first surviving group can contribute a prefix and only the last can contribute a
+suffix. Use the actual rows batched before the suffix group, since pruned groups
+contribute none. A fully pruned boundary group requires no adjustment.
 
 `maxRows` (from `head(n)`, and `n + head` for a filtered `skip(n)`, see [ROW_READER.md](ROW_READER.md)) reaches the read and the batch plan of a row reader. For an unfiltered `skip`, the batch plan's cap also counts the residue the reader drops, where the read returns it. It is enforced at four levels:
 
