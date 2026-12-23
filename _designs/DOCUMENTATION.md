@@ -63,6 +63,8 @@ File paths mirror the nav groups, so a page's URL names its kind (`/how-to/…`,
 
 Every sentence in the user docs states something the reader can check or act on. The rules (no praise, no announcements, no slogans, no questions to the reader, no self-labelling pages, "not X, but Y" only against a likely misreading, asides set off without runs of em-dashes, one home per fact) are stated in the "Documentation" section of [CLAUDE.md](../CLAUDE.md), which is the contributor-facing statement of them.
 
+Pages describe failures in general terms: that an operation fails, or what an argument must be. Exception types belong in `reference/error-handling.md`; another page names one only where the reader has to handle it there. A type the docs name becomes part of the compatibility promise ([API Compatibility](../docs/content/reference/compatibility.md)).
+
 `tools/docs-prose-check.py` enforces the mechanical part. It scans every Markdown file under `docs/content/` (or a directory given as its argument) and exits non-zero on any finding:
 
 | Check | What it flags |
