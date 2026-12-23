@@ -14,11 +14,8 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.UUID;
 
-import dev.hardwood.internal.ExceptionContext;
-import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
-import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;
@@ -36,26 +33,52 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
     private final HeldBatch batch;
     private final TopLevelFieldMap.FieldDesc.Struct desc;
     private final int position;
-    /// Per child, the projected column of a primitive one, `-1` for a group; held by the flyweight
-    /// so that an accessor reaches a child's column in one load.
-    private final int[] leafCols;
+    /// Per child, a primitive one's projected column and the object accessors that read it, `-1` for
+    /// a group (`FieldDesc.Struct.leafSlots`); held by the flyweight so that an accessor reaches a
+    /// child's column and its type test in one load, the one its null test makes.
+    private final long[] leafSlots;
 
     PqStructImpl(HeldBatch batch, TopLevelFieldMap.FieldDesc.Struct desc, int position) {
         this.batch = batch;
         this.desc = desc;
         this.position = position;
-        this.leafCols = desc.leafCols();
+        this.leafSlots = desc.leafSlots();
     }
 
     /// The projected column of the child at `fieldIndex`, `-1` for a group child.
     ///
     /// @throws IndexOutOfBoundsException for an index past the children
     private int leafCol(int fieldIndex) {
-        int[] cols = leafCols;
-        if (fieldIndex < 0 || fieldIndex >= cols.length) {
+        return (int) leafSlot(fieldIndex);
+    }
+
+    /// The child's slot of [#leafSlots].
+    ///
+    /// @throws IndexOutOfBoundsException for an index past the children
+    private long leafSlot(int fieldIndex) {
+        long[] slots = leafSlots;
+        if (fieldIndex < 0 || fieldIndex >= slots.length) {
             childAt(fieldIndex);
         }
-        return cols[fieldIndex];
+        return slots[fieldIndex];
+    }
+
+    /// The projected column of the child at `fieldIndex`, for an object accessor reading `wanted`,
+    /// one of the [LogicalAccessorKind] `AS_` bits `reads`: refused, ahead of the null test, for a
+    /// child that does not answer it, a group among them.
+    ///
+    /// @throws IndexOutOfBoundsException for an index past the children
+    private int objectCol(int fieldIndex, int reads, String wanted) {
+        long slot = leafSlot(fieldIndex);
+        if (slot < 0 || (slot & (long) reads << 32) == 0) {
+            throw LogicalAccessorKind.fieldRejection(batch.fileName, childAt(fieldIndex), wanted);
+        }
+        return (int) slot;
+    }
+
+    /// The schema of the primitive child at `fieldIndex`, which [#objectCol] has found to be one.
+    private SchemaNode.PrimitiveNode leafAt(int fieldIndex) {
+        return ((TopLevelFieldMap.FieldDesc.Primitive) desc.children()[fieldIndex]).schema();
     }
 
     /// The batch values of the binary field at `fieldIndex`, or `null` for a null value.
@@ -175,11 +198,11 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public String getString(int fieldIndex) {
-        int col = leafCol(fieldIndex);
-        if (col >= 0 && batch.isLeafNull(col, position)) {
+        int col = objectCol(fieldIndex, LogicalAccessorKind.AS_STRING, "a string");
+        if (batch.isLeafNull(col, position)) {
             return null;
         }
-        return readString(primitiveAt(fieldIndex, "a string"), col);
+        return batch.getString(col, position);
     }
 
     @Override
@@ -189,17 +212,23 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public byte[] getBinary(int fieldIndex) {
+        // The bytes slot is the type test, as a primitive accessor's typed slot is: empty for a
+        // column of another type, and for a FLOAT16, held widened to floats
         int col = leafCol(fieldIndex);
-        if (col >= 0) {
-            if (batch.isLeafNull(col, position)) {
-                return null;
-            }
-            BinaryBatchValues values = batch.binaries[col];
-            if (values != null) {
-                return values.byteArrayAt(position);
-            }
+        BinaryBatchValues values = col >= 0 ? batch.binaries[col] : null;
+        if (values == null) {
+            return float16Bytes(fieldIndex);
         }
-        return readBinary(primitiveAt(fieldIndex, "bytes"), col);
+        if (batch.isLeafNull(col, position)) {
+            return null;
+        }
+        return values.byteArrayAt(position);
+    }
+
+    /// [#getBinary] of a child with no bytes slot, which only a `FLOAT16` answers.
+    private byte[] float16Bytes(int fieldIndex) {
+        int col = objectCol(fieldIndex, LogicalAccessorKind.AS_BYTES, "bytes");
+        return batch.isLeafNull(col, position) ? null : batch.getBinary(col, position);
     }
 
     @Override
@@ -209,11 +238,10 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public boolean testBinary(int fieldIndex, BinaryValueTest test) {
-        int col = leafCol(fieldIndex);
-        if (col >= 0 && batch.isLeafNull(col, position)) {
+        int col = primitiveAt(fieldIndex, "bytes").projectedCol();
+        if (batch.isLeafNull(col, position)) {
             throw nullField(fieldIndex);
         }
-        primitiveAt(fieldIndex, "bytes");
         return testBinaryAt(col, test);
     }
 
@@ -224,11 +252,11 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public LocalDate getDate(int fieldIndex) {
-        int col = leafCol(fieldIndex);
-        if (col >= 0 && batch.isLeafNull(col, position)) {
+        int col = objectCol(fieldIndex, LogicalAccessorKind.AS_DATE, "a date");
+        if (batch.isLeafNull(col, position)) {
             return null;
         }
-        return readDate(primitiveAt(fieldIndex, "a date"), col);
+        return LeafDecoder.dateAt(batch.values[col], position);
     }
 
     @Override
@@ -238,11 +266,11 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public LocalTime getTime(int fieldIndex) {
-        int col = leafCol(fieldIndex);
-        if (col >= 0 && batch.isLeafNull(col, position)) {
+        int col = objectCol(fieldIndex, LogicalAccessorKind.AS_TIME, "a time");
+        if (batch.isLeafNull(col, position)) {
             return null;
         }
-        return readTime(primitiveAt(fieldIndex, "a time"), col);
+        return LeafDecoder.readTime(batch, col, position, leafAt(fieldIndex));
     }
 
     @Override
@@ -252,11 +280,11 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public Instant getTimestamp(int fieldIndex) {
-        int col = leafCol(fieldIndex);
-        if (col >= 0 && batch.isLeafNull(col, position)) {
+        int col = objectCol(fieldIndex, LogicalAccessorKind.AS_TIMESTAMP, "a timestamp");
+        if (batch.isLeafNull(col, position)) {
             return null;
         }
-        return readTimestamp(primitiveAt(fieldIndex, "a timestamp"), col);
+        return LeafDecoder.readTimestamp(batch, col, position, leafAt(fieldIndex));
     }
 
     @Override
@@ -266,11 +294,11 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public LocalDateTime getLocalTimestamp(int fieldIndex) {
-        int col = leafCol(fieldIndex);
-        if (col >= 0 && batch.isLeafNull(col, position)) {
+        int col = objectCol(fieldIndex, LogicalAccessorKind.AS_LOCAL_TIMESTAMP, "a local timestamp");
+        if (batch.isLeafNull(col, position)) {
             return null;
         }
-        return readLocalTimestamp(primitiveAt(fieldIndex, "a local timestamp"), col);
+        return LeafDecoder.readLocalTimestamp(batch, col, position, leafAt(fieldIndex));
     }
 
     @Override
@@ -280,11 +308,11 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public BigDecimal getDecimal(int fieldIndex) {
-        int col = leafCol(fieldIndex);
-        if (col >= 0 && batch.isLeafNull(col, position)) {
+        int col = objectCol(fieldIndex, LogicalAccessorKind.AS_DECIMAL, "a decimal");
+        if (batch.isLeafNull(col, position)) {
             return null;
         }
-        return readDecimal(primitiveAt(fieldIndex, "a decimal"), col);
+        return LeafDecoder.readDecimal(batch, col, position, leafAt(fieldIndex));
     }
 
     @Override
@@ -294,11 +322,11 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public UUID getUuid(int fieldIndex) {
-        int col = leafCol(fieldIndex);
-        if (col >= 0 && batch.isLeafNull(col, position)) {
+        int col = objectCol(fieldIndex, LogicalAccessorKind.AS_UUID, "a UUID");
+        if (batch.isLeafNull(col, position)) {
             return null;
         }
-        return readUuid(primitiveAt(fieldIndex, "a UUID"), col);
+        return LeafDecoder.uuidAt(batch.values[col], position);
     }
 
     @Override
@@ -308,11 +336,11 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public PqInterval getInterval(int fieldIndex) {
-        int col = leafCol(fieldIndex);
-        if (col >= 0 && batch.isLeafNull(col, position)) {
+        int col = objectCol(fieldIndex, LogicalAccessorKind.AS_INTERVAL, "an interval");
+        if (batch.isLeafNull(col, position)) {
             return null;
         }
-        return readInterval(primitiveAt(fieldIndex, "an interval"), col);
+        return LeafDecoder.intervalAt(batch.values[col], position);
     }
 
     // ==================== Nested Types ====================
@@ -441,94 +469,8 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         return LeafDecoder.floatAt(batch.values[projCol], idx);
     }
 
-    private String readString(TopLevelFieldMap.FieldDesc.Primitive child, int col) {
-        int idx = position;
-        return LeafDecoder.readString(batch, col, idx, child.schema(),
-                LogicalAccessorKind.Surface.FIELD);
-    }
-
-    private byte[] readBinary(TopLevelFieldMap.FieldDesc.Primitive child, int col) {
-        int idx = position;
-        BinaryBatchValues values = batch.binaries[col];
-        if (values != null) {
-            return values.byteArrayAt(idx);
-        }
-        if (!BatchValueForm.isFloat16(child.schema().logicalType())) {
-            throw LogicalAccessorKind.mismatch(batch.fileName, child.schema(), "bytes",
-                    LogicalAccessorKind.Surface.FIELD);
-        }
-        return batch.getBinary(col, idx);
-    }
-
     private boolean testBinaryAt(int col, BinaryValueTest test) {
         return batch.testBinary(col, position, test);
-    }
-
-    // Each read below decodes the value of `child`, whose column `col` its caller has found present
-    // through `leafCols`, the loads isNull(int) makes.
-
-    private LocalDate readDate(TopLevelFieldMap.FieldDesc.Primitive child, int col) {
-        int idx = position;
-        return LeafDecoder.readDate(batch, col, idx, child.schema(),
-                LogicalAccessorKind.Surface.FIELD);
-    }
-
-    private LocalTime readTime(TopLevelFieldMap.FieldDesc.Primitive child, int col) {
-        int idx = position;
-        try {
-            return LeafDecoder.readTime(batch, col, idx, child.schema());
-        }
-        catch (ClassCastException | NullPointerException e) {
-            throw decodeFailure(e, child, LogicalType.TimeType.class, "a time");
-        }
-    }
-
-    private Instant readTimestamp(TopLevelFieldMap.FieldDesc.Primitive child, int col) {
-        int idx = position;
-        if (TimestampAccessorKind.isOtherKind(child.schema(), true)) {
-            throw timestampKind(child, true);
-        }
-        try {
-            return LeafDecoder.readTimestamp(batch, col, idx, child.schema());
-        }
-        catch (ClassCastException | NullPointerException e) {
-            throw decodeFailure(e, child, LogicalType.TimestampType.class, "a timestamp");
-        }
-    }
-
-    private LocalDateTime readLocalTimestamp(TopLevelFieldMap.FieldDesc.Primitive child, int col) {
-        int idx = position;
-        if (TimestampAccessorKind.isOtherKind(child.schema(), false)) {
-            throw timestampKind(child, false);
-        }
-        try {
-            return LeafDecoder.readLocalTimestamp(batch, col, idx, child.schema());
-        }
-        catch (ClassCastException | NullPointerException e) {
-            throw decodeFailure(e, child, LogicalType.TimestampType.class, "a local timestamp");
-        }
-    }
-
-    private BigDecimal readDecimal(TopLevelFieldMap.FieldDesc.Primitive child, int col) {
-        int idx = position;
-        try {
-            return LeafDecoder.readDecimal(batch, col, idx, child.schema());
-        }
-        catch (ClassCastException | NullPointerException e) {
-            throw decodeFailure(e, child, LogicalType.DecimalType.class, "a decimal");
-        }
-    }
-
-    private UUID readUuid(TopLevelFieldMap.FieldDesc.Primitive child, int col) {
-        int idx = position;
-        return LeafDecoder.readUuid(batch, col, idx, child.schema(),
-                LogicalAccessorKind.Surface.FIELD);
-    }
-
-    private PqInterval readInterval(TopLevelFieldMap.FieldDesc.Primitive child, int col) {
-        int idx = position;
-        return LeafDecoder.readInterval(batch, col, idx, child.schema(),
-                LogicalAccessorKind.Surface.FIELD);
     }
 
     private PqStruct readStruct(TopLevelFieldMap.FieldDesc.Struct structDesc) {
@@ -577,14 +519,6 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         return idx;
     }
 
-    /// The failure of a decode of `child`'s annotation, restated by [LogicalAccessorKind#restate] when the
-    /// child does not hold `wanted`, and carrying the file name either way.
-    private RuntimeException decodeFailure(RuntimeException e, TopLevelFieldMap.FieldDesc.Primitive child,
-                                           Class<? extends LogicalType> expected, String wanted) {
-        return ExceptionContext.addFileContext(batch.fileName, LogicalAccessorKind.restate(e, batch.fileName,
-                child.schema(), expected, wanted, LogicalAccessorKind.Surface.FIELD));
-    }
-
     private IllegalArgumentException unknownName(String name, int lookup) {
         return RowMistakes.unknownName(batch.fileName, desc.path() + "." + name, lookup);
     }
@@ -595,13 +529,6 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private NullPointerException nullField(TopLevelFieldMap.FieldDesc.Primitive child) {
         return RowMistakes.nullField(batch.fileName, child.path());
-    }
-
-    /// The rejection of a timestamp accessor on a field of the other `isAdjustedToUTC` kind, kept
-    /// out of the accessor so that it passes nothing on every call that only the rejection needs.
-    private IllegalArgumentException timestampKind(TopLevelFieldMap.FieldDesc.Primitive child, boolean wantUtcAdjusted) {
-        return TimestampAccessorKind.otherKind(batch.fileName, child.schema(), wantUtcAdjusted,
-                LogicalAccessorKind.Surface.FIELD);
     }
 
     /// The failure of a primitive accessor by index whose field holds no `wanted`: a group child

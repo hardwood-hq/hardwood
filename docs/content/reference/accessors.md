@@ -259,11 +259,9 @@ The same columns are the ones a `String` filter literal applies to; see
 `getString` on `RowReader` and `PqStruct`, `strings()` on `PqList`, `getStringKey` /
 `getStringValue` on `PqMap.Entry`, and `ColumnReader.getStrings`.
 
-Where the refusal falls depends on the accessor. The per-value ones — `getString`,
-`getStringKey`, `getStringValue` — answer the null test first, so a null value reads as `null`
-whatever its column holds and the refusal comes on the first present value. `PqList.strings()`
-and `ColumnReader.getStrings()` ask about the column once for a whole run of values, and refuse
-one that does not hold text whatever its values are.
+The refusal does not depend on the values: `getString`, `getStringKey` and `getStringValue`
+refuse such a column on a null value too, and `PqList.strings()` and `ColumnReader.getStrings()`
+refuse it once for a whole run of values.
 
 ## Fields that share a name
 
@@ -295,8 +293,8 @@ and the object accessors return `null`.
 
 Requesting the wrong type for a column (e.g. `getInt` on a `LONG` column, `getDate` on a `STRING`
 column) is a programming error, and the call fails with a runtime exception, typically
-`IllegalArgumentException` or `ClassCastException`. Its message usually names the column, what it
-holds and the accessor that reads it. The exception type and message may change between releases
+`IllegalArgumentException`, whether or not the value is null. Its message usually names the column,
+what it holds and the accessor that reads it. The exception type and message may change between releases
 and should not be relied upon. A `PqVariantObject` getter on a Variant value of another type
 throws `VariantTypeException`.
 

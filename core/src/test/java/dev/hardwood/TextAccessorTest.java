@@ -124,17 +124,21 @@ class TextAccessorTest {
         }
     }
 
-    /// The refusal is the column's, so it comes where the other logical accessors put
-    /// theirs: after the null test, which reads a null value as `null` from any column.
+    /// The refusal is the column's, so it comes where every accessor puts its type test: ahead
+    /// of the null test, so that a null value is refused as a present one is.
     @Test
-    void aNullValueReadsAsNullWhateverTheColumnHolds() throws Exception {
+    void aNullValueOfAColumnWithoutTextIsRefused() throws Exception {
         try (ParquetFileReader file = ParquetFileReader.open(InputFile.of(FLAT));
              RowReader rows = file.rowReader()) {
             int nullRows = 0;
             while (nullRows == 0 && rows.hasNext()) {
                 rows.next();
                 if (rows.isNull("dec_flba")) {
-                    assertThat(rows.getString("dec_flba")).isNull();
+                    assertThatThrownBy(() -> rows.getString("dec_flba"))
+                            .isInstanceOf(IllegalArgumentException.class)
+                            .hasMessage("[predicate_single.parquet] Column 'dec_flba' is FIXED_LEN_BYTE_ARRAY"
+                                    + " annotated DECIMAL(20, 2), which cannot be read as a string;"
+                                    + " read it with getDecimal");
                     nullRows++;
                 }
             }

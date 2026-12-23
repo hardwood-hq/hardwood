@@ -84,25 +84,25 @@ Tests: `LogicalTypeConverterTest`, `LogicalTypesMetadataTest`, `EnumLogicalTypeR
 
 ## Accessor guards
 
-An accessor asked for a type its column does not hold fails; how it fails depends on whether a cast on the way to the value can catch the mismatch. Validating ahead of every accessor call would cost every call, so only the accessors no cast can catch check first ([EXCEPTION_MODEL.md](EXCEPTION_MODEL.md)).
+An accessor asked for a type its column does not hold fails with `IllegalArgumentException`, whatever the value, null included ([EXCEPTION_MODEL.md](EXCEPTION_MODEL.md#wrong-type-calls)). It tests the type ahead of the null test.
 
-**Caught by a cast.** An accessor that decodes an annotation casts it to the one it expects, as in `((LogicalType.TimeType) leaf.logicalType()).unit()`. Another annotation fails there with `ClassCastException`, no annotation with `NullPointerException`; on `RowReader` and `PqStruct`, `LogicalAccessorKind.restate` catches either and raises the rejection the guards below raise, so `getTime`, `getTimestamp`, `getLocalTimestamp` and `getDecimal` fail as those do. A map value tests the annotation before its decode, and a list view once per view; the timestamp accessors also admit a legacy `INT96`. A physical-type mismatch is caught by the read's typed slot (`RowReaderImpl`, `PqStructImpl` by index, `PqMapImpl` values) or by a test of the batch's value form (`getBinary`, `binaries()`, `ColumnReader`); only `PqStructImpl`'s primitive accessors by name surface it as the storage array's `ClassCastException` (`(int[])` on a `long[]`), as [EXCEPTION_MODEL.md](EXCEPTION_MODEL.md) explains.
+**Object accessors.** `LogicalAccessorKind.objectReads` decides, per leaf, which object accessors read it, once, where the leaf's descriptor is built; each accessor on `RowReader`, `PqStruct` and `PqMap.Entry` tests its bit:
 
-**Checked first.** Five accessors read nothing from the annotation, so every cast on their way succeeds on the wrong column: a `DATE`, a bare `INT32` and a `TIME(MILLIS)` share one `int[]`; every 12-byte `FIXED_LEN_BYTE_ARRAY` (and every `INT96`) is one `BinaryBatchValues`; every byte column decodes to some text. They ask `LogicalAccessorKind` first:
+| Accessor | Reads |
+|---|---|
+| `getString` | `TextColumns.holdsText` |
+| `getBinary` | a column held as bytes, `FLOAT16` included |
+| `getDate`, `getTime`, `getDecimal`, `getUuid`, `getInterval` | the annotation of that name |
+| `getTimestamp` | a UTC-adjusted `TIMESTAMP`, a legacy `INT96` |
+| `getLocalTimestamp` | a local `TIMESTAMP` |
 
-| Accessor | Guard | Admits |
-|---|---|---|
-| `getDate` | `requireDate` | `DATE` |
-| `getUuid` | `requireUuid` | `UUID` |
-| `getInterval` | `requireInterval` | `INTERVAL` |
-| `getString` | `requireText` | `TextColumns.holdsText` |
-| `getFloat` on a non-`FLOAT` column | `requireFloat16` | `FLOAT16` |
+Without the test, several of them would return a wrong value rather than fail: a `DATE`, a bare `INT32` and a `TIME(MILLIS)` share one `int[]`; every 12-byte `FIXED_LEN_BYTE_ARRAY` (and every `INT96`) is one `BinaryBatchValues`; every byte column decodes to some text; and both timestamp kinds hold the same values. A list view tests the same bits once per view (`FieldDesc.ListOf.elementReads`). A leaf annotated `UNKNOWN` holds no value, so every object accessor and view reads it, as `null`.
 
-Each rejection is an `IllegalArgumentException` carrying the file name and naming the column, its physical type and its annotation; it also names the accessor of the called one's family that reads the column (`LogicalAccessorKind.Surface`).
+**Primitive accessors.** A physical-type mismatch is caught by the read's typed slot (`RowReaderImpl`, `PqStructImpl`, `PqMapImpl` values) or by a test of the batch's value form (`binaries()`, `ColumnReader`). `getFloat` on a column that is not a `FLOAT` asks `LogicalAccessorKind.requireFloat16`, since it reads any other byte column two bytes at a time.
 
-**Timestamp kind.** `getTimestamp` and `getLocalTimestamp` ask `TimestampAccessorKind.isOtherKind`, and on the other `isAdjustedToUTC` kind raise `TimestampAccessorKind.otherKind`, `LogicalAccessorKind`'s `IllegalArgumentException` naming the column, its annotation and the accessor of the kind it holds. The check treats an unannotated leaf as the UTC-adjusted legacy `INT96` kind and lets a non-`TIMESTAMP` annotation through to the cast. It is a predicate, and the caller builds the rejection only once it holds, so a timestamp read passes nothing on every call that only the rejection needs. `RowReaderImpl`, `PqStructImpl`, `PqMapImpl` and `PqListImpl` all go through it, so the message is the same everywhere; the filter resolver uses its `describe` wording for the same columns.
+Each rejection names the column, its physical type and its annotation, and the accessor of the called one's family that reads the column (`LogicalAccessorKind.Surface`); the filter resolver uses `TimestampAccessorKind`'s `describe` wording for the timestamp columns.
 
-**Group elements.** A list element or map value that is a group has no leaf of its own; a leaf accessor over it would read the group's first leaf column and decode whatever it holds. `PqListImpl`'s views check the element's schema node when the view is created, and `PqMapImpl.requirePrimitiveValue` checks the value's on every leaf accessor call, each raising `IllegalArgumentException` that names the group's kind and the accessor that reads it. The map's check runs on every call, ahead of the value's null test: without it a leaf accessor returns the group's first leaf, or `null` where that leaf is null, as the value. The nested views (`structs()`, `lists()`, `maps()`, `variants()`, `files()`) check the element's kind when the view is created too. A map key that is a group gets the same protection with a message: `PqMapImpl`'s typed key accessors and key lookups check the key's schema node, a group or a primitive of another physical type raising `IllegalArgumentException` that names the key's type and the accessor reading it.
+**Group elements.** A list element or map value that is a group has no leaf of its own; a leaf accessor over it would read the group's first leaf column and decode whatever it holds. `PqListImpl`'s views check the element's schema node when the view is created, and `PqMapImpl` checks the value's on every leaf accessor call, each raising `IllegalArgumentException` that names the group's kind and the accessor that reads it. The map's check runs on every call, ahead of the value's null test (a group value has no `valueReads` bit): without it a leaf accessor returns the group's first leaf, or `null` where that leaf is null, as the value. The nested views (`structs()`, `lists()`, `maps()`, `variants()`, `files()`) check the element's kind when the view is created too. A map key that is a group gets the same protection with a message: `PqMapImpl`'s typed key accessors and key lookups check the key's schema node, a group or a primitive of another physical type raising `IllegalArgumentException` that names the key's type and the accessor reading it.
 
 **Typed views.** A typed view over a whole list column (`PqList.dates()`, `timestamps()`, `decimals()` and siblings) resolves the annotation, its unit or scale, and the guard once, when the view is built. A column the view does not fit is rejected when the view is asked for, before any element is read.
 
@@ -112,7 +112,7 @@ Tests: `NestedLogicalAccessorsTest`, `TextAccessorTest`, `Float16LogicalTypeTest
 
 Users' view of the two kinds is in [docs/content/concepts/timestamps.md](../docs/content/concepts/timestamps.md).
 
-**Two kinds.** `TIMESTAMP(isAdjustedToUTC = true)` is an instant and reads as `Instant`; `isAdjustedToUTC = false` is a wall-clock value with no zone and reads as `LocalDateTime`. The accessors are split along the flag (`getTimestamp` / `getLocalTimestamp` on `FieldAccessor`, `getTimestampValue` / `getLocalTimestampValue` on `PqMap.Entry`, `timestamps()` / `localTimestamps()` on `PqList`), and `TimestampAccessorKind` rejects the wrong one. `getValue` returns whichever type the flag names, the flag choosing the column's `LeafKind` (`INSTANT` or `LOCAL_TIMESTAMP`) and so the typed read it takes; `getRawValue` returns the stored value. The split converter entry points `longToTimestamp` and `longToLocalTimestamp` take the stored `long` and a unit and check no kind, since a primitive signature carries no annotation to check; the check lives at the accessor, where it can name the column. A legacy `TIMESTAMP_*` converted type promotes to the UTC-adjusted kind ([Annotation model](#annotation-model)). `TIME` has one accessor, `getTime`, for both flag values.
+**Two kinds.** `TIMESTAMP(isAdjustedToUTC = true)` is an instant and reads as `Instant`; `isAdjustedToUTC = false` is a wall-clock value with no zone and reads as `LocalDateTime`. The accessors are split along the flag (`getTimestamp` / `getLocalTimestamp` on `FieldAccessor`, `getTimestampValue` / `getLocalTimestampValue` on `PqMap.Entry`, `timestamps()` / `localTimestamps()` on `PqList`), and `LogicalAccessorKind.objectReads` rejects the wrong one. `getValue` returns whichever type the flag names, the flag choosing the column's `LeafKind` (`INSTANT` or `LOCAL_TIMESTAMP`) and so the typed read it takes; `getRawValue` returns the stored value. The split converter entry points `longToTimestamp` and `longToLocalTimestamp` take the stored `long` and a unit and check no kind, since a primitive signature carries no annotation to check; the check lives at the accessor, where it can name the column. A legacy `TIMESTAMP_*` converted type promotes to the UTC-adjusted kind ([Annotation model](#annotation-model)). `TIME` has one accessor, `getTime`, for both flag values.
 
 **Units.** `MILLIS`, `MICROS` and `NANOS` count from the Unix epoch in both kinds; a negative count is a value before the epoch.
 
@@ -246,7 +246,6 @@ Tests: `FileSchemaLogicalTypeTest`, `LogicalTypeWriterTest`, `LogicalTypeReferen
 
 ## Boundaries
 
-- **One physical mismatch carries no message.** `PqStruct`'s `getInt`, `getLong`, `getDouble` and `getBoolean` by name fail with the storage array's bare `ClassCastException` on a column of another physical type, and with `NullPointerException` on a null value of one ([EXCEPTION_MODEL.md](EXCEPTION_MODEL.md#wrong-type-calls)).
 - **Shredded Variants in repeated contexts** (#467). A shredded Variant as a list element or map value raises `UnsupportedOperationException`; the unshredded form reads.
 - **Shredded Variant bytes are materialized eagerly** (#308): every `getVariant` on a shredded column re-encodes and copies the whole value, even for a caller that reads one field.
 - **Bare repeated Variant groups** (#1378). A repeated `VARIANT` group outside a `LIST` or `MAP` group is refused rather than read as a list of variants.

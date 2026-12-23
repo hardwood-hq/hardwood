@@ -92,13 +92,16 @@ final class TopLevelFieldMap {
         ///                          column whose layers say whether the struct is null
         /// @param layer             the struct's `STRUCT` layer among the layers of
         ///                          `firstLeafProjCol`, `-1` for a required group
-        /// @param leafCols          ordinal → projected column of a primitive child, `-1` for a
-        ///                          group child
+        /// @param leafSlots         ordinal → for a primitive child, its projected column in the low
+        ///                          32 bits and the object accessors that read it
+        ///                          ([LogicalAccessorKind#objectReads]) in the high 32; `-1` for a
+        ///                          group child. One slot, so that a null test and the accessor it
+        ///                          guards load the same word
         /// @param path              dotted path of the struct
         record Struct(SchemaNode.GroupNode schema,
                       InternedNameMap nameToIndex,
                       FieldDesc[] children,
-                      int firstLeafProjCol, int layer, int[] leafCols, String path) implements FieldDesc {
+                      int firstLeafProjCol, int layer, long[] leafSlots, String path) implements FieldDesc {
 
             @Override
             public SchemaNode field() {
@@ -111,18 +114,22 @@ final class TopLevelFieldMap {
         ///                         `REPEATED` field that `schema` synthetically wraps
         /// @param layer            the list's `REPEATED` layer among the layers of `firstLeafProjCol`
         /// @param elementDesc      pre-built descriptor for struct/list/map elements, null for primitives
+        /// @param elementReads     the object views a primitive element answers
+        ///                         ([LogicalAccessorKind#objectReads]), `0` for a group element
         /// @param path             dotted path of the list
         record ListOf(SchemaNode field, SchemaNode.GroupNode schema, SchemaNode elementSchema,
                       int firstLeafProjCol, int leafColCount, int layer,
-                      FieldDesc elementDesc, String path) implements FieldDesc {}
+                      FieldDesc elementDesc, int elementReads, String path) implements FieldDesc {}
 
         /// @param keyProjCol     projected column of the key's first leaf, whose layers count the entries
         /// @param layer          the map's `REPEATED` layer among the layers of `keyProjCol`
         /// @param keyDesc        pre-built descriptor for a group key, null for a primitive one
         /// @param valueDesc      pre-built descriptor for struct/list/map values, null for primitives
+        /// @param valueReads     the object accessors a primitive value answers
+        ///                       ([LogicalAccessorKind#objectReads]), `0` for a group value or none
         /// @param path           dotted path of the map
         record MapOf(SchemaNode.GroupNode schema, int keyProjCol, int valueProjCol, int layer,
-                     FieldDesc keyDesc, FieldDesc valueDesc, String path) implements FieldDesc {
+                     FieldDesc keyDesc, FieldDesc valueDesc, int valueReads, String path) implements FieldDesc {
 
             @Override
             public SchemaNode field() {
@@ -377,12 +384,14 @@ final class TopLevelFieldMap {
         int firstLeafProjCol = firstPrimitiveCol >= 0
                 ? firstPrimitiveCol
                 : findFirstLeafProjCol(group, projectedSchema);
-        int[] leafCols = new int[children.length];
+        long[] leafSlots = new long[children.length];
         for (int idx = 0; idx < children.length; idx++) {
-            leafCols[idx] = children[idx] instanceof FieldDesc.Primitive primitive ? primitive.projectedCol() : -1;
+            leafSlots[idx] = children[idx] instanceof FieldDesc.Primitive primitive
+                    ? (long) LogicalAccessorKind.objectReads(primitive.schema()) << 32 | primitive.projectedCol()
+                    : -1L;
         }
         return new FieldDesc.Struct(group, new InternedNameMap(names), children, firstLeafProjCol,
-                structLayer(group, firstLeafProjCol, layers, projectedSchema), leafCols, path);
+                structLayer(group, firstLeafProjCol, layers, projectedSchema), leafSlots, path);
     }
 
     static FieldDesc.ListOf buildListDesc(SchemaNode.GroupNode listGroup, String path,
@@ -415,7 +424,7 @@ final class TopLevelFieldMap {
         int layer = layerOf(firstProjCol, LayerKind.REPEATED, listGroup.maxDefinitionLevel(), layers,
                 projectedSchema);
         return new FieldDesc.ListOf(listGroup, listGroup, elementSchema, firstProjCol, leafCount, layer,
-                elementDesc, path);
+                elementDesc, objectReadsOf(elementSchema), path);
     }
 
     /// Builds a list descriptor for a `REPEATED` field outside `LIST`/`MAP`
@@ -462,7 +471,8 @@ final class TopLevelFieldMap {
         // which is present wherever its parent is
         int layer = layerOf(firstProjCol, LayerKind.REPEATED, listGroup.maxDefinitionLevel(), layers,
                 projectedSchema);
-        return new FieldDesc.ListOf(node, listGroup, node, firstProjCol, leafCount, layer, elementDesc, path);
+        return new FieldDesc.ListOf(node, listGroup, node, firstProjCol, leafCount, layer, elementDesc,
+                objectReadsOf(node), path);
     }
 
     /// Synthesizes the required `LIST`-annotated container wrapping an
@@ -479,6 +489,11 @@ final class TopLevelFieldMap {
                 node.maxDefinitionLevel() - 1,
                 node.maxRepetitionLevel() - 1,
                 null);
+    }
+
+    /// The object accessors that read `node` ([LogicalAccessorKind#objectReads]), `0` for a group or none.
+    private static int objectReadsOf(SchemaNode node) {
+        return node instanceof SchemaNode.PrimitiveNode leaf ? LogicalAccessorKind.objectReads(leaf) : 0;
     }
 
     static FieldDesc.MapOf buildMapDesc(SchemaNode.GroupNode mapGroup, String path,
@@ -511,7 +526,7 @@ final class TopLevelFieldMap {
 
         int layer = keyProjCol < 0 ? -1
                 : layerOf(keyProjCol, LayerKind.REPEATED, mapGroup.maxDefinitionLevel(), layers, projectedSchema);
-        return new FieldDesc.MapOf(mapGroup, keyProjCol, valueProjCol, layer, keyDesc, valueDesc, path);
+        return new FieldDesc.MapOf(mapGroup, keyProjCol, valueProjCol, layer, keyDesc, valueDesc, objectReadsOf(valueNode), path);
     }
 
     private static FieldDesc buildDescForChild(SchemaNode node, String path, NestedLevelComputer.Layers[] layers,

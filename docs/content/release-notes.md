@@ -20,6 +20,7 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 **Breaking Changes:**
 
 - `S3Source.Builder` rejects a zero or negative `connectTimeout` or `requestTimeout` when it is set ([#2254](https://github.com/hardwood-hq/hardwood/issues/2254))
+- An accessor of another type than its column holds, such as `getString` on a `DECIMAL` or `getTimestamp` on a local `TIMESTAMP`, fails on a null value too, where it returned `null`, on `RowReader`, `PqStruct` and `PqMap.Entry` alike ([#971](https://github.com/hardwood-hq/hardwood/issues/971))
 
 ## 1.1
 

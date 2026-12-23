@@ -68,6 +68,23 @@ class Float16LogicalTypeTest {
         }
     }
 
+    /// `getBinary` reads a `FLOAT16`, so a null one reads as `null` rather than as a type mismatch.
+    @Test
+    void aNullFloat16ReadsAsNullThroughGetBinary() throws IOException {
+        try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(FILE));
+             RowReader rowReader = fileReader.rowReader()) {
+            int nulls = 0;
+            while (rowReader.hasNext()) {
+                rowReader.next();
+                if (rowReader.isNull("half")) {
+                    assertThat(rowReader.getBinary("half")).isNull();
+                    nulls++;
+                }
+            }
+            assertThat(nulls).isPositive();
+        }
+    }
+
     @Test
     void testSchemaReportsFloat16LogicalTypeOnFixedLenByteArray() {
         assertThat(halfColumn.type()).isEqualTo(PhysicalType.FIXED_LEN_BYTE_ARRAY);

@@ -32,9 +32,7 @@ import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.reader.plan.BatchSizing;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.ReadProjection;
-import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.internal.util.InternedNameMap;
-import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.RowReader;
@@ -99,10 +97,10 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// The [LeafKind] of each field, classified once from its column's physical type and
     /// annotation, which [#getValue(int)] decodes by; [LeafKind#GROUP] for a group field.
     private final LeafKind[] kinds;
-    /// Whether [#getString(int)] reads each field, precomputed on the same terms as
-    /// [#kinds]: the answer is the column's alone, and [TextColumns] derives it from a
-    /// switch too wide to run per value on the accessor the read path leans on most.
-    private final boolean[] textColumns;
+    /// The object accessors each field answers ([LogicalAccessorKind#objectReads]), `0` for a group
+    /// field, classified once from its column's physical type and annotation as [#kinds] is: the
+    /// test every object accessor makes ahead of its null test.
+    private final int[] objectReads;
 
     // Hot fields — directly owned, no inheritance, indexed by field position.
     // `flatValidity[field]` is a packed bitmap (set bit = present); the
@@ -190,7 +188,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
         this.columnSchemas = new ColumnSchema[fieldCount];
         this.forms = new BatchValueForm[fieldCount];
         this.kinds = new LeafKind[fieldCount];
-        this.textColumns = new boolean[fieldCount];
+        this.objectReads = new int[fieldCount];
         this.groupDescs = new TopLevelFieldMap.FieldDesc[fieldCount];
         this.payloadSchemas = new ColumnSchema[payloadCount];
         this.payloadBatches = new DecodedColumnBatch[payloadCount];
@@ -207,7 +205,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
                 columnSchemas[field] = col;
                 forms[field] = BatchValueForm.ofRead(col);
                 kinds[field] = LeafKind.of(col);
-                textColumns[field] = TextColumns.holdsText(col.type(), col.logicalType());
+                objectReads[field] = LogicalAccessorKind.objectReads(col.type(), col.logicalType());
             }
             else {
                 kinds[field] = LeafKind.GROUP;
@@ -498,13 +496,9 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     @Override
     public String getString(int fieldIndex) {
+        requireObjectRead(fieldIndex, LogicalAccessorKind.AS_STRING, "a string");
         if (isNull(fieldIndex)) {
-            return absentValue(fieldIndex, "a string");
-        }
-        if (!textColumns[fieldIndex]) {
-            ColumnSchema col = leaf(fieldIndex, "a string");
-            throw LogicalAccessorKind.notText(currentFileName, col.name(), col.type(), col.logicalType(),
-                    LogicalAccessorKind.Surface.FIELD);
+            return null;
         }
         return binaryValues[fieldIndex].stringAt(rowIndex);
     }
@@ -516,17 +510,22 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     @Override
     public byte[] getBinary(int fieldIndex) {
-        if (isNull(fieldIndex)) {
-            return absentValue(fieldIndex, "bytes");
-        }
+        // The bytes slot is the type test, as a primitive accessor's typed slot is: empty for a
+        // column of another type, and for a FLOAT16, held widened to floats
         BinaryBatchValues values = binaryValues[fieldIndex];
-        if (values != null) {
-            return values.byteArrayAt(rowIndex);
+        if (values == null) {
+            return float16Bytes(fieldIndex);
         }
-        if (floatValues[fieldIndex] != null && BatchValueForm.isFloat16(columnSchemas[fieldIndex])) {
-            return LeafDecoder.float16Bytes(floatValues[fieldIndex][rowIndex]);
+        if (isNull(fieldIndex)) {
+            return null;
         }
-        throw typeMismatch(fieldIndex, "bytes");
+        return values.byteArrayAt(rowIndex);
+    }
+
+    /// [#getBinary] of a field with no bytes slot, which only a `FLOAT16` answers.
+    private byte[] float16Bytes(int fieldIndex) {
+        requireObjectRead(fieldIndex, LogicalAccessorKind.AS_BYTES, "bytes");
+        return isNull(fieldIndex) ? null : LeafDecoder.float16Bytes(floatValues[fieldIndex][rowIndex]);
     }
 
     @Override
@@ -538,12 +537,10 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     @Override
     public LocalDate getDate(int fieldIndex) {
+        requireObjectRead(fieldIndex, LogicalAccessorKind.AS_DATE, "a date");
         if (isNull(fieldIndex)) {
-            return absentValue(fieldIndex, "a date");
+            return null;
         }
-        ColumnSchema col = leaf(fieldIndex, "a date");
-        LogicalAccessorKind.requireDate(currentFileName, col.name(), col.type(), col.logicalType(),
-                LogicalAccessorKind.Surface.FIELD);
         return LeafDecoder.dateAt(intValues[fieldIndex], rowIndex);
     }
 
@@ -554,15 +551,16 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     @Override
     public LocalTime getTime(int fieldIndex) {
+        requireObjectRead(fieldIndex, LogicalAccessorKind.AS_TIME, "a time");
         if (isNull(fieldIndex)) {
-            return absentValue(fieldIndex, "a time");
+            return null;
         }
-        ColumnSchema col = leaf(fieldIndex, "a time");
+        ColumnSchema col = columnSchemas[fieldIndex];
         try {
             return LeafDecoder.timeAt(valuesOf(fieldIndex), rowIndex, col.type(), col.logicalType());
         }
         catch (RuntimeException e) {
-            throw decodeFailure(e, fieldIndex, LogicalType.TimeType.class, "a time");
+            throw ExceptionContext.addFileContext(currentFileName, e);
         }
     }
 
@@ -573,19 +571,16 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     @Override
     public Instant getTimestamp(int fieldIndex) {
+        requireObjectRead(fieldIndex, LogicalAccessorKind.AS_TIMESTAMP, "a timestamp");
         if (isNull(fieldIndex)) {
-            return absentValue(fieldIndex, "a timestamp");
+            return null;
         }
-        ColumnSchema col = leaf(fieldIndex, "a timestamp");
+        ColumnSchema col = columnSchemas[fieldIndex];
         try {
-            if (TimestampAccessorKind.isOtherKind(col.type(), col.logicalType(), true)) {
-                throw TimestampAccessorKind.otherKind(currentFileName, col.name(), col.type(), col.logicalType(), true,
-                        LogicalAccessorKind.Surface.FIELD);
-            }
             return LeafDecoder.timestampAt(valuesOf(fieldIndex), rowIndex, col.type(), col.logicalType());
         }
         catch (RuntimeException e) {
-            throw decodeFailure(e, fieldIndex, LogicalType.TimestampType.class, "a timestamp");
+            throw ExceptionContext.addFileContext(currentFileName, e);
         }
     }
 
@@ -596,20 +591,16 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     @Override
     public LocalDateTime getLocalTimestamp(int fieldIndex) {
+        requireObjectRead(fieldIndex, LogicalAccessorKind.AS_LOCAL_TIMESTAMP, "a local timestamp");
         if (isNull(fieldIndex)) {
-            return absentValue(fieldIndex, "a local timestamp");
+            return null;
         }
-        ColumnSchema col = leaf(fieldIndex, "a local timestamp");
+        ColumnSchema col = columnSchemas[fieldIndex];
         try {
-            if (TimestampAccessorKind.isOtherKind(col.type(), col.logicalType(), false)) {
-                throw TimestampAccessorKind.otherKind(currentFileName, col.name(), col.type(), col.logicalType(), false,
-                        LogicalAccessorKind.Surface.FIELD);
-            }
-            return LeafDecoder.localTimestampAt(
-                    valuesOf(fieldIndex), rowIndex, col.type(), col.logicalType());
+            return LeafDecoder.localTimestampAt(valuesOf(fieldIndex), rowIndex, col.type(), col.logicalType());
         }
         catch (RuntimeException e) {
-            throw decodeFailure(e, fieldIndex, LogicalType.TimestampType.class, "a local timestamp");
+            throw ExceptionContext.addFileContext(currentFileName, e);
         }
     }
 
@@ -620,15 +611,16 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     @Override
     public BigDecimal getDecimal(int fieldIndex) {
+        requireObjectRead(fieldIndex, LogicalAccessorKind.AS_DECIMAL, "a decimal");
         if (isNull(fieldIndex)) {
-            return absentValue(fieldIndex, "a decimal");
+            return null;
         }
-        ColumnSchema col = leaf(fieldIndex, "a decimal");
+        ColumnSchema col = columnSchemas[fieldIndex];
         try {
             return LeafDecoder.decimalAt(valuesOf(fieldIndex), rowIndex, col.type(), col.logicalType());
         }
         catch (RuntimeException e) {
-            throw decodeFailure(e, fieldIndex, LogicalType.DecimalType.class, "a decimal");
+            throw ExceptionContext.addFileContext(currentFileName, e);
         }
     }
 
@@ -639,12 +631,10 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     @Override
     public UUID getUuid(int fieldIndex) {
+        requireObjectRead(fieldIndex, LogicalAccessorKind.AS_UUID, "a UUID");
         if (isNull(fieldIndex)) {
-            return absentValue(fieldIndex, "a UUID");
+            return null;
         }
-        ColumnSchema col = leaf(fieldIndex, "a UUID");
-        LogicalAccessorKind.requireUuid(currentFileName, col.name(), col.type(), col.logicalType(),
-                LogicalAccessorKind.Surface.FIELD);
         try {
             return binaryValues[fieldIndex].uuidAt(rowIndex);
         }
@@ -665,12 +655,10 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     @Override
     public PqInterval getInterval(int fieldIndex) {
+        requireObjectRead(fieldIndex, LogicalAccessorKind.AS_INTERVAL, "an interval");
         if (isNull(fieldIndex)) {
-            return absentValue(fieldIndex, "an interval");
+            return null;
         }
-        ColumnSchema col = leaf(fieldIndex, "an interval");
-        LogicalAccessorKind.requireInterval(currentFileName, col.name(), col.type(), col.logicalType(),
-                LogicalAccessorKind.Surface.FIELD);
         try {
             return binaryValues[fieldIndex].intervalAt(rowIndex);
         }
@@ -824,16 +812,22 @@ public final class RowReaderImpl implements FileAwareRowReader {
         return col;
     }
 
-    /// The failure of an accessor that reads a primitive, called on the group field at
-    /// `fieldIndex`.
-    /// What an object accessor asked for `wanted` returns for the null field at `fieldIndex`: `null` for
-    /// a primitive; for a group the rejection of its kind, which every surface tests ahead of the null
-    /// test. Reached on the null branch only, so a present value pays nothing for it.
-    private <T> T absentValue(int fieldIndex, String wanted) {
-        if (groupDescs[fieldIndex] != null) {
-            throw structMismatch(fieldIndex, wanted);
+    /// Refuses an object accessor reading `wanted`, one of the [LogicalAccessorKind] `AS_` bits
+    /// `reads`, on a field that does not answer it, ahead of the null test: a leaf of another type, or a
+    /// group, whose bits are none.
+    private void requireObjectRead(int fieldIndex, int reads, String wanted) {
+        if ((objectReads[fieldIndex] & reads) == 0) {
+            throw objectMismatch(fieldIndex, wanted);
         }
-        return null;
+    }
+
+    private IllegalArgumentException objectMismatch(int fieldIndex, String wanted) {
+        ColumnSchema col = columnSchemas[fieldIndex];
+        if (col == null) {
+            return structMismatch(fieldIndex, wanted);
+        }
+        return LogicalAccessorKind.mismatch(currentFileName, col.name(), col.type(), col.logicalType(), wanted,
+                LogicalAccessorKind.Surface.FIELD);
     }
 
     private IllegalArgumentException structMismatch(int fieldIndex, String wanted) {
@@ -969,17 +963,6 @@ public final class RowReaderImpl implements FileAwareRowReader {
     /// in [LeafDecoder] that take the array of whichever type the column holds.
     private Object valuesOf(int fieldIndex) {
         return fieldValues[fieldIndex];
-    }
-
-    /// The failure of a decode of the annotation of the column at `fieldIndex`, restated by
-    /// [LogicalAccessorKind#restate] when the column does not hold `wanted`, and carrying the file
-    /// name. It takes the index rather than the column, so that the accessor keeps nothing more live
-    /// across its decode than the index it reads by.
-    private RuntimeException decodeFailure(RuntimeException e, int fieldIndex,
-                                           Class<? extends LogicalType> expected, String wanted) {
-        ColumnSchema col = columnSchemas[fieldIndex];
-        return ExceptionContext.addFileContext(currentFileName, LogicalAccessorKind.restate(e, currentFileName,
-                col.name(), col.type(), col.logicalType(), expected, wanted, LogicalAccessorKind.Surface.FIELD));
     }
 
     /// The failure of a primitive accessor for a type the field at `fieldIndex` does not hold,

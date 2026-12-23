@@ -10,6 +10,7 @@ package dev.hardwood.internal.reader.row;
 import java.util.Locale;
 
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.schema.AnnotationKind;
 import dev.hardwood.internal.schema.TextColumns;
@@ -19,23 +20,16 @@ import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.SchemaNode;
 
 /// The rejection of an accessor asked for a type its column does not hold, worded alike on every
-/// surface.
+/// surface, and the test that decides it.
 ///
-/// Validating ahead of every read would cost every accessor call (`_designs/EXCEPTION_MODEL.md`).
-/// An accessor that decodes an annotation (`getTime`, `getTimestamp`, `getLocalTimestamp`,
-/// `getDecimal`) casts it, so the failed cast, or the dereference of an annotation the column
-/// lacks, is where the mismatch shows: [#restate] turns that failure into the rejection after it
-/// has happened. A map value tests the annotation before its decode instead, and a list view once
-/// for all its elements; both build their rejection with [#rejection(String, String, TopLevelFieldMap.FieldDesc, SchemaNode, String, Surface)].
-///
-/// The other `require` checks are for the accessors no cast can catch. A `DATE`, a bare
-/// `INT32` and a `TIME(MILLIS)` are one `int[]`; every `FIXED_LEN_BYTE_ARRAY(16)` is one
-/// [dev.hardwood.internal.reader.batch.BinaryBatchValues], as is every 12-byte payload including an
-/// `INT96`. Each cast on the way to the value succeeds, and the accessor returns a decode of the
-/// wrong bytes. `getString` is the widest of them: every column held as bytes decodes to *some*
-/// text, so without a check it returns a `DECIMAL`'s or an `INT96`'s stored bytes as characters.
-/// `getFloat` reads any byte-array column that is not a `FLOAT` as a `FLOAT16`, two bytes at a
-/// time. There is no exception here to improve — only one to raise.
+/// Every accessor tests the type before the null: a wrong-type call fails whatever the value, so a
+/// mistake shows on the first row rather than on the first non-null one. A primitive accessor's test
+/// is its typed slot of the held batch, empty for a column of another type. An object accessor's test
+/// is a bit of [#objectReads], computed once per leaf where its descriptor is built, so that the test
+/// costs a load and a mask on every call. Without it, several accessors would return a decode of the
+/// wrong bytes: a `DATE`, a bare `INT32` and a `TIME(MILLIS)` are one `int[]`; every
+/// `FIXED_LEN_BYTE_ARRAY(16)` is one [dev.hardwood.internal.reader.batch.BinaryBatchValues], as is
+/// every 12-byte payload including an `INT96`; and every column held as bytes decodes to *some* text.
 ///
 /// The rejection is a caller's error, so per `_designs/EXCEPTION_MODEL.md` it carries
 /// the file name and nothing else of the read's position, and names the column in the
@@ -82,52 +76,52 @@ public final class LogicalAccessorKind {
         }
     }
 
+    // The object accessors a leaf answers, as bits of [#objectReads]
+    static final int AS_STRING = 1;
+    static final int AS_BYTES = 1 << 1;
+    static final int AS_DATE = 1 << 2;
+    static final int AS_TIME = 1 << 3;
+    static final int AS_TIMESTAMP = 1 << 4;
+    static final int AS_LOCAL_TIMESTAMP = 1 << 5;
+    static final int AS_DECIMAL = 1 << 6;
+    static final int AS_UUID = 1 << 7;
+    static final int AS_INTERVAL = 1 << 8;
+    private static final int AS_ANY = (1 << 9) - 1;
+
     private LogicalAccessorKind() {
+    }
+
+    /// The object accessors that read a leaf of `type` annotated `logicalType`, as `AS_` bits:
+    /// `getString` its text, `getBinary` its stored bytes (a `FLOAT16`'s two included), and each
+    /// annotated accessor the annotation it decodes. `getTimestamp` reads a UTC-adjusted
+    /// `TIMESTAMP` and a legacy `INT96`, `getLocalTimestamp` a local one. A leaf annotated `UNKNOWN`
+    /// holds no value, so every object accessor reads it, as `null`.
+    static int objectReads(PhysicalType type, LogicalType logicalType) {
+        int reads = TextColumns.holdsText(type, logicalType) ? AS_STRING : 0;
+        if (BatchValueForm.of(type).isBinary()) {
+            reads |= AS_BYTES;
+        }
+        return reads | switch (logicalType) {
+            case LogicalType.DateType ignored -> AS_DATE;
+            case LogicalType.TimeType ignored -> AS_TIME;
+            case LogicalType.TimestampType timestamp -> timestamp.isAdjustedToUTC() ? AS_TIMESTAMP : AS_LOCAL_TIMESTAMP;
+            case LogicalType.DecimalType ignored -> AS_DECIMAL;
+            case LogicalType.UuidType ignored -> AS_UUID;
+            case LogicalType.IntervalType ignored -> AS_INTERVAL;
+            case LogicalType.NullType ignored -> AS_ANY;
+            case null, default -> LogicalTypeConverter.isLegacyInt96Timestamp(type, logicalType) ? AS_TIMESTAMP : 0;
+        };
+    }
+
+    /// [#objectReads] of `leaf`.
+    static int objectReads(SchemaNode.PrimitiveNode leaf) {
+        return objectReads(leaf.type(), leaf.logicalType());
     }
 
     /// The path of `leaf` from the schema root, which a rejection names. Built only once a check
     /// has failed: a check that passes runs on every read.
     static String pathOf(SchemaNode.PrimitiveNode leaf) {
         return leaf.column().fieldPath().toString();
-    }
-
-    static void requireDate(String fileName, SchemaNode.PrimitiveNode leaf, Surface surface) {
-        if (!(leaf.logicalType() instanceof LogicalType.DateType)) {
-            throw rejection(fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), "a date", surface);
-        }
-    }
-
-    static void requireDate(
-            String fileName, String column, PhysicalType type, LogicalType logicalType, Surface surface) {
-        if (!(logicalType instanceof LogicalType.DateType)) {
-            throw rejection(fileName, column, type, logicalType, "a date", surface);
-        }
-    }
-
-    static void requireUuid(String fileName, SchemaNode.PrimitiveNode leaf, Surface surface) {
-        if (!(leaf.logicalType() instanceof LogicalType.UuidType)) {
-            throw rejection(fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), "a UUID", surface);
-        }
-    }
-
-    static void requireUuid(
-            String fileName, String column, PhysicalType type, LogicalType logicalType, Surface surface) {
-        if (!(logicalType instanceof LogicalType.UuidType)) {
-            throw rejection(fileName, column, type, logicalType, "a UUID", surface);
-        }
-    }
-
-    static void requireInterval(String fileName, SchemaNode.PrimitiveNode leaf, Surface surface) {
-        if (!(leaf.logicalType() instanceof LogicalType.IntervalType)) {
-            throw rejection(fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), "an interval", surface);
-        }
-    }
-
-    static void requireInterval(
-            String fileName, String column, PhysicalType type, LogicalType logicalType, Surface surface) {
-        if (!(logicalType instanceof LogicalType.IntervalType)) {
-            throw rejection(fileName, column, type, logicalType, "an interval", surface);
-        }
     }
 
     static void requireFloat16(String fileName, SchemaNode.PrimitiveNode leaf, Surface surface) {
@@ -144,12 +138,6 @@ public final class LogicalAccessorKind {
             String fileName, String column, PhysicalType type, LogicalType logicalType, Surface surface) {
         if (!BatchValueForm.isFloat16(logicalType)) {
             throw rejection(fileName, column, type, logicalType, "a float", surface);
-        }
-    }
-
-    static void requireText(String fileName, SchemaNode.PrimitiveNode leaf, Surface surface) {
-        if (!TextColumns.holdsText(leaf.type(), leaf.logicalType())) {
-            throw notText(fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), surface);
         }
     }
 
@@ -173,33 +161,9 @@ public final class LogicalAccessorKind {
         }
     }
 
-    /// The rejection [#requireText] raises, for a caller that has already established the
-    /// column does not hold text: `RowReaderImpl` asks [TextColumns] once per column and
-    /// keeps the question off the accessor itself.
-    static IllegalArgumentException notText(
+    private static IllegalArgumentException notText(
             String fileName, String column, PhysicalType type, LogicalType logicalType, Surface surface) {
         return rejection(fileName, column, type, logicalType, "a string", surface);
-    }
-
-    /// The failure of a decode that casts the leaf's annotation to `expected`, restated: see
-    /// [#restate(RuntimeException, String, String, PhysicalType, LogicalType, Class, String, Surface)].
-    static RuntimeException restate(RuntimeException e, String fileName, SchemaNode.PrimitiveNode leaf,
-                                    Class<? extends LogicalType> expected, String wanted, Surface surface) {
-        return restate(e, fileName, pathOf(leaf), leaf.type(), leaf.logicalType(), expected, wanted, surface);
-    }
-
-    /// The failure of a decode that casts the column's annotation to `expected`, restated as the
-    /// rejection of an accessor asked for `wanted` when the column carries no such annotation: the
-    /// cast fails on another annotation and the dereference on a missing one. Any other failure,
-    /// and any failure on a column that does carry the annotation, is returned unchanged.
-    static RuntimeException restate(RuntimeException e, String fileName, String column, PhysicalType type,
-                                    LogicalType logicalType, Class<? extends LogicalType> expected,
-                                    String wanted, Surface surface) {
-        if ((e instanceof ClassCastException || e instanceof NullPointerException)
-                && !expected.isInstance(logicalType)) {
-            return rejection(fileName, column, type, logicalType, wanted, surface);
-        }
-        return e;
     }
 
     /// The rejection of an accessor asked for `wanted` on a leaf that does not hold it.

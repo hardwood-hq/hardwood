@@ -166,6 +166,39 @@ class CallerMistakeConsistencyTest {
                         IllegalArgumentException.class,
                         FILE + "The key of map 'm' is BYTE_ARRAY annotated STRING, which cannot be read as an int;"
                                 + " read it with getStringKey"),
+                // an object accessor of another type on a null value: the type is tested first
+                mistake("row: wrong type on null", rows -> rows.getDate("n"),
+                        IllegalArgumentException.class,
+                        FILE + "Column 'n' is INT64, which cannot be read as a date; read it with getLong"),
+                mistake("struct: wrong type on null by name", rows -> struct(rows).getDate("n"),
+                        IllegalArgumentException.class,
+                        FILE + "Column 's.n' is INT64, which cannot be read as a date; read it with getLong"),
+                mistake("struct: wrong type on null by index", rows -> struct(rows).getString(0),
+                        IllegalArgumentException.class,
+                        FILE + "Column 's.n' is INT64, which cannot be read as a string; read it with getLong"),
+                mistake("list element struct: wrong type on null", rows -> listStruct(rows).getDecimal("n"),
+                        IllegalArgumentException.class,
+                        FILE + "Column 'ls.list.element.n' is INT64, which cannot be read as a decimal;"
+                                + " read it with getLong"),
+                mistake("map value struct: wrong type on null", rows -> mapStruct(rows).getTime(0),
+                        IllegalArgumentException.class,
+                        FILE + "Column 'ms.key_value.value.n' is INT64, which cannot be read as a time;"
+                                + " read it with getLong"),
+                mistake("map: wrong value type on null", rows -> map(rows).getEntries().get(0).getDateValue(),
+                        IllegalArgumentException.class,
+                        FILE + "The value of map 'm' is INT64, which cannot be read as a date;"
+                                + " read it with getLongValue"),
+                mistake("struct: bytes of another type on null", rows -> struct(rows).getBinary("n"),
+                        IllegalArgumentException.class,
+                        FILE + "Column 's.n' is INT64, which cannot be read as bytes; read it with getLong"),
+                mistake("map: bytes of another type on null", rows -> map(rows).getEntries().get(0).getBinaryValue(),
+                        IllegalArgumentException.class,
+                        FILE + "The value of map 'm' is INT64, which cannot be read as bytes;"
+                                + " read it with getLongValue"),
+                mistake("list view: wrong type on a list with a null", rows -> list(rows).timestamps(),
+                        IllegalArgumentException.class,
+                        FILE + "The element of list 'l' is INT64, which cannot be read as a timestamp;"
+                                + " read it with longs()"),
                 // an object accessor on a null group: the group is refused by its kind first
                 mistake("row: null group field", rows -> rows.getString("sn"),
                         IllegalArgumentException.class,
@@ -233,17 +266,31 @@ class CallerMistakeConsistencyTest {
         }
     }
 
-    /// A timestamp accessor of the other `isAdjustedToUTC` kind answers the null test first on every
-    /// surface, as every object accessor does: a null value reads as `null`.
+    /// A timestamp accessor of the other `isAdjustedToUTC` kind is refused on a null value on every
+    /// surface, as every accessor of another type is: the type is tested ahead of the null.
     @Test
-    void aNullTimestampOfTheOtherKindIsNullOnEverySurface() throws IOException {
+    void aNullTimestampOfTheOtherKindIsRefusedOnEverySurface() throws IOException {
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(written()));
              RowReader rows = reader.rowReader()) {
             rows.next();
-            assertThat(rows.getTimestamp("lts")).isNull();
-            assertThat(struct(rows).getTimestamp("lts")).isNull();
-            assertThat(struct(rows).getTimestamp(2)).isNull();
-            assertThat(rows.getMap("tm").getEntries().get(0).getTimestampValue()).isNull();
+            String kind = " is INT64 annotated TIMESTAMP(MICROS, local), which cannot be read as a timestamp;"
+                    + " read it with getLocalTimestamp";
+            assertThat(rows.isNull("lts")).isTrue();
+            assertThatThrownBy(() -> rows.getTimestamp("lts"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(FILE + "Column 'lts'" + kind);
+            assertThat(struct(rows).isNull("lts")).isTrue();
+            assertThatThrownBy(() -> struct(rows).getTimestamp("lts"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(FILE + "Column 's.lts'" + kind);
+            assertThatThrownBy(() -> struct(rows).getTimestamp(2))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(FILE + "Column 's.lts'" + kind);
+            PqMap.Entry entry = rows.getMap("tm").getEntries().get(0);
+            assertThat(entry.isValueNull()).isTrue();
+            assertThatThrownBy(entry::getTimestampValue)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(FILE + "The value of map 'tm'" + kind + "Value");
         }
     }
 

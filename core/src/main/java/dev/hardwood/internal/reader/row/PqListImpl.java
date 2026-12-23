@@ -17,10 +17,8 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.IntFunction;
 
-import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.row.TopLevelFieldMap.FieldDesc.ListOf;
-import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.row.PqBooleanList;
@@ -195,14 +193,14 @@ final class PqListImpl implements PqList {
         return leaf;
     }
 
-    /// The element's leaf schema, for a view that decodes the element's annotation, refused unless the
-    /// annotation is an `expected` one.
-    private SchemaNode.PrimitiveNode requireElementAnnotation(Class<? extends LogicalType> expected, String wanted) {
-        SchemaNode.PrimitiveNode leaf = primitiveViewElement(wanted);
-        if (!expected.isInstance(leaf.logicalType())) {
+    /// The element's leaf schema, for an object view reading `wanted`, one of the [LogicalAccessorKind]
+    /// `AS_` bits `reads`: refused for an element that does not answer it, a group among them, by the
+    /// rules the object accessors of a struct and a map value test.
+    private SchemaNode.PrimitiveNode requireElementRead(int reads, String wanted) {
+        if ((listDesc.elementReads() & reads) == 0) {
             throw elementMismatch(wanted);
         }
-        return leaf;
+        return (SchemaNode.PrimitiveNode) elementSchema;
     }
 
     /// The rejection of a view reading the element as `wanted`, which the element does not hold.
@@ -215,91 +213,82 @@ final class PqListImpl implements PqList {
 
     @Override
     public List<String> strings() {
+        requireElementRead(LogicalAccessorKind.AS_STRING, "a string");
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a string");
-        if (!TextColumns.holdsText(leaf.type(), leaf.logicalType())) {
-            throw elementMismatch("a string");
-        }
         return new LeafList<>(pos -> batch.getString(projCol, pos));
     }
 
     @Override
     public List<byte[]> binaries() {
-        SchemaNode.PrimitiveNode leaf = primitiveViewElement("bytes");
-        if (!BatchValueForm.of(leaf.type()).isBinary()) {
-            throw elementMismatch("bytes");
-        }
+        requireElementRead(LogicalAccessorKind.AS_BYTES, "bytes");
         int projCol = listDesc.firstLeafProjCol();
         return new LeafList<>(pos -> batch.getBinary(projCol, pos));
     }
 
     @Override
     public List<LocalDate> dates() {
+        requireElementRead(LogicalAccessorKind.AS_DATE, "a date");
         int projCol = listDesc.firstLeafProjCol();
-        requireElementAnnotation(LogicalType.DateType.class, "a date");
         return new LeafList<>(pos -> LeafDecoder.dateAt(batch.values[projCol], pos));
     }
 
+    // An element annotated UNKNOWN, which every view reads, holds no value, so the views below that
+    // read a unit or a scale off the annotation once per view take none from it: no value is decoded.
+
     @Override
     public List<LocalTime> times() {
+        SchemaNode.PrimitiveNode leaf = requireElementRead(LogicalAccessorKind.AS_TIME, "a time");
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = requireElementAnnotation(LogicalType.TimeType.class, "a time");
         PhysicalType type = leaf.type();
-        LogicalType.TimeUnit unit = ((LogicalType.TimeType) leaf.logicalType()).unit();
+        LogicalType.TimeUnit unit = leaf.logicalType() instanceof LogicalType.TimeType time ? time.unit() : null;
         return new LeafList<>(pos -> LeafDecoder.timeAt(batch.values[projCol], pos, type, unit));
     }
 
     @Override
     public List<Instant> timestamps() {
-        if (TimestampAccessorKind.isOtherKind(elementSchema, true)) {
-            throw elementMismatch("a timestamp");
-        }
+        SchemaNode.PrimitiveNode leaf = requireElementRead(LogicalAccessorKind.AS_TIMESTAMP, "a timestamp");
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = primitiveViewElement("a timestamp");
-        if (LogicalTypeConverter.isLegacyInt96Timestamp(leaf.type(), leaf.logicalType())) {
+        if (!(leaf.logicalType() instanceof LogicalType.TimestampType timestamp)) {
+            // a legacy INT96
             return new LeafList<>(pos -> LeafDecoder.int96TimestampAt(batch.values[projCol], pos));
         }
-        if (!(leaf.logicalType() instanceof LogicalType.TimestampType)) {
-            throw elementMismatch("a timestamp");
-        }
         PhysicalType type = leaf.type();
-        LogicalType.TimeUnit unit = ((LogicalType.TimestampType) leaf.logicalType()).unit();
+        LogicalType.TimeUnit unit = timestamp.unit();
         return new LeafList<>(pos -> LeafDecoder.timestampAt(batch.values[projCol], pos, type, unit));
     }
 
     @Override
     public List<LocalDateTime> localTimestamps() {
-        if (TimestampAccessorKind.isOtherKind(elementSchema, false)) {
-            throw elementMismatch("a local timestamp");
-        }
-        int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = requireElementAnnotation(LogicalType.TimestampType.class,
+        SchemaNode.PrimitiveNode leaf = requireElementRead(LogicalAccessorKind.AS_LOCAL_TIMESTAMP,
                 "a local timestamp");
+        int projCol = listDesc.firstLeafProjCol();
         PhysicalType type = leaf.type();
-        LogicalType.TimeUnit unit = ((LogicalType.TimestampType) leaf.logicalType()).unit();
+        LogicalType.TimeUnit unit = leaf.logicalType() instanceof LogicalType.TimestampType timestamp
+                ? timestamp.unit()
+                : null;
         return new LeafList<>(pos -> LeafDecoder.localTimestampAt(batch.values[projCol], pos, type, unit));
     }
 
     @Override
     public List<BigDecimal> decimals() {
+        SchemaNode.PrimitiveNode leaf = requireElementRead(LogicalAccessorKind.AS_DECIMAL, "a decimal");
         int projCol = listDesc.firstLeafProjCol();
-        SchemaNode.PrimitiveNode leaf = requireElementAnnotation(LogicalType.DecimalType.class, "a decimal");
         PhysicalType type = leaf.type();
-        int scale = ((LogicalType.DecimalType) leaf.logicalType()).scale();
+        int scale = leaf.logicalType() instanceof LogicalType.DecimalType decimal ? decimal.scale() : 0;
         return new LeafList<>(pos -> LeafDecoder.decimalAt(batch.values[projCol], pos, type, scale));
     }
 
     @Override
     public List<UUID> uuids() {
+        requireElementRead(LogicalAccessorKind.AS_UUID, "a UUID");
         int projCol = listDesc.firstLeafProjCol();
-        requireElementAnnotation(LogicalType.UuidType.class, "a UUID");
         return new LeafList<>(pos -> LeafDecoder.uuidAt(batch.values[projCol], pos));
     }
 
     @Override
     public List<PqInterval> intervals() {
+        requireElementRead(LogicalAccessorKind.AS_INTERVAL, "an interval");
         int projCol = listDesc.firstLeafProjCol();
-        requireElementAnnotation(LogicalType.IntervalType.class, "an interval");
         return new LeafList<>(pos -> LeafDecoder.intervalAt(batch.values[projCol], pos));
     }
 

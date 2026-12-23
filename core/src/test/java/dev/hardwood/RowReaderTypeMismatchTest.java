@@ -177,11 +177,10 @@ class RowReaderTypeMismatchTest {
         }
     }
 
-    /// A primitive accessor checks the type ahead of the value's presence, so a wrong-type call on
-    /// a null cell fails as on any other rather than as a null. The object accessors answer the
-    /// null test first and read a null value as `null` whatever the column holds.
+    /// Every accessor checks the type ahead of the value's presence, so a wrong-type call on a null
+    /// cell fails as on any other rather than as a null.
     @Test
-    void wrongTypePrimitiveOnANullCellFailsAsATypeMismatch() throws Exception {
+    void wrongTypeAccessorOnANullCellFailsAsATypeMismatch() throws Exception {
         try (ParquetFileReader reader = ParquetFileReader.open(
                 InputFile.of(Paths.get("src/test/resources/delta_binary_packed_optional_test.parquet")));
              RowReader rows = reader.rowReader()) {
@@ -199,7 +198,15 @@ class RowReaderTypeMismatchTest {
             assertThatThrownBy(() -> rows.getDouble("optional_value"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage(message.formatted("a double; read it with getInt"));
-            assertThat(rows.getBinary("optional_value")).isNull();
+            assertThatThrownBy(() -> rows.getBinary("optional_value"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(message.formatted("bytes; read it with getInt"));
+            assertThatThrownBy(() -> rows.getDate("optional_value"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(message.formatted("a date; read it with getInt"));
+            assertThatThrownBy(() -> rows.getTimestamp("optional_value"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(message.formatted("a timestamp; read it with getInt"));
             assertThatThrownBy(() -> rows.getFloat("optional_value"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage(message.formatted("a float; read it with getInt"));

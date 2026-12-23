@@ -46,12 +46,8 @@ import dev.hardwood.schema.SchemaNode;
 /// generic read decodes as the typed read does and costs what it costs. [#storedAt] serves a raw
 /// accessor. The `read*` methods serve a typed accessor on the nested
 /// path, unwrapping the leaf's `SchemaNode` and reading the stored primitive out of the
-/// batch without boxing it. `readDate`, `readString`, `readUuid` and `readInterval` apply
-/// their [LogicalAccessorKind] guard first; the caller checks the timestamp kind through
-/// [TimestampAccessorKind] before `readTimestamp` or `readLocalTimestamp`. `readTime`,
-/// `readTimestamp`, `readLocalTimestamp` and `readDecimal` cast the annotation, and the caller
-/// either restates a failed cast ([LogicalAccessorKind#restate]) or tests the annotation before
-/// the call, as `_designs/EXCEPTION_MODEL.md` describes.
+/// batch without boxing it. They cast the annotation, which the caller has established through
+/// [LogicalAccessorKind#objectReads] before the call, as `_designs/EXCEPTION_MODEL.md` describes.
 public final class LeafDecoder {
 
     private LeafDecoder() {
@@ -110,12 +106,6 @@ public final class LeafDecoder {
 
     // ==================== Typed reads on the nested path ====================
 
-    static LocalDate readDate(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf,
-            LogicalAccessorKind.Surface surface) {
-        LogicalAccessorKind.requireDate(batch.fileName, leaf, surface);
-        return dateAt(batch.values[projCol], idx);
-    }
-
     static LocalTime readTime(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
         return timeAt(batch.values[projCol], idx, leaf.type(), leaf.logicalType());
     }
@@ -134,26 +124,6 @@ public final class LeafDecoder {
 
     static BigDecimal readDecimal(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
         return decimalAt(batch.values[projCol], idx, leaf.type(), leaf.logicalType());
-    }
-
-    /// The text a leaf holds, once [LogicalAccessorKind] has established that its stored
-    /// bytes are the UTF-8 encoding of a string rather than a payload read as something else.
-    static String readString(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf,
-            LogicalAccessorKind.Surface surface) {
-        LogicalAccessorKind.requireText(batch.fileName, leaf, surface);
-        return batch.getString(projCol, idx);
-    }
-
-    static UUID readUuid(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf,
-            LogicalAccessorKind.Surface surface) {
-        LogicalAccessorKind.requireUuid(batch.fileName, leaf, surface);
-        return uuidAt(batch.values[projCol], idx);
-    }
-
-    static PqInterval readInterval(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf,
-            LogicalAccessorKind.Surface surface) {
-        LogicalAccessorKind.requireInterval(batch.fileName, leaf, surface);
-        return intervalAt(batch.values[projCol], idx);
     }
 
     // ==================== Guardless reads out of a column's value array ====================
