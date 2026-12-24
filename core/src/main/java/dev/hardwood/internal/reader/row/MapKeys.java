@@ -71,8 +71,8 @@ final class MapKeys {
             }
             case TopLevelFieldMap.FieldDesc.MapOf mapDesc -> {
                 PqMap map = requireType(PqMap.class, "a map", key, fileName, mapName, path);
-                SchemaNode innerKey = mapDesc.schema().getMapKey();
-                SchemaNode innerValue = mapDesc.schema().getMapValue();
+                SchemaNode innerKey = mapDesc.keySchema();
+                SchemaNode innerValue = mapDesc.valueSchema();
                 for (PqMap.Entry entry : map.getEntries()) {
                     requireForm(mapDesc.keyDesc(), innerKey, entry.getKey(), join(path, innerKey.name()),
                             fileName, mapName);

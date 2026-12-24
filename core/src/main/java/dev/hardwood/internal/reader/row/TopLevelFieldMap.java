@@ -121,6 +121,8 @@ final class TopLevelFieldMap {
                       int firstLeafProjCol, int leafColCount, int layer,
                       FieldDesc elementDesc, int elementReads, String path) implements FieldDesc {}
 
+        /// @param keySchema      the map's key node (`map.key_value.key`)
+        /// @param valueSchema    the map's value node, `null` for a key-only `key_value` group
         /// @param keyProjCol     projected column of the key's first leaf, whose layers count the entries
         /// @param layer          the map's `REPEATED` layer among the layers of `keyProjCol`
         /// @param keyDesc        pre-built descriptor for a group key, null for a primitive one
@@ -128,7 +130,8 @@ final class TopLevelFieldMap {
         /// @param valueReads     the object accessors a primitive value answers
         ///                       ([LogicalAccessorKind#objectReads]), `0` for a group value or none
         /// @param path           dotted path of the map
-        record MapOf(SchemaNode.GroupNode schema, int keyProjCol, int valueProjCol, int layer,
+        record MapOf(SchemaNode.GroupNode schema, SchemaNode keySchema, SchemaNode valueSchema,
+                     int keyProjCol, int valueProjCol, int layer,
                      FieldDesc keyDesc, FieldDesc valueDesc, int valueReads, String path) implements FieldDesc {
 
             @Override
@@ -526,7 +529,8 @@ final class TopLevelFieldMap {
 
         int layer = keyProjCol < 0 ? -1
                 : layerOf(keyProjCol, LayerKind.REPEATED, mapGroup.maxDefinitionLevel(), layers, projectedSchema);
-        return new FieldDesc.MapOf(mapGroup, keyProjCol, valueProjCol, layer, keyDesc, valueDesc, objectReadsOf(valueNode), path);
+        return new FieldDesc.MapOf(mapGroup, keyNode, valueNode, keyProjCol, valueProjCol, layer, keyDesc, valueDesc,
+                objectReadsOf(valueNode), path);
     }
 
     private static FieldDesc buildDescForChild(SchemaNode node, String path, NestedLevelComputer.Layers[] layers,
