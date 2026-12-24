@@ -30,9 +30,9 @@ Retrying a failed read may succeed after an `IOException`, or with a larger maxi
 |-----------|------|
 | `IllegalArgumentException` | Accessing a column not in the projection, or an invalid column name |
 | `NullPointerException` | Passing `null` for an argument the method does not accept, or calling a primitive accessor (`getInt`, `getLong`, etc.) on a null field without checking `isNull()` first |
-| `IndexOutOfBoundsException` | A field index outside `[0, getFieldCount())` on `getFieldName(int)`, on a `RowReader` or on a `PqStruct`, a column index outside `[0, getColumnCount())` on `ColumnReaders.getColumnReader(int)`, or a layer index outside `[0, getLayerCount())` on a `ColumnReader` |
+| `IndexOutOfBoundsException` | A field index outside `[0, getFieldCount())` on `getFieldName(int)`, on a `RowReader` or on a `PqStruct`, a column index outside `[0, getColumnCount())` on `ColumnReaders.getColumnReader(int)`, or a layer index outside `[0, getLayerCount())` on a `ColumnReader`; or a `RowReader` accessor other than a primitive, list, map, Variant or `FILE` accessor called before the first `next()` or after `hasNext()` returned `false` |
 | `NoSuchElementException` | Calling `next()` on a `RowReader` when `hasNext()` returns `false` |
-| `IllegalStateException` | The call came at a point the object's state does not allow, such as a `ColumnReader` accessor before `nextBatch()`, building a reader from a closed `ParquetFileReader`, or building a reader on a thread of the `HardwoodContext` it reads with; or a `MetadataSource` or `S3CredentialsProvider` broke its contract by returning `null` |
+| `IllegalStateException` | The call came at a point the object's state does not allow, such as a `RowReader` primitive, list, map, Variant or `FILE` accessor before the first `next()` or after `hasNext()` returned `false`, a `ColumnReader` accessor before `nextBatch()`, building a reader from a closed `ParquetFileReader`, or building a reader on a thread of the `HardwoodContext` it reads with; or a `MetadataSource` or `S3CredentialsProvider` broke its contract by returning `null` |
 | `VariantTypeException` | Calling a `PqVariant` `as*()` method whose type does not match the variant's type tag, such as `asInt()` on a string. Unchecked |
 
 Requesting the wrong type for a column, such as `getLong` on an `INT32` column, is a programming

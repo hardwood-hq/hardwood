@@ -138,6 +138,13 @@ public final class RowReaderImpl implements FileAwareRowReader {
     private final boolean[] heldFlat;
     private final ColumnSchema[] payloadSchemas;
     private final DecodedColumnBatch[] payloadBatches;
+    /// The current row, `-1` while there is none: before the first `next()`, from the moment
+    /// `hasNext()` moves to another batch, and once the read is exhausted. A batch the plain loop
+    /// serves from its first row starts at `-1` anyway; one whose first row is past it (a skip, a
+    /// filter's selection) parks that row for [#nextSlow]. The primitive accessors test it against
+    /// `0`, the group accessors once their type test has passed ([#flyweightFieldsAtRow]).
+    /// [#isNull(int)], which the object accessors go through, makes no test of its own: at `-1` its
+    /// validity read is out of bounds, since `-1 >>> 6` lies past every validity array.
     private int rowIndex = -1;
     /// The exclusive end of the rows the plain loop serves: the end of the current batch's
     /// selection while every record of it is selected, the end of the current run of selected
@@ -168,6 +175,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
         this.cursor = cursor;
         this.flyweightFields = flyweightFields;
         this.heldFlat = heldFlat;
+        this.currentFileName = cursor.fileName();
 
         // Cache each field's name and metadata, for the exposed fields only
         int[] fieldIndices = payload.getProjectedFieldIndices();
@@ -210,8 +218,9 @@ public final class RowReaderImpl implements FileAwareRowReader {
             else {
                 kinds[field] = LeafKind.GROUP;
                 groupDescs[field] = flyweightFields.fieldDesc(field);
-                flatValidity[field] = ALL_PRESENT;
             }
+            // a validity array before the first batch too, so that isNull fails on the row index
+            flatValidity[field] = ALL_PRESENT;
         }
         this.nameToIndex = new InternedNameMap(fieldNames);
     }
@@ -330,17 +339,17 @@ public final class RowReaderImpl implements FileAwareRowReader {
         return hasNextSlow();
     }
 
-    /// Everything [#hasNext] does past the plain loop: the next run of a filter's selection,
-    /// and the next batch once the current one is served.
+    /// Everything [#hasNext] does past the plain loop: the row a batch parks for [#nextSlow], the
+    /// next run of a filter's selection, and the next batch once the current one is served.
     private boolean hasNextSlow() throws IOException {
         if (exhausted) {
             return false;
         }
         while (true) {
+            if (pendingRowIndex >= 0) {
+                return true;
+            }
             if (selectionWords != null) {
-                if (pendingRowIndex >= 0) {
-                    return true;
-                }
                 int next = BitmapWords.nextSetBit(selectionWords, rowIndex + 1, selectionTo);
                 if (next >= 0) {
                     pendingRowIndex = next;
@@ -404,6 +413,9 @@ public final class RowReaderImpl implements FileAwareRowReader {
         if (values == null) {
             throw typeMismatch(fieldIndex, "an int");
         }
+        if (rowIndex < 0) {
+            throw noCurrentRow(fieldIndex);
+        }
         if ((flatValidity[fieldIndex][rowIndex >>> 6] & (1L << rowIndex)) == 0L) {
             throwNull(fieldIndex);
         }
@@ -416,6 +428,9 @@ public final class RowReaderImpl implements FileAwareRowReader {
         if (values == null) {
             throw typeMismatch(fieldIndex, "a long");
         }
+        if (rowIndex < 0) {
+            throw noCurrentRow(fieldIndex);
+        }
         if ((flatValidity[fieldIndex][rowIndex >>> 6] & (1L << rowIndex)) == 0L) {
             throwNull(fieldIndex);
         }
@@ -426,6 +441,9 @@ public final class RowReaderImpl implements FileAwareRowReader {
     public float getFloat(int fieldIndex) {
         float[] values = floatValues[fieldIndex];
         if (values != null) {
+            if (rowIndex < 0) {
+                throw noCurrentRow(fieldIndex);
+            }
             if ((flatValidity[fieldIndex][rowIndex >>> 6] & (1L << rowIndex)) == 0L) {
                 throwNull(fieldIndex);
             }
@@ -447,6 +465,9 @@ public final class RowReaderImpl implements FileAwareRowReader {
         if (values == null) {
             throw typeMismatch(fieldIndex, "a double");
         }
+        if (rowIndex < 0) {
+            throw noCurrentRow(fieldIndex);
+        }
         if ((flatValidity[fieldIndex][rowIndex >>> 6] & (1L << rowIndex)) == 0L) {
             throwNull(fieldIndex);
         }
@@ -458,6 +479,9 @@ public final class RowReaderImpl implements FileAwareRowReader {
         boolean[] values = booleanValues[fieldIndex];
         if (values == null) {
             throw typeMismatch(fieldIndex, "a boolean");
+        }
+        if (rowIndex < 0) {
+            throw noCurrentRow(fieldIndex);
         }
         if ((flatValidity[fieldIndex][rowIndex >>> 6] & (1L << rowIndex)) == 0L) {
             throwNull(fieldIndex);
@@ -742,6 +766,20 @@ public final class RowReaderImpl implements FileAwareRowReader {
         return decode ? flyweightFields().getValue(fieldIndex) : flyweightFields().getRawValue(fieldIndex);
     }
 
+    /// The group fields at the current row, for the list, map, Variant or `FILE` accessor of the
+    /// field at `fieldIndex`, which has passed its type test. These accessors test the row index
+    /// here, since their flyweights do not all fail at `-1` on their own (a Variant whose columns
+    /// are all pruned reads as null), and here rather than in the accessor, which keeps each of
+    /// them small enough for a caller to inline it.
+    ///
+    /// @throws IllegalStateException if there is no current row
+    private FlyweightFields flyweightFieldsAtRow(int fieldIndex) {
+        if (rowIndex < 0) {
+            throw noCurrentRow(fieldIndex);
+        }
+        return flyweightFields();
+    }
+
     /// The group fields at the current row.
     private FlyweightFields flyweightFields() {
         flyweightFields.setRowIndex(rowIndex);
@@ -772,7 +810,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
         if (!(groupDescs[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.ListOf)) {
             throw typeMismatch(fieldIndex, "a list");
         }
-        return flyweightFields().getList(fieldIndex);
+        return flyweightFieldsAtRow(fieldIndex).getList(fieldIndex);
     }
 
     @Override
@@ -780,7 +818,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
         if (!(groupDescs[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.MapOf)) {
             throw typeMismatch(fieldIndex, "a map");
         }
-        return flyweightFields().getMap(fieldIndex);
+        return flyweightFieldsAtRow(fieldIndex).getMap(fieldIndex);
     }
 
     @Override
@@ -788,7 +826,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
         if (!(groupDescs[checkedField(fieldIndex)] instanceof TopLevelFieldMap.FieldDesc.Variant)) {
             throw typeMismatch(fieldIndex, "a variant");
         }
-        return flyweightFields().getVariant(fieldIndex);
+        return flyweightFieldsAtRow(fieldIndex).getVariant(fieldIndex);
     }
 
     @Override
@@ -797,7 +835,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
                 || !struct.schema().isFile()) {
             throw typeMismatch(fieldIndex, "a file");
         }
-        return flyweightFields().getFile(fieldIndex);
+        return flyweightFieldsAtRow(fieldIndex).getFile(fieldIndex);
     }
 
     /// The leaf column of the primitive field at `fieldIndex`, for an accessor about to decode
@@ -846,6 +884,11 @@ public final class RowReaderImpl implements FileAwareRowReader {
         return fieldNames[checkedField(index)];
     }
 
+    /// The failure of an accessor of the field at `fieldIndex` with no current row.
+    private IllegalStateException noCurrentRow(int fieldIndex) {
+        return RowMistakes.noCurrentRow(currentFileName, fieldNames[fieldIndex]);
+    }
+
     /// Returns `index` once it is known to address a field of the projection.
     ///
     /// @throws IndexOutOfBoundsException if it does not
@@ -874,6 +917,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
         pendingRowIndex = -1;
         selectionWords = null;
         selectionTo = 0;
+        // the row the accessors read belongs to the batch going back to its exchanges
+        rowIndex = -1;
         if (exhausted) {
             return false;
         }
@@ -913,8 +958,23 @@ public final class RowReaderImpl implements FileAwareRowReader {
         }
         selectionWords = batch.selectionWords();
         selectionTo = batch.selectionTo();
-        rowIndex = batch.selectionFrom() - 1;
-        plainLimit = selectionWords == null ? selectionTo : 0;
+        int from = batch.selectionFrom();
+        if (selectionWords == null && from == 0) {
+            // the plain loop serves the batch from its first row; until next() there is no current row
+            plainLimit = selectionTo;
+        }
+        else {
+            // the first row waits for next() in the slow path, so the row index stays -1 until then
+            int first = selectionWords == null
+                    ? (from < selectionTo ? from : -1)
+                    : BitmapWords.nextSetBit(selectionWords, from, selectionTo);
+            if (first < 0) {
+                // the cursor hands over no batch that returns no record
+                throw new IllegalStateException(prefix() + "A batch of the read selects no row");
+            }
+            pendingRowIndex = first;
+            pendingRunEnd = selectionWords == null ? selectionTo : BitmapWords.runEnd(selectionWords, first, selectionTo);
+        }
         return true;
     }
 
@@ -944,10 +1004,6 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     // ==================== Internal ====================
 
-    private String prefix() {
-        return ExceptionContext.filePrefix(currentFileName);
-    }
-
     /// Points the typed slot of the field's type at `values`, leaving the others `null`.
     private void installValues(int fieldIndex, Object values) {
         fieldValues[fieldIndex] = values;
@@ -965,21 +1021,39 @@ public final class RowReaderImpl implements FileAwareRowReader {
         return fieldValues[fieldIndex];
     }
 
+    /// The form a primitive accessor reading `wanted` reads its column's values in, `null` for
+    /// any other accessor.
+    private static BatchValueForm primitiveForm(String wanted) {
+        return switch (wanted) {
+            case "an int" -> BatchValueForm.INT;
+            case "a long" -> BatchValueForm.LONG;
+            case "a float" -> BatchValueForm.FLOAT;
+            case "a double" -> BatchValueForm.DOUBLE;
+            case "a boolean" -> BatchValueForm.BOOLEAN;
+            default -> null;
+        };
+    }
+
     /// The failure of a primitive accessor for a type the field at `fieldIndex` does not hold,
     /// worded as [LogicalAccessorKind] words its rejections, and naming the accessor that reads
     /// the field. Before the first batch every typed slot of a primitive is `null`, so a call made
-    /// then is reported as one made with no current row instead.
+    /// then by the accessor of the column's own form is reported as one with no current row instead.
     private RuntimeException typeMismatch(int fieldIndex, String wanted) {
         ColumnSchema col = columnSchemas[fieldIndex];
         if (col == null) {
             return structMismatch(fieldIndex, wanted);
         }
-        if (flatValidity[fieldIndex] == null) {
-            return new IllegalStateException(prefix() + "No current row; call next() before reading column '"
-                    + col.name() + "'");
+        // Before the first batch every typed slot is empty: the call is one with no current row if
+        // the column's values take the form the accessor reads, a type mismatch otherwise
+        if (fieldValues[fieldIndex] == null && forms[fieldIndex] == primitiveForm(wanted)) {
+            return RowMistakes.noCurrentRow(currentFileName, fieldNames[fieldIndex]);
         }
         return LogicalAccessorKind.mismatch(currentFileName, col.name(), col.type(), col.logicalType(), wanted,
                 LogicalAccessorKind.Surface.FIELD);
+    }
+
+    private String prefix() {
+        return ExceptionContext.filePrefix(currentFileName);
     }
 
     private int resolveIndex(String name) {

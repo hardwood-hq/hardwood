@@ -222,7 +222,7 @@ class RowReaderTypeMismatchTest {
             assertThat(rows.hasNext()).isFalse();
             assertThatThrownBy(() -> rows.getLong("id"))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("No current row; call next() before reading column 'id'");
+                    .hasMessage("[empty_row_group.parquet] No current row; call next() before reading field 'id'");
         }
     }
 
@@ -242,7 +242,7 @@ class RowReaderTypeMismatchTest {
             assertThat(rows.hasNext()).isFalse();
             assertThatThrownBy(() -> rows.getFloat("f"))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("No current row; call next() before reading column 'f'");
+                    .hasMessage("[<memory>] No current row; call next() before reading field 'f'");
         }
     }
 }

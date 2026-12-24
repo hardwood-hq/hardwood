@@ -64,6 +64,12 @@ public interface RowReader extends StructAccessor, Closeable {
     /// Call [#hasNext()] before every `next()`: `next()` does not load rows
     /// itself.
     ///
+    /// Read a row's values after `next()` and before the `hasNext()` that follows it. Before the
+    /// first `next()`, and once `hasNext()` has loaded another batch or returned `false`, the
+    /// reader has no current row, and an accessor of the field's own type throws: the primitive
+    /// accessors and `getList`, `getMap`, `getVariant` and `getFile` throw
+    /// [IllegalStateException], the others [IndexOutOfBoundsException].
+    ///
     /// @throws java.util.NoSuchElementException if no row is available to `next()`
     ///         without a preceding [#hasNext()]: at the end of the current batch, or on
     ///         a filtered read when `hasNext()` has not selected the next matching row

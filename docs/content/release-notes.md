@@ -26,6 +26,10 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 - Reading from S3 or over HTTP fails when a server answers a range request with HTTP 206 but no valid `Content-Range` header, which HTTP requires ([#2315](https://github.com/hardwood-hq/hardwood/issues/2315))
 - `InputFile.identity()` of an S3 object or a file read over HTTP is empty when the server's `ETag` is not a quoted entity tag, such as `*` ([#2278](https://github.com/hardwood-hq/hardwood/issues/2278))
 
+**Bug fixes:**
+
+- A `RowReader` accessor called before the first `next()` or after `hasNext()` returned `false` throws, where it returned the last row's values or a row that a skip or a filter had left out; the primitive, list, map, Variant and `FILE` accessors throw `IllegalStateException` naming the file ([#2262](https://github.com/hardwood-hq/hardwood/issues/2262))
+
 ## 1.1
 
 ### Upgrading from 1.0
