@@ -16,10 +16,13 @@ import java.util.Map;
 import java.util.Objects;
 
 import dev.hardwood.Experimental;
+import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.row.BatchCursor;
 import dev.hardwood.internal.reader.row.ColumnBatches;
+import dev.hardwood.internal.reader.row.RowMistakes;
 import dev.hardwood.internal.schema.ProjectedSchema;
+import dev.hardwood.internal.util.InternedNameMap;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
@@ -110,10 +113,10 @@ public class ColumnReaders implements Closeable {
         ColumnReader reader = readersByName.get(columnName);
         if (reader == null) {
             if (readersByName.containsKey(columnName)) {
-                throw new IllegalArgumentException("Column name '" + columnName
+                throw new IllegalArgumentException(prefix() + "Column name '" + columnName
                         + "' is ambiguous: it is the dot-separated path of more than one requested column");
             }
-            throw new IllegalArgumentException("Column '" + columnName + "' not in projection");
+            throw RowMistakes.unknownName(cursor.fileName(), columnName, InternedNameMap.NOT_FOUND);
         }
         return reader;
     }
@@ -129,7 +132,11 @@ public class ColumnReaders implements Closeable {
     ///
     /// @param index index among the requested leaf columns (0-based)
     /// @return the ColumnReader at the given index
+    /// @throws IndexOutOfBoundsException if `index` is outside `[0, getColumnCount())`
     public ColumnReader getColumnReader(int index) {
+        if (index < 0 || index >= readersByIndex.length) {
+            throw RowMistakes.columnIndex(cursor.fileName(), index, readersByIndex.length);
+        }
         return readersByIndex[index];
     }
 
@@ -184,10 +191,13 @@ public class ColumnReaders implements Closeable {
     public int getRecordCount() {
         ColumnBatches batch = cursor.batch();
         if (batch == null) {
-            throw new IllegalStateException(
-                    "No batch available — call nextBatch() first, and check that it returned true");
+            throw new IllegalStateException(prefix() + "No batch available. Call nextBatch() first.");
         }
         return batch.selectedCount();
+    }
+
+    private String prefix() {
+        return ExceptionContext.filePrefix(cursor.fileName());
     }
 
     /// Releases the resources held by every reader of this group, after which [#nextBatch()]

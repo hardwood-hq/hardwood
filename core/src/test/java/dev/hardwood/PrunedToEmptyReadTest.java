@@ -67,12 +67,12 @@ class PrunedToEmptyReadTest {
             ColumnReader id = cols.getColumnReader("id");
             assertThatThrownBy(id::getLongs)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("No batch available. Call ColumnReaders.nextBatch() first.");
+                    .hasMessage("[filter_pushdown_int.parquet] No batch available. Call ColumnReaders.nextBatch() first.");
 
             assertThat(cols.nextBatch()).isFalse();
             assertThatThrownBy(id::getLongs)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("No batch available. Call ColumnReaders.nextBatch() first.");
+                    .hasMessage("[filter_pushdown_int.parquet] No batch available. Call ColumnReaders.nextBatch() first.");
         }
     }
 

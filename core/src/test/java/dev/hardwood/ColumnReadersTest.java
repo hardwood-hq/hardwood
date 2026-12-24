@@ -7,6 +7,7 @@
  */
 package dev.hardwood;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -157,7 +159,7 @@ class ColumnReadersTest {
 
             assertThatThrownBy(() -> columns.getColumnReader("nonexistent"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Column 'nonexistent' not in projection");
+                    .hasMessage("[plain_uncompressed.parquet] Field 'nonexistent' not in projection");
         }
     }
 
@@ -487,7 +489,7 @@ class ColumnReadersTest {
             ColumnReader reader = columns.getColumnReader("int_list.list.element");
             assertThatThrownBy(() -> reader.getLayerOffsets(0))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("No batch available. Call ColumnReaders.nextBatch() first.");
+                    .hasMessage("[primitive_lists_test.parquet] No batch available. Call ColumnReaders.nextBatch() first.");
         }
     }
 
@@ -585,8 +587,7 @@ class ColumnReadersTest {
 
             assertThatThrownBy(columns::getRecordCount)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("No batch available \u2014 call nextBatch() first, and check that it "
-                             + "returned true");
+                    .hasMessage("[plain_uncompressed.parquet] No batch available. Call nextBatch() first.");
         }
     }
 
@@ -838,13 +839,14 @@ class ColumnReadersTest {
 
         assertThatThrownBy(idReader::nextBatch)
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("ColumnReader 'id' belongs to a ColumnReaders group: advance the group"
+                .hasMessage("[filter_pushdown_int.parquet] ColumnReader 'id' belongs to a ColumnReaders group: advance the group"
                         + " with ColumnReaders.nextBatch()");
 
         assertThat(columns.nextBatch()).isTrue();
         assertThatThrownBy(labelReader::nextBatch)
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("ColumnReader 'label' belongs to a ColumnReaders group: advance the group"
+                .hasMessage("[filter_pushdown_int.parquet] ColumnReader 'label' belongs to a ColumnReaders group:"
+                        + " advance the group"
                         + " with ColumnReaders.nextBatch()");
 
         assertThat(idReader.getLongs()).containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L);
@@ -871,7 +873,7 @@ class ColumnReadersTest {
 
             assertThatThrownBy(columns::getRecordCount)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("No batch available — call nextBatch() first, and check that it returned true");
+                    .hasMessage("[filter_pushdown_int.parquet] No batch available. Call nextBatch() first.");
             assertThatThrownBy(idReader::getRecordCount)
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("[filter_pushdown_int.parquet] No batch available. Call ColumnReaders.nextBatch() first.");
@@ -957,6 +959,38 @@ class ColumnReadersTest {
             assertThatThrownBy(idReader::nextBatch)
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("The read is closed");
+        }
+    }
+
+    /// A mistake names the read's first file before the first batch, and the last batch's file once
+    /// the read is exhausted, on the group and on its members alike.
+    @Test
+    void aMistakeNamesTheFileOfTheLastBatch(@TempDir Path tempDir) throws Exception {
+        Path source = Paths.get("src/test/resources/plain_uncompressed.parquet");
+        Path first = Files.copy(source, tempDir.resolve("part-0.parquet"));
+        Path second = Files.copy(source, tempDir.resolve("part-1.parquet"));
+        try (Hardwood hardwood = Hardwood.create();
+             ParquetFileReader parquet = hardwood.openAll(InputFile.ofPaths(List.of(first, second)));
+             ColumnReaders columns = parquet.columnReaders(ColumnProjection.columns("id"))) {
+            ColumnReader id = columns.getColumnReader("id");
+            assertThatThrownBy(columns::getRecordCount)
+                    .isExactlyInstanceOf(IllegalStateException.class)
+                    .hasMessage("[part-0.parquet] No batch available. Call nextBatch() first.");
+            assertThatThrownBy(() -> columns.getColumnReader("x"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[part-0.parquet] Field 'x' not in projection");
+            while (columns.nextBatch()) {
+                // drain both files
+            }
+            assertThatThrownBy(columns::getRecordCount)
+                    .isExactlyInstanceOf(IllegalStateException.class)
+                    .hasMessage("[part-1.parquet] No batch available. Call nextBatch() first.");
+            assertThatThrownBy(id::getLongs)
+                    .isExactlyInstanceOf(IllegalStateException.class)
+                    .hasMessage("[part-1.parquet] No batch available. Call ColumnReaders.nextBatch() first.");
+            assertThatThrownBy(() -> columns.getColumnReader(1))
+                    .isExactlyInstanceOf(IndexOutOfBoundsException.class)
+                    .hasMessage("[part-1.parquet] Column index 1 is out of bounds for a projection of 1 column");
         }
     }
 

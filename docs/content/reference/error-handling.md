@@ -30,7 +30,7 @@ Retrying a failed read may succeed after an `IOException`, or with a larger maxi
 |-----------|------|
 | `IllegalArgumentException` | Accessing a column not in the projection, or an invalid column name |
 | `NullPointerException` | Passing `null` for an argument the method does not accept, or calling a primitive accessor (`getInt`, `getLong`, etc.) on a null field without checking `isNull()` first |
-| `IndexOutOfBoundsException` | A field index outside `[0, getFieldCount())` on `getFieldName(int)`, on a `RowReader` or on a `PqStruct` |
+| `IndexOutOfBoundsException` | A field index outside `[0, getFieldCount())` on `getFieldName(int)`, on a `RowReader` or on a `PqStruct`, or a column index outside `[0, getColumnCount())` on `ColumnReaders.getColumnReader(int)` |
 | `NoSuchElementException` | Calling `next()` on a `RowReader` when `hasNext()` returns `false` |
 | `IllegalStateException` | The call came at a point the object's state does not allow, such as a `ColumnReader` accessor before `nextBatch()`, building a reader from a closed `ParquetFileReader`, or building a reader on a thread of the `HardwoodContext` it reads with; or a `MetadataSource` or `S3CredentialsProvider` broke its contract by returning `null` |
 | `VariantTypeException` | Calling a `PqVariant` `as*()` method whose type does not match the variant's type tag, such as `asInt()` on a string. Unchecked |

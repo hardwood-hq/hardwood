@@ -120,15 +120,14 @@ class FileNameInExceptionTest {
     }
 
     @Test
-    void columnReaderNoBatchHasNoFileName() throws Exception {
+    void columnReaderNoBatchNamesTheFile() throws Exception {
         try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(TEST_FILE));
              ColumnReader reader = fileReader.columnReader("id")) {
 
-            // No nextBatch() called — no batch loaded, so no file name is available.
-            // The message has no `[fileName]` prefix.
+            // No nextBatch() called: the message names the file the read starts with
             assertThatThrownBy(reader::getLongs)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("No batch available. Call nextBatch() first.");
+                    .hasMessage("[plain_uncompressed.parquet] No batch available. Call nextBatch() first.");
         }
     }
 
