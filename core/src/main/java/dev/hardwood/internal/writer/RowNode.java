@@ -38,9 +38,20 @@ abstract class RowNode {
     /// records stay aligned.
     abstract void appendAbsentInstance();
 
+    /// How many instances of this field are staged. Every field of a struct holds one per
+    /// instance of the struct, so one that holds fewer is not set yet.
+    abstract int instanceCount();
+
+    /// Drops every instance of this field staged since it held `mark`, along with what those
+    /// instances staged in its descendants, and closes the scope of one that was being filled.
+    /// Undoes a call that failed part-way.
+    abstract void truncate(int mark);
+
     /// Adds this node and its descendants to the plan's flat node lists, over which staging
-    /// is checkpointed, rolled back, filled and reset without walking the tree.
-    abstract void collect(RowPlan.Nodes nodes);
+    /// is filled and reset without walking the tree.
+    ///
+    /// @param beneathRepeated whether a `LIST` or `MAP` encloses this node
+    abstract void collect(RowPlan.Nodes nodes, boolean beneathRepeated);
 
     /// Hands this node's staging to the batch.
     abstract void fill(ColumnBatch batch);

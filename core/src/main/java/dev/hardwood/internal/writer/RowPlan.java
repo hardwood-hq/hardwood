@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import dev.hardwood.internal.schema.FiniteVectors;
+import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.schema.FileSchema;
@@ -23,14 +24,14 @@ import dev.hardwood.writer.StructBuilder;
 /// The schema as the row-oriented layer sees it: a tree of [RowNode]s that doubles as the
 /// builders handed to a caller, and the staging one batch of records accumulates into.
 ///
-/// Built once per writer and reused for the whole file. Staging is checkpointed per record
-/// and rolled back if the record fails, so a rejected value leaves the batch exactly as it
-/// was. A stage outside every repeated field holds one entry per record, so the number of
-/// records staged is its checkpoint; only the stages beneath a repeated field, whose entry
-/// count varies by record, record a mark of their own.
+/// Built once per writer and reused for the whole file. A record is staged in full or not at
+/// all, and so is every value nested in one: a node whose filler fails drops what it staged
+/// ([RowNode#truncate]), down to the count of instances it held before, and a `LIST` or `MAP`
+/// node knows from its offsets how many entries those instances have. The record's root does
+/// the same for the record.
 ///
-/// The plan keeps flat arrays of every node that stages something, so checkpointing, rolling
-/// back, filling and resetting are loops over arrays rather than walks of the tree.
+/// The plan keeps flat arrays of every node that stages something, so filling and resetting are
+/// loops over arrays rather than walks of the tree.
 public final class RowPlan {
 
     /// What every node of the tree is built with: the schema its leaves resolve their columns
@@ -39,104 +40,46 @@ public final class RowPlan {
     }
 
     /// Collects the tree's nodes by role while the plan is built.
-    record Nodes(List<RowLeafNode> leaves, List<RowStructNode> structs, List<RowRepeatedNode> repeated) {
+    ///
+    /// @param perElementStages the stages of the leaves beneath a repeated field
+    /// @param nestedRepeated the repeated fields beneath another one
+    record Nodes(List<RowLeafNode> leaves, List<RowStructNode> structs, List<RowRepeatedNode> repeated,
+                 List<LeafStage> perElementStages, List<RowRepeatedNode> nestedRepeated) {
 
         Nodes() {
-            this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+            this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        }
+
+        void addRepeated(RowRepeatedNode node, boolean beneathRepeated) {
+            repeated.add(node);
+            if (beneathRepeated) {
+                nestedRepeated.add(node);
+            }
         }
     }
 
     private final RowStructNode root;
-    private final LeafStage[] stages;
     /// The payload staged across every variable-width leaf, kept by the leaves as they stage.
     private final StagedPayload payload;
 
-    private final RowStructNode[] structs;
-    private final NullMaskStage[] structNulls;
-
-    private final RowRepeatedNode[] repeated;
-
     private final RowLeafNode[] leaves;
-
-    /// The stages of the leaves outside every repeated field, which hold an entry per record.
-    private final LeafStage[] perRecordStages;
-    /// The null masks of the `OPTIONAL` structs outside every repeated field.
-    private final NullMaskStage[] perRecordStructNulls;
-    /// The repeated fields nested in no other, whose offsets and null mask hold an entry per
-    /// record.
-    private final RowRepeatedNode[] outerRepeated;
+    private final RowStructNode[] structs;
+    private final RowRepeatedNode[] repeated;
 
     /// The stages of the leaves beneath a repeated field, which hold an entry per element.
     private final LeafStage[] perElementStages;
-    private final int[] perElementStageMarks;
-    /// The null masks of the `OPTIONAL` structs beneath a repeated field.
-    private final NullMaskStage[] perElementStructNulls;
-    private final int[] perElementStructMarks;
     /// The repeated fields nested in another, whose offsets and null mask hold an entry per
     /// element of the enclosing one.
     private final RowRepeatedNode[] nestedRepeated;
-    private final int[] nestedRepeatedMarks;
-    private final int[] nestedRepeatedNullMarks;
-
-    /// Records staged since the last [#reset()]: the checkpoint of every per-record stage.
-    private int records;
 
     private RowPlan(RowStructNode root, Nodes nodes, StagedPayload payload) {
         this.root = root;
         this.payload = payload;
-        this.repeated = nodes.repeated().toArray(new RowRepeatedNode[0]);
         this.leaves = nodes.leaves().toArray(new RowLeafNode[0]);
-        this.stages = new LeafStage[leaves.length];
-        for (int i = 0; i < leaves.length; i++) {
-            stages[i] = leaves[i].stage();
-        }
-
         this.structs = nodes.structs().toArray(new RowStructNode[0]);
-        this.structNulls = new NullMaskStage[structs.length];
-        for (int i = 0; i < structs.length; i++) {
-            structNulls[i] = structs[i].nulls();
-        }
-
-        List<LeafStage> perRecord = new ArrayList<>();
-        List<LeafStage> perElement = new ArrayList<>();
-        for (int i = 0; i < leaves.length; i++) {
-            (beneathRepeated(leaves[i], null) ? perElement : perRecord).add(stages[i]);
-        }
-        this.perRecordStages = perRecord.toArray(new LeafStage[0]);
-        this.perElementStages = perElement.toArray(new LeafStage[0]);
-        this.perElementStageMarks = new int[perElementStages.length];
-
-        List<NullMaskStage> perRecordNulls = new ArrayList<>();
-        List<NullMaskStage> perElementNulls = new ArrayList<>();
-        for (int i = 0; i < structs.length; i++) {
-            if (structNulls[i] != null) {
-                (beneathRepeated(structs[i], null) ? perElementNulls : perRecordNulls).add(structNulls[i]);
-            }
-        }
-        this.perRecordStructNulls = perRecordNulls.toArray(new NullMaskStage[0]);
-        this.perElementStructNulls = perElementNulls.toArray(new NullMaskStage[0]);
-        this.perElementStructMarks = new int[perElementStructNulls.length];
-
-        List<RowRepeatedNode> outer = new ArrayList<>();
-        List<RowRepeatedNode> nested = new ArrayList<>();
-        for (RowRepeatedNode node : repeated) {
-            (beneathRepeated(node, node) ? nested : outer).add(node);
-        }
-        this.outerRepeated = outer.toArray(new RowRepeatedNode[0]);
-        this.nestedRepeated = nested.toArray(new RowRepeatedNode[0]);
-        this.nestedRepeatedMarks = new int[nestedRepeated.length];
-        this.nestedRepeatedNullMarks = new int[nestedRepeated.length];
-    }
-
-    /// Whether `node` lies beneath one of the plan's repeated fields other than `self`, judged
-    /// by schema path.
-    private boolean beneathRepeated(RowNode node, RowRepeatedNode self) {
-        for (RowRepeatedNode candidate : repeated) {
-            if (candidate != self && node.path.startsWith(candidate.path + ".")) {
-                return true;
-            }
-        }
-        return false;
+        this.repeated = nodes.repeated().toArray(new RowRepeatedNode[0]);
+        this.perElementStages = nodes.perElementStages().toArray(new LeafStage[0]);
+        this.nestedRepeated = nodes.nestedRepeated().toArray(new RowRepeatedNode[0]);
     }
 
     /// Builds the plan for a schema, rejecting the shapes the write path cannot produce.
@@ -150,8 +93,30 @@ public final class RowPlan {
         Build build = new Build(schema, precisionLossPolicy, new StagedPayload());
         RowStructNode root = buildStruct(schema.getRootNode(), "", build, false);
         Nodes nodes = new Nodes();
-        root.collect(nodes);
+        root.collect(nodes, false);
+        requireAddressableGroups(schema, nodes);
         return new RowPlan(root, nodes, build.payload());
+    }
+
+    /// Rejects a group the batch is handed nulls or offsets for by a path that names another
+    /// field too, as field names containing dots allow: a flat `a.b` and a list `b` in `a`.
+    private static void requireAddressableGroups(FileSchema schema, Nodes nodes) {
+        SchemaPathResolver paths = SchemaPathResolver.of(schema);
+        for (RowStructNode struct : nodes.structs()) {
+            if (struct.nulls() != null) {
+                requireAddressable(paths, struct);
+            }
+        }
+        for (RowRepeatedNode node : nodes.repeated()) {
+            requireAddressable(paths, node);
+        }
+    }
+
+    private static void requireAddressable(SchemaPathResolver paths, RowNode group) {
+        if (paths.isAmbiguous(group.path)) {
+            throw new UnsupportedOperationException("Schema has more than one field with the path " + group.path
+                    + "; the row API cannot write the " + group.kind() + " there");
+        }
     }
 
     /// Stages one record, resolving the fields the filler left unset and undoing everything
@@ -159,34 +124,12 @@ public final class RowPlan {
     ///
     /// @param filler populates the record
     public void writeRecord(Consumer<StructBuilder> filler) {
-        // Before the checkpoint, not after: a record started from inside another record's
-        // filler would otherwise overwrite the marks the outer record has to roll back to,
-        // leaving its values staged when it fails.
-        if (root.isActive()) {
-            throw root.reenteredScope();
-        }
-        checkpoint();
-        try {
-            root.beginScope();
-            filler.accept(root);
-            root.endScope();
-        }
-        catch (RuntimeException e) {
-            try {
-                rollback();
-            }
-            catch (IllegalStateException inconsistent) {
-                inconsistent.addSuppressed(e);
-                throw inconsistent;
-            }
-            throw e;
-        }
-        records++;
+        root.stageInstance(filler);
     }
 
     /// The records staged since the last [#reset()].
     public int stagedRecords() {
-        return records;
+        return root.instanceCount();
     }
 
     /// Hands every staged column, struct mask and list offset to the batch.
@@ -204,21 +147,15 @@ public final class RowPlan {
 
     /// Returns the staging to empty, ready for the next batch.
     public void reset() {
-        records = 0;
         payload.bytes = 0;
-        for (LeafStage stage : stages) {
-            stage.reset();
+        for (RowLeafNode leaf : leaves) {
+            leaf.stage().reset();
         }
-        for (NullMaskStage nulls : structNulls) {
-            if (nulls != null) {
-                nulls.reset();
-            }
+        for (RowStructNode struct : structs) {
+            struct.reset();
         }
         for (RowRepeatedNode node : repeated) {
             node.reset();
-            if (node.nulls() != null) {
-                node.nulls().reset();
-            }
         }
     }
 
@@ -248,56 +185,6 @@ public final class RowPlan {
     /// beyond its record count.
     public long variableWidthBytes() {
         return payload.bytes;
-    }
-
-    /// Marks the stages beneath a repeated field. Every other stage holds [#records] entries
-    /// at this point and needs no mark. A loop over empty arrays for a schema without repeated
-    /// fields.
-    private void checkpoint() {
-        for (int i = 0; i < perElementStages.length; i++) {
-            perElementStageMarks[i] = perElementStages[i].count;
-        }
-        for (int i = 0; i < perElementStructNulls.length; i++) {
-            perElementStructMarks[i] = perElementStructNulls[i].count();
-        }
-        for (int i = 0; i < nestedRepeated.length; i++) {
-            nestedRepeatedMarks[i] = nestedRepeated[i].instanceCount();
-            NullMaskStage nulls = nestedRepeated[i].nulls();
-            nestedRepeatedNullMarks[i] = nulls == null ? 0 : nulls.count();
-        }
-    }
-
-    private void rollback() {
-        for (LeafStage stage : perRecordStages) {
-            stage.truncate(records);
-        }
-        for (int i = 0; i < perElementStages.length; i++) {
-            perElementStages[i].truncate(perElementStageMarks[i]);
-        }
-        for (NullMaskStage nulls : perRecordStructNulls) {
-            nulls.truncate(records);
-        }
-        for (int i = 0; i < perElementStructNulls.length; i++) {
-            perElementStructNulls[i].truncate(perElementStructMarks[i]);
-        }
-        for (RowStructNode struct : structs) {
-            struct.clearActive();
-        }
-        for (RowRepeatedNode node : outerRepeated) {
-            truncate(node, records, records);
-        }
-        for (int i = 0; i < nestedRepeated.length; i++) {
-            truncate(nestedRepeated[i], nestedRepeatedMarks[i], nestedRepeatedNullMarks[i]);
-        }
-    }
-
-    private static void truncate(RowRepeatedNode node, int mark, int nullMark) {
-        node.truncate(mark);
-        NullMaskStage nulls = node.nulls();
-        if (nulls != null) {
-            nulls.truncate(nullMark);
-        }
-        node.clearActive();
     }
 
     // ==================== Plan construction ====================

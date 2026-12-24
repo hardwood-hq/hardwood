@@ -170,6 +170,11 @@ public final class SchemaPathResolver {
         return entry.resolution();
     }
 
+    /// Whether `path` names more than one node, so that [#resolve] fails for it.
+    public boolean isAmbiguous(String path) {
+        return index.get().shared.containsKey(path);
+    }
+
     /// Resolves `path` to every node it names, in schema order. Sibling fields may share a name,
     /// so one path may name several nodes; a selection takes all of them. A path that reaches no
     /// node yields an empty list, and [#resolve] tells why.

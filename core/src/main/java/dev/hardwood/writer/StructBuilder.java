@@ -51,7 +51,8 @@ import dev.hardwood.row.PqInterval;
 /// it is `REQUIRED`; [#setNull] states the same thing explicitly, and a `null` value handed
 /// to any of the object-typed setters does too. Setting the same field twice within one
 /// scope, naming a field the schema does not have, or using a setter that does not fit the
-/// field's declared type all throw at the call.
+/// field's declared type all throw at the call. A call that throws leaves its field unset, a
+/// nested one included, so a filler that catches the exception can set another value.
 ///
 /// The builder is valid only inside the lambda it was passed to. A retained one used while no
 /// scope of its field is open throws [IllegalStateException].

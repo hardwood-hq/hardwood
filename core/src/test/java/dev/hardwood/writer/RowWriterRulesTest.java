@@ -10,6 +10,7 @@ package dev.hardwood.writer;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 
@@ -313,7 +314,7 @@ class RowWriterRulesTest {
                          + "not re-enter the scope it is inside"));
     }
 
-    /// The re-entry is rejected before the inner record takes a checkpoint, so the outer record
+    /// The re-entry is rejected before the inner record stages anything, so the outer record
     /// still rolls back to its own and leaves nothing staged.
     @Test
     void reenteredRecordRollsBackTheOuterRecord() throws Exception {
@@ -349,6 +350,41 @@ class RowWriterRulesTest {
                     .hasMessage("Cannot start struct group people.list.element while it is already being "
                              + "written; a filler must not re-enter the scope it is inside");
         }
+    }
+
+    /// A null added to a list from within the filler of its element would end up in the middle of
+    /// that element.
+    @Test
+    void addingANullEntryFromWithinAnElementIsRejectedAtTheCallSite() throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .list("points", RepetitionType.REQUIRED, element -> element.struct(RepetitionType.OPTIONAL, point -> point
+                        .primitive("x", PhysicalType.INT32, RepetitionType.OPTIONAL)
+                        .primitive("y", PhysicalType.INT32, RepetitionType.OPTIONAL)))
+                .build();
+
+        withRowWriter(schema, rows -> assertThatThrownBy(() -> rows.writeRow(row -> row.setList("points", points -> points
+                .addStruct(point -> {
+                    point.setInt("x", 2);
+                    points.addNull();
+                    point.setInt("y", 3);
+                }))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Cannot start struct group points.list.element while it is already being "
+                         + "written; a filler must not re-enter the scope it is inside"));
+
+        FileSchema grid = FileSchema.builder("schema")
+                .list("grid", RepetitionType.REQUIRED, element -> element.list(RepetitionType.OPTIONAL,
+                        inner -> inner.primitive(PhysicalType.INT32, RepetitionType.REQUIRED)))
+                .build();
+        withRowWriter(grid, rows -> assertThatThrownBy(() -> rows.writeRow(row -> row.setList("grid", outer -> outer
+                .addList(inner -> {
+                    inner.addInt(1);
+                    outer.addNull();
+                    inner.addInt(2);
+                }))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Cannot start LIST group grid.list.element while it is already being written; a "
+                         + "filler must not re-enter the scope it is inside"));
     }
 
     /// Calls `writeRow` from inside a filler, where the checked `IOException` cannot be
@@ -446,6 +482,40 @@ class RowWriterRulesTest {
                     .hasMessage("Schema has two fields named 'city' under struct address")
                     ;
         }
+    }
+
+    /// The row layer hands a group's nulls and offsets to the batch by dotted path, which here
+    /// names the flat field as well.
+    @Test
+    void aGroupSharingItsPathWithAnotherFieldIsRejectedUpFront() throws Exception {
+        assertPathClashRejected("LIST group", a -> a.list("b", RepetitionType.OPTIONAL,
+                element -> element.primitive(PhysicalType.INT32, RepetitionType.REQUIRED)));
+        assertPathClashRejected("struct group", a -> a.struct("b", RepetitionType.OPTIONAL,
+                b -> b.primitive("x", PhysicalType.INT32, RepetitionType.REQUIRED)));
+    }
+
+    /// A `REQUIRED` struct has no nulls to hand over, so its path may be another field's too.
+    @Test
+    void aRequiredStructMayShareItsPathWithAnotherField() throws Exception {
+        withRowWriter(pathClash(a -> a.struct("b", RepetitionType.REQUIRED,
+                b -> b.primitive("x", PhysicalType.INT32, RepetitionType.REQUIRED))),
+                rows -> rows.writeRow(row -> row.setInt("a.b", 1).setStruct("a", a -> a.setStruct("b", b -> b.setInt("x", 2)))));
+    }
+
+    private static void assertPathClashRejected(String kind, Consumer<FileSchema.StructBuilder> b) throws Exception {
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.inMemory(), pathClash(b))) {
+            assertThatThrownBy(writer::rowWriter)
+                    .isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessage("Schema has more than one field with the path a.b; the row API cannot write the "
+                            + kind + " there");
+        }
+    }
+
+    private static FileSchema pathClash(Consumer<FileSchema.StructBuilder> b) {
+        return FileSchema.builder("schema")
+                .primitive("a.b", PhysicalType.INT32, RepetitionType.REQUIRED)
+                .struct("a", RepetitionType.REQUIRED, b)
+                .build();
     }
 
     /// Runs a body against an open row writer over the standard schema. A rejection fails the

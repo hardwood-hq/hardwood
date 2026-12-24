@@ -100,11 +100,8 @@ abstract sealed class LeafStage {
         clearAt(reserve());
     }
 
-    /// Drops every entry staged since `mark`, undoing a row that failed mid-way.
+    /// Drops every entry staged since `mark`, undoing a call that failed part-way.
     final void truncate(int mark) {
-        if (mark > count) {
-            throw StagingRollback.shortOf(mark, count);
-        }
         for (int i = mark; i < count; i++) {
             nulls[i] = false;
         }

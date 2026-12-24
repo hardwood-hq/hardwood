@@ -79,9 +79,9 @@ import dev.hardwood.schema.SchemaNode;
 /// batch, where the masks that decide it exist.
 ///
 /// Rules about *addressing* a shape rather than producing it belong to [RowPlan] alone, since
-/// the columnar API addresses by index and dotted path and is unharmed by them: two sibling
-/// fields sharing a name, and the legacy two-level entries, which the row builders navigate a
-/// list through an element node to reach.
+/// the columnar API addresses by index and dotted path: two sibling fields sharing a name, a
+/// group whose dotted path names another field too, and the legacy two-level entries, which the
+/// row builders navigate a list through an element node to reach.
 public final class WriterSchemaShape {
 
     private WriterSchemaShape() {

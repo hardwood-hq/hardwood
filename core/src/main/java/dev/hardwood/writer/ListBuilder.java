@@ -34,7 +34,8 @@ import dev.hardwood.row.PqInterval;
 ///
 /// Every entry the filler appends is one element of the list, in the order appended. A filler
 /// that appends nothing writes an empty list, which is distinct from the absent list that
-/// leaving the field unset writes.
+/// leaving the field unset writes. A call that throws appends nothing, so a filler that catches
+/// the exception can append another entry.
 ///
 /// The builder is valid only inside the lambda it was passed to. A retained one used while no
 /// scope of its field is open throws [IllegalStateException].

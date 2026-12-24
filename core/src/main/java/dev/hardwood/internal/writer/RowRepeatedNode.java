@@ -8,6 +8,7 @@
 package dev.hardwood.internal.writer;
 
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 import dev.hardwood.Validity;
 
@@ -41,12 +42,25 @@ abstract class RowRepeatedNode extends RowNode {
         this.nulls = optional ? new NullMaskStage() : null;
     }
 
-    NullMaskStage nulls() {
-        return nulls;
-    }
-
+    @Override
     int instanceCount() {
         return count;
+    }
+
+    /// Stages one present instance, whose entries `filler` appends when handed `source`: this
+    /// node as the builder of a caller's filler, or the value to copy. If the filler or the
+    /// closing of the scope throws, nothing of the instance stays staged.
+    final <T> void stageInstance(Consumer<T> filler, T source) {
+        int mark = count;
+        beginScope();
+        try {
+            filler.accept(source);
+            endScope();
+        }
+        catch (Throwable t) {
+            truncate(mark);
+            throw t;
+        }
     }
 
     /// Opens this group's scope for one present instance.
@@ -65,11 +79,6 @@ abstract class RowRepeatedNode extends RowNode {
     void endScope() {
         active = false;
         appendOffset(pending);
-    }
-
-    void clearActive() {
-        active = false;
-        pending = 0;
     }
 
     /// Entries appended in the scope currently open.
@@ -97,6 +106,9 @@ abstract class RowRepeatedNode extends RowNode {
 
     @Override
     void appendNullInstance() {
+        if (active) {
+            throw reenteredScope();
+        }
         if (nulls == null) {
             throw requiredField();
         }
@@ -129,15 +141,24 @@ abstract class RowRepeatedNode extends RowNode {
         return nulls == null ? null : nulls.validity();
     }
 
+    @Override
     void truncate(int mark) {
-        if (mark > count) {
-            throw StagingRollback.shortOf(mark, count);
+        if (nulls != null) {
+            nulls.truncate(mark);
         }
         count = mark;
         pending = 0;
+        active = false;
+        truncateEntries(offsets[mark]);
     }
 
+    /// Drops every entry staged since this group held `mark` of them.
+    abstract void truncateEntries(int mark);
+
     void reset() {
+        if (nulls != null) {
+            nulls.reset();
+        }
         count = 0;
         pending = 0;
         offsets[0] = 0;

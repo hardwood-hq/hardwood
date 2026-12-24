@@ -430,8 +430,21 @@ final class RowLeafNode extends RowNode {
     }
 
     @Override
-    void collect(RowPlan.Nodes nodes) {
+    int instanceCount() {
+        return stage.count;
+    }
+
+    @Override
+    void truncate(int mark) {
+        stage.truncate(mark);
+    }
+
+    @Override
+    void collect(RowPlan.Nodes nodes, boolean beneathRepeated) {
         nodes.leaves().add(this);
+        if (beneathRepeated) {
+            nodes.perElementStages().add(stage);
+        }
     }
 
     @Override

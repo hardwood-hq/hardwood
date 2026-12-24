@@ -22,6 +22,7 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 - `S3Source.Builder` rejects a zero or negative `connectTimeout` or `requestTimeout` when it is set ([#2254](https://github.com/hardwood-hq/hardwood/issues/2254))
 - An accessor of another type than its column holds, such as `getString` on a `DECIMAL` or `getTimestamp` on a local `TIMESTAMP`, fails on a null value too, where it returned `null`, on `RowReader`, `PqStruct` and `PqMap.Entry` alike ([#971](https://github.com/hardwood-hq/hardwood/issues/971))
 - `ColumnReader.getLayerKind`, `getLayerValidity` and `getLayerOffsets` throw `IndexOutOfBoundsException` for a layer index out of range, where they threw `IllegalStateException` ([#2265](https://github.com/hardwood-hq/hardwood/issues/2265))
+- `ParquetFileWriter.rowWriter()` refuses a schema in which a list, a map or an `OPTIONAL` struct has the same dotted path as another field ([#2274](https://github.com/hardwood-hq/hardwood/issues/2274))
 
 ## 1.1
 

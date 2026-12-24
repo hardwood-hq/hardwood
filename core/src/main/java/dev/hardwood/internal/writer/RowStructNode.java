@@ -12,8 +12,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -39,6 +40,11 @@ final class RowStructNode extends RowNode implements StructBuilder {
 
     private final RowNode[] children;
 
+    /// The [#children] that are leaves, and those that are not. Closing a scope looks at every
+    /// field of every instance, and keeping the leaves apart spares them the virtual call.
+    private final RowLeafNode[] leaves;
+    private final RowNode[] groups;
+
     /// The field name at each child index, in schema order: what the by-index setters address
     /// and [#byName] is built from.
     private final String[] fieldNames;
@@ -53,13 +59,9 @@ final class RowStructNode extends RowNode implements StructBuilder {
     /// Per-instance nulls of an `OPTIONAL` struct, or `null` when the struct is `REQUIRED`.
     private final NullMaskStage nulls;
 
-    /// Which children the active scope has set, so an unset field resolves to a null and a
-    /// field set twice is rejected.
-    private final boolean[] set;
-
-    /// How many of [#set] the active scope has set, so a scope that set every field resolves
-    /// nothing on closing.
-    private int setCount;
+    /// Instances staged so far, the one whose scope is open included. A child holds an entry for
+    /// each of them, but for the fields the open scope has not set, which hold one less.
+    private int count;
 
     /// Whether this is a `FILE` group, which only [#setFile] fills.
     private final boolean file;
@@ -82,76 +84,119 @@ final class RowStructNode extends RowNode implements StructBuilder {
             }
             byName.put(fieldNames[i], i);
         }
+        List<RowLeafNode> leafChildren = new ArrayList<>();
+        List<RowNode> groupChildren = new ArrayList<>();
+        for (RowNode child : children) {
+            if (child instanceof RowLeafNode leaf) {
+                leafChildren.add(leaf);
+            }
+            else {
+                groupChildren.add(child);
+            }
+        }
+        this.leaves = leafChildren.toArray(new RowLeafNode[0]);
+        this.groups = groupChildren.toArray(new RowNode[0]);
         this.nulls = nullable ? new NullMaskStage() : null;
-        this.set = new boolean[children.length];
     }
 
     NullMaskStage nulls() {
         return nulls;
     }
 
-    boolean isActive() {
-        return active;
+    @Override
+    int instanceCount() {
+        return count;
+    }
+
+    /// Stages one present instance, whose fields `filler` sets. If the filler or the closing of
+    /// the scope throws, nothing of the instance stays staged.
+    void stageInstance(Consumer<StructBuilder> filler) {
+        int mark = count;
+        beginScope();
+        try {
+            filler.accept(this);
+            endScope();
+        }
+        catch (Throwable t) {
+            truncate(mark);
+            throw t;
+        }
     }
 
     /// Opens this struct's scope for one present instance.
-    void beginScope() {
+    private void beginScope() {
         if (active) {
             throw reenteredScope();
         }
         active = true;
-        Arrays.fill(set, false);
-        setCount = 0;
+        appendInstance(false);
+    }
+
+    private void appendInstance(boolean isNull) {
+        count++;
         if (nulls != null) {
-            nulls.append(false);
+            nulls.append(isNull);
         }
     }
 
     /// Closes the scope, resolving every field the caller left unset.
-    void endScope() {
+    private void endScope() {
         active = false;
-        if (setCount == children.length) {
-            return;
+        for (RowLeafNode leaf : leaves) {
+            if (leaf.instanceCount() < count) {
+                leaf.appendNullInstance();
+            }
         }
-        for (int i = 0; i < children.length; i++) {
-            if (!set[i]) {
-                children[i].appendNullInstance();
+        for (RowNode group : groups) {
+            if (group.instanceCount() < count) {
+                group.appendNullInstance();
             }
         }
     }
 
-    void clearActive() {
+    @Override
+    void truncate(int mark) {
         active = false;
+        count = mark;
+        if (nulls != null) {
+            nulls.truncate(mark);
+        }
+        for (RowNode child : children) {
+            child.truncate(mark);
+        }
+    }
+
+    void reset() {
+        count = 0;
+        if (nulls != null) {
+            nulls.reset();
+        }
     }
 
     @Override
     void appendNullInstance() {
+        if (active) {
+            throw reenteredScope();
+        }
         if (nulls == null) {
             throw requiredField();
         }
-        nulls.append(true);
-        appendAbsentChildren();
+        appendAbsentInstance();
     }
 
     @Override
     void appendAbsentInstance() {
-        if (nulls != null) {
-            nulls.append(true);
-        }
-        appendAbsentChildren();
-    }
-
-    private void appendAbsentChildren() {
+        appendInstance(true);
         for (RowNode child : children) {
             child.appendAbsentInstance();
         }
     }
 
     @Override
-    void collect(RowPlan.Nodes nodes) {
+    void collect(RowPlan.Nodes nodes, boolean beneathRepeated) {
         nodes.structs().add(this);
         for (RowNode child : children) {
-            child.collect(nodes);
+            child.collect(nodes, beneathRepeated);
         }
     }
 
@@ -205,26 +250,26 @@ final class RowStructNode extends RowNode implements StructBuilder {
         int contentType = fileChild(FileReferences.Child.CONTENT_TYPE, contentTypeValue != null);
         int checksum = fileChild(FileReferences.Child.CHECKSUM, checksumValue != null);
         int inline = fileChild(FileReferences.Child.INLINE, inlineBytes != null);
-        beginScope();
-        if (uri >= 0) {
-            fileLeaf(uri).setString("setFile", uriValue);
-        }
-        if (offset >= 0) {
-            fileLeaf(offset).setLong("setFile", offsetValue);
-        }
-        if (size >= 0) {
-            fileLeaf(size).setLong("setFile", sizeValue);
-        }
-        if (contentType >= 0) {
-            fileLeaf(contentType).setString("setFile", contentTypeValue);
-        }
-        if (checksum >= 0) {
-            fileLeaf(checksum).setString("setFile", checksumValue);
-        }
-        if (inline >= 0) {
-            fileLeaf(inline).setBinary("setFile", inlineBytes);
-        }
-        endScope();
+        stageInstance(group -> {
+            if (uri >= 0) {
+                fileLeaf(uri).setString("setFile", uriValue);
+            }
+            if (offset >= 0) {
+                fileLeaf(offset).setLong("setFile", offsetValue);
+            }
+            if (size >= 0) {
+                fileLeaf(size).setLong("setFile", sizeValue);
+            }
+            if (contentType >= 0) {
+                fileLeaf(contentType).setString("setFile", contentTypeValue);
+            }
+            if (checksum >= 0) {
+                fileLeaf(checksum).setString("setFile", checksumValue);
+            }
+            if (inline >= 0) {
+                fileLeaf(inline).setBinary("setFile", inlineBytes);
+            }
+        });
     }
 
     private static String textOrNull(String value) {
@@ -245,7 +290,7 @@ final class RowStructNode extends RowNode implements StructBuilder {
     }
 
     private RowLeafNode fileLeaf(int childIndex) {
-        return (RowLeafNode) children[markSet(childIndex)];
+        return (RowLeafNode) children[childIndex];
     }
 
     // ==================== StructBuilder ====================
@@ -336,34 +381,34 @@ final class RowStructNode extends RowNode implements StructBuilder {
 
     @Override
     public StructBuilder setNull(String name) {
-        children[claim(name)].appendNullInstance();
+        unsetChild(indexOf(name)).appendNullInstance();
         return this;
     }
 
     @Override
     public StructBuilder setValue(String name, Object value) {
-        children[claim(name)].writeValue(value);
+        unsetChild(indexOf(name)).writeValue(value);
         return this;
     }
 
     @Override
     public StructBuilder setStruct(String name, Consumer<StructBuilder> filler) {
-        return fillStruct(claim(name), filler);
+        return fillStruct(unsetChild(indexOf(name)), filler);
     }
 
     @Override
     public StructBuilder setFile(String name, PqFile value) {
-        return fillFile(claim(name), value);
+        return fillFile(unsetChild(indexOf(name)), value);
     }
 
     @Override
     public StructBuilder setList(String name, Consumer<ListBuilder> filler) {
-        return fillList(claim(name), filler);
+        return fillList(unsetChild(indexOf(name)), filler);
     }
 
     @Override
     public StructBuilder setMap(String name, Consumer<MapBuilder> filler) {
-        return fillMap(claim(name), filler);
+        return fillMap(unsetChild(indexOf(name)), filler);
     }
 
     // ==================== StructBuilder, by index ====================
@@ -466,34 +511,34 @@ final class RowStructNode extends RowNode implements StructBuilder {
 
     @Override
     public StructBuilder setNull(int fieldIndex) {
-        children[claim(fieldIndex)].appendNullInstance();
+        unsetChild(indexOf(fieldIndex)).appendNullInstance();
         return this;
     }
 
     @Override
     public StructBuilder setValue(int fieldIndex, Object value) {
-        children[claim(fieldIndex)].writeValue(value);
+        unsetChild(indexOf(fieldIndex)).writeValue(value);
         return this;
     }
 
     @Override
     public StructBuilder setStruct(int fieldIndex, Consumer<StructBuilder> filler) {
-        return fillStruct(claim(fieldIndex), filler);
+        return fillStruct(unsetChild(indexOf(fieldIndex)), filler);
     }
 
     @Override
     public StructBuilder setFile(int fieldIndex, PqFile value) {
-        return fillFile(claim(fieldIndex), value);
+        return fillFile(unsetChild(indexOf(fieldIndex)), value);
     }
 
     @Override
     public StructBuilder setList(int fieldIndex, Consumer<ListBuilder> filler) {
-        return fillList(claim(fieldIndex), filler);
+        return fillList(unsetChild(indexOf(fieldIndex)), filler);
     }
 
     @Override
     public StructBuilder setMap(int fieldIndex, Consumer<MapBuilder> filler) {
-        return fillMap(claim(fieldIndex), filler);
+        return fillMap(unsetChild(indexOf(fieldIndex)), filler);
     }
 
     // ==================== Runtime-typed values ====================
@@ -515,9 +560,7 @@ final class RowStructNode extends RowNode implements StructBuilder {
             if (!(value instanceof PqStruct source)) {
                 throw wrongValue(value, "a PqStruct");
             }
-            beginScope();
-            copyFields(source);
-            endScope();
+            stageInstance(struct -> copyFields(source));
         }
     }
 
@@ -570,19 +613,15 @@ final class RowStructNode extends RowNode implements StructBuilder {
 
     // ==================== Nested scopes ====================
 
-    private StructBuilder fillStruct(int childIndex, Consumer<StructBuilder> filler) {
-        RowNode child = children[childIndex];
+    private StructBuilder fillStruct(RowNode child, Consumer<StructBuilder> filler) {
         if (!(child instanceof RowStructNode struct) || struct.file) {
             throw wrongVerb(child, "setStruct", "a struct group");
         }
-        struct.beginScope();
-        filler.accept(struct);
-        struct.endScope();
+        struct.stageInstance(filler);
         return this;
     }
 
-    private StructBuilder fillFile(int childIndex, PqFile value) {
-        RowNode child = children[childIndex];
+    private StructBuilder fillFile(RowNode child, PqFile value) {
         if (!(child instanceof RowStructNode group) || !group.file) {
             throw wrongVerb(child, "setFile", "a FILE group");
         }
@@ -595,36 +634,30 @@ final class RowStructNode extends RowNode implements StructBuilder {
         return this;
     }
 
-    private StructBuilder fillList(int childIndex, Consumer<ListBuilder> filler) {
-        RowNode child = children[childIndex];
+    private StructBuilder fillList(RowNode child, Consumer<ListBuilder> filler) {
         if (!(child instanceof RowListNode list)) {
             throw wrongVerb(child, "setList", "a LIST group");
         }
-        list.beginScope();
-        filler.accept(list);
-        list.endScope();
+        list.stageInstance(filler, list);
         return this;
     }
 
-    private StructBuilder fillMap(int childIndex, Consumer<MapBuilder> filler) {
-        RowNode child = children[childIndex];
+    private StructBuilder fillMap(RowNode child, Consumer<MapBuilder> filler) {
         if (!(child instanceof RowMapNode map)) {
             throw wrongVerb(child, "setMap", "a MAP group");
         }
-        map.beginScope();
-        filler.accept(map);
-        map.endScope();
+        map.stageInstance(filler, map);
         return this;
     }
 
     // ==================== Resolution ====================
 
     private RowLeafNode leaf(String fieldName, String setter) {
-        return leafAt(claim(fieldName), setter);
+        return leafAt(indexOf(fieldName), setter);
     }
 
     private RowLeafNode leaf(int fieldIndex, String setter) {
-        return leafAt(claim(fieldIndex), setter);
+        return leafAt(indexOf(fieldIndex), setter);
     }
 
     private RowLeafNode leafAt(int childIndex, String setter) {
@@ -632,12 +665,30 @@ final class RowStructNode extends RowNode implements StructBuilder {
         if (!(child instanceof RowLeafNode leafNode)) {
             throw wrongVerb(child, setter, "a leaf field");
         }
+        if (leafNode.instanceCount() == count) {
+            throw alreadySet(leafNode);
+        }
         return leafNode;
     }
 
-    /// Resolves a field name against this struct and marks it set, rejecting an unknown name,
-    /// a second set of the same field, and any use after the scope has ended.
-    private int claim(String fieldName) {
+    /// The child at `childIndex`, rejecting one the active scope has already set. Whether a
+    /// field is set is read off its staging, so a call that is rejected, and so stages nothing,
+    /// leaves its field unset.
+    private RowNode unsetChild(int childIndex) {
+        RowNode child = children[childIndex];
+        if (child.instanceCount() == count) {
+            throw alreadySet(child);
+        }
+        return child;
+    }
+
+    private static IllegalArgumentException alreadySet(RowNode child) {
+        return new IllegalArgumentException("Field " + child.path + " is already set in this record");
+    }
+
+    /// Resolves a field name against this struct, rejecting an unknown name and any use after
+    /// the scope has ended.
+    private int indexOf(String fieldName) {
         checkActive();
         if (fieldName == null) {
             throw new NullPointerException("Field name must not be null in " + describe());
@@ -647,14 +698,14 @@ final class RowStructNode extends RowNode implements StructBuilder {
             throw new IllegalArgumentException("No field named '" + fieldName + "' in " + describe()
                     + "; it has " + String.join(", ", fieldNames));
         }
-        return markSet(index);
+        return index;
     }
 
-    /// The by-index counterpart of [#claim(String)], rejecting an out-of-range position where
+    /// The by-index counterpart of [#indexOf(String)], rejecting an out-of-range position where
     /// that one rejects an unknown name.
-    private int claim(int fieldIndex) {
+    private int indexOf(int fieldIndex) {
         checkActive();
-        return markSet(checkIndex(fieldIndex));
+        return checkIndex(fieldIndex);
     }
 
     private int checkIndex(int fieldIndex) {
@@ -670,16 +721,6 @@ final class RowStructNode extends RowNode implements StructBuilder {
             throw new IllegalStateException("This builder's scope has ended; a builder is only valid "
                     + "inside the lambda it was passed to");
         }
-    }
-
-    private int markSet(int childIndex) {
-        if (set[childIndex]) {
-            throw new IllegalArgumentException("Field " + children[childIndex].path
-                    + " is already set in this record");
-        }
-        set[childIndex] = true;
-        setCount++;
-        return childIndex;
     }
 
     private IllegalArgumentException wrongVerb(RowNode child, String setter, String expected) {
