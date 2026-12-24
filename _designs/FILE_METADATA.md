@@ -176,7 +176,7 @@ Tests: `SizeStatisticsMetadataTest`, `ColumnIndexTest`, `ColumnChunkTest`, `KeyV
 
 `StatisticsReader` decodes the `Statistics` struct of a column chunk and of an inline data page header.
 
-- **Preferred bounds.** `min_value` / `max_value` (fields 6 and 5) are preferred over the deprecated `min` / `max` (fields 2 and 1), which older writers filled in a signed byte order (PARQUET-1025). Each bound falls back to its deprecated field independently.
+- **Preferred bounds.** `min_value` / `max_value` (fields 6 and 5) are preferred over the deprecated `min` / `max` (fields 2 and 1), which older writers filled in a signed byte order (PARQUET-1025). Both bounds come from the same pair: the preferred one where either of its fields is present, else the deprecated one. A bound of each pair would bracket nothing, so where only one preferred field is present the other bound is absent.
 - **`isMinMaxDeprecated`.** Set when neither preferred field is present and at least one deprecated one is. A struct with no bounds at all (a null count alone) is not marked deprecated. What pruning reads from the flag is in [STATISTICS_PRUNING.md](STATISTICS_PRUNING.md).
 - **Exactness.** `is_min_value_exact` / `is_max_value_exact` default to `true` when absent, as `parquet.thrift` specifies.
 - **`nan_count`.** `null` when absent; only a recorded `0` proves a chunk holds no NaN.
@@ -185,7 +185,7 @@ Bounds are kept as the raw bytes of the plain encoding. Their interpretation (co
 
 `SizeStatisticsReader` decodes `SizeStatistics` into its three nullable fields, with no check of a histogram's length against the column's levels; `sizedFor` on the consuming side ignores a mis-sized one.
 
-Tests: `StatisticsReaderTest`, `SizeStatisticsReaderTest`.
+Tests: `StatisticsReaderTest`, `UnreadableSortOrderTest`, `SizeStatisticsReaderTest`.
 
 ## Page index
 
