@@ -12,6 +12,7 @@ The analysis is from reading the code. Of the reports' scripts, only #2313's has
 - A local fix that needs a new flag or field, or the same check in a second place, is a question about the structure and goes to the maintainer. So does the second local fix to one class.
 - A shared fix removes the mechanisms its section names. One that keeps them is not done.
 - Each fix starts with a failing test of our own that asserts the outcome.
+- Tests stay few ([Tests](#tests)).
 - The design document that states the changed rule is updated in the same PR.
 - A change that runs per value is benchmarked before it merges, and so is one that runs per page and does more than compare a few fields ([Performance](#performance)).
 
@@ -19,14 +20,15 @@ The `hardwood-specular-fix` skill turns these into the steps of a session, one s
 
 ## Priority
 
-Work is ordered by what a bug does to the user first, and by how likely it is second:
+All 83 bugs are valid and get fixed. The order follows how likely a user is to hit a bug first, and what it does to them second:
 
-1. **Wrong, lost or corrupt data**, read or written: nothing tells the user, and a corrupt file outlives the fix.
-2. **Hangs**: nothing is reported either, but no data is wrong.
-3. **Valid reads and writes that fail, and leaks**: the user sees an error.
-4. **Misleading errors, wrong telemetry, wasted work.**
+1. **Ordinary use** (stages 1 to 11): valid files and normal calls, or everyday events such as an unreadable file, an overwritten object or a cancelled task. A shared fix brings its rarer bugs along.
+2. **Rare, but severe** (stages 12 to 15): an unusual file, server, size or call that mostly ends in wrong data, a hang or a refused valid file.
+3. **Rare** (stages 16 and 17): mostly errors, leaks and misleading messages.
 
-Medium likelihood goes before low within a class, and no bug of the first two classes is rated high. The bugs of these two classes rated medium come first (stages 1 to 8), then the low ones in the same order. A shared fix is placed by the worst bug it covers, and brings its lesser ones along.
+Within a group, wrong, lost or corrupt data comes first, then hangs, then failed operations and leaks, then misleading errors, wrong telemetry and wasted work.
+
+A rare trigger is a reason to fix a bug later, not to close it. A bug is closed without a fix only where the fix turns out to cost more than the bug, by adding state to the engine for example. The maintainer decides that for each bug, through the Decisions table of #2323.
 
 All of it goes into 1.2.
 
@@ -35,24 +37,26 @@ All of it goes into 1.2.
 | # | Stage | Bugs | Worst effect |
 |---|---|---|---|
 | 1 | [Statistics pair](#parse-time-validation) | #2313 | wrong data |
-| 2 | Local fixes for data loss | #2272, #2273, #2274, #2279 | wrong data |
+| 2 | Local fixes for data loss | #2272, #2274 | wrong data |
 | 3 | [HTTP response check](#http-response-check) | #2278 (both), #2315 | wrong data |
 | 4 | [Consumer's need](#consumers-need) | #2286 (unsealed batch), #2287 (hang) | hang |
 | 5 | [Failure settlement](#failure-settlement) | #2283, #2287 (priority), #2311 | hang |
 | 6 | [Footer lifecycle](#footer-lifecycle) | #2284, #2288 | hang |
 | 7 | [Progress rule](#progress-rule) | #2286 (hidden stall) | hang |
 | 8 | [Writer tasks](#writer-tasks), #1531 | #2282, #2309 (all three) | hang |
-| 9 | [Rest of parse-time validation](#parse-time-validation) | #2277 (all three), #2280, #2320, #2321 | wrong data |
-| 10 | [Writer size limit](#writer-size-limit) | #2275, #2294 (two of three) | wrong data |
-| 11 | Local fixes for wrong data | #2276 (decimals), #2281 (both), #2301 (accessors), #2308 (writable buffers), #2314, #2317, #2318, #2319 | wrong data |
-| 12 | Local fixes for hangs | #2276 (endless loop), #2296 | hang |
-| 13 | [Mapped windows](#mapped-windows), #1939 | #2285 (two of three), #2291 (both) | failed read, leak |
-| 14 | [Close as one transition](#close-as-one-transition) | #2306, #2307 | memory limit exceeded |
-| 15 | [HTTP attempt timer](#http-attempt-timer) | #2298 (all three), #2312 | failed read |
-| 16 | [Chunk outcome](#chunk-outcome) | #2290 (two of three), #2316 | misleading error |
-| 17 | Remaining local fixes | the other rows, failures and leaks first | failed read, leak |
+| 9 | [Mapped windows](#mapped-windows), #1939 | #2285 (two of three), #2291 (both) | failed read, leak |
+| 10 | [Close as one transition](#close-as-one-transition) | #2306, #2307 | memory limit exceeded |
+| 11 | [HTTP attempt timer](#http-attempt-timer) | #2298 (all three), #2312 | failed read |
+| 12 | [Rest of parse-time validation](#parse-time-validation) | #2277 (all three), #2280, #2320, #2321 | wrong data |
+| 13 | [Writer size limit](#writer-size-limit) | #2275, #2294 (two of three) | wrong data |
+| 14 | Local fixes for wrong data and hangs | #2273, #2276, #2279, #2281, #2314, #2317, #2319 | wrong data |
+| 15 | Local fixes for failures and leaks | #2295, #2297, #2300, #2302 | failed read, leak |
+| 16 | [Chunk outcome](#chunk-outcome) | #2290, #2316 | misleading error |
+| 17 | Remaining local fixes | #2289, #2292, #2293, #2294 (histograms), #2296, #2299, #2301, #2303, #2304, #2305, #2308, #2310, #2318 | wrong data |
 
-Stage 1 is a small change in one class, so it also tries out the process. Stages 4 to 7 change the engine's scheduling and the same design sections, so they go one after the other; 16 follows them. Stages 1, 2, 3 and 8 are independent of all others.
+Stage 1 comes first although its trigger is rare: it is a small change in one class and tries out the process. Stages 4 to 7 change the engine's scheduling and the same design sections, so they go one after the other; 16 follows them. Stages 1, 2, 3 and 8 are independent of all others.
+
+An issue in a stage of local fixes is fixed as a whole. In stage 17, issues in the same area share a PR, with a commit each. It starts with the bugs that return wrong values or hang: #2301, #2318, #2308 and #2296.
 
 ## Shared fixes
 
@@ -230,13 +234,20 @@ Many small slowdowns can each pass as noise, so before 1.2 is released the night
 
 Open and settled decisions are in the Decisions table of #2323. An answer that changes a stage changes this plan in that stage's PR.
 
+## Tests
+
+- The rule is tested once, where it is upheld. Where users see a wrong result, one end-to-end test is added.
+- A further trigger gets a test only where it takes a different code path. The report's script checks the other variants when the bug is fixed; they do not become permanent tests.
+- An existing test class is extended before a new one is written: `MalformedMetadataValidationTest` for footer values, for example. A new test class or helper needs a reason in the PR.
+- A test that can only fail together with another one is deleted. The review looks for these.
+
 ## When a row is done
 
 A row of the tracking issue gets its ✅ when all of this holds:
 
 1. A test follows the report's scenario and fails without the fix, for the reason the report gives. The PR quotes that failure.
 2. The test passes with the fix, and so does the full `./mvnw verify`.
-3. Every trigger the report lists has a test, or the PR says why it cannot occur.
+3. Every trigger the report lists is checked: by a test where it takes a code path of its own, by the report's script otherwise. The PR says so for each, or why the trigger cannot occur.
 4. The rule is upheld in one place, which the review confirms, and the design document states it.
 5. The report's script prints the expected result for every case on the fixed code, or the PR says why it was not run. Its exit code is no evidence: #2313's exits 0 with the bug, and also without it once a crash of its own is corrected.
 6. A change on a per-value path, or on a per-page path beyond a few comparisons, has its benchmark.
@@ -251,7 +262,7 @@ An issue is closed once all of its rows are done.
 | Does not reproduce | Nothing is fixed. The maintainer decides whether to close it, with a note of what was tried. |
 | Behaviour kept on purpose | The row gets ➖ and the reason, so that ✅ always means fixed. |
 
-Our tests share our understanding of a bug. After stage 8, and again at the end, the reporter is asked to run Specular and its scripts against `main`.
+Our tests share our understanding of a bug. After stage 11, and again at the end, the reporter is asked to run Specular and its scripts against `main`.
 
 ## Done when
 
