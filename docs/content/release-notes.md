@@ -23,6 +23,10 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 - An accessor of another type than its column holds, such as `getString` on a `DECIMAL` or `getTimestamp` on a local `TIMESTAMP`, fails on a null value too, where it returned `null`, on `RowReader`, `PqStruct` and `PqMap.Entry` alike ([#971](https://github.com/hardwood-hq/hardwood/issues/971))
 - `ColumnReader.getLayerKind`, `getLayerValidity` and `getLayerOffsets` throw `IndexOutOfBoundsException` for a layer index out of range, where they threw `IllegalStateException` ([#2265](https://github.com/hardwood-hq/hardwood/issues/2265))
 
+**Bug fixes:**
+
+- A `RowReader` accessor called before the first `next()` or after `hasNext()` returned `false` throws, where it returned the last row's values or a row that a skip or a filter had left out; the primitive, list, map, Variant and `FILE` accessors throw `IllegalStateException` naming the file ([#2262](https://github.com/hardwood-hq/hardwood/issues/2262))
+
 ## 1.1
 
 ### Upgrading from 1.0

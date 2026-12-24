@@ -175,7 +175,9 @@ the same wherever the reader had got to. On the row surfaces
 (`RowReader`, `PqStruct`, `PqList` and its views, `PqMap`'s entries) each caller mistake has one
 exception type and one wording on every surface, naming the field by its path from the schema
 root (`RowMistakes`, `LogicalAccessorKind`): an unknown or ambiguous name, an index out of range, a
-primitive read of a null and a wrong type. `ColumnReaders` words an unknown name and an index out of
+primitive read of a null and a wrong type. A `RowReader`'s `isNull`, and the accessors that go
+through it, leave a call with no current row to the bounds check of their validity read, whose
+exception names no file ([ROW_READER.md](ROW_READER.md#failures)). `ColumnReaders` words an unknown name and an index out of
 range in `RowMistakes` too, and names the file of its current batch, of its last batch once the
 read is exhausted, or the read's first file before the first batch (`BatchCursor.fileName`), as
 `ColumnReader` does. Because the

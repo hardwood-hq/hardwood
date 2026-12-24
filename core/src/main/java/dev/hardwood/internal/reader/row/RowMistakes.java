@@ -63,6 +63,13 @@ public final class RowMistakes {
                 + " out of range [0, " + size + ") of '" + path + "'");
     }
 
+    /// An accessor called with no current row: before the first `next()`, or once `hasNext()` has
+    /// moved past the current row.
+    static IllegalStateException noCurrentRow(String fileName, String path) {
+        return new IllegalStateException(ExceptionContext.filePrefix(fileName)
+                + "No current row; call next() before reading field '" + path + "'");
+    }
+
     /// A primitive accessor on the null value of the field at `path`.
     static NullPointerException nullField(String fileName, String path) {
         return new NullPointerException(ExceptionContext.filePrefix(fileName) + "Field '" + path + "' is null");
