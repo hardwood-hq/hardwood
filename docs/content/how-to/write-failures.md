@@ -57,6 +57,6 @@ try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
 
 ## The Output Cannot Be Discarded
 
-When the output cannot be released, `close()` or `abort()` throws the `IOException`. Adding it to the original exception with `addSuppressed`, as above, keeps both. On a local file, the temporary sibling of the target path (`<name>.hardwood-tmp`) is left behind only when it cannot be deleted.
+When the output cannot be released, `close()` or `abort()` throws the `IOException`. Adding it to the original exception with `addSuppressed`, as above, keeps both. On a local file, the temporary sibling of the target path (`<name>.hardwood-tmp`, or `<name>.2.hardwood-tmp` and so on where that name is taken) is left behind only when it cannot be deleted, or when the process ends before the writer is closed. Later writes to the path do not remove it; delete it once no writer is using it.
 
 The complete rules are in the [Writer Reference](../reference/writer.md#finishing-and-abandoning-a-file).
