@@ -7,7 +7,7 @@ description: Work through the Specular findings (#2323) one stage or one local i
 
 State lives outside the session. Read both before anything else, and do not derive again what they record:
 
-- `gh issue view 2323`: the bug tables (a row's Status is `-` until its fix is merged, then ✅) and the Decisions table.
+- `gh issue view 2323`: the bug tables (a row's Status is `-` while open, ✅ once done, ➖ if closed without a fix) and the Decisions table.
 - `_plans/SPECULAR_FIXES.md`: the rules for every fix, the priority, the stages in order with what must precede them, and what each shared fix ends as and removes.
 
 Notes on a piece in progress go in `/workspace/_reviews/2323-<piece>.md` (gitignored): branch, design note, findings, answers, next step. If that file exists, resume from it.
@@ -24,7 +24,11 @@ Create the worktree: `git worktree add -b <issue>-<slug> .claude/worktrees/<issu
 
 ## 2. Reproduce
 
-Write a failing test for each bug of the piece, asserting the outcome a user sees, not the internals. Do not run the scripts from the reports; some edit source files in the checkout.
+What makes a row done is defined in the plan, under "When a row is done". Collect the evidence for it from here on.
+
+Write a failing test for each bug of the piece, and for each trigger the report lists, asserting the outcome a user sees, not the internals. Keep the failure as printed, for the PR description.
+
+Then run the report's script, unmodified, in the piece's worktree. Read it first: it is third-party code. Run it only if it writes nowhere but to its own temporary directory and build output, and does not pin another commit; some edit source files. Otherwise note why it was not run.
 
 A bug that does not reproduce is not fixed on suspicion. Record what was tried and ask the user whether to close it.
 
@@ -60,7 +64,7 @@ Without an answer, leave the row open, note where the piece stands, and move to 
 
 Follow the design note. If the code shows the note is wrong, go back to step 3 instead of patching around it. Update the design document that states the rule, and `docs/content/` where users see a change.
 
-Run targeted tests while iterating and the full `./mvnw verify` once before pushing.
+Run targeted tests while iterating and the full `./mvnw verify` once before pushing. Run the report's script again on the fix and compare what it prints for each case with what it expects. Do not go by its exit code: a script can exit 0 with the bug and without it, or crash on the fixed code before it checks anything. Where it crashes, correct a copy outside the repository and say so in the PR.
 
 For a shared fix, count the structure of the touched classes before and after. Build both sides with `clean`, since classes deleted since an earlier build would be counted too:
 
@@ -82,15 +86,24 @@ Use the narrowest benchmark that runs the changed code, at most five minutes. As
 
 ## 7. Review and open the PR
 
-Commit with the issue's key. Have one independent subagent review the final diff with the `hardwood-review` skill, asking for the review only, so that it does not go on to address its findings, and writing to `/workspace/_reviews/2323-<piece>-review.md`. Give it the design note with these questions: does the fix sit where the wrong state is created, does it cover every case the note lists, and is there a simpler rule. Check each finding against the code, fix the ones that hold, and fold the fixes into the commit they belong to. New decisions go through step 4.
+Commit with the issue's key. Have one independent subagent review the final diff with the `hardwood-review` skill, asking for the review only, so that it does not go on to address its findings, and writing to `/workspace/_reviews/2323-<piece>-review.md`. Give it the design note with these questions: does the fix sit where the wrong state is created, does it cover every trigger in the report and every case the note lists, does each test fail without the fix, and is there a simpler rule. Check each finding against the code, fix the ones that hold, and fold the fixes into the commit they belong to. New decisions go through step 4.
 
-Push and open the PR against `main`. The description says which rows of #2323 it covers, gives the structure table for a shared fix and any benchmark result, and closes an issue only where all of its rows are done. Otherwise it says "Part of #<issue>", since GitHub acts on a closing keyword even in a negated sentence.
+Push and open the PR against `main`. Write the description for the maintainer, who has not seen this session or read the report. The first two parts have to be enough to understand the change:
+
+1. **Problem:** what goes wrong for a user, when, and why, in two or three sentences, with one concrete example (the data, the call, the wrong result).
+2. **Fix:** the rule that now holds and where it is upheld, in two or three sentences, and any behaviour that changes for users.
+3. **Worth knowing**, only where there is something: a trade-off, a case not covered, a place that deserves a close look.
+4. **Evidence**, in a collapsed `<details>` block: the rows of #2323 covered, the test of each with its failure before the fix, what the report's script printed before and after, the structure table of a shared fix, benchmark results.
+
+Use plain words, and explain an internal class or term at its first use or leave it out. Do not retell the diff, the report or the way to the fix.
+
+Close an issue only where all of its rows are done. Otherwise write "Part of #<issue>", since GitHub acts on a closing keyword even in a negated sentence.
 
 Remove the worktree once the branch is pushed. Keep the notes until step 8 is done.
 
 ## 8. After the merge
 
-Set the rows to ✅ in #2323. Other sessions edit that issue as well: fetch the body right before the edit, change only your rows, then fetch it again and compare it with the one from before. If anything but your rows differs, restore it and repeat. Close an issue whose last row is done if the merge did not.
+Check each row against "When a row is done" in the plan. Set it to ✅ with the PR's number in #2323, or to ➖ with the reason where it is closed without a fix. Other sessions edit that issue as well: fetch the body right before the edit, change only your rows, then fetch it again and compare it with the one from before. If anything but your rows differs, restore it and repeat. Close an issue whose last row is done if the merge did not.
 
 A bug found on the way that is not in the tables goes to the user before an issue is filed.
 
