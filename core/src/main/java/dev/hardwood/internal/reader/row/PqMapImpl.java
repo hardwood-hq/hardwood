@@ -52,10 +52,8 @@ final class PqMapImpl implements PqMap {
         this.start = start;
         this.end = end;
 
-        // Get key/value schemas from MAP -> key_value -> (key, value)
-        SchemaNode.GroupNode mapNode = (SchemaNode.GroupNode) mapDesc.schema();
-        this.keySchema = mapNode.getMapKey();
-        this.valueSchema = mapNode.getMapValue();
+        this.keySchema = mapDesc.keySchema();
+        this.valueSchema = mapDesc.valueSchema();
     }
 
     // ==================== Factory Methods ====================
