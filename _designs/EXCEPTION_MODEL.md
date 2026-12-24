@@ -170,7 +170,8 @@ General structure: `[context] <problem>`.
 
 The context is the file, the row group, the column and the page, each left out where the
 reader could not determine it. A file's fault carries all of it; a caller's error carries the
-file name alone, since the fix is the same wherever the reader had got to. On the row surfaces
+file name, and on a `ColumnReader` the column it reads, but no row group or page, since the fix is
+the same wherever the reader had got to. On the row surfaces
 (`RowReader`, `PqStruct`, `PqList` and its views, `PqMap`'s entries) each caller mistake has one
 exception type and one wording on every surface, naming the field by its path from the schema
 root (`RowMistakes`, `LogicalAccessorKind`): an unknown or ambiguous name, an index out of range, a

@@ -45,6 +45,12 @@ public final class RowMistakes {
                 + " is out of bounds for a projection of " + count(columnCount, "column"));
     }
 
+    /// A layer index outside the `layerCount` layers of the column at `path`.
+    public static IndexOutOfBoundsException layerIndex(String fileName, int layer, int layerCount, String path) {
+        return new IndexOutOfBoundsException(ExceptionContext.readPrefix(fileName, ExceptionContext.UNKNOWN_ROW_GROUP,
+                path) + "Layer " + layer + " out of range [0, " + layerCount + ")");
+    }
+
     /// A field index outside the struct at `structPath`.
     static IndexOutOfBoundsException fieldIndex(String fileName, int index, String structPath, int fieldCount) {
         return new IndexOutOfBoundsException(ExceptionContext.filePrefix(fileName) + "Field index " + index

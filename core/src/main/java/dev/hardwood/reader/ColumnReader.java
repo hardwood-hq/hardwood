@@ -24,6 +24,7 @@ import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.row.BatchCursor;
 import dev.hardwood.internal.reader.row.ColumnBatches;
 import dev.hardwood.internal.reader.row.LogicalAccessorKind;
+import dev.hardwood.internal.reader.row.RowMistakes;
 import dev.hardwood.schema.ColumnSchema;
 
 /// Batch-oriented column reader for reading a single column across all row groups.
@@ -236,6 +237,8 @@ public class ColumnReader implements Closeable {
 
     /// Layer kind at `layer`. Stable for the lifetime of this reader and
     /// safe to call before the first [#nextBatch()].
+    ///
+    /// @throws IndexOutOfBoundsException if `layer` is outside `[0, getLayerCount())`
     public LayerKind getLayerKind(int layer) {
         checkLayer(layer);
         return layers.kinds()[layer];
@@ -246,6 +249,9 @@ public class ColumnReader implements Closeable {
     /// Validity at `layer`. Returns [Validity#NO_NULLS] when no item at
     /// that layer is null in the current batch (the sparse fast path);
     /// otherwise returns a wrapper over the per-item null bitmap.
+    ///
+    /// @throws IndexOutOfBoundsException if `layer` is outside `[0, getLayerCount())`
+    /// @throws IllegalStateException if no batch is available
     public Validity getLayerValidity(int layer) {
         checkBatchAvailable();
         checkLayer(layer);
@@ -256,14 +262,16 @@ public class ColumnReader implements Closeable {
     /// equal to count(layer + 1) (or to [#getValueCount()] for the innermost layer).
     /// `offsets[i+1] - offsets[i] == 0` denotes an empty list/map.
     ///
-    /// @throws IllegalStateException if `layer` is outside `[0, getLayerCount())`
-    ///         or if the layer is not [LayerKind#REPEATED]
+    /// @throws IndexOutOfBoundsException if `layer` is outside `[0, getLayerCount())`
+    /// @throws IllegalStateException if no batch is available, or the layer is not
+    ///         [LayerKind#REPEATED]
     public int[] getLayerOffsets(int layer) {
         checkBatchAvailable();
         checkLayer(layer);
         if (layers.kinds()[layer] != LayerKind.REPEATED) {
-            throw new IllegalStateException(prefix() + "Layer " + layer
-                    + " is " + layers.kinds()[layer] + ", not REPEATED");
+            throw new IllegalStateException(ExceptionContext.readPrefix(cursor.fileName(),
+                    ExceptionContext.UNKNOWN_ROW_GROUP, column.fieldPath().toString())
+                    + "Layer " + layer + " is " + layers.kinds()[layer] + ", not REPEATED");
         }
         return ensureRealView().layerOffsets()[layer];
     }
@@ -658,8 +666,7 @@ public class ColumnReader implements Closeable {
 
     private void checkLayer(int layer) {
         if (layer < 0 || layer >= layers.count()) {
-            throw new IllegalStateException(prefix()
-                    + "Layer " + layer + " out of range [0, " + layers.count() + ")");
+            throw RowMistakes.layerIndex(cursor.fileName(), layer, layers.count(), column.fieldPath().toString());
         }
     }
 
