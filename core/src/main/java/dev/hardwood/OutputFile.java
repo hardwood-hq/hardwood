@@ -102,6 +102,9 @@ public interface OutputFile extends Closeable {
 
     /// Creates an uncreated [OutputFile] for a local file path.
     ///
+    /// When several outputs of the same path are open at once, each publishes its own complete
+    /// file, and the last one closed determines the file at the path.
+    ///
     /// @param path the file to write
     /// @return a new uncreated OutputFile
     static OutputFile of(Path path) {

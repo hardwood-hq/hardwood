@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -26,8 +27,8 @@ import static dev.hardwood.writer.WriterTestSupport.oneColumn;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// What a writer leaves at the destination when a write fails, when the caller aborts it, and
-/// when the output cannot be discarded.
+/// What a writer leaves at the destination when a write fails, when the caller aborts it, when
+/// the output cannot be discarded, and when another writer writes to the same path.
 ///
 /// A write that throws fails the writer: it accepts no more data, and `close()` discards the
 /// output. [ParquetFileWriter#abort()] discards it for a failure the writer does not see.
@@ -338,6 +339,33 @@ class WriterFailureTest {
         }
 
         assertThat(readInts(file)).containsExactly(1, 2, 3);
+    }
+
+    /// Two writers of one path, open at the same time: each publishes its own rows, and the file
+    /// is that of the writer closed last. Each batch is one uncompressed row group larger than
+    /// the output's buffer, so its bytes are on disk before the other writer starts.
+    @Test
+    void writersOfOnePathPublishTheirOwnRows() throws Exception {
+        Path file = dir.resolve("out.parquet");
+        WriterConfig config = WriterConfig.builder()
+                .compression(Compression.uncompressed())
+                .defaultEncoding(ColumnEncoding.PLAIN)
+                .rowGroupTargetRows(20_000)
+                .build();
+        int[] firstRows = new int[20_000];
+        Arrays.fill(firstRows, 1111);
+        int[] secondRows = new int[20_000];
+        Arrays.fill(secondRows, 2222);
+
+        ParquetFileWriter first = ParquetFileWriter.create(OutputFile.of(file), oneColumn(), config);
+        first.columnWriter().writeBatch(batch -> batch.ints(0, firstRows));
+        ParquetFileWriter second = ParquetFileWriter.create(OutputFile.of(file), oneColumn(), config);
+        second.columnWriter().writeBatch(batch -> batch.ints(0, secondRows));
+
+        first.close();
+        assertThat(readInts(file)).isEqualTo(firstRows);
+        second.close();
+        assertThat(readInts(file)).isEqualTo(secondRows);
     }
 
     /// Nothing at the target, and no temporary sibling left behind.
