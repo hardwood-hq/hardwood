@@ -112,8 +112,6 @@ public class ColumnReader implements Closeable {
     private String[] cachedStrings;
     private BinaryBatchValues cachedFloat16Bytes;
 
-    // File name from the current batch — used for exception enrichment
-    private String currentFileName;
 
     /// A view of payload column `payloadIndex` of `cursor`, advanced by a [ColumnReaders] group
     /// when `groupMember` is set and by its own [#nextBatch()] otherwise.
@@ -166,7 +164,7 @@ public class ColumnReader implements Closeable {
     ///         reader was obtained from a [ColumnReaders]
     public boolean nextBatch() throws IOException {
         if (groupMember) {
-            throw new IllegalStateException("ColumnReader '" + column.fieldPath()
+            throw new IllegalStateException(prefix() + "ColumnReader '" + column.fieldPath()
                     + "' belongs to a ColumnReaders group: advance the group with ColumnReaders.nextBatch()");
         }
         cursor.advance();
@@ -189,7 +187,6 @@ public class ColumnReader implements Closeable {
         currentFlatBatch = batch.flatBatch(payloadIndex);
         currentNestedBatch = batch.nestedBatch(payloadIndex);
         recordCount = batch.columnBatch(payloadIndex).recordCount;
-        currentFileName = batch.fileName();
         return true;
     }
 
@@ -433,7 +430,7 @@ public class ColumnReader implements Closeable {
         if (cachedStrings != null) {
             return cachedStrings;
         }
-        LogicalAccessorKind.requireText(currentFileName, column, LogicalAccessorKind.Surface.COLUMN);
+        LogicalAccessorKind.requireText(cursor.fileName(), column, LogicalAccessorKind.Surface.COLUMN);
         BinaryBatchValues bbv = realLeafBinary();
         int n = getValueCount();
         Validity validity = getLeafValidity();
@@ -469,7 +466,7 @@ public class ColumnReader implements Closeable {
     // ==================== Internal ====================
 
     private String prefix() {
-        return ExceptionContext.filePrefix(currentFileName);
+        return ExceptionContext.filePrefix(cursor.fileName());
     }
 
     private NestedLevelComputer.RealView ensureRealView() {
@@ -583,7 +580,7 @@ public class ColumnReader implements Closeable {
         }
         cachedDictionaryIds = trimToLeafCount(bbv.dictIndices, leafCount);
         if (lastBinaryDictionary == null || !lastBinaryDictionary.wraps(bbv.dictionary)) {
-            lastBinaryDictionary = new BinaryDictionary(bbv.dictionary, column, currentFileName);
+            lastBinaryDictionary = new BinaryDictionary(bbv.dictionary, column, cursor.fileName());
         }
         cachedBinaryDictionary = lastBinaryDictionary;
     }
@@ -667,7 +664,7 @@ public class ColumnReader implements Closeable {
     }
 
     private IllegalArgumentException typeMismatch(String wanted) {
-        return LogicalAccessorKind.mismatch(currentFileName, column.fieldPath().toString(), column.type(),
+        return LogicalAccessorKind.mismatch(cursor.fileName(), column.fieldPath().toString(), column.type(),
                 column.logicalType(), wanted, LogicalAccessorKind.Surface.COLUMN);
     }
 }

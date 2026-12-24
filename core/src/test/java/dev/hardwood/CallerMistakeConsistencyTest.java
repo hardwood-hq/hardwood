@@ -241,7 +241,13 @@ class CallerMistakeConsistencyTest {
              ColumnReaders columns = reader.columnReaders(ColumnProjection.columns("v"))) {
             assertThatThrownBy(() -> columns.getColumnReader("x"))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Column 'x' not in projection");
+                    .hasMessage(FILE + "Field 'x' not in projection");
+            assertThatThrownBy(() -> columns.getColumnReader(1))
+                    .isExactlyInstanceOf(IndexOutOfBoundsException.class)
+                    .hasMessage(FILE + "Column index 1 is out of bounds for a projection of 1 column");
+            assertThatThrownBy(() -> columns.getColumnReader(-1))
+                    .isExactlyInstanceOf(IndexOutOfBoundsException.class)
+                    .hasMessage(FILE + "Column index -1 is out of bounds for a projection of 1 column");
         }
     }
 

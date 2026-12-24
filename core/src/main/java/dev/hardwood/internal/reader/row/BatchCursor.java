@@ -65,6 +65,9 @@ public final class BatchCursor implements Closeable {
     private final SelectionEngine engine;
     /// The read the cursors' columns run on, whose close stops them.
     private final Closeable read;
+    /// The name of the file the current batch, or else the last one, was read from; the read's
+    /// first file before the first batch. What a caller's mistake names.
+    private String fileName;
     /// Whether the reader serves each batch's selection from the column batches as published,
     /// which go back to their exchanges at the next batch, rather than from column batches
     /// compacted to it.
@@ -93,6 +96,7 @@ public final class BatchCursor implements Closeable {
     ///
     /// @param engine the read's selection, `null` for an unfiltered read
     /// @param read the read the cursors' columns run on, which the cursor's close closes
+    /// @param referenceFileName the name of the read's first file
     /// @param inPlace whether the reader serves each batch's selection from the column batches
     ///        as published, which recycling exchanges carry, rather than from column batches
     ///        compacted to it, which detaching exchanges carry
@@ -100,12 +104,13 @@ public final class BatchCursor implements Closeable {
     /// @param limit the records after the filter the cursor returns at most, `Long.MAX_VALUE` for
     ///        no limit
     BatchCursor(ColumnCursor[] cursors, int payloadCount, SelectionEngine engine, Closeable read,
-                boolean inPlace, long drop, long limit) {
+                String referenceFileName, boolean inPlace, long drop, long limit) {
         this.cursors = cursors;
         this.batch = new ColumnBatches(cursors);
         this.payloadCount = payloadCount;
         this.engine = engine;
         this.read = read;
+        this.fileName = referenceFileName;
         this.inPlace = inPlace;
         this.dropLeft = drop;
         this.limitLeft = limit;
@@ -194,7 +199,8 @@ public final class BatchCursor implements Closeable {
         for (int i = 0; i < cursors.length; i++) {
             cursors[i] = ColumnCursor.of(engine.exchanges().get(i), nestedLayers.get(i) != null);
         }
-        return new BatchCursor(cursors, projection.payloadColumnCount(), selection, engine, rows, drop, limit);
+        return new BatchCursor(cursors, projection.payloadColumnCount(), selection, engine,
+                read.referenceFileName(), rows, drop, limit);
     }
 
     /// The exchange `reader` takes the column batches of `column` through: a detaching one for a column
@@ -264,6 +270,13 @@ public final class BatchCursor implements Closeable {
         return hasBatch ? batch : null;
     }
 
+    /// The name of the file the current batch was read from, or the last batch once the read is
+    /// exhausted, and of the read's first file before the first batch: the file a caller's mistake
+    /// names.
+    public String fileName() {
+        return fileName;
+    }
+
     /// Advances to the next batch: the column cursors to their next column batches
     /// ([ColumnCursor#advance(ColumnCursor\[\], int)]), then the records the batch returns:
     /// those the filter matches, less those the cursor's drop and limit leave out ([#trim]). A
@@ -304,6 +317,7 @@ public final class BatchCursor implements Closeable {
             }
         }
         hasBatch = true;
+        fileName = batch.fileName();
         return true;
     }
 

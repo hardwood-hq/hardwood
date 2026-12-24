@@ -122,7 +122,8 @@ class AmbiguousFieldNameTest {
             assertThat(columns.getColumnReader(1).getLongs()[0]).isEqualTo(10L);
             assertThatThrownBy(() -> columns.getColumnReader("id"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Column name 'id' is ambiguous: it is the dot-separated path of more than one requested column");
+                    .hasMessage("[duplicate_top_level_columns.parquet] Column name 'id' is ambiguous: it is the dot-separated"
+                            + " path of more than one requested column");
         }
     }
 

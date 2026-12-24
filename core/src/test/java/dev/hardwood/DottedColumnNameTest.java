@@ -206,7 +206,8 @@ class DottedColumnNameTest {
             assertThat(columns.getColumnReader(2).getLongs()[0]).isEqualTo(20L);
             assertThatThrownBy(() -> columns.getColumnReader("a.b"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Column name 'a.b' is ambiguous: it is the dot-separated path of more than one requested column");
+                    .hasMessage("[<memory>] Column name 'a.b' is ambiguous: it is the dot-separated path of more than one"
+                            + " requested column");
         }
     }
 

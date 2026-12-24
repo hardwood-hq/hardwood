@@ -174,8 +174,10 @@ file name alone, since the fix is the same wherever the reader had got to. On th
 (`RowReader`, `PqStruct`, `PqList` and its views, `PqMap`'s entries) each caller mistake has one
 exception type and one wording on every surface, naming the field by its path from the schema
 root (`RowMistakes`, `LogicalAccessorKind`): an unknown or ambiguous name, an index out of range, a
-primitive read of a null and a wrong type. `ColumnReaders` resolves names before any file is
-read, so its unknown name carries no file. Because the
+primitive read of a null and a wrong type. `ColumnReaders` words an unknown name and an index out of
+range in `RowMistakes` too, and names the file of its current batch, of its last batch once the
+read is exhausted, or the read's first file before the first batch (`BatchCursor.fileName`), as
+`ColumnReader` does. Because the
 context names the column, the problem does not (#1158 covers the messages that still do).
 
 The Avro binding's schema conversion is the exception. It runs on the `FileSchema` alone,
