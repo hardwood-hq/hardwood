@@ -19,6 +19,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -612,39 +613,123 @@ class RowWriterTryWriteRowTest {
         }
     }
 
-    /// A filler that catches the rejection of one of its own setters commits a record without
-    /// that field. Rolling back a later record then fails the writer rather than publishing a
-    /// stale slot as the missing value.
+    /// A field whose value was rejected counts as not set: a filler that catches the rejection
+    /// can set another value, and otherwise the field is written as null.
     @Test
-    void aSwallowedRejectionFailsTheNextRollback() throws Exception {
-        Path file = dir.resolve("out.parquet");
+    void aRejectedValueLeavesItsFieldUnset() throws Exception {
+        InMemoryOutputFile file = OutputFile.inMemory();
         FileSchema schema = FileSchema.builder("schema")
-                .primitive("id", LogicalType.intType(8, true), RepetitionType.REQUIRED)
-                .primitive("b", PhysicalType.INT32, RepetitionType.REQUIRED)
+                .primitive("v", LogicalType.intType(8, true), RepetitionType.OPTIONAL)
                 .build();
 
-        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
+        try (ParquetFileWriter writer = ParquetFileWriter.create(file, schema)) {
             RowWriter rows = writer.rowWriter();
-            rows.writeRow(row -> row.setInt("id", 1).setInt("b", 10));
+            rows.writeRow(row -> row.setInt("v", 10));
+            rows.writeRow(row -> assertRejected(() -> row.setInt("v", 300)));
             rows.writeRow(row -> {
-                try {
-                    row.setInt("id", 300);
-                }
-                catch (IllegalArgumentException swallowed) {
-                    // the filler carries on without the field
-                }
-                row.setInt("b", 20);
+                assertRejected(() -> row.setInt("v", 300));
+                row.setInt("v", 30);
             });
-            assertThatThrownBy(() -> rows.tryWriteRow(row -> row.setInt("b", 30).setInt("id", 500)))
-                    .isExactlyInstanceOf(IllegalStateException.class)
-                    .hasMessage("Cannot roll back to 2 staged entries, only 1 are staged: a committed record left"
-                            + " a field unstaged, as a filler that catches a rejection of one of its own setters does");
-            assertThatThrownBy(() -> rows.writeRow(row -> row.setInt("id", 4).setInt("b", 40)))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage(FAILED);
         }
 
-        assertNothingAt(file);
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file.buffer()));
+                RowReader rows = reader.rowReader()) {
+            rows.next();
+            assertThat(rows.getInt("v")).isEqualTo(10);
+            rows.next();
+            assertThat(rows.isNull("v")).isTrue();
+            rows.next();
+            assertThat(rows.getInt("v")).isEqualTo(30);
+            assertThat(rows.hasNext()).isFalse();
+        }
+    }
+
+    /// A call that is rejected after part of its value was staged takes that part back, so the
+    /// file is the one written without the rejected calls: a struct, a list, a bulk append, a
+    /// list's element, and a map's key and value.
+    @Test
+    void aRejectedNestedCallLeavesNothingStaged() throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .struct("p", RepetitionType.OPTIONAL, RowWriterTryWriteRowTest::xAndY)
+                .list("bytes", RepetitionType.OPTIONAL,
+                        element -> element.primitive(LogicalType.intType(8, true), RepetitionType.REQUIRED))
+                .list("points", RepetitionType.OPTIONAL,
+                        element -> element.struct(RepetitionType.OPTIONAL, RowWriterTryWriteRowTest::xAndY))
+                .map("m", RepetitionType.OPTIONAL,
+                        key -> key.struct(RowWriterTryWriteRowTest::xAndY),
+                        value -> value.struct(RepetitionType.OPTIONAL, RowWriterTryWriteRowTest::xAndY))
+                .build();
+
+        InMemoryOutputFile withRejections = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(withRejections, schema)) {
+            RowWriter rows = writer.rowWriter();
+            writeNested(rows);
+            rows.writeRow(row -> {
+                assertRejected(() -> row.setStruct("p", RowWriterTryWriteRowTest::rejectedPoint));
+                row.setNull("p");
+                assertRejected(() -> row.setList("bytes", bytes -> bytes.addInt(1).addInt(300)));
+                row.setList("bytes", bytes -> {
+                    bytes.addInt(2);
+                    assertRejected(() -> bytes.addInts(3, 300));
+                    bytes.addInts(4, 5);
+                });
+                row.setList("points", points -> {
+                    points.addStruct(RowWriterTryWriteRowTest::point);
+                    assertRejected(() -> points.addStruct(RowWriterTryWriteRowTest::rejectedPoint));
+                    points.addNull();
+                });
+                row.setMap("m", map -> {
+                    assertRejected(() -> map.addStructKey(RowWriterTryWriteRowTest::rejectedPoint));
+                    MapBuilder.ValueStage value = map.addStructKey(RowWriterTryWriteRowTest::point);
+                    assertRejected(() -> value.setStructValue(RowWriterTryWriteRowTest::rejectedPoint));
+                    value.setNullValue();
+                });
+            });
+            // Rejected in the last call of the record, and set to nothing else.
+            rows.writeRow(row -> assertRejected(() -> row.setStruct("p", RowWriterTryWriteRowTest::rejectedPoint)));
+            writeNested(rows);
+        }
+
+        InMemoryOutputFile withoutRejections = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(withoutRejections, schema)) {
+            RowWriter rows = writer.rowWriter();
+            writeNested(rows);
+            rows.writeRow(row -> row
+                    .setList("bytes", bytes -> bytes.addInts(2, 4, 5))
+                    .setList("points", points -> points.addStruct(RowWriterTryWriteRowTest::point).addNull())
+                    .setMap("m", map -> map.addStructKey(RowWriterTryWriteRowTest::point).setNullValue()));
+            rows.writeRow(row -> { });
+            writeNested(rows);
+        }
+
+        assertThat(withRejections.buffer()).isEqualTo(withoutRejections.buffer());
+    }
+
+    private static void xAndY(FileSchema.StructBuilder struct) {
+        struct.primitive("x", PhysicalType.INT32, RepetitionType.OPTIONAL)
+                .primitive("y", LogicalType.intType(8, true), RepetitionType.OPTIONAL);
+    }
+
+    private static void point(StructBuilder point) {
+        point.setInt("x", 1).setInt("y", 2);
+    }
+
+    private static void rejectedPoint(StructBuilder point) {
+        point.setInt("x", 3).setInt("y", 300);
+    }
+
+    private static void writeNested(RowWriter rows) throws IOException {
+        rows.writeRow(row -> row
+                .setStruct("p", RowWriterTryWriteRowTest::point)
+                .setList("bytes", bytes -> bytes.addInt(1))
+                .setList("points", points -> points.addStruct(RowWriterTryWriteRowTest::point))
+                .setMap("m", map -> map.addStructKey(RowWriterTryWriteRowTest::point)
+                        .setStructValue(RowWriterTryWriteRowTest::point)));
+    }
+
+    /// Runs a builder call within a filler, which catches its rejection.
+    private static void assertRejected(ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOf(IllegalArgumentException.class);
     }
 
     private static void writeFirst(RowWriter rows) throws IOException {

@@ -43,6 +43,21 @@ class RowPlanPerElementStagingTest {
         assertThat(plan.perElementStagesFull()).isFalse();
     }
 
+    /// A flat field whose name starts with the list's name and a dot is not beneath the list.
+    @Test
+    void aFlatLeafNamedLikeAChildOfTheListDoesNotCount() {
+        FileSchema schema = FileSchema.builder("schema")
+                .list("a", RepetitionType.REQUIRED,
+                        element -> element.primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
+                .primitive("a.b", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .build();
+        RowPlan plan = RowPlan.build(schema, PrecisionLossPolicy.REJECT);
+        for (int r = 0; r < THRESHOLD; r++) {
+            plan.writeRecord(row -> row.setList("a", a -> { }).setLong("a.b", 1));
+        }
+        assertThat(plan.perElementStagesFull()).isFalse();
+    }
+
     /// Empty inner lists stage no leaf entry but an offset each in the inner list.
     @Test
     void emptyInnerListsOfANestedListCount() {

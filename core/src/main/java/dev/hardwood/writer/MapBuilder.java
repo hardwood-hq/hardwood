@@ -49,6 +49,9 @@ import dev.hardwood.row.PqInterval;
 /// all throw [IllegalStateException]. A map whose `key_value` group declares no value field
 /// completes an entry with its key; its value setters throw [IllegalArgumentException].
 ///
+/// A key call that throws adds no entry. After a value call that throws, the key still awaits
+/// its value, so a filler that catches the exception sets another one.
+///
 /// A filler that appends no entry writes an empty map, which is distinct from the absent map
 /// that leaving the field unset writes.
 ///

@@ -589,6 +589,8 @@ A failure while `close()` finishes or publishes the file discards the output as 
 
 A rejection that depends on the value handed over becomes `Rejected`, such as a value outside the range its annotation declares, a value the column cannot hold under the configured `PrecisionLossPolicy`, or a `REQUIRED` field left unset or set null.
 
+A filler may also catch the exception of a builder call itself, under `writeRow` as well. The field or entry the call was for is then not set, even if a nested call such as `setStruct` or `addStruct` failed part-way: the field can be set to another value, and the entry is not in the list. A map's key whose value was rejected still needs a value. What the failing filler set on an outer builder stays set. A field left unset is written as null, or fails the record if it is `REQUIRED`.
+
 Every other failure throws and fails the writer, as it does under `writeRow`: a defect in the calling code, such as an unknown field name or a setter that does not fit the field, an exception thrown by the filler, or a failure while a completed batch is written.
 
 ## Rejected Input
@@ -608,6 +610,6 @@ Repetition is writable wherever a `LIST` or `MAP` annotation accounts for it. An
 
 A `repeated` field outside a `LIST` or `MAP` group is rejected when the writer is created. An annotated group that is itself `REPEATED`, holds other than one field, or holds an entry that is not `REPEATED` (or for a `MAP`, is not a group), a `MAP` whose entry group has no fields, more than two fields, or a key that is not `REQUIRED`, a `FILE` group with no children, and a `VARIANT` group whose children are not `metadata`, `value` and an optional `typed_value` are rejected as well. A key-only map needs a `REQUIRED` key too, and an `OPTIONAL` key is rejected even if every key value would be present. These rules apply to schemas read from existing files as well as built ones.
 
-The row API reaches a list's values through an element node below the entry, which the legacy two-level lists do not have, so `rowWriter()` refuses those two shapes and `columnWriter()` writes them. `rowWriter()` also requires sibling field names to be unique, which the `ColumnBatch` indices and dotted paths do not.
+The row API reaches a list's values through an element node below the entry, which the legacy two-level lists do not have, so `rowWriter()` refuses those two shapes and `columnWriter()` writes them. `rowWriter()` also requires sibling field names to be unique, which the `ColumnBatch` indices and dotted paths do not, and refuses a list, a map or an `OPTIONAL` struct whose dotted path is also the path of another field, such as a list `b` in a struct `a` beside a column named `a.b`.
 
 A column's maximum definition level and maximum repetition level must each be at most 255. A schema nested deeper is rejected when the writer is created.

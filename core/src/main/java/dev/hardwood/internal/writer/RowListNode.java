@@ -13,6 +13,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import dev.hardwood.Validity;
@@ -53,9 +54,14 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
     }
 
     @Override
-    void collect(RowPlan.Nodes nodes) {
-        nodes.repeated().add(this);
-        element.collect(nodes);
+    void truncateEntries(int mark) {
+        element.truncate(mark);
+    }
+
+    @Override
+    void collect(RowPlan.Nodes nodes, boolean beneathRepeated) {
+        nodes.addRepeated(this, beneathRepeated);
+        element.collect(nodes, true);
     }
 
     @Override
@@ -108,37 +114,27 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
 
     @Override
     public ListBuilder addInts(int... values) {
-        leaf("addInts").setInts("addInts", requireArray(values, "addInts"));
-        countEntries(values.length);
-        return this;
+        return addAll(leaf("addInts")::setInts, "addInts", requireArray(values, "addInts"), values.length);
     }
 
     @Override
     public ListBuilder addLongs(long... values) {
-        leaf("addLongs").setLongs("addLongs", requireArray(values, "addLongs"));
-        countEntries(values.length);
-        return this;
+        return addAll(leaf("addLongs")::setLongs, "addLongs", requireArray(values, "addLongs"), values.length);
     }
 
     @Override
     public ListBuilder addFloats(float... values) {
-        leaf("addFloats").setFloats("addFloats", requireArray(values, "addFloats"));
-        countEntries(values.length);
-        return this;
+        return addAll(leaf("addFloats")::setFloats, "addFloats", requireArray(values, "addFloats"), values.length);
     }
 
     @Override
     public ListBuilder addDoubles(double... values) {
-        leaf("addDoubles").setDoubles("addDoubles", requireArray(values, "addDoubles"));
-        countEntries(values.length);
-        return this;
+        return addAll(leaf("addDoubles")::setDoubles, "addDoubles", requireArray(values, "addDoubles"), values.length);
     }
 
     @Override
     public ListBuilder addBooleans(boolean... values) {
-        leaf("addBooleans").setBooleans("addBooleans", requireArray(values, "addBooleans"));
-        countEntries(values.length);
-        return this;
+        return addAll(leaf("addBooleans")::setBooleans, "addBooleans", requireArray(values, "addBooleans"), values.length);
     }
 
     @Override
@@ -208,9 +204,7 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
         if (!(element instanceof RowStructNode struct) || struct.isFile()) {
             throw wrongVerb("addStruct", "a struct element");
         }
-        struct.beginScope();
-        filler.accept(struct);
-        struct.endScope();
+        struct.stageInstance(filler);
         return counted();
     }
 
@@ -235,9 +229,7 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
         if (!(element instanceof RowListNode list)) {
             throw wrongVerb("addList", "a LIST element");
         }
-        list.beginScope();
-        filler.accept(list);
-        list.endScope();
+        list.stageInstance(filler, list);
         return counted();
     }
 
@@ -247,9 +239,7 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
         if (!(element instanceof RowMapNode map)) {
             throw wrongVerb("addMap", "a MAP element");
         }
-        map.beginScope();
-        filler.accept(map);
-        map.endScope();
+        map.stageInstance(filler, map);
         return counted();
     }
 
@@ -271,12 +261,29 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
         if (!(value instanceof PqList source)) {
             throw wrongValue(value, "a PqList");
         }
-        beginScope();
+        stageInstance(this::copyElements, source);
+    }
+
+    private void copyElements(PqList source) {
         for (int i = 0; i < source.size(); i++) {
             element.writeValue(source.get(i));
             countEntry();
         }
-        endScope();
+    }
+
+    /// Stages the `count` elements of `values` through the leaf's bulk `setter`. If one of them is
+    /// rejected, those before it are taken back.
+    private <T> ListBuilder addAll(BiConsumer<String, T> setter, String verb, T values, int count) {
+        int mark = element.instanceCount();
+        try {
+            setter.accept(verb, values);
+        }
+        catch (RejectedRecordException e) {
+            element.truncate(mark);
+            throw e;
+        }
+        countEntries(count);
+        return this;
     }
 
     private ListBuilder counted() {

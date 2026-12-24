@@ -16,7 +16,7 @@ import dev.hardwood.Validity;
 /// batch.
 ///
 /// The mask is reused across batches. [#truncate] and [#reset()] clear what they drop, so the
-/// entries beyond [#count()] are always `false` and it can be handed to [Validity#ofNulls]
+/// entries beyond the count are always `false` and it can be handed to [Validity#ofNulls]
 /// untrimmed.
 final class NullMaskStage {
 
@@ -34,14 +34,7 @@ final class NullMaskStage {
         hasNulls |= isNull;
     }
 
-    int count() {
-        return count;
-    }
-
     void truncate(int mark) {
-        if (mark > count) {
-            throw StagingRollback.shortOf(mark, count);
-        }
         for (int i = mark; i < count; i++) {
             nulls[i] = false;
         }

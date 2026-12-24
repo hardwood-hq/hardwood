@@ -52,11 +52,20 @@ final class RowMapNode extends RowRepeatedNode implements MapBuilder, MapBuilder
     }
 
     @Override
-    void collect(RowPlan.Nodes nodes) {
-        nodes.repeated().add(this);
-        key.collect(nodes);
+    void truncateEntries(int mark) {
+        valuePending = false;
+        key.truncate(mark);
         if (value != null) {
-            value.collect(nodes);
+            value.truncate(mark);
+        }
+    }
+
+    @Override
+    void collect(RowPlan.Nodes nodes, boolean beneathRepeated) {
+        nodes.addRepeated(this, beneathRepeated);
+        key.collect(nodes, true);
+        if (value != null) {
+            value.collect(nodes, true);
         }
     }
 
@@ -79,7 +88,7 @@ final class RowMapNode extends RowRepeatedNode implements MapBuilder, MapBuilder
     @Override
     void beginScope() {
         super.beginScope();
-        clearEntry();
+        valuePending = false;
     }
 
     @Override
@@ -89,17 +98,6 @@ final class RowMapNode extends RowRepeatedNode implements MapBuilder, MapBuilder
                     + " has no value; every addXKey call takes exactly one value call, setNullValue for a null");
         }
         super.endScope();
-    }
-
-    @Override
-    void clearActive() {
-        super.clearActive();
-        clearEntry();
-    }
-
-    private void clearEntry() {
-        valuePending = false;
-        inEntryFiller = false;
     }
 
     /// A MAP group takes a [PqMap], whose entries are copied in order into the key and value.
@@ -112,15 +110,17 @@ final class RowMapNode extends RowRepeatedNode implements MapBuilder, MapBuilder
         if (!(source instanceof PqMap map)) {
             throw wrongValue(source, "a PqMap");
         }
-        beginScope();
-        for (PqMap.Entry entry : map.getEntries()) {
+        stageInstance(this::copyEntries, map);
+    }
+
+    private void copyEntries(PqMap source) {
+        for (PqMap.Entry entry : source.getEntries()) {
             key.writeValue(entry.getKey());
             if (value != null) {
                 value.writeValue(entry.getValue());
             }
             countEntry();
         }
-        endScope();
     }
 
     // ==================== MapBuilder ====================
@@ -452,35 +452,38 @@ final class RowMapNode extends RowRepeatedNode implements MapBuilder, MapBuilder
         if (!(node instanceof RowStructNode struct) || struct.isFile()) {
             throw wrongVerb(node, verb, "a struct group");
         }
-        struct.beginScope();
-        runEntryFiller(filler, struct);
-        struct.endScope();
+        inEntryFiller = true;
+        try {
+            struct.stageInstance(filler);
+        }
+        finally {
+            inEntryFiller = false;
+        }
     }
 
     private void fillList(RowNode node, String verb, Consumer<ListBuilder> filler) {
         if (!(node instanceof RowListNode list)) {
             throw wrongVerb(node, verb, "a LIST group");
         }
-        list.beginScope();
-        runEntryFiller(filler, list);
-        list.endScope();
+        fillRepeated(list, filler, list);
     }
 
     private void fillMap(RowNode node, String verb, Consumer<MapBuilder> filler) {
         if (!(node instanceof RowMapNode map)) {
             throw wrongVerb(node, verb, "a MAP group");
         }
-        map.beginScope();
-        runEntryFiller(filler, map);
-        map.endScope();
+        fillRepeated(map, filler, map);
     }
 
-    /// Runs a key's or value's filler, during which this map takes no call. A filler that
-    /// throws leaves the flag set; the record's rollback clears it.
-    private <B> void runEntryFiller(Consumer<B> filler, B builder) {
+    /// Fills a list or map key or value, `builder` being `node` as its builder type.
+    private <B> void fillRepeated(RowRepeatedNode node, Consumer<B> filler, B builder) {
         inEntryFiller = true;
-        filler.accept(builder);
-        inEntryFiller = false;
+        try {
+            node.stageInstance(filler, builder);
+        }
+        finally {
+            inEntryFiller = false;
+        }
     }
 
     private static IllegalArgumentException wrongVerb(RowNode node, String verb, String expected) {
