@@ -65,7 +65,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// Pruning compares a literal against recorded bounds, which answers only in the order those
 /// bounds were written in. Three shapes arrive where that order is not knowable, none of them
 /// produced by this writer, so each reaches the reader only on a file written elsewhere. An `INT96`
-/// is the one type whose bounds are never read at all, which is not reported as a discard.
+/// is the one type whose bounds are never read at all, which is not reported as a discard. A chunk
+/// can also mix one bound of a readable order with bounds of the deprecated one.
 class UnreadableSortOrderTest {
 
     @TempDir
@@ -389,6 +390,31 @@ class UnreadableSortOrderTest {
                 values.addAll(List.of(column.getBinaries()));
             }
             assertThat(values).containsExactly(littleEndian(300));
+        }
+    }
+
+    /// A chunk may carry `min_value` alone beside the deprecated `min` / `max`, which compare
+    /// signed. The stored `3_000_000_000` is negative there, so the deprecated maximum is `1`;
+    /// joined with `min_value` it would drop the row that matches.
+    @Test
+    void aBoundIsNotCompletedFromTheDeprecatedPair() throws Exception {
+        int threeBillion = (int) 3_000_000_000L;
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, FileSchema.builder("s")
+                .primitive("v", new LogicalType.IntType(32, false), RepetitionType.REQUIRED)
+                .build())) {
+            writer.columnWriter().writeBatch(batch -> batch.ints(0, new int[] { 1, threeBillion }));
+        }
+        byte[] file = FooterRewriter.withStatistics(InMemoryFiles.toByteArray(out), new ThriftStructBuilder()
+                .field(1, FieldType.BINARY).binary(intBytes(1))
+                .field(2, FieldType.BINARY).binary(intBytes(threeBillion))
+                .field(3, FieldType.I64).i64(0)
+                .field(6, FieldType.BINARY).binary(intBytes(1))
+                .stop().build());
+
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)));
+                RowReader rows = reader.buildRowReader().filter(FilterPredicate.eq("v", threeBillion)).build()) {
+            assertThat(values(rows)).containsExactly(threeBillion);
         }
     }
 

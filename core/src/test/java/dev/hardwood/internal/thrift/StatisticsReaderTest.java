@@ -121,6 +121,36 @@ class StatisticsReaderTest {
         assertThat(stats.isMinMaxDeprecated()).isTrue();
     }
 
+    @Test
+    void currentMinAloneIsNotPairedWithTheDeprecatedMax() throws IOException {
+        byte[] thrift = struct()
+                .field(1, FieldType.BINARY).binary(bytes(8))
+                .field(2, FieldType.BINARY).binary(bytes(2))
+                .field(6, FieldType.BINARY).binary(bytes(1))
+                .stop().build();
+
+        Statistics stats = read(thrift);
+
+        assertThat(stats.minValue()).isEqualTo(bytes(1));
+        assertThat(stats.maxValue()).isNull();
+        assertThat(stats.isMinMaxDeprecated()).isFalse();
+    }
+
+    @Test
+    void currentMaxAloneIsNotPairedWithTheDeprecatedMin() throws IOException {
+        byte[] thrift = struct()
+                .field(1, FieldType.BINARY).binary(bytes(8))
+                .field(2, FieldType.BINARY).binary(bytes(2))
+                .field(5, FieldType.BINARY).binary(bytes(9))
+                .stop().build();
+
+        Statistics stats = read(thrift);
+
+        assertThat(stats.minValue()).isNull();
+        assertThat(stats.maxValue()).isEqualTo(bytes(9));
+        assertThat(stats.isMinMaxDeprecated()).isFalse();
+    }
+
     private static Statistics read(byte[] thrift) throws IOException {
         return StatisticsReader.read(new ThriftCompactReader(ByteBuffer.wrap(thrift)));
     }

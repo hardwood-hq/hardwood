@@ -35,8 +35,31 @@ public final class FooterRewriter {
 
         ThriftCompactWriter footer = new ThriftCompactWriter();
         FileMetaDataWriter.write(footer, patch.apply(metaData));
-        byte[] footerBytes = footer.toByteArray();
+        return withFooter(file, footer.toByteArray());
+    }
 
+    /// `file`, which holds a single column chunk, with the Thrift `Statistics` struct of that
+    /// chunk replaced by `struct`, for statistics [StatisticsWriter] does not write.
+    public static byte[] withStatistics(byte[] file, byte[] struct) throws IOException {
+        FileMetaData metaData = ParquetMetadataReader.readMetadata(InputFile.of(ByteBuffer.wrap(file)));
+        ThriftCompactWriter statistics = new ThriftCompactWriter();
+        StatisticsWriter.write(statistics,
+                metaData.rowGroups().getFirst().columns().getFirst().metaData().statistics());
+
+        // Latin-1 maps each byte to one char, so the struct can be searched for as text
+        int footerStart = file.length - MAGIC.length - Integer.BYTES - footerLength(file);
+        String footer = new String(file, footerStart, footerLength(file), StandardCharsets.ISO_8859_1);
+        String written = new String(statistics.toByteArray(), StandardCharsets.ISO_8859_1);
+        int start = footer.indexOf(written);
+        if (start < 0 || footer.indexOf(written, start + 1) >= 0) {
+            throw new IllegalArgumentException("The footer does not hold the chunk's statistics exactly once");
+        }
+        String patched = footer.substring(0, start) + new String(struct, StandardCharsets.ISO_8859_1)
+                + footer.substring(start + written.length());
+        return withFooter(file, patched.getBytes(StandardCharsets.ISO_8859_1));
+    }
+
+    private static byte[] withFooter(byte[] file, byte[] footerBytes) {
         int dataLength = file.length - MAGIC.length - Integer.BYTES - footerLength(file);
         ByteBuffer rewritten = ByteBuffer
                 .allocate(dataLength + footerBytes.length + Integer.BYTES + MAGIC.length)

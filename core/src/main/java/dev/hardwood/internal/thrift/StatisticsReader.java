@@ -12,8 +12,8 @@ import dev.hardwood.metadata.Statistics;
 
 /// Reader for the Thrift Statistics struct from Parquet metadata.
 ///
-/// Prefers fields 5/6 (`max_value`/`min_value` with correct sort order)
-/// over deprecated fields 1/2 (`max`/`min`).
+/// Takes the bounds from fields 5/6 (`max_value`/`min_value` with correct sort order) where
+/// either is present, else from the deprecated fields 1/2 (`max`/`min`).
 public class StatisticsReader {
 
     public static Statistics read(ThriftCompactReader reader) {
@@ -92,16 +92,15 @@ public class StatisticsReader {
             }
         }
 
-        // Prefer fields 5/6 over deprecated 1/2. A struct carrying neither pair — a column
-        // that wrote a null count and no bounds — took its bounds from nowhere, so it is not
-        // reporting deprecated ones; saying otherwise labels an ordinary file's statistics
-        // deprecated for everything that reads the flag.
+        // Both bounds come from one pair: the deprecated one is ordered differently, so a bound
+        // of each brackets nothing. A struct carrying neither pair — a column that wrote a null
+        // count and no bounds — took its bounds from nowhere, so it is not reporting deprecated
+        // ones; saying otherwise labels an ordinary file's statistics deprecated for everything
+        // that reads the flag.
         boolean deprecated = minValue == null && maxValue == null
                 && (deprecatedMin != null || deprecatedMax != null);
-        byte[] resolvedMin = minValue != null ? minValue : deprecatedMin;
-        byte[] resolvedMax = maxValue != null ? maxValue : deprecatedMax;
 
-        return new Statistics(resolvedMin, resolvedMax, nullCount, distinctCount, deprecated,
-                minValueExact, maxValueExact, nanCount);
+        return new Statistics(deprecated ? deprecatedMin : minValue, deprecated ? deprecatedMax : maxValue,
+                nullCount, distinctCount, deprecated, minValueExact, maxValueExact, nanCount);
     }
 }
