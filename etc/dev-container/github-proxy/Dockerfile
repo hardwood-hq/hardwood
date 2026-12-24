@@ -8,7 +8,7 @@
 
 # The addon is baked into the image rather than bind-mounted: mitmproxy reloads a script when its
 # file changes, and the claude container can write to the repository.
-FROM mitmproxy/mitmproxy:12.3.1@sha256:2711066c855659b5af8b1dbb84494ed3eff69b42ece439c60b4fe09a2db829d4
+FROM mitmproxy/mitmproxy:12.3.2@sha256:1287b9c8624fb66542863408db36775f990404ad3963df85557ad430057e7687
 
 COPY github_token.py /opt/github-proxy/github_token.py
 
