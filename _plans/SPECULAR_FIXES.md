@@ -4,7 +4,7 @@ Tracking issue: #2323. Related: #1531, #1939, #2049, #2262.
 
 Specular reported 50 issues (#2272 to #2321) holding 83 bugs. Twelve shared fixes cover 38 of them; the other 45 are independent and get local fixes. This plan describes the shared fixes and the order of all the work. The bug list, with what fixes each row, is in the tracking issue.
 
-The analysis is from reading the code. No reproduction script has been run here, and nothing below is prototyped or measured.
+The analysis is from reading the code. Of the reports' scripts, only #2313's has been run here, which reproduced the bug. Nothing below is prototyped or measured.
 
 ## Rules for every fix
 
@@ -230,6 +230,29 @@ Many small slowdowns can each pass as noise, so before 1.2 is released the night
 
 Open and settled decisions are in the Decisions table of #2323. An answer that changes a stage changes this plan in that stage's PR.
 
+## When a row is done
+
+A row of the tracking issue gets its ✅ when all of this holds:
+
+1. A test follows the report's scenario and fails without the fix, for the reason the report gives. The PR quotes that failure.
+2. The test passes with the fix, and so does the full `./mvnw verify`.
+3. Every trigger the report lists has a test, or the PR says why it cannot occur.
+4. The rule is upheld in one place, which the review confirms, and the design document states it.
+5. The report's script prints the expected result for every case on the fixed code, or the PR says why it was not run. Its exit code is no evidence: #2313's exits 0 with the bug, and also without it once a crash of its own is corrected.
+6. A change on a per-value path, or on a per-page path beyond a few comparisons, has its benchmark.
+7. The PR is merged, and the row names it.
+
+An issue is closed once all of its rows are done.
+
+| Kind of bug | What counts as proof |
+|---|---|
+| Hang or race | A test that forces the order of events, through the job order of the test harness or I/O that blocks until released. A test that only passes many times is none. |
+| Exhausted heap, VM error | The failure is injected. Where that is not possible, the row says "by review, not reproduced". |
+| Does not reproduce | Nothing is fixed. The maintainer decides whether to close it, with a note of what was tried. |
+| Behaviour kept on purpose | The row gets ➖ and the reason, so that ✅ always means fixed. |
+
+Our tests share our understanding of a bug. After stage 8, and again at the end, the reporter is asked to run Specular and its scripts against `main`.
+
 ## Done when
 
-Every row of the tracking issue is checked off or closed with a reason, the design documents above state the end state, and the last PR has deleted this plan and the `hardwood-specular-fix` skill.
+Every row of the tracking issue is done or closed with a reason, the design documents above state the end state, and the last PR has deleted this plan and the `hardwood-specular-fix` skill.
