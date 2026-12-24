@@ -504,8 +504,8 @@ class ColumnReadersTest {
             ColumnReader reader = columns.getColumnReader("id");
             assertThat(columns.nextBatch()).isTrue();
             assertThatThrownBy(() -> reader.getLayerOffsets(0))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("[plain_uncompressed.parquet] Layer 0 out of range [0, 0)");
+                    .isExactlyInstanceOf(IndexOutOfBoundsException.class)
+                    .hasMessage("[plain_uncompressed.parquet: column 'id'] Layer 0 out of range [0, 0)");
         }
     }
 
@@ -519,9 +519,19 @@ class ColumnReadersTest {
 
             ColumnReader reader = columns.getColumnReader("int_list.list.element");
             assertThat(columns.nextBatch()).isTrue();
+            String outOfRange = "[primitive_lists_test.parquet: column 'int_list.list.element'] Layer 5 out of range [0, 1)";
             assertThatThrownBy(() -> reader.getLayerOffsets(5))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("[primitive_lists_test.parquet] Layer 5 out of range [0, 1)");
+                    .isExactlyInstanceOf(IndexOutOfBoundsException.class)
+                    .hasMessage(outOfRange);
+            assertThatThrownBy(() -> reader.getLayerValidity(5))
+                    .isExactlyInstanceOf(IndexOutOfBoundsException.class)
+                    .hasMessage(outOfRange);
+            assertThatThrownBy(() -> reader.getLayerKind(5))
+                    .isExactlyInstanceOf(IndexOutOfBoundsException.class)
+                    .hasMessage(outOfRange);
+            assertThatThrownBy(() -> reader.getLayerKind(-1))
+                    .isExactlyInstanceOf(IndexOutOfBoundsException.class)
+                    .hasMessage("[primitive_lists_test.parquet: column 'int_list.list.element'] Layer -1 out of range [0, 1)");
         }
     }
 

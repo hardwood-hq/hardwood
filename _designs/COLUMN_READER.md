@@ -41,7 +41,7 @@ Tests: `ColumnReaderLayerModelTest`, `UnannotatedRepeatedListTest`, `LegacyTwoLe
 
 `getLayerOffsets(k)` has length `count(k) + 1`. Entry `i` is the index of item `i`'s first child at layer `k+1` (or in the leaf array for the innermost layer), and the final entry is the sentinel `count(k+1)`, so `offsets[i+1]` is valid for every item and consumer loops need no last-item special case. Offsets are per batch and `int[]`.
 
-`getLayerOffsets(k)` throws `IllegalStateException` on a `STRUCT` layer. `getLayerKind(k)`, `getLayerValidity(k)` and `getLayerOffsets(k)` throw `IllegalStateException` for `k` outside `[0, getLayerCount())`, and the last two also before the first batch.
+`getLayerOffsets(k)` throws `IllegalStateException` on a `STRUCT` layer. `getLayerKind(k)`, `getLayerValidity(k)` and `getLayerOffsets(k)` throw `IndexOutOfBoundsException` for `k` outside `[0, getLayerCount())`, worded in `RowMistakes` as every index mistake is; the last two throw `IllegalStateException` before the first batch, ahead of the layer test.
 
 ### Real items only
 
