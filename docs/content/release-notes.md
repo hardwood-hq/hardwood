@@ -17,6 +17,11 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 ### 1.2.0 (unreleased)
 
+Highlights of this release:
+
+- Faster reads
+    - A `DECIMAL` stored as bytes in at most eight of them is decoded without a `BigInteger`, which cuts the time to read such decimals by up to 45% ([#2268](https://github.com/hardwood-hq/hardwood/issues/2268))
+
 **Breaking Changes:**
 
 - `S3Source.Builder` rejects a zero or negative `connectTimeout` or `requestTimeout` when it is set ([#2254](https://github.com/hardwood-hq/hardwood/issues/2254))

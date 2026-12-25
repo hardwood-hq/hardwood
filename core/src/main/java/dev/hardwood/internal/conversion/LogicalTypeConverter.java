@@ -209,10 +209,26 @@ public final class LogicalTypeConverter {
     /// The decimal the `DECIMAL` payload at `offset` stands for, for a caller holding
     /// the payload inside a larger buffer. Parquet stores it big-endian two's
     /// complement, which is the layout [BigInteger] reads, and a payload of no bytes is zero, as
-    /// a filter predicate on the column compares it.
+    /// a filter predicate on the column compares it. A payload of at most eight bytes is
+    /// sign-extended into a `long`, which spares the [BigInteger] a wider one needs.
     public static BigDecimal bytesToDecimal(byte[] bytes, int offset, int length, int scale) {
-        BigInteger unscaled = length == 0 ? BigInteger.ZERO : new BigInteger(bytes, offset, length);
-        return new BigDecimal(unscaled, scale);
+        if (length > Long.BYTES) {
+            return new BigDecimal(new BigInteger(bytes, offset, length), scale);
+        }
+        return BigDecimal.valueOf(unscaledLong(bytes, offset, length), scale);
+    }
+
+    /// The big-endian two's-complement value of the `length` bytes at `offset`, at most eight,
+    /// sign-extended from the first; `0` for no bytes.
+    private static long unscaledLong(byte[] bytes, int offset, int length) {
+        if (length == 0) {
+            return 0L;
+        }
+        long value = bytes[offset];
+        for (int i = 1; i < length; i++) {
+            value = (value << 8) | (bytes[offset + i] & 0xFF);
+        }
+        return value;
     }
 
     /// The [UUID] a 16-byte `UUID` payload stands for, most significant half first.
