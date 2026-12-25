@@ -49,28 +49,23 @@ mean decode (or I/O) isn't keeping up with consumption.
 
 When a reader spans multiple files (via `Hardwood.openAll(...)`), prefetching crosses file
 boundaries: as the pages of file _N_ run low, pages of file _N+1_ are already being fetched and
-decoded. A read also opens several files beyond _N+1_, so that their pages can be decoded while
-it works on earlier files. For files not in memory, such as files on S3, their footers and the
-first data of each are fetched ahead, within a share of the heap the context holds for reading
-ahead; for local files, fewer files are opened ahead, since opening one costs no request. A read
-with a row limit opens only file _N+1_ ahead. This is the main reason to open
-a multi-file reader rather than looping over single-file readers yourself, and the reason the
-shared pool matters, since all the files draw on the same workers. See
-[Read Multiple Files as One Dataset](../how-to/multi-file.md).
+decoded. For files on remote storage, the footers and first data of several further files are
+fetched ahead as well. A loop over single-file readers has no such overlap, and starts each file
+cold. See [Read Multiple Files as One Dataset](../how-to/multi-file.md).
 
 ## Writing
 
-A writer copies a batch's values into the open row group in parallel: the pool threads of a `HardwoodContext` and the calling thread each take the next column not yet claimed, and `writeBatch` returns once every column holds its values. When the row group is flushed, its column chunks are encoded and compressed in parallel the same way, a chunk at a time, and written in schema order. The file is the same as one written on a single thread. A writer opened without a context creates its own for the duration of the write; `ParquetFileWriter.create(out, schema, context[, config])` uses yours, so writers and readers can draw on one pool.
+A writer copies a batch's values into the open row group in parallel, and encodes and compresses the column chunks of a full row group in parallel, on the threads of a `HardwoodContext` and on the calling thread. The file is the same as one written on a single thread. A writer opened without a context creates its own; `ParquetFileWriter.create(out, schema, context[, config])` uses yours, so writers and readers can draw on one pool.
 
-A schema of many columns spreads both the copying and the flush across all the threads. A schema of a few columns is bounded by its most expensive column while values are copied, since a column is copied by one thread. At flush, a chunk is encoded by one thread, but under a compressing codec such as `ZSTD` a pool thread with no chunk left compresses pages of the chunks still being encoded, so a schema of a few columns, or of one, spreads its flush across the threads too, and those threads stay with the flush until its last chunk is encoded; uncompressed, the flush of a few columns is bounded by its most expensive column chunk. Between two batches, the pool threads that copied values wait for the next batch for at most a millisecond before returning to the pool, and they return at once when a row group is flushed or the writer is closed. While batches keep arriving, each such thread goes to the back of the pool's queue every millisecond, so other work queued on a shared context runs in between.
+A batch's values are copied by one thread per column, so a schema of a few columns is bounded there by its most expensive one. When a row group is flushed, threads left without a column chunk compress pages of the others, so even a single column spreads its flush across the pool. Uncompressed, the flush is bounded by the most expensive column chunk.
 
 ## A context of zero threads
 
-`HardwoodContext.create(0)` creates a context without a pool. A read on it runs on the thread that calls the reader: when `hasNext()` or `nextBatch()` finds no batch ready, that call walks the page headers, decompresses and decodes pages until the batch is complete, and returns it. Nothing decodes while your loop works on a batch, so a read uses one core, the one your loop runs on.
+`HardwoodContext.create(0)` creates a context without a pool. A read on it decompresses and decodes on the thread that calls `hasNext()` or `nextBatch()`, so nothing decodes while your loop works on a batch, and the read uses one core. A writer on it copies, encodes and compresses on the thread that calls it.
 
-This suits a process that runs one pipeline per core: N readers, each driven by its own thread, use N cores, with no worker threads competing with them for the cores, caches and memory bandwidth. It also suits an environment that cannot start threads. One context of zero threads serves readers on several threads at once, each read running on the thread that drives it.
+This suits a process that runs one pipeline per core: N readers, each driven by its own thread, use N cores, with no worker threads competing with them. It also suits an environment that cannot start threads. One context of zero threads serves readers on several threads at once.
 
-A read of local files, or of files in memory, starts no thread. A read of other files, such as files on S3, fetches bytes ahead of the read on virtual threads, which wait for the requests and do no other work. These virtual threads run on the carrier threads of the JVM's virtual-thread scheduler, which the whole process shares and the context does not bound: the CPU a request takes inside the `InputFile` runs on those carriers, except where the `InputFile` hands it to threads of its own: an S3 file decrypts TLS and copies the response on the threads of its source's `HttpClient`, which the context does not bound either. While a page's bytes are in flight, the read's thread waits for them in `hasNext()` or `nextBatch()`, which a `BatchWait` event records. The reads that plan a row group (the next file's footer, its page index, Bloom filters and dictionaries) run on virtual threads too, and the read's thread waits for them as it does for a page's bytes. Drive such a read from a platform thread: a virtual thread holds its carrier for the length of each decode. A writer on such a context copies, encodes and compresses on the thread that calls it.
+A read of local files, or of files in memory, starts no thread. A read of remote files still fetches bytes ahead on the JVM's virtual threads and on the threads of the HTTP client, which the context does not bound. Drive such a read from a platform thread: a virtual thread holds its carrier for the length of each decode.
 
 ## Guidelines for your code
 
@@ -95,21 +90,13 @@ A read of local files, or of files in memory, starts no thread. A read of other 
   [split-aware reading](../how-to/query-controls.md#split-aware-reading). Have them share a single
   `HardwoodContext` so they draw worker threads from one pool rather than each spinning up its
   own.
-- **Size the pool to the workload.** `HardwoodContext.create(n)` sets the number of
-  threads that decompress and decode pages, and that encode and compress column chunks on write, which is the bulk of the CPU, so `n` is the main throughput
-  and CPU dial. The default (available processors) suits a process whose main job is reading
-  Parquet; lower it when Hardwood shares the machine with other heavy work. Lower it as well when
-  your read loop spends longer per batch than the pool takes to decode it: the read then goes at
-  the pace of your loop, and the threads beyond what it can take in compete with it for cores,
-  shared caches and memory bandwidth, so such a read can finish sooner, and with less CPU, on 2 to 4
-  threads than on the default. Measure the read at a few values of `n` to find its best. Every page a read
-  decodes, dictionary pages included, is decoded on these `n` threads. The same threads walk each
-  column's pages, parse the footer of every file after the first and the page indexes of each row
-  group, and scan a row group's dictionaries for a filter's values. The bytes of a file not in
-  memory are fetched on the JVM's virtual threads. The first file's footer is parsed on the thread
-  that opens the reader, and a `RowGroupIndexes` request fetches and parses its index on the thread
-  that makes it. With `n = 0`, all of that work runs on your loop's thread instead
-  ([A context of zero threads](#a-context-of-zero-threads)).
+- **Size the pool to the workload.** `HardwoodContext.create(n)` sets the number of threads that
+  decode pages on read and encode column chunks on write, which is the bulk of the CPU work. The
+  default, the number of available processors, suits a process whose main job is reading Parquet.
+  Lower it when Hardwood shares the machine with other heavy work, or when your loop spends longer
+  per batch than the pool takes to decode it: threads beyond what the loop can take in compete
+  with it for cores, caches and memory bandwidth. Such a read can finish sooner on 2 to 4 threads
+  than on the default. Measure it at a few values of `n`.
 
 ## Further reading
 
