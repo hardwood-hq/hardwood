@@ -259,12 +259,12 @@ class ZeroThreadContextTest {
         assertThat(ioTasks).as("tasks on the I/O executor").hasPositiveValue();
     }
 
-    /// A lookup on the read's own thread of a footer the read has claimed and not started to load,
+    /// A lookup on the read's own thread of a footer the read wants and has not started to load,
     /// which only that thread would load, loads it itself; the read's own read of the footer,
-    /// started afterwards, finds the load taken over, and the read then reads every file.
+    /// started afterwards, finds it loaded, and the read then reads every file.
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void aLookupOnTheReadsThreadTakesOverAFooterLoadTheReadHasNotStarted() throws Exception {
+    void aLookupOnTheReadsThreadLoadsAFooterTheReadHasNotStarted() throws Exception {
         List<CountingInputFile> inputs = countingInputs();
         GatedExecutor io = new GatedExecutor();
         try (HardwoodContextImpl context = HardwoodContextImpl.withIoExecutor(0, io);
@@ -283,10 +283,10 @@ class ZeroThreadContextTest {
 
     /// A lookup on the read's own thread of a footer the read has read and not parsed, which only
     /// that thread would parse, parses it from the tail the read read; the read's parse then finds
-    /// the load taken over, and the read reads every file.
+    /// it loaded, and the read reads every file.
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void aLookupOnTheReadsThreadTakesOverAFooterTheReadHasReadAndNotParsed() throws Exception {
+    void aLookupOnTheReadsThreadParsesAFooterTheReadHasReadAndNotParsed() throws Exception {
         List<CountingInputFile> inputs = countingInputs();
         try (HardwoodContextImpl context = HardwoodContextImpl.withIoExecutor(0, countingIoExecutor());
              ParquetFileReader reader = ParquetFileReader.openAll(List.copyOf(inputs), context);
@@ -297,6 +297,26 @@ class ZeroThreadContextTest {
 
             assertThat(sumIds(columns)).isEqualTo(Read.idSum());
             assertThat(inputs.get(1).footerReadCount()).as("footer reads of the file: one load's trailer and body").isEqualTo(2);
+        }
+    }
+
+    /// Two reads of one reader, of which one is not driven: the other loads the footers both want
+    /// itself, those the first has read included, and the first then
+    /// reads every file too. The read-ahead charged for the footers' tails is returned once.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aReadLoadsTheFootersAnotherReadThatIsNotDrivenWants() throws Exception {
+        List<CountingInputFile> inputs = countingInputs();
+        try (HardwoodContextImpl context = HardwoodContextImpl.withIoExecutor(0, countingIoExecutor());
+             ParquetFileReader reader = ParquetFileReader.openAll(List.copyOf(inputs), context)) {
+            try (ColumnReaders notDriven = reader.buildColumnReaders(ColumnProjection.columns("id")).build();
+                 ColumnReaders driven = reader.buildColumnReaders(ColumnProjection.columns("id")).build()) {
+                awaitFooterRead(inputs.get(1));
+
+                assertThat(sumIds(driven)).isEqualTo(Read.idSum());
+                assertThat(sumIds(notDriven)).isEqualTo(Read.idSum());
+            }
+            assertThat(context.readAheadBuffer().held()).as("read-ahead held once both reads are closed").isZero();
         }
     }
 

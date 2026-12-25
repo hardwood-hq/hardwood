@@ -9,7 +9,6 @@ package dev.hardwood.internal.reader.engine;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import dev.hardwood.InputFile;
@@ -25,61 +24,52 @@ import dev.hardwood.internal.reader.plan.SchemaCompatibility;
 import dev.hardwood.schema.FileSchema;
 
 /// Reads the footers of a read's files through the reader's [FileMetadataCache], which every
-/// read of the reader shares: a footer is claimed, its load waited for where another read runs it,
-/// or read on an I/O job and parsed on a CPU job. Files are listed in order, each against the first
+/// read of the reader shares. For each footer it wants, the read asks what is next: it runs the step
+/// nobody runs, the read on an I/O job and the parse on a CPU job, or waits for the job that runs one,
+/// and asks again. Files are listed in order, each against the first
 /// file's schema, and their row groups handed to [RowGroupPlanner].
 ///
-/// Footers start at most `filesAhead` files past the one the consumer's need reaches, and a file the consumer has
-/// passed is dropped from the cache. A footer that cannot be loaded fails the read at its file's
-/// first row, which the consumer meets only where it reaches it; a failed read is given up in the
-/// cache, so that the next read of the file reads it again. Used under the read's lock, except the
+/// Footers start at most `filesAhead` files past the one the consumer's need reaches, and the read leaves a file
+/// the consumer has passed. A footer that cannot be loaded fails the read at its file's
+/// first row, which the consumer meets only where it reaches it. Used under the read's lock, except the
 /// jobs' work.
 final class FooterReader {
 
-    /// One file's footer as the read has it, from its start until the consumer passes the file. A
+    /// One file's footer as the read has it, from its start until the read leaves it: the consumer has
+    /// passed the file, or the read ends before it. A
     /// state's transitions are [FooterReader]'s: each replaces the file's state with the next.
-    /// A state holding a charge holds what the footer's tail holds in R, returned once the
-    /// consumer passes the file or the load is given up; `null` where it holds none.
-    private sealed interface FooterLoad {
+    private sealed interface FileFooter {
 
+        /// The file's entry in the reader's [FileMetadataCache], which this read wants.
+        FileMetadataCache.Footer footer();
+
+        /// What the tail this read read counts against F, until the read leaves the file; `null` where
+        /// it read none.
         Charge charge();
     }
 
-    /// Started, and waiting for a load of the footer that the reader's [FileMetadataCache] runs
-    /// for someone else: another read of the reader, or a caller outside a read. `charge` holds the
-    /// tail this read read where the load was taken over from it after its read, `null` otherwise.
-    private record Waiting(Charge charge) implements FooterLoad {
+    /// Started, and waiting for a job of the footer that another read of the reader, or a caller
+    /// outside a read, runs.
+    private record Waiting(FileMetadataCache.Footer footer, Charge charge) implements FileFooter {
     }
 
-    /// A load this read runs: `job` reads its tail or parses it. `charge` is `null` for a file held
-    /// in memory, parsed in place.
-    private record Loading(FileMetadataCache.ClaimedLoad load, JobScheduler.Job<?> job, Charge charge)
-            implements FooterLoad {
+    /// `job`, of this read, reads the footer or parses it.
+    private record Loading(FileMetadataCache.Footer footer, JobScheduler.Job<?> job, Charge charge)
+            implements FileFooter {
     }
 
-    /// Loaded, by this read's own load or found loaded in the reader's [FileMetadataCache], and not
-    /// yet listed.
-    private record Loaded(FileMetadataCache.PreparedFile file, Charge charge) implements FooterLoad {
+    /// Loaded, by whichever read or caller, and not yet listed.
+    private record Loaded(FileMetadataCache.Footer footer, FileMetadataCache.PreparedFile file, Charge charge)
+            implements FileFooter {
     }
 
     /// Its load or its listing failed with `failure`, which fails the read at its file's first row.
-    private record Failed(Throwable failure, Charge charge) implements FooterLoad {
+    private record Failed(FileMetadataCache.Footer footer, Throwable failure, Charge charge) implements FileFooter {
     }
 
     /// Listed: its file is checked against the first file's schema and its row groups handed to
-    /// [RowGroupPlanner#addFile], in file order. Nothing of the footer is needed any more; it holds
-    /// its tail's charge until the consumer passes the file.
-    private record Listed(Charge charge) implements FooterLoad {
-    }
-
-    /// Given up before its job started, where the read ends before the file: other reads of the
-    /// file load it themselves.
-    private record GivenUp() implements FooterLoad {
-
-        @Override
-        public Charge charge() {
-            return null;
-        }
+    /// [RowGroupPlanner#addFile], in file order. Nothing of the footer is needed any more but the tail.
+    private record Listed(FileMetadataCache.Footer footer, Charge charge) implements FileFooter {
     }
 
     static final String MAX_FILES_AHEAD_PROPERTY = "hardwood.internal.maxFilesAhead";
@@ -99,9 +89,6 @@ final class FooterReader {
     /// heap the read spends without gain.
     static final int DEFAULT_MAX_FILES_AHEAD_IN_MEMORY = 8;
 
-    private static final Waiting WAITING = new Waiting(null);
-    private static final GivenUp GIVEN_UP = new GivenUp();
-
     private final FileMetadataCache files;
     private final JobScheduler scheduler;
     private final RowGroupPlanner planner;
@@ -110,21 +97,21 @@ final class FooterReader {
     private final ResolvedPredicate filter;
     /// prunes a later file's row groups by their statistics as it is listed
     private final RowGroupPruning pruning;
-    /// applies a result under the read's lock: the end of another read's load of a footer
+    /// applies a result under the read's lock: the end of someone else's job of a footer
     private final Consumer<Runnable> results;
     private final int filesAhead;
-    /// per file, its footer once started, until the consumer passes the file
-    private final FooterLoad[] footers;
+    /// per file, its footer once started, until the read leaves it
+    private final FileFooter[] footers;
+    /// the next file to list, those before it listed in order
     private int nextList;
-    /// the files listed in order, which a read whose row limit is covered passes `nextList` over
-    private int listedTo;
     /// the index past the last file whose footer has started
     private int started;
     private int dropped;
-    /// once set, no footer starts: the read has failed, needs no further file or is closed
+    /// once set, no footer starts and no file is listed: every file is, the row limit is covered, or
+    /// the read has failed, needs no further file or is closed
     private boolean ended;
-    /// the loads of footers another read runs that the read waits for, until their end is applied
-    private int awaitingOtherReads;
+    /// the jobs of footers someone else runs that the read waits for, until their end is applied
+    private int awaitingOthers;
 
     FooterReader(FileMetadataCache files, JobScheduler scheduler, RowGroupPlanner planner, ReadFailure readFailure,
                  SchemaCompatibility compatibility, ResolvedPredicate filter, RowGroupPruning pruning, boolean limited,
@@ -139,7 +126,7 @@ final class FooterReader {
         this.results = results;
         List<InputFile> inputs = files.inputFiles();
         this.filesAhead = filesAhead(limited, inputs.stream().allMatch(HeldBytes::inMemory), inputs.size());
-        this.footers = new FooterLoad[inputs.size()];
+        this.footers = new FileFooter[inputs.size()];
     }
 
     /// The files past the one it has reached whose footers a read of `fileCount` files reads ahead,
@@ -168,14 +155,10 @@ final class FooterReader {
         catch (IOException e) {
             throw listingFailure(file, e);
         }
-        footers[0] = new Listed(null);
+        footers[0] = new Listed(files.want(0), null);
         nextList = 1;
-        listedTo = 1;
         started = 1;
-        if (footers.length == 1 || !planner.budgetLeft()) {
-            nextList = footers.length;
-            planner.listed();
-        }
+        list();
         advance(0, 1);
     }
 
@@ -186,161 +169,140 @@ final class FooterReader {
         int at = planner.fileAt(sequence, true);
         int needed = planner.fileAt(reach - 1, false);
         int reached = needed < 0 ? nextList : needed;
-        for (int i = nextList; i < footers.length && i <= reached + filesAhead && planner.budgetLeft() && !ended; i++) {
+        for (int i = nextList; i < footers.length && i <= reached + filesAhead && !ended; i++) {
             if (footers[i] == null) {
-                footers[i] = WAITING;
+                footers[i] = new Waiting(files.want(i), null);
                 started = Math.max(started, i + 1);
-                startFooter(i);
+                load(i);
             }
         }
         for (; dropped < (at < 0 ? nextList : at); dropped++) {
-            files.drop(dropped);
-            returnCharge(footers[dropped]);
-            footers[dropped] = null;
+            leave(dropped, true);
         }
     }
 
-    /// Whether the read waits for a footer another read loads, whose end wakes it; under the lock.
+    /// Whether the read waits for a job of a footer someone else runs, whose end wakes it; under the
+    /// lock.
     boolean awaitsOtherRead() {
-        return awaitingOtherReads > 0;
+        return awaitingOthers > 0;
     }
 
-    /// Claims file `i`'s footer, which waits: takes what another read loaded, waits for another
-    /// read's load, or loads it on a job of this read.
-    private void startFooter(int i) {
-        // another read's load can end after the consumer has passed the file, and the read is done
-        // with it
-        if (ended || i < dropped) {
-            return;
+    /// Leaves file `i`, which the consumer has `passed` or the read ends before.
+    private void leave(int i, boolean passed) {
+        FileFooter f = footers[i];
+        footers[i] = null;
+        if (f.charge() != null) {
+            scheduler.release(f.charge());
         }
-        if (!(footers[i] instanceof Waiting waiting)) {
-            throw new IllegalStateException("The footer of file " + i + " starts while " + footers[i]);
-        }
-        FileMetadataCache.Claim claim = files.claim(i);
-        FileMetadataCache.ClaimedLoad load = claim.load();
-        if (load == null) {
-            if (claim.pending() != null) {
-                awaitOther(i, claim.pending());
-                return;
+        scheduler.returnToR(f.footer().leave(passed));
+    }
+
+    /// Takes file `i`'s footer one step on: takes it where it is loaded, waits for the job that runs
+    /// a step of it, or runs its next step on a job of this read.
+    private void load(int i) {
+        FileFooter f = footers[i];
+        FileMetadataCache.Footer footer = f.footer();
+        switch (footer.next()) {
+            case FileMetadataCache.Next.Loaded loaded -> {
+                footers[i] = new Loaded(footer, loaded.file(), f.charge());
+                list();
             }
-            loaded(i, claim.file(), claim.failure(), waiting.charge());
+            case FileMetadataCache.Next.Failed failed -> failed(i, failed.failure());
+            case FileMetadataCache.Next.Running running -> {
+                footers[i] = new Waiting(footer, f.charge());
+                awaitingOthers++;
+                running.job().whenComplete((ignored, t) -> results.accept(() -> {
+                    awaitingOthers--;
+                    resume(i);
+                }));
+            }
+            case FileMetadataCache.Next.Step step -> {
+                JobScheduler.Job<?> job = step == FileMetadataCache.Next.Step.READ ? read(i, footer) : parse(i, footer);
+                footers[i] = new Loading(footer, job, step == FileMetadataCache.Next.Step.READ ? job.charge() : f.charge());
+                scheduler.add(job);
+            }
+        }
+    }
+
+    /// Goes on with file `i` once a job of its footer has ended, unless the read is done with it.
+    private void resume(int i) {
+        if (footers[i] == null) {
             return;
         }
-        if (waiting.charge() != null) {
-            // the load this read's tail went to was dropped by another read: the file is loaded
-            // afresh
-            scheduler.release(waiting.charge());
-            footers[i] = WAITING;
-        }
-        if (load.readsInPlace()) {
-            parse(i, load, null);
+        if (ended) {
+            leave(i, false);
             return;
         }
-        Charge charge = new Charge();
-        JobScheduler.Job<Boolean> job = new JobScheduler.Job<>(planner.endSequence(), TailedInputFile.tailBytes(),
-                JobScheduler.Kind.FOOTER, charge, buffers -> load.read(), read -> {
-                    if (read) {
-                        parse(i, load, charge);
-                    }
-                    else {
-                        // taken over before the read: it holds nothing
-                        scheduler.release(charge);
-                        takenOver(i, load, null);
-                    }
-                }, t -> {
-                    // a failed read stays this read's; the next read of the file reads it again
-                    load.abandon();
-                    scheduler.release(charge);
-                    loaded(i, null, t, null);
-                });
-        footers[i] = new Loading(load, job, charge);
-        scheduler.add(job);
+        load(i);
     }
 
-    /// Waits, from file `i`'s [Waiting] state, for `pending`, a load of the footer someone else
-    /// runs, and claims the footer again once it completes.
-    private void awaitOther(int i, CompletableFuture<?> pending) {
-        awaitingOtherReads++;
-        pending.whenComplete((ignored, t) -> results.accept(() -> {
-            awaitingOtherReads--;
-            startFooter(i);
-        }));
-    }
-
-    /// File `i`'s load was taken over by a caller outside a read before a job of this read started
-    /// on it: the read waits for that load. `charge` holds the tail this read
-    /// read, which the load taken over uses, until the consumer passes the file.
-    private void takenOver(int i, FileMetadataCache.ClaimedLoad load, Charge charge) {
-        footers[i] = charge == null ? WAITING : new Waiting(charge);
-        awaitOther(i, load.outcome());
-    }
-
-    private void returnCharge(FooterLoad f) {
-        Charge charge = f == null ? null : f.charge();
-        if (charge != null) {
-            scheduler.release(charge);
+    /// File `i`'s footer cannot be loaded.
+    private void failed(int i, Throwable failure) {
+        FileFooter f = footers[i];
+        if (f == null) {
+            return;
         }
-    }
-
-    /// Parses file `i`'s tail, read and holding `charge`, on a job of this read.
-    private void parse(int i, FileMetadataCache.ClaimedLoad load, Charge charge) {
-        JobScheduler.Job<FileMetadataCache.PreparedFile> job = new JobScheduler.Job<>(planner.endSequence(), 0,
-                JobScheduler.Kind.PLAN, null, buffers -> load.parse(), file -> {
-                    if (file != null) {
-                        loaded(i, file, null, charge);
-                    }
-                    else {
-                        takenOver(i, load, charge);
-                    }
-                }, t -> {
-                    // a parse that never ran, refused by a closed context, completes the load too
-                    load.fail(t);
-                    loaded(i, null, t, charge);
-                });
-        footers[i] = new Loading(load, job, charge);
-        scheduler.add(job);
-    }
-
-    /// File `i`'s footer is loaded as `file`, or failed with `failure`, its tail holding `charge`.
-    private void loaded(int i, FileMetadataCache.PreparedFile file, Throwable failure, Charge charge) {
-        footers[i] = failure == null ? new Loaded(file, charge) : new Failed(failure, charge);
+        if (ended) {
+            leave(i, false);
+            return;
+        }
+        footers[i] = new Failed(f.footer(), failure, f.charge());
         list();
     }
 
+    /// The job that reads file `i`'s footer. What it charges its tail to R goes to the footer's entry
+    /// with the tail; a job that read nothing, since someone else did, returns it.
+    private JobScheduler.Job<?> read(int i, FileMetadataCache.Footer footer) {
+        Charge charge = new Charge();
+        return new JobScheduler.Job<>(planner.endSequence(), TailedInputFile.tailBytes(), JobScheduler.Kind.FOOTER,
+                charge, buffers -> footer.read(), read -> {
+                    if (read && footers[i] != null) {
+                        footer.chargeTail(scheduler.handOver(charge));
+                    }
+                    else {
+                        scheduler.release(charge);
+                    }
+                    resume(i);
+                }, t -> failed(i, t));
+    }
+
+    /// The job that parses file `i`'s footer, reading it first where it is read in place.
+    private JobScheduler.Job<?> parse(int i, FileMetadataCache.Footer footer) {
+        return new JobScheduler.Job<>(planner.endSequence(), 0, JobScheduler.Kind.PLAN, null, buffers -> {
+            footer.load();
+            return null;
+        }, ignored -> resume(i), t -> failed(i, t));
+    }
+
     /// Lists the files whose footers are in, in order, each checked against the first file's
-    /// schema; a file that cannot be listed fails the read at its first row.
+    /// schema; a file that cannot be listed fails the read at its first row. Ends the listing once
+    /// every file is listed or the row limit is covered.
     private void list() {
-        while (nextList < footers.length) {
-            FooterLoad f = footers[nextList];
-            if (f instanceof Loaded l) {
-                f = listed(l);
-                footers[nextList] = f;
+        while (nextList < footers.length && planner.budgetLeft()) {
+            if (footers[nextList] instanceof Loaded l) {
+                footers[nextList] = listed(l);
             }
-            if (f instanceof Failed failed) {
-                readFailure.failAt(planner.endSequence(), failed.failure());
-                planner.listed();
-                end();
-                return;
-            }
-            if (!(f instanceof Listed)) {
-                break;
-            }
-            nextList++;
-            listedTo = nextList;
-            if (!planner.budgetLeft()) {
-                // the row limit is covered: no further file is listed
-                nextList = footers.length;
+            switch (footers[nextList]) {
+                case Failed failed -> {
+                    readFailure.failAt(planner.endSequence(), failed.failure());
+                    planner.listed();
+                    end();
+                    return;
+                }
+                case Listed ignored -> nextList++;
+                case null, default -> {
+                    return;
+                }
             }
         }
-        if (nextList == footers.length) {
-            planner.listed();
-        }
+        planner.listed();
+        end();
     }
 
     /// Lists file `nextList`, loaded as `l`, pruning its row groups by their statistics: [Listed], or
     /// [Failed] where its length cannot be read or it does not match the
     /// first file's schema.
-    private FooterLoad listed(Loaded l) {
+    private FileFooter listed(Loaded l) {
         try {
             FileMetadataCache.PreparedFile file = l.file();
             FileColumnOrdinals ordinals = ordinals(compatibility, filter, file);
@@ -350,13 +312,13 @@ final class FooterReader {
             }
             planner.addFile(nextList, file.inputFile(), file.schema(),
                     pruning.filterRowGroups(file.rowGroups(), file.inputFile(), ordinals), ordinals);
-            return new Listed(l.charge());
+            return new Listed(l.footer(), l.charge());
         }
         catch (IOException e) {
-            return new Failed(listingFailure(l.file().inputFile(), e), l.charge());
+            return new Failed(l.footer(), listingFailure(l.file().inputFile(), e), l.charge());
         }
         catch (RuntimeException e) {
-            return new Failed(e, l.charge());
+            return new Failed(l.footer(), e, l.charge());
         }
     }
 
@@ -373,34 +335,31 @@ final class FooterReader {
                 file.boundsReadability());
     }
 
-    /// The read ends before the files not listed yet, at its failure or at its last page: no further
-    /// footer starts. A load whose next job has not started is given up, and other reads of the file
-    /// then load it themselves; a job in flight serves no row of the read any more, so that its
-    /// failure does not wait for it. A file loading lies past those listed in order and before the
-    /// last started, at most [#filesAhead] past the file the read has reached.
+    /// The read ends before the files not listed yet: every file is listed, its row limit is covered,
+    /// it has failed or it has met its last page. No further
+    /// footer starts, and the read leaves those started, at most [#filesAhead] past the file it has
+    /// reached: at once, or where a job of this read runs, as that ends. Such a job serves no row of
+    /// the read any more, so that its failure does not wait for it.
     void end() {
         ended = true;
-        for (int i = Math.max(dropped, listedTo); i < started; i++) {
-            if (!(footers[i] instanceof Loading loading)) {
-                continue;
-            }
-            if (scheduler.remove(loading.job())) {
-                loading.load().abandon();
-                returnCharge(loading);
-                footers[i] = GIVEN_UP;
-            }
-            else {
+        for (int i = nextList; i < started; i++) {
+            if (footers[i] instanceof Loading loading && !scheduler.remove(loading.job())) {
                 scheduler.move(loading.job(), Long.MAX_VALUE);
+            }
+            else if (footers[i] != null) {
+                leave(i, false);
             }
         }
     }
 
-    /// Gives up the loads claimed and not completed, as the read closes; once nothing is in flight.
+    /// Leaves every file, as the read closes; once nothing is in flight and what the read held of F
+    /// and R is returned.
     void close() {
         ended = true;
-        for (FooterLoad f : footers) {
-            if (f instanceof Loading loading) {
-                loading.load().abandon();
+        for (int i = dropped; i < started; i++) {
+            if (footers[i] != null) {
+                scheduler.returnToR(footers[i].footer().leave(false));
+                footers[i] = null;
             }
         }
     }

@@ -14,6 +14,7 @@ import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -36,6 +37,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.CountingInputFile;
+import dev.hardwood.internal.reader.plan.FileMetadataCache.Next;
 import dev.hardwood.internal.reader.plan.FileMetadataCache.PreparedFile;
 import dev.hardwood.metadata.FileMetaData;
 import dev.hardwood.metadata.ParsedFooter;
@@ -106,11 +108,11 @@ class FileMetadataCacheTest {
         }
     }
 
-    /// A read never waits for a footer: a load another thread has registered is a claim pending
-    /// on it, which completes with the load, after which the claim takes the file.
+    /// A read never waits for a footer: it finds the job another thread runs, and asks again once
+    /// that ends.
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
-    void aClaimFindsALoadAnotherThreadRegisteredPending() throws Exception {
+    void aReadFindsTheJobAnotherThreadRuns() throws Exception {
         LatchInputFile inputFile = LatchInputFile.blocked(LATER_FILE);
         HardwoodContextImpl context = HardwoodContextImpl.create(1);
         contexts.add(context);
@@ -120,15 +122,14 @@ class FileMetadataCacheTest {
             Future<FileMetaData> offPool = callers.submit(() -> cache.getFileMetaData(0));
             assertThat(inputFile.awaitFooterRead()).isTrue();
 
-            FileMetadataCache.Claim claim = cache.claim(0);
-            assertThat(claim.pending()).as("the load under way").isNotNull();
-            assertThat(claim.load()).isNull();
-            assertThat(claim.pending().isDone()).as("done before the load completes").isFalse();
+            FileMetadataCache.Footer footer = cache.want(0);
+            CompletableFuture<Void> job = ((Next.Running) footer.next()).job();
+            assertThat(job.isDone()).as("done before the load completes").isFalse();
 
             inputFile.releaseFooterRead();
             FileMetaData metadata = offPool.get(WAIT_SECONDS, TimeUnit.SECONDS);
-            claim.pending().get(WAIT_SECONDS, TimeUnit.SECONDS);
-            assertThat(cache.claim(0).file().metaData()).isSameAs(metadata);
+            job.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            assertThat(loaded(footer)).isSameAs(metadata);
         }
         finally {
             inputFile.releaseFooterRead();
@@ -154,19 +155,18 @@ class FileMetadataCacheTest {
         }
     }
 
-    /// A lookup of a file whose claimed load has a job running waits for the job, then takes the
-    /// load over from the footer the job read, rather than reading the file again; the read's
-    /// parse then finds the load taken over.
+    /// A lookup of a file whose footer a job of a read reads waits for the job, then parses what it
+    /// read, rather than reading the file again; the read's parse then does nothing.
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
-    void aLookupWaitsForARunningJobOfAClaimedLoadAndTakesTheLoadOver() throws Exception {
+    void aLookupWaitsForARunningReadAndParsesWhatItRead() throws Exception {
         LatchInputFile inputFile = LatchInputFile.blocked(LATER_FILE);
         FileMetadataCache cache = cache(inputFile, Runnable::run);
 
         try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
-            FileMetadataCache.ClaimedLoad load = cache.claim(0).load();
-            assertThat(load.readsInPlace()).isFalse();
-            Future<Boolean> read = threads.submit(load::read);
+            FileMetadataCache.Footer footer = cache.want(0);
+            assertThat(footer.next()).isEqualTo(Next.Step.READ);
+            Future<Boolean> read = threads.submit(footer::read);
             assertThat(inputFile.awaitFooterRead()).isTrue();
             AtomicReference<FileMetaData> looked = new AtomicReference<>();
             Thread lookup = Thread.ofVirtual().start(() -> {
@@ -185,8 +185,8 @@ class FileMetadataCacheTest {
             FileMetaData metadata = looked.get();
 
             assertThat(metadata.numRows()).isEqualTo(100);
-            assertThat(load.parse()).as("the read's parse of a load taken over").isNull();
-            assertThat(((PreparedFile) load.outcome().get(WAIT_SECONDS, TimeUnit.SECONDS)).metaData()).isSameAs(metadata);
+            footer.load();
+            assertThat(loaded(footer)).isSameAs(metadata);
             assertThat(inputFile.openCount()).isEqualTo(1);
         }
         finally {
@@ -196,26 +196,24 @@ class FileMetadataCacheTest {
         }
     }
 
-    /// A lookup of a file whose claimed load has started no job loads the file itself, on the
-    /// calling thread, which on a context of zero threads may be the only one to run the read's
-    /// jobs: the read's jobs then do nothing, and giving the load up leaves the caller's footer.
+    /// A lookup of a file whose footer a read wants and has started no job for loads the file itself,
+    /// on the calling thread, which on a context of zero threads may be the only one to run the
+    /// read's jobs: those then do nothing.
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void aLookupTakesOverAClaimedLoadNoJobHasStarted() throws Exception {
+    void aLookupLoadsAFooterAReadWantsAndHasNotStarted() throws Exception {
         LatchInputFile inputFile = LatchInputFile.unblocked(LATER_FILE);
         FileMetadataCache cache = cache(inputFile, Runnable::run);
 
         try {
-            FileMetadataCache.ClaimedLoad load = cache.claim(0).load();
+            FileMetadataCache.Footer footer = cache.want(0);
 
             FileMetaData metadata = cache.getFileMetaData(0);
 
             assertThat(metadata.numRows()).isEqualTo(100);
-            assertThat(load.read()).as("the read's read of a load taken over").isFalse();
-            assertThat(load.parse()).as("the read's parse of a load taken over").isNull();
-            load.fail(new IOException("the read's failure"));
-            load.abandon();
-            assertThat(cache.claim(0).file().metaData()).isSameAs(metadata);
+            assertThat(footer.read()).as("the read's job read the footer").isFalse();
+            footer.load();
+            assertThat(loaded(footer)).isSameAs(metadata);
             assertThat(inputFile.openCount()).isEqualTo(1);
         }
         finally {
@@ -224,28 +222,84 @@ class FileMetadataCacheTest {
         }
     }
 
-    /// A lookup of a file whose claimed load's read failed, and which the read has not given up
-    /// yet, takes the load over and reads the file again; the read's giving up then leaves the
-    /// caller's footer.
+    /// A lookup of a file whose footer a read failed to read reads the file again; the read's
+    /// leaving then leaves the caller's footer.
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void aLookupTakesOverAClaimedLoadWhoseReadFailed() throws Exception {
+    void aLookupReadsAFooterAReadFailedToRead() throws Exception {
         LatchInputFile inputFile = LatchInputFile.failingOnce(LATER_FILE);
         FileMetadataCache cache = cache(inputFile, Runnable::run);
 
         try {
-            FileMetadataCache.ClaimedLoad load = cache.claim(0).load();
-            assertThatThrownBy(load::read).isInstanceOf(IOException.class)
+            FileMetadataCache.Footer footer = cache.want(0);
+            assertThatThrownBy(footer::read).isInstanceOf(IOException.class)
                     .hasMessage("[" + inputFile.name() + "] Failed to read metadata");
 
             FileMetaData metadata = cache.getFileMetaData(0);
-            load.abandon();
+            footer.leave(false);
 
             assertThat(metadata.numRows()).isEqualTo(100);
-            assertThat(cache.claim(0).file().metaData()).isSameAs(metadata);
+            assertThat(loaded(cache.want(0))).isSameAs(metadata);
             assertThat(inputFile.openCount()).isEqualTo(2);
         }
         finally {
+            cache.close();
+            inputFile.close();
+        }
+    }
+
+    private static FileMetaData loaded(FileMetadataCache.Footer footer) {
+        return ((Next.Loaded) footer.next()).file().metaData();
+    }
+
+    /// Two reads want a footer one of them read: it stays, and its tail charged, until both have left.
+    @Test
+    void theLastReadToLeaveDropsAFooterNotParsedAndReturnsItsCharge() throws Exception {
+        LatchInputFile inputFile = LatchInputFile.unblocked(LATER_FILE);
+        FileMetadataCache cache = cache(inputFile, Runnable::run);
+
+        try {
+            FileMetadataCache.Footer footer = cache.want(0);
+            cache.want(0);
+            footer.read();
+            footer.chargeTail(100);
+
+            assertThat(footer.leave(false)).as("returned by the first to leave").isZero();
+            assertThat(footer.next()).isEqualTo(Next.Step.PARSE);
+            assertThat(footer.leave(false)).as("returned by the last to leave").isEqualTo(100);
+            assertThat(cache.holdsFooter(0)).isFalse();
+        }
+        finally {
+            cache.close();
+            inputFile.close();
+        }
+    }
+
+    /// A lookup under way as the last read leaves is the last to want the footer, and returns the
+    /// charge the read handed over.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    void aLookupThatOutlastsTheReadsReturnsTheTailsCharge() throws Exception {
+        LatchInputFile inputFile = LatchInputFile.blocked(LATER_FILE);
+        HardwoodContextImpl context = HardwoodContextImpl.create(1);
+        contexts.add(context);
+        FileMetadataCache cache = new FileMetadataCache(List.of(inputFile), context);
+
+        try (ExecutorService callers = Executors.newVirtualThreadPerTaskExecutor()) {
+            FileMetadataCache.Footer footer = cache.want(0);
+            Future<FileMetaData> lookup = callers.submit(() -> cache.getFileMetaData(0));
+            assertThat(inputFile.awaitFooterRead()).isTrue();
+            assertThat(context.readAheadBuffer().tryCharge(100)).isTrue();
+            footer.chargeTail(100);
+            assertThat(footer.leave(false)).as("returned by the read").isZero();
+
+            inputFile.releaseFooterRead();
+
+            assertThat(lookup.get(WAIT_SECONDS, TimeUnit.SECONDS).numRows()).isEqualTo(100);
+            assertThat(context.readAheadBuffer().held()).as("read-ahead held after the lookup").isZero();
+        }
+        finally {
+            inputFile.releaseFooterRead();
             cache.close();
             inputFile.close();
         }
@@ -262,17 +316,18 @@ class FileMetadataCacheTest {
         }
     }
 
-    /// A file whose bytes are in memory is read where its load's parse runs: a read on a thread of
+    /// A file whose bytes are in memory is read where its parse runs: a read on a thread of
     /// its own would only move a slice of the mapping to another thread and back.
     @Test
-    void aClaimedLoadOfAFileInMemoryReadsInPlace() throws Exception {
+    void aFooterOfAFileInMemoryIsReadInPlace() throws Exception {
         InputFile inputFile = InputFile.of(Paths.get(LATER_FILE));
         FileMetadataCache cache = cache(inputFile, Runnable::run);
 
         try {
-            FileMetadataCache.ClaimedLoad load = cache.claim(0).load();
-            assertThat(load.readsInPlace()).isTrue();
-            assertThat(load.parse().metaData().numRows()).isEqualTo(100);
+            FileMetadataCache.Footer footer = cache.want(0);
+            assertThat(footer.next()).isEqualTo(Next.Step.PARSE);
+            footer.load();
+            assertThat(loaded(footer).numRows()).isEqualTo(100);
         }
         finally {
             cache.close();
@@ -300,18 +355,19 @@ class FileMetadataCacheTest {
         FileMetadataCache cache = new FileMetadataCache(List.of(inputFile), context);
 
         try {
-            FileMetadataCache.ClaimedLoad load = cache.claim(0).load();
-            assertThat(load.readsInPlace()).isFalse();
+            FileMetadataCache.Footer wanted = cache.want(0);
+            assertThat(wanted.next()).isEqualTo(Next.Step.READ);
             Thread reader = Thread.ofVirtual().start(() -> {
                 try {
-                    load.read();
+                    wanted.read();
                 }
                 catch (IOException e) {
                     throw new UncheckedIOException(e);
                 }
             });
             reader.join();
-            assertThat(load.parse().metaData().numRows()).isEqualTo(100);
+            wanted.load();
+            assertThat(loaded(wanted).numRows()).isEqualTo(100);
             assertThat(callers).singleElement().satisfies(caller -> assertThat(caller.isVirtual()).isTrue());
         }
         finally {
@@ -336,6 +392,22 @@ class FileMetadataCacheTest {
         cache.close();
         assertThat(inputFile.closeCount()).isZero();
         inputFile.close();
+    }
+
+    /// A footer a read has read and not parsed has no job running that the close could wait for.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void closeDoesNotWaitForAFooterReadAndNotParsed() throws Exception {
+        LatchInputFile inputFile = LatchInputFile.unblocked(LATER_FILE);
+        FileMetadataCache cache = cache(inputFile, Runnable::run);
+
+        try {
+            assertThat(cache.want(0).read()).isTrue();
+        }
+        finally {
+            cache.close();
+            inputFile.close();
+        }
     }
 
     @Test
