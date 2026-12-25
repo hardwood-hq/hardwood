@@ -31,9 +31,12 @@ A file's `InputFile.name()`, which messages and logs show, is its URL without th
 
 ## Requests
 
-A file is read with `GET` requests carrying a `Range` header. Opening it fetches the last 256 KiB, or the whole file if it is smaller, and takes the file's length from the response. Some servers refuse that range with HTTP 416 when the file is smaller; opening such a file takes a second request, for the file's whole length. The [S3 footer pre-fetch](s3.md#footer-pre-fetch) describes this window, what the response must contain, and how a file replaced since the open is detected, which are the same for HTTP. Every later read must be answered with HTTP 206 and a `Content-Range` header that names the bytes asked for; a server that leaves the header out, sends other bytes, or ignores the `Range` header and answers HTTP 200 makes the read fail. The ranges a read fetches are the ones listed under [S3 I/O behavior](s3.md#io-behavior).
+A file is read with `GET` requests carrying a `Range` header, by the same rules as an S3 object:
 
-A range read whose connection fails is retried for the bytes not yet received; for a file without a strong `ETag` the retry reads the whole range again. When the retry budget is exhausted, the read fails; [Error Handling](error-handling.md) describes how failures are reported.
+- [Footer pre-fetch](s3.md#footer-pre-fetch): the request that opens a file. A server that refuses its range with HTTP 416 for a small file costs a second request.
+- [I/O behavior](s3.md#io-behavior): the ranges a read fetches.
+- [Range requests and retries](s3.md#range-requests-and-retries): what a response must contain, and what is retried.
+- [Object identity](s3.md#object-identity): how a file replaced since the open is detected.
 
 When a presigned URL passed to `inputFile(...)` expires during a read, the next range request fails and the read cannot be resumed; open the file again with a newly signed URL.
 

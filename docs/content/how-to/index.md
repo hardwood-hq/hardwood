@@ -28,6 +28,7 @@
 - [**Write Column by Column**](write-column-by-column.md): `ColumnWriter`, typed arrays, nulls, per-layer offsets.
 - [**Handle Write Failures**](write-failures.md): what `close()` does after a failed write, and `abort()`.
 - [**Inspect File Metadata**](metadata.md): file metadata, row groups, column chunks, schema introspection.
+- [**Reuse Parsed Footers**](reuse-footers.md): `MetadataSource` for processes that open the same files repeatedly.
 - [**Verify a Release**](verify-a-release.md): signatures and a byte-for-byte rebuild of the Maven Central artifacts, checksums and build provenance of the CLI.
 
 !!! example "Runnable examples"

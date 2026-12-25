@@ -112,35 +112,22 @@ Decimals are always plain strings: `0.0000001`, never `1E-7`.
 
 Nested values are native JSON: a struct is an object, a list or repeated field
 an array, and a map an object keyed by each map key's text, or the array of its keys where
-`--columns` selects only the keys (`m.key_value.key`). Values inside them
-follow the same rules as top-level fields. CSV has no nested structure, so a
-list, repeated field, map, or Variant in a CSV cell is the same JSON as text.
-A `FILE` group converts as a struct of its stored children (`uri`, `offset`,
-`size`, `content_type`, `checksum`, `inline`): a JSON object, or one CSV column
-per child such as `photo.uri`.
+`--columns` selects only the keys (`m.key_value.key`). CSV writes a struct as one column per
+leaf field, named by its path, such as `address.city`; in a CSV cell, a list, repeated field, map or
+Variant is the same JSON as text. A `FILE` group converts as the struct of its stored children.
 
-Finite floating-point values are JSON numbers. `NaN`, `Infinity`, and
-`-Infinity` are JSON strings, because JSON has no non-finite number values.
-This holds for floating-point values inside Variant columns too.
+`NaN`, `Infinity` and `-Infinity` are JSON strings, because JSON has no non-finite number values.
 
 String values are written verbatim, control characters included: JSON escapes
 them, and CSV quotes a field that holds a line feed or a carriage return.
 
 Unsigned integers are JSON numbers, including values above the signed 64-bit
-range such as `18446744073709551615`. A JSON parser that represents numbers as
-IEEE 754 doubles (most JavaScript ones do) reads such a value at reduced
-precision; a parser with a big-integer mode reads it exactly.
+range such as `18446744073709551615`, which a parser that reads numbers as IEEE 754 doubles
+reads at reduced precision.
 
-A null is `null` in JSON. In CSV it is an empty field, which an empty string
-value also produces, so the two read the same. Pass `--null-string VALUE` to
-write something else for a null; the CSV quoting rules apply to that value like
-any other. `--null-string` is a CSV option; combining it with `--format json`
-is an error.
-
-`--null-string` covers whole fields and flattened struct leaves. A null nested
-inside a rendered list, map, or struct cell is the text `null` in that cell. A
-Variant holding the Variant null is the text `null` too: that is a value the
-column carries, not an absent one.
+A null is `null` in JSON. In CSV it is an empty field, as an empty string is. `--null-string VALUE`
+writes `VALUE` instead, for CSV only. It covers whole fields and flattened struct leaves; a null
+inside a rendered list, map or struct cell, and the Variant null, are the text `null`.
 
 ## Failures part-way through a read
 
@@ -172,30 +159,18 @@ Every command spells a value of a given logical type the same way:
 
 `INT96` min/max statistics render as timestamps too.
 
-`print` and `dive` render nested and Variant values in one unquoted display
-grammar: structs and maps as `{ a : 1 }`, a map whose keys alone are selected as
-`{ a, b }`, lists as `[1, 2]`, Variant objects
-and arrays in the same shape. A `FILE` group renders as the struct of its stored
-children, including a value that is not a valid reference. `convert` follows
+`print` and `dive` render structs and maps as `{ a : 1 }`, a map whose keys alone are selected as
+`{ a, b }`, and lists as `[1, 2]`; Variant objects and arrays take the same shape. `convert` follows
 [Convert output](#convert-output).
 
-In `print`, `dive`, `inspect` and `info`, a control character in a string
-value or a key-value metadata key renders as `·`, and a value or key made
-entirely of control characters as `0x`-prefixed hex of its UTF-8 bytes.
+Outside `convert`, a control character in a string value or a metadata key renders as `·`, and a value or
+key made entirely of control characters as `0x`-prefixed hex.
 
-A min/max statistic or dictionary entry that does not decode as its type
-renders in its stored form: bytes whose length does not match the type as
-`0x`-prefixed hex, a `TIME` outside a day or an `INT(8)` / `INT(16)` outside its
-bit width as its stored integer. A malformed `UUID`, `INTERVAL` or `INT96` value
-in a row makes `print` and `convert` fail.
-
-A row value its annotation does not admit, a `TIME` outside a day or an `INT(8)` /
-`INT(16)` outside its bit width, renders in `print` and `dive` as a marker naming the
-stored value and the reason, such as `<300: outside INT_8 range>` or
-`<86400000: outside a day>`; an unsigned `INT` shows its unsigned value. A shredded
-`VARIANT` whose `INT(8)` / `INT(16)` value lies outside its bit width renders as
-`<variant: 300 outside INT_8 range>`. The rest of the row renders as usual. `convert` fails on such a value, naming the file and the
-column.
+A value its annotation does not admit, such as a `TIME` outside a day or an `INT(8)` outside its bit
+width, renders in `print` and `dive` as a marker naming the stored value and the reason, for example
+`<300: outside INT_8 range>`. `convert` fails on such a value, and `print` and `convert` fail on a
+malformed `UUID`, `INTERVAL` or `INT96` value. A min/max statistic or dictionary entry that does not decode
+as its type renders in its stored form.
 
 ## Schema output formats
 
@@ -203,12 +178,11 @@ column.
 `-F AVRO` and `-F PROTO` render it as an Avro schema or a Protobuf message
 definition instead.
 
-Names outside `[A-Za-z_][A-Za-z0-9_]*` are rewritten in both formats by the
-rules in [Avro names](../how-to/avro.md#avro-names), including the `_2`, `_3`, …
-suffix for names that collide within one record or message.
+Names outside `[A-Za-z_][A-Za-z0-9_]*`, and names that collide within one record or message, are
+rewritten by the rules in [Avro names](../how-to/avro.md#avro-names).
 
-A rewritten name keeps its Parquet name in the output, as a `doc` attribute
-in Avro:
+A name with replaced characters keeps its Parquet name in the output, as a `doc` attribute in Avro. A
+name that only gained a `_2`, `_3`, … suffix carries no such note.
 
 ```json
 { "name": "total__usd_", "doc": "Parquet name: total (usd)", "type": "double" }
@@ -221,39 +195,18 @@ and as a comment in Protobuf:
 optional double total__usd_ = 1;
 ```
 
-Lists and maps keep the element and value types of the Parquet schema in
-both formats. Positions where the target grammar cannot express
-nullability or nesting directly are wrapped: an optional list element or
-map value is a `["null", T]` union in Avro and a single-field wrapper
-message in Protobuf; a list inside a list, a list inside a map value, a map inside
-a list, and a map inside a map value become wrapper messages in Protobuf. A map whose
-`key_value` group carries no value renders with bare `null` values in
-Avro and an empty value message in Protobuf.
+Where the target format cannot express the Parquet schema directly:
 
-A repeated field outside a list or map, such as `repeated int32 ids` or a
-repeated group, is a list of its own elements: a non-nullable Avro `array`
-of the element type, and a `repeated` field in Protobuf. A repeated group
-that holds a map renders as an array of maps in Avro and as a repeated
-wrapper message in Protobuf.
+| Parquet | Avro | Protobuf |
+|---|---|---|
+| Optional list element or map value | `["null", T]` union | single-field wrapper message |
+| List or map nested in a list or map value | nested `array` / `map` | wrapper message |
+| Repeated field outside a list or map | `array` | `repeated` field |
+| `FIXED_LEN_BYTE_ARRAY(n)`, `INT96`, `INTERVAL`, `FLOAT16` | named `fixed` type of the same size | `bytes` |
+| `UUID` | named `fixed` type | `string` |
 
-Fixed-width columns keep their physical size: `fixed_len_byte_array(n)`
-and `int96` become named Avro `fixed` types of `n` and 12 bytes, and the
-`interval` and `float16` logical types map to shared 12- and 2-byte
-`fixed` types defined once per schema. Protobuf has no fixed-width scalar,
-so fixed-width values render as `bytes`, except UUID-annotated fixed arrays,
-which render as `string`; `int96` renders as `bytes` to keep all twelve bytes.
-
-Named types in Avro — records and fixed types — are unique by full name.
-Each carries a namespace derived from its position, so two records with
-the same Parquet name under different parents stay distinct:
-`Schema.Home.Address` and `Schema.Work.Address`. Candidates that still
-collide within one namespace get a `_2`, `_3`, … suffix on the *type*
-name; field names keep their own suffixes independently, so a field may
-read `address_2` while its type reads `Address_2`. A list or map field
-names a namespace for its own nested types, so it competes for that name
-with the record types declared beside it. The same
-uniqueness rule covers Protobuf message declarations, including the
-synthesized wrapper messages.
+Named types in Avro carry a namespace derived from their position, so two records of the same name under
+different parents stay distinct: `Schema.Home.Address` and `Schema.Work.Address`.
 
 ## Key-value metadata
 
@@ -280,19 +233,13 @@ entry has no value.
 
 ## Counts
 
-Every command and every `dive` screen groups the digits of a count or a row index in threes with a comma: `1,048,576`. The `rowIndex` column of `hardwood print --row-index` is data rather than a figure about the file, and prints plain digits like the values beside it. A script that parses a count removes the commas first.
+Counts and row indexes are grouped in threes with a comma: `1,048,576`. Remove the commas before parsing one. The `rowIndex` column of `hardwood print --row-index` prints plain digits.
 
 ## Absent values
 
-Every command and every `dive` screen renders a quantity the file does not carry
-as `—`. A column's `# Pages` without a page index, a page's `Min` and `Max`
-without statistics, a `Compression` with no uncompressed size to divide by, a
-key/value entry with no value: all read the same way, on both surfaces.
-
-`0 B`, `0`, and `""` are values the writer recorded; `—` says it recorded none.
-A `—` quantity could have been written and was not; rewriting the file with
-statistics or a page index fills it in. A quantity that cannot exist for the
-row at hand reads `N/A` instead: an index page has no data encoding.
+A quantity the file does not carry renders as `—`, such as a page's `Min` and `Max` without
+statistics. `0 B`, `0` and `""` are values the writer recorded. A quantity that cannot exist for the row
+reads `N/A`.
 
 A script reading these tables should match `—` (U+2014 EM DASH) to detect an
 absent cell:
@@ -304,12 +251,9 @@ hardwood inspect columns -f data.parquet | awk -F'|' '$11 ~ /—/ {print $3}'
 
 ## Contradicted offset index
 
-`inspect pages`, `inspect columns` and the `dive` screens that use an offset
-index (**Offset index**, **Pages**, **Column chunk detail** and
-**Column-across-row-groups**) show it as the file stores it, including one that
-a read fails on because it contradicts its column chunk or row group. The
-message the read fails with follows on a line marked `⚠`, under the table in
-the commands and above the table or at the end of the facts in `dive`:
+`inspect pages`, `inspect columns` and `dive` show an offset index as the file stores it, including one
+that contradicts its column chunk or row group and so makes a read fail. A line marked `⚠` then carries
+the message the read fails with:
 
 ```
 ⚠ RG #0  Malformed Parquet metadata: OffsetIndex page 0 has a first_row_index of 1, not 0
@@ -317,16 +261,10 @@ the commands and above the table or at the end of the facts in `dive`:
 
 ## Binary values
 
-A `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` column with no logical-type annotation
-carries bytes the schema gives no interpretation for: text from a writer that
-omitted the `STRING` annotation, or an opaque payload such as WKB geometry, a
-Protobuf message or a hash. Every command decides from the bytes themselves:
-well-formed UTF-8 with no control characters prints as text unless it starts
-with `0x`; anything else prints as `0x`-prefixed lowercase hex, so a `0x…`
-value always means bytes. The same rule applies to values,
-dictionary entries and min/max statistics alike, to `BSON`, `GEOMETRY` and
-`GEOGRAPHY` columns, and to a byte-backed logical type whose payload length
-rules out its own decoder.
+A binary column without a logical type can hold text or arbitrary bytes. Every command decides per value:
+well-formed UTF-8 without control characters prints as text unless it starts with `0x`, and anything else
+as `0x`-prefixed lowercase hex. The rule covers values, dictionary entries and min/max statistics, and
+applies to `BSON`, `GEOMETRY` and `GEOGRAPHY` columns as well.
 
 Each table column holds 50 cells, and a value wider than that is cut with a
 trailing `…`. `print`, `inspect dictionary` and `inspect pages` take `-w N` for
@@ -419,13 +357,9 @@ hardwood dive -f data.parquet
 | `?` | Toggle help overlay |
 | `q` / `Ctrl-C` | Quit |
 
-The keybar at the bottom of every screen lists the keys that
-apply in the current context; the menus above list every key.
+The keybar at the bottom of every screen lists the keys that apply in the current context.
 
 ### Screens
-
-Every screen shares a four-region layout: a top bar with file identity, a
-breadcrumb showing the navigation stack, the active screen body, and a keybar:
 
 <figure markdown="span">[![Overview screen](../assets/cli/01-landing-overview.svg){ width="720" }](../assets/cli/01-landing-overview.svg)<figcaption>Overview</figcaption></figure>
 
@@ -433,31 +367,13 @@ breadcrumb showing the navigation stack, the active screen body, and a keybar:
 **Column chunk detail**, whose drill menu opens **Pages**, **Column index**, **Offset index**
 and **Dictionary**. **Schema**, **Footer & indexes** and **Data preview** open from Overview too.
 
-- **Overview** — file summary and key/value metadata, with Spark JSON schemas pretty-printed and
-  Arrow IPC schemas decoded to a hex dump
-- **Schema** — expandable tree of groups and leaves, navigated with `→` / `←`; a file whose schema carries field ids shows them in a `Field id` column
-- **Row groups** — `:` jumps to a row group by number, `d` opens the Data preview at the selected group's first row
-- **Row group detail** — `d` opens the Data preview at this row group's first row
-- **Column chunks** — the chunks of one row group in column order, with type, codec, compressed size and
-  dictionary flag
-- **Column chunk detail** — facts pane grouped into Identity, Storage, Content and Layout, whose
-  cursor passes over the group headings, plus drill menu. Under Storage, `Encoding` lists each
-  encoding the data pages use, with its page count and share when the writer recorded
-  `encoding_stats`, and `Dictionary` gives the dictionary's entry count against the column's values; `l` adds the repetition and definition level histograms, each level named after
-  the schema node it belongs to
-- **Pages** — `Enter` opens the full page header, including inline statistics when the chunk
-  has no column index
-- **Column index**
-- **Offset index**
-- **Footer & indexes** — file size, footer offset, encoding and codec histograms, page-index
-  coverage and aggregate byte breakdowns; drills into a file-wide list of every chunk's column
-  index, offset index, or dictionary region
-- **Column-across-row-groups** — `Enter` on a Schema leaf: one row per row group with that
-  column's sizes (including unencoded size), encodings and stats; drills into the chunk detail
-- **Dictionary** — `Enter` shows the full value of an entry; `/` inline search
-- **Data preview** — row values via `RowReader`, with a `#` column giving each row's position in the file, counted from 0; `←/→` scrolls the visible column window,
-  `PgDn/PgUp` flips pages; `:` jumps to a row by number; `Enter` opens a per-row modal, where the cursor stops on every line and
-  `Enter` expands the field under it when its full value is not on screen
+- **Overview**: file summary and key-value metadata, with Spark JSON schemas pretty-printed
+- **Schema**: expandable tree of groups and leaves; `Enter` on a leaf opens **Column-across-row-groups**, one row per row group with the column's sizes, encodings and statistics
+- **Row groups**, **Row group detail**, **Column chunks**: sizes, codecs and dictionary flags, from the file down to one chunk
+- **Column chunk detail**: the chunk's facts, including the page count per encoding and the size of its dictionary
+- **Pages**, **Column index**, **Offset index**, **Dictionary**: the structures of one chunk; `Enter` opens a full page header or dictionary entry
+- **Footer & indexes**: file size, combined size of footer and indexes, encoding and codec histograms, page-index coverage, and file-wide lists of every chunk's indexes and dictionary
+- **Data preview**: row values, with a `#` column giving each row's position in the file; `←` / `→` scrolls the columns, and `Enter` opens the row
 
 <figure markdown="span">[![Dictionary screen with inline search](../assets/cli/05-dict-search.svg){ width="720" }](../assets/cli/05-dict-search.svg)<figcaption>Dictionary with <code>/</code> inline search</figcaption></figure>
 
@@ -465,18 +381,11 @@ and **Dictionary**. **Schema**, **Footer & indexes** and **Data preview** open f
 
 ### When a file will not read
 
-Any screen that reads from the file shows a **Read failed** overlay in place of
-itself when the read does not come back. The session stays up: `Esc` leaves the
-screen, and the keys that move between pages, chunks or rows still work, so a
-damaged region can be stepped over rather than backed out of.
+When a read fails, the screen shows a **Read failed** overlay in its place. `Esc` leaves the
+screen, and the keys that move between pages, chunks or rows still work, so you can step over a
+damaged region.
 
-A message longer than the box scrolls first: while there is more of it below,
-`↑/↓`, `PgUp/PgDn` and `g/G` move the message rather than the screen under it,
-and reach the screen again once it is at its end. The hint row along the bottom
-of the box says which of them are doing that.
-
-The overlay carries the reader's own message, which names the file, the row
-group and the column the screen was reading:
+The overlay names the file, the row group and the column the screen was reading:
 
 ```
 ╭ Read failed ─────────────────────────────────────────────╮
@@ -489,18 +398,13 @@ group and the column the screen was reading:
 
 ### Inline search
 
-The **Schema**, **Column index**, and **Dictionary** screens support inline
-search. Press `/` to enter search-edit mode:
+Press `/` on one of these screens to filter it as you type:
 
-- **Schema** — filters leaf columns whose field path contains the query.
-  While the filter is active, the tree collapses to a flat list of matches.
-- **Column index** — filters pages whose formatted min or max value
-  contains the query.
-- **Dictionary** — filters entries whose value contains the query.
+- **Schema**: leaf columns whose field path contains the query, as a flat list
+- **Column index**: pages whose formatted min or max value contains the query
+- **Dictionary**: entries whose value contains the query
 
-In all three cases: typed characters extend the filter; *Backspace* trims;
-*Esc* clears the filter and exits edit mode; *Enter* commits (keeps the
-filter applied but exits edit mode).
+While you type, *Esc* clears the filter. *Enter* keeps it and leaves the edit mode; press `/` again to change it.
 
 ## Reading Files from S3
 
@@ -511,37 +415,34 @@ hardwood schema -f s3://my-bucket/data.parquet
 hardwood print -n 10 -f s3://my-bucket/data.parquet
 ```
 
-The CLI resolves credentials through the AWS SDK's default credential chain (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` environment variables, profile files, container and instance metadata), which decides the order in which those sources are tried. SSO and web-identity profiles are not supported. See [Read from S3](../how-to/s3.md#credentials) for the credential options available to the library.
+Credentials come from the AWS SDK's default credential chain: environment variables, profile files, and container and instance metadata. SSO and web-identity profiles are not supported.
 
-When no credential source is configured, the CLI sends unsigned requests, which read buckets that allow public access. A source counts as configured when any of these is set: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_PROFILE` or the `aws.profile` system property, or credentials in the `default` profile of the config or credentials file (located as described below for the region). Credentials from instance metadata are used when present; outside EC2, `AWS_EC2_METADATA_DISABLED=true` skips the instance metadata lookup. A configured source that yields no credentials makes the command fail with an error.
+When no credential source is configured, the CLI sends unsigned requests, which read buckets that allow public access. A configured source that yields no credentials makes the command fail with an error; setting `AWS_PROFILE`, `aws.profile` or any of the credential environment variables configures one, as do credentials in the `default` profile. Outside EC2, `AWS_EC2_METADATA_DISABLED=true` skips the instance metadata lookup.
 
 ```shell
 AWS_REGION=us-west-2 hardwood info -f s3://public-bucket/data.parquet
 ```
 
-The region is the first of these that is set: the `aws.region` system property, `AWS_REGION`, `AWS_DEFAULT_REGION`, and the `region` of the selected profile. Instance metadata is not queried for it. The profile is the one named by `aws.profile`, else `AWS_PROFILE`, else `default`. Profiles are read from `~/.aws/config` and `~/.aws/credentials`, or from the files that `aws.configFile` / `AWS_CONFIG_FILE` and `aws.sharedCredentialsFile` / `AWS_SHARED_CREDENTIALS_FILE` name; each system property takes precedence over its environment variable. Where both files set a property of the profile, the credentials file's value is used.
+Region and endpoint are read from the AWS SDK's settings. System properties come first, then environment variables, then the profile:
 
-The endpoint is the first of these that is set:
+| Setting | System property | Environment variable | Profile |
+|---|---|---|---|
+| Region | `aws.region` | `AWS_REGION`, `AWS_DEFAULT_REGION` | `region` |
+| Endpoint for S3 | `aws.endpointUrlS3` | `AWS_ENDPOINT_URL_S3` | `endpoint_url` under `s3`, in the profile's `services` section, else in the profile itself |
+| Endpoint for all services | `aws.endpointUrl` | `AWS_ENDPOINT_URL` | `endpoint_url` |
+| Ignore configured endpoints | `aws.ignoreConfiguredEndpointUrls` | `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` | `ignore_configured_endpoint_urls` |
+| Profile | `aws.profile` | `AWS_PROFILE` | `default` if unset |
+| Profile files | `aws.configFile`, `aws.sharedCredentialsFile` | `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE` | `~/.aws/config` and `~/.aws/credentials` if unset |
 
-1. the `aws.endpointUrlS3` system property
-2. the `aws.endpointUrl` system property
-3. `AWS_ENDPOINT_URL_S3`
-4. `AWS_ENDPOINT_URL`
-5. `endpoint_url` under `s3` in the `[services <name>]` section that the selected profile names with `services = <name>`
-6. `endpoint_url` under `s3` in the selected profile
-7. `endpoint_url` in the selected profile
+Within each of these, the endpoint for S3 comes before the one for all services, so `aws.endpointUrl` comes before `AWS_ENDPOINT_URL_S3`. Ignoring configured endpoints (`true`) turns off all of them. Where both profile files set a property, the credentials file's value is used. The region is not looked up in instance metadata.
 
-None of these is used when `ignore_configured_endpoint_urls` is `true`. That setting is the first of the `aws.ignoreConfiguredEndpointUrls` system property, `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` and `ignore_configured_endpoint_urls` in the selected profile, and must be `true` or `false`.
-
-The endpoint must be an `http` or `https` URL with a valid host name. With an endpoint and no region, requests are signed for the region `auto`; with neither, the command fails.
+With an endpoint and no region, requests are signed for the region `auto`; with neither, the command fails.
 
 ```ini
 [profile r2]
 region = auto
 endpoint_url = https://<account-id>.r2.cloudflarestorage.com
 ```
-
-For region, endpoint and `ignore_configured_endpoint_urls`, a blank value counts as unset. A profile file that cannot be parsed makes the command fail with the parse error when the region or the endpoint is looked up in it.
 
 The CLI additionally reads this environment variable:
 

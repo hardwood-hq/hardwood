@@ -46,6 +46,7 @@ nav:
     - Write Column by Column: how-to/write-column-by-column.md
     - Handle Write Failures: how-to/write-failures.md
     - Inspect File Metadata: how-to/metadata.md
+    - Reuse Parsed Footers: how-to/reuse-footers.md
     - Verify a Release: how-to/verify-a-release.md
   - Concepts:
     - How a Parquet File Is Laid Out: concepts/parquet-layout.md

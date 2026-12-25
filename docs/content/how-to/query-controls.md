@@ -12,7 +12,7 @@
 # Filter, Project, Limit, and Split
 
 !!! example "Try it yourself"
-    Want to run it or explore the capabilities yourself? The [**Query Controls**](https://github.com/hardwood-hq/hardwood-examples/tree/main/query-controls) example filters, projects, limits, paginates, and splits a read by byte range.
+    The [**Query Controls**](https://github.com/hardwood-hq/hardwood-examples/tree/main/query-controls) example filters, projects, limits, paginates, and splits a read by byte range.
 
 ## Predicate Pushdown (Filter)
 

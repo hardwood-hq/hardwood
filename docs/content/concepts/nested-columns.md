@@ -18,7 +18,6 @@ model** is how `ColumnReader` expresses that structure without boxing or per-row
 worked code against it, see [Read Column by Column](../how-to/column-reader.md).
 
 !!! example "Try it yourself"
-    Want to run it or explore the capabilities yourself?
     [**Layer Model**](https://github.com/hardwood-hq/hardwood-examples/tree/main/layer-model) counts list
     and map items from offsets without materializing rows, and
     [**Nested Data**](https://github.com/hardwood-hq/hardwood-examples/tree/main/nested-data) reads the

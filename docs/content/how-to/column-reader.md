@@ -17,7 +17,7 @@ The `ColumnReader` provides batch-oriented columnar access with typed primitive 
     `ColumnReader`, `ColumnReaders`, their builders and the `columnReader(...)` / `columnReaders(...)` methods of `ParquetFileReader` are annotated `@Experimental`: the shape of the batch accessors and layer representation may change in future releases without prior deprecation. See [Experimental API](../reference/compatibility.md#experimental-api).
 
 !!! example "Try it yourself"
-    Want to run it or explore the capabilities yourself? [**Column Analytics**](https://github.com/hardwood-hq/hardwood-examples/tree/main/column-analytics) aggregates a column batch by batch, [**Layer Model**](https://github.com/hardwood-hq/hardwood-examples/tree/main/layer-model) reads nested columns from offsets, and [**Concurrent Column Consumer**](https://github.com/hardwood-hq/hardwood-examples/tree/main/concurrent-column-consumer) fans batch arrays across a thread pool.
+    [**Column Analytics**](https://github.com/hardwood-hq/hardwood-examples/tree/main/column-analytics) aggregates a column batch by batch, [**Layer Model**](https://github.com/hardwood-hq/hardwood-examples/tree/main/layer-model) reads nested columns from offsets, and [**Concurrent Column Consumer**](https://github.com/hardwood-hq/hardwood-examples/tree/main/concurrent-column-consumer) fans batch arrays across a thread pool.
 
 ### Reading a Single Column
 

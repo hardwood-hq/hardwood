@@ -15,7 +15,7 @@ When processing multiple Parquet files, use the `Hardwood` class to share a thre
 `hardwood.openAll(files)`, called on a `Hardwood` instance with a `List<InputFile>`, returns a `ParquetFileReader` over many files. Read it through `rowReader()` and `columnReaders(projection)`, as a single file. `columnReader(String)` and `columnReader(int)` read a single file only and fail on a multi-file reader; take one column through `columnReaders(ColumnProjection.columns(name))`. A `RowGroupPredicate` filter names byte ranges of one file and is rejected the same way.
 
 !!! example "Try it yourself"
-    Want to run it or explore the capabilities yourself? [**Multi-File**](https://github.com/hardwood-hq/hardwood-examples/tree/main/multi-file) reads three months of data as one dataset, and [**Byte Buffer Source**](https://github.com/hardwood-hq/hardwood-examples/tree/main/byte-buffer-source) reads several in-memory `ByteBuffer`s as one dataset.
+    [**Multi-File**](https://github.com/hardwood-hq/hardwood-examples/tree/main/multi-file) reads three months of data as one dataset, and [**Byte Buffer Source**](https://github.com/hardwood-hq/hardwood-examples/tree/main/byte-buffer-source) reads several in-memory `ByteBuffer`s as one dataset.
 
 ```java
 import dev.hardwood.Hardwood;
@@ -58,6 +58,8 @@ surfaces from the reading loop, after every row of the files before it and befor
 file is returned. Other columns are not
 checked, so files may carry extra columns or omit unused ones. With no explicit projection, every
 column of the first file is projected and therefore required.
+
+Do not modify an input file while a reader over it is open.
 
 By default, `Hardwood.create()` sizes the thread pool to the number of available processors. To control the decode parallelism, create a `HardwoodContext` of the desired size and pass it to `Hardwood.create(HardwoodContext)`:
 
