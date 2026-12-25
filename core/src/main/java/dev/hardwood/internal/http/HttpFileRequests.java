@@ -126,19 +126,19 @@ public final class HttpFileRequests implements HttpFetcher.Requests {
     /// Sends the range request to the URL the open's redirects ended at. When that URL is not
     /// the file's own and answers `401`, `403` or `410`, as a signed URL a redirect handed out
     /// does once it expires, the redirects are followed again from the file's URL, once. The
-    /// range request carries the same `If-Match`, so the bytes stay those of the version the
+    /// range is asked for in the same `version`, so the bytes stay those of the version the
     /// open observed.
     @Override
-    public HttpResponse<RangeBody> getRange(long offset, int length, String ifMatch) throws IOException {
+    public HttpResponse<RangeBody> getRange(long offset, int length, FileVersion version) throws IOException {
         URI current = target;
         if (current == null) {
             throw new IllegalStateException("File not opened: " + name);
         }
-        HttpResponse<RangeBody> response = client.getRange(request(current), offset, length, ifMatch, name);
+        HttpResponse<RangeBody> response = client.getRange(request(current), offset, length, version, name);
         if (current.equals(uri) || !isExpiry(response.statusCode())) {
             return response;
         }
-        return follow(to -> client.getRange(request(to), offset, length, ifMatch, name),
+        return follow(to -> client.getRange(request(to), offset, length, version, name),
                 "Failed to read range [" + offset + ", " + (offset + length) + ") from " + name);
     }
 

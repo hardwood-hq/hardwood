@@ -13,6 +13,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -125,10 +126,23 @@ class S3FetcherObjectChangeTest {
 
     @Test
     void objectReplacedMidReadFailsRead() throws IOException {
+        assertReplacedMidReadFails("HTTP 412 for If-Match \"v1\"");
+    }
+
+    /// A weak entity tag cannot be sent as `If-Match`, so the endpoint answers with the new version.
+    @Test
+    void objectWithWeakEtagReplacedMidReadFailsRead() throws IOException {
+        etag = "W/\"v1\"";
+
+        assertReplacedMidReadFails("ETag \"v2\" instead of W/\"v1\"");
+    }
+
+    private void assertReplacedMidReadFails(String answer) throws IOException {
         S3InputFile file = source.inputFile(URI);
         file.open();
         byte[] replaced = object.clone();
-        replaced[4] ^= 1;
+        // The last byte before the footer: a value, so the new version decodes without an error
+        replaced[177] ^= 1;
         object = replaced;
         etag = "\"v2\"";
 
@@ -142,7 +156,23 @@ class S3FetcherObjectChangeTest {
         })
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("[" + URI + "] Failed to read range [178, 714) from " + URI
-                        + ": the file changed since it was opened (HTTP 412 for If-Match \"v1\")");
+                        + ": the file changed since it was opened (" + answer + ")");
+    }
+
+    @Test
+    void objectWithoutEtagReplacedByOneOfAnotherLengthFailsRangeRead() throws IOException {
+        etag = null;
+        try (S3InputFile file = source.inputFile(URI)) {
+            file.open();
+            int length = object.length;
+            object = Arrays.copyOf(object, length + 1);
+
+            assertThatThrownBy(() -> file.readRange(4, 100))
+                    .isInstanceOf(ParquetReadException.class)
+                    .hasMessage("Failed to read range [4, 104) from " + URI
+                            + ": the file changed since it was opened (length " + (length + 1) + " instead of "
+                            + length + ")");
+        }
     }
 
     @Test
@@ -164,9 +194,13 @@ class S3FetcherObjectChangeTest {
             file.readRange(4, 100);
 
             assertThat(file.identity()).contains("W/\"v1\"");
+
+            // As Apache httpd sends it once the object is a second old
+            etag = "\"v1\"";
+            assertThat(file.readRange(4, 100).remaining()).isEqualTo(100);
         }
 
-        assertThat(ifMatches).containsExactly("null", "null");
+        assertThat(ifMatches).containsExactly("null", "null", "null");
     }
 
     @Test

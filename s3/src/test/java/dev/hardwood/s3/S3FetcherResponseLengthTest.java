@@ -26,11 +26,14 @@ import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import dev.hardwood.internal.http.HttpFetcher;
+import dev.hardwood.internal.reader.fetch.TailedInputFile;
 import dev.hardwood.s3.internal.S3Api;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,7 +42,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// Checks that [S3Fetcher] returns a range body of exactly the requested length, rejects a
 /// shorter or longer one, and reuses connections across range reads, against a local endpoint
 /// that answers a range with `extra` bytes more than it asked for (fewer, when negative) and
-/// records the client port of every request.
+/// records the client port of every request. Its `Content-Range` names the range asked for, or
+/// is [#contentRange] when that is set, with an empty one left out; a `206` whose
+/// `Content-Range` is not the range asked for is refused.
 class S3FetcherResponseLengthTest {
 
     private static final int OBJECT_SIZE = 4 * 1024 * 1024;
@@ -50,6 +55,7 @@ class S3FetcherResponseLengthTest {
     private final byte[] object = new byte[OBJECT_SIZE];
     private final Set<Integer> clientPorts = ConcurrentHashMap.newKeySet();
     private volatile int extra;
+    private volatile String contentRange;
     private HttpServer server;
     private HttpClient httpClient;
     private HttpFetcher fetcher;
@@ -82,17 +88,21 @@ class S3FetcherResponseLengthTest {
         clientPorts.add(exchange.getRemoteAddress().getPort());
         String range = exchange.getRequestHeaders().getFirst("Range").substring("bytes=".length());
         int from;
-        int to;
+        int askedTo;
         if (range.startsWith("-")) {
             from = OBJECT_SIZE - Integer.parseInt(range.substring(1));
-            to = OBJECT_SIZE - 1;
+            askedTo = OBJECT_SIZE - 1;
         }
         else {
             int dash = range.indexOf('-');
             from = Integer.parseInt(range.substring(0, dash));
-            to = Math.min(Integer.parseInt(range.substring(dash + 1)) + extra, OBJECT_SIZE - 1);
+            askedTo = Integer.parseInt(range.substring(dash + 1));
         }
-        exchange.getResponseHeaders().add("Content-Range", "bytes " + from + "-" + to + "/" + OBJECT_SIZE);
+        int to = Math.min(askedTo + extra, OBJECT_SIZE - 1);
+        String sent = contentRange != null ? contentRange : "bytes " + from + "-" + askedTo + "/" + OBJECT_SIZE;
+        if (!sent.isEmpty()) {
+            exchange.getResponseHeaders().add("Content-Range", sent);
+        }
         exchange.sendResponseHeaders(206, to - from + 1);
         try (OutputStream body = exchange.getResponseBody()) {
             body.write(object, from, to - from + 1);
@@ -159,5 +169,47 @@ class S3FetcherResponseLengthTest {
         assertThatThrownBy(() -> fetcher.readRange(1000, 100))
                 .isInstanceOf(IOException.class)
                 .hasMessage("Short read from s3://bucket/object.parquet: expected 100 bytes but received 99");
+    }
+
+    @Test
+    void rangeReadAcceptsRangeOfUnknownFileLength() throws IOException {
+        fetcher.open();
+        contentRange = "bytes 1000-1099/*";
+
+        assertThat(fetcher.readRange(1000, 100).get(99)).isEqualTo(object[1099]);
+    }
+
+    @Test
+    void rangeReadRejectsResponseWithoutContentRange() throws IOException {
+        fetcher.open();
+        contentRange = "";
+
+        assertThatThrownBy(() -> fetcher.readRange(1000, 100))
+                .isInstanceOf(IOException.class)
+                .hasMessage("Failed to read range [1000, 1100) from s3://bucket/object.parquet: HTTP 206 without"
+                        + " a Content-Range, expected bytes 1000-1099");
+    }
+
+    /// The start of the object in place of its end, and a length no object has.
+    @ParameterizedTest
+    @ValueSource(strings = { "bytes 0-7/4194304", "bytes 0-99/-1" })
+    void openRejectsRangeNotAtTheEnd(String sent) {
+        contentRange = sent;
+
+        assertThatThrownBy(fetcher::open)
+                .isInstanceOf(IOException.class)
+                .hasMessage("Failed to open s3://bucket/object.parquet: HTTP 206 with Content-Range " + sent
+                        + ", expected the end of the file");
+    }
+
+    @Test
+    void openRejectsBodyShorterThanItsRange() {
+        extra = -1;
+        int tail = TailedInputFile.tailBytes();
+
+        assertThatThrownBy(fetcher::open)
+                .isInstanceOf(IOException.class)
+                .hasMessage("Failed to open s3://bucket/object.parquet: HTTP 206 with Content-Range bytes "
+                        + (OBJECT_SIZE - tail) + "-4194303/4194304 and a body of " + (tail - 1) + " bytes");
     }
 }

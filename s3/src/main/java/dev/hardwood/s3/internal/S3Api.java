@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import dev.hardwood.internal.http.FileVersion;
 import dev.hardwood.internal.http.HttpRangeClient;
 import dev.hardwood.internal.http.IdleTimer;
 import dev.hardwood.internal.http.RangeBody;
@@ -82,12 +83,12 @@ public final class S3Api {
     }
 
     /// Sends a GET request for the `length` bytes at `offset` of an object; see
-    /// [HttpRangeClient#getRange(HttpRangeClient.GetRequest, long, int, String, String)].
+    /// [HttpRangeClient#getRange(HttpRangeClient.GetRequest, long, int, FileVersion, String)].
     ///
-    /// @param ifMatch the entity tag the object must have, or `null` for an unconditional request
+    /// @param version the version of the object its open observed
     public HttpResponse<RangeBody> getRange(String bucket, String key, long offset, int length,
-            String ifMatch) throws IOException {
-        return client.getRange(getRequest(bucket, key), offset, length, ifMatch, "s3://" + bucket + "/" + key);
+            FileVersion version) throws IOException {
+        return client.getRange(getRequest(bucket, key), offset, length, version, "s3://" + bucket + "/" + key);
     }
 
     private HttpRangeClient.GetRequest getRequest(String bucket, String key) {

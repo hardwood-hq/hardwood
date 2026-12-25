@@ -106,27 +106,27 @@ public final class HttpRangeClient {
     }
 
     /// Sends a `GET` for the `length` bytes at `offset` and receives the response body through a
-    /// [RangeBodyHandler]: a `206` body into a direct buffer of `length` bytes. With an `ifMatch`
-    /// entity tag, the request carries it as `If-Match`, and a server holding another version of
-    /// the file answers `412`.
+    /// [RangeBodyHandler]: a `206` body into a direct buffer of `length` bytes. When the open
+    /// observed a strong entity tag, the request carries it as `If-Match`, and a server holding
+    /// another version of the file answers `412`.
     ///
-    /// A body that fails midway, a stalled one included, is resumed: with `ifMatch`, the retry
+    /// A body that fails midway, a stalled one included, is resumed: with `If-Match`, the retry
     /// requests only the bytes after those received, which stay in the buffer; without it, the
     /// retry requests the whole range again.
     ///
-    /// @param ifMatch the entity tag the file must have, or `null` for an unconditional request
+    /// @param version the version of the file its open observed
     /// @param target  the file, as named in messages
     /// @throws IOException naming the range and the file once the budget is spent on network
     ///                     errors or requests that could not be built, with the last one as its
     ///                     cause
-    public HttpResponse<RangeBody> getRange(GetRequest request, long offset, int length, String ifMatch,
+    public HttpResponse<RangeBody> getRange(GetRequest request, long offset, int length, FileVersion version,
             String target) throws IOException {
-        RangeBodyHandler handler = new RangeBodyHandler(length, ifMatch);
+        RangeBodyHandler handler = new RangeBodyHandler(offset, length, version);
         long end = offset + length - 1;
         String description = "GET " + target + " range bytes=" + offset + "-" + end;
         try {
             return send(() -> request.build(description,
-                    rangeHeaders("bytes=" + (offset + handler.resumeAt()) + "-" + end, ifMatch)),
+                    rangeHeaders("bytes=" + (offset + handler.resumeAt()) + "-" + end, version.ifMatch())),
                     handler, description);
         }
         catch (InterruptedIOException e) {

@@ -32,9 +32,10 @@ import dev.hardwood.reader.ParquetReadException;
 /// whole tail takes it: the reader holds the tail from then on and releases it once it is done
 /// with the file, so the fetcher holds none for the file's lifetime.
 ///
-/// The `ETag` of the open response determines the file's identity. When it is a strong entity tag, every
-/// range request carries it as `If-Match`, and a read of a file that changed since it was opened
-/// fails rather than mixing bytes of two versions.
+/// The `ETag` of the open response determines the file's identity. When it is a strong entity tag,
+/// every range request carries it as `If-Match`. A read fails when the response shows that the
+/// file changed since it was opened, or that it holds other bytes than those asked for
+/// ([RangeBodyHandler]).
 ///
 /// Thread-safe once [#open()] has been called.
 public final class HttpFetcher implements InputFile {
@@ -55,10 +56,10 @@ public final class HttpFetcher implements InputFile {
         HttpResponse<RangeBody> getSuffix(int length) throws IOException;
 
         /// Sends a `GET` for the `length` bytes at `offset`; see
-        /// [HttpRangeClient#getRange(HttpRangeClient.GetRequest, long, int, String, String)].
-        HttpResponse<RangeBody> getRange(long offset, int length, String ifMatch) throws IOException;
+        /// [HttpRangeClient#getRange(HttpRangeClient.GetRequest, long, int, FileVersion, String)].
+        HttpResponse<RangeBody> getRange(long offset, int length, FileVersion version) throws IOException;
 
-        /// The file's identity, given the `ETag` of the open response, if any. By default the
+        /// The file's identity, given the `ETag` of the open response, if that is an entity tag. By default the
         /// `ETag` itself, for a backend whose entity tags differ between any two contents.
         default Optional<String> identity(Optional<String> etag) {
             return etag;
@@ -84,9 +85,8 @@ public final class HttpFetcher implements InputFile {
     private long tailCacheOffset;
     /// The file's identity, from the `ETag` of the response to the suffix-range `GET` in [#open()].
     private Optional<String> identity;
-    /// The `If-Match` every range request carries: the identity when it is a strong entity tag,
-    /// otherwise `null`. `If-Match` compares strongly, so a weak tag would never match.
-    private String ifMatch;
+    /// The version of the file [#open()] observed.
+    private FileVersion version;
     private final AtomicLong networkRequestCount = new AtomicLong();
     private final AtomicLong networkBytesFetched = new AtomicLong();
 
@@ -122,14 +122,15 @@ public final class HttpFetcher implements InputFile {
             throw new IOException("Failed to open " + name() + ": HTTP " + status + " with a body longer than the "
                     + suffixLength + " bytes requested; the endpoint ignored the Range header");
         }
-        fileLength = parseFileLength(response);
-        Optional<String> etag = response.headers().firstValue("ETag");
-        identity = requests.identity(etag);
-        ifMatch = etag.filter(tag -> !tag.startsWith("W/")).orElse(null);
         // A direct buffer, so slices are usable from FFM-based decompressors
         // (e.g. libdeflate), which require native MemorySegments.
         // Sliced to the bytes received: a body without a Content-Length has a buffer of the suffix
         ByteBuffer tail = body.bytes().slice();
+        long length = status == 206 ? lengthOfFileEndingIn(tail, response) : tail.remaining();
+        Optional<String> etag = response.headers().firstValue("ETag");
+        identity = requests.identity(etag.filter(FileVersion::isEntityTag));
+        version = new FileVersion(etag.orElse(null), length);
+        fileLength = length;
         long requestNo = networkRequestCount.incrementAndGet();
         long totalBytes = networkBytesFetched.addAndGet(tail.remaining());
         tailCache = tail;
@@ -167,17 +168,12 @@ public final class HttpFetcher implements InputFile {
         long requestNo = networkRequestCount.incrementAndGet();
         long totalBytes = networkBytesFetched.addAndGet(length);
         logFetch(FetchReason.current(), offset, length, requestNo, totalBytes);
-        HttpResponse<RangeBody> response = requests.getRange(offset, length, ifMatch);
+        HttpResponse<RangeBody> response = requests.getRange(offset, length, version);
         int status = response.statusCode();
         RangeBody body = response.body();
         // A 412 to a request without If-Match is an error of the endpoint, reported as such below
-        if (status == HTTP_PRECONDITION_FAILED && ifMatch != null) {
-            throw changed(offset, length, "HTTP 412");
-        }
-        // An endpoint that ignores If-Match answers a changed file with its new ETag
-        Optional<String> etag = response.headers().firstValue("ETag");
-        if (status == 206 && ifMatch != null && etag.isPresent() && !etag.get().equals(ifMatch)) {
-            throw changed(offset, length, "ETag " + etag.get());
+        if (status == HTTP_PRECONDITION_FAILED && version.ifMatch() != null) {
+            throw changed(offset, length, "HTTP 412 for If-Match " + version.ifMatch());
         }
         if (status != 206) {
             // A 200 carries the whole file from byte 0: the endpoint ignored the Range header
@@ -186,6 +182,14 @@ public final class HttpFetcher implements InputFile {
                     : failureDetail(status, body);
             throw new IOException("Failed to read range [" + offset + ", " + (offset + length)
                     + ") from " + name() + ": HTTP " + status + detail);
+        }
+        RangeBody.Refusal refusal = body.refusal();
+        if (refusal != null && refusal.fileChanged()) {
+            throw changed(offset, length, refusal.reason());
+        }
+        if (refusal != null) {
+            throw new IOException("Failed to read range [" + offset + ", " + (offset + length)
+                    + ") from " + name() + ": " + refusal.reason());
         }
         ByteBuffer buf = body.bytes();
         if (body.overflow()) {
@@ -206,7 +210,7 @@ public final class HttpFetcher implements InputFile {
 
     private ParquetReadException changed(long offset, int length, String answer) {
         return new ParquetReadException("Failed to read range [" + offset + ", " + (offset + length) + ") from "
-                + name() + ": the file changed since it was opened (" + answer + " for If-Match " + ifMatch + ")");
+                + name() + ": the file changed since it was opened (" + answer + ")");
     }
 
     @Override
@@ -223,7 +227,7 @@ public final class HttpFetcher implements InputFile {
     }
 
     /// The file's identity as its [Requests] derive it from the `ETag` returned with the
-    /// suffix-range `GET` in [#open()]; empty when the endpoint sent none.
+    /// suffix-range `GET` in [#open()]; empty when the endpoint sent none, or no entity tag.
     @Override
     public Optional<String> identity() {
         if (fileLength < 0) {
@@ -281,26 +285,20 @@ public final class HttpFetcher implements InputFile {
         }
     }
 
-    /// Extracts the total file length from the HTTP response.
+    /// The length of the file whose last bytes are `tail`, the body of the `206` `response`, from
+    /// its `Content-Range`, such as `bytes 1000-1999/2000`.
     ///
-    /// For suffix-range requests, the server returns a `Content-Range` header like
-    /// `bytes 1000-1999/2000` where the number after `/` is the total
-    /// file size. If the header is absent (e.g. file smaller than the tail),
-    /// falls back to `Content-Length`.
-    private static long parseFileLength(HttpResponse<?> response) throws IOException {
-        String contentRange = response.headers().firstValue("Content-Range").orElse(null);
-        if (contentRange != null) {
-            int slashIdx = contentRange.lastIndexOf('/');
-            if (slashIdx >= 0) {
-                try {
-                    return Long.parseLong(contentRange.substring(slashIdx + 1));
-                }
-                catch (NumberFormatException e) {
-                    throw new IOException("Failed to parse Content-Range header: " + contentRange, e);
-                }
-            }
+    /// @throws IOException if the `Content-Range` is missing, does not end where the file does, or
+    ///         names another number of bytes than the body has
+    private long lengthOfFileEndingIn(ByteBuffer tail, HttpResponse<?> response) throws IOException {
+        ContentRange range = ContentRange.of(response.headers()).orElse(null);
+        String failure = "Failed to open " + name() + ": " + ContentRange.describe(response.headers());
+        if (range == null || !range.endsFile()) {
+            throw new IOException(failure + ", expected the end of the file");
         }
-        return response.headers().firstValueAsLong("Content-Length")
-                .orElseThrow(() -> new IOException("Response missing both Content-Range and Content-Length headers"));
+        if (range.length() != tail.remaining()) {
+            throw new IOException(failure + " and a body of " + tail.remaining() + " bytes");
+        }
+        return range.total();
     }
 }

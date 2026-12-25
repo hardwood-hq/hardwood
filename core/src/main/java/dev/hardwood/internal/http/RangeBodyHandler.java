@@ -7,6 +7,7 @@
  */
 package dev.hardwood.internal.http;
 
+import java.net.http.HttpHeaders;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -27,9 +28,10 @@ import java.util.concurrent.Flow;
 ///
 /// One handler serves every attempt of a range read. The direct buffer of a range outlives a
 /// failed attempt with the bytes it received ([#received()]), and the next attempt, which
-/// requests the bytes from [#resumeAt()] on, continues filling it from there. A `206` whose `ETag` is not the
-/// `If-Match` the range was requested with is another version of the object: its body goes into
-/// a heap buffer like an error document's, and the buffer of the range is left as it was.
+/// requests the bytes from [#resumeAt()] on, continues filling it from there. A `206` whose headers
+/// do not name the bytes the attempt asked for, of the version the file's open observed, is
+/// refused ([RangeBody#refusal()]): its body goes into a heap buffer like an error document's, and
+/// the buffer of the range is left as it was.
 public final class RangeBodyHandler implements HttpResponse.BodyHandler<RangeBody> {
 
     /// The most bytes received of a body other than a `206`'s.
@@ -38,34 +40,28 @@ public final class RangeBodyHandler implements HttpResponse.BodyHandler<RangeBod
     private static final int HTTP_OK = 200;
     private static final int HTTP_PARTIAL_CONTENT = 206;
 
+    private final long offset;
     private final int length;
-    private final boolean suffix;
-    private final String ifMatch;
-    /// The buffer of the range, allocated by the first `206` of the object version asked for.
+    /// The version the range has to be of, or `null` for a suffix range.
+    private final FileVersion version;
+    /// The buffer of the range, allocated by the first `206` that is not refused.
     /// Attempts are sequential: each one's body completes before the next is sent.
     private ByteBuffer rangeTarget;
 
-    /// @param length the number of bytes the range requests
-    public RangeBodyHandler(int length) {
-        this(length, false, null);
-    }
-
+    /// @param offset  the offset of the first byte the range requests
     /// @param length  the number of bytes the range requests
-    /// @param ifMatch the entity tag the range is requested with, or `null`
-    public RangeBodyHandler(int length, String ifMatch) {
-        this(length, false, ifMatch);
-    }
-
-    private RangeBodyHandler(int length, boolean suffix, String ifMatch) {
+    /// @param version the version of the file the range has to be of
+    public RangeBodyHandler(long offset, int length, FileVersion version) {
+        this.offset = offset;
         this.length = length;
-        this.suffix = suffix;
-        this.ifMatch = ifMatch;
+        this.version = version;
     }
 
     /// A handler for a suffix range of `length` bytes, whose body may be shorter, when the object
-    /// is, and may come with a `200`.
+    /// is, and may come with a `200`. Refuses no response: whether a body is the end of the file
+    /// shows once it is received.
     public static RangeBodyHandler suffix(int length) {
-        return new RangeBodyHandler(length, true, null);
+        return new RangeBodyHandler(0, length, null);
     }
 
     /// The bytes of the range received so far, by attempts that failed before their body ended.
@@ -77,42 +73,65 @@ public final class RangeBodyHandler implements HttpResponse.BodyHandler<RangeBod
     /// starts over, since its resumed bytes could come from another version of the object. A range
     /// whose bytes have all arrived re-requests its last byte, as no range can start past its end.
     public int resumeAt() {
-        return ifMatch != null ? Math.min(received(), length - 1) : 0;
+        return version.ifMatch() != null ? Math.min(received(), length - 1) : 0;
     }
 
     @Override
     public HttpResponse.BodySubscriber<RangeBody> apply(HttpResponse.ResponseInfo responseInfo) {
         int status = responseInfo.statusCode();
+        RangeBody.Refusal refusal = null;
         ByteBuffer target;
-        if (suffix && (status == HTTP_PARTIAL_CONTENT || status == HTTP_OK)) {
+        if (version == null && (status == HTTP_PARTIAL_CONTENT || status == HTTP_OK)) {
             long declared = responseInfo.headers().firstValueAsLong("Content-Length").orElse(length);
             target = ByteBuffer.allocateDirect(Math.clamp(declared, 0, length));
         }
-        else if (status == HTTP_PARTIAL_CONTENT && ofVersionAskedFor(responseInfo)) {
-            if (rangeTarget == null) {
-                rangeTarget = ByteBuffer.allocateDirect(length);
-            }
-            target = rangeTarget.position(resumeAt());
-        }
         else {
-            target = ByteBuffer.allocate(OTHER_BODY_LIMIT);
+            refusal = status == HTTP_PARTIAL_CONTENT ? refusal(responseInfo.headers()) : null;
+            target = status == HTTP_PARTIAL_CONTENT && refusal == null
+                    ? resumedRangeTarget()
+                    : ByteBuffer.allocate(OTHER_BODY_LIMIT);
         }
-        return new Receiver(target);
+        return new Receiver(target, refusal);
     }
 
-    private boolean ofVersionAskedFor(HttpResponse.ResponseInfo responseInfo) {
-        return ifMatch == null
-                || responseInfo.headers().firstValue("ETag").map(ifMatch::equals).orElse(true);
+    private ByteBuffer resumedRangeTarget() {
+        if (rangeTarget == null) {
+            rangeTarget = ByteBuffer.allocateDirect(length);
+        }
+        return rangeTarget.position(resumeAt());
+    }
+
+    /// Why the `206` with `headers` does not hold the bytes the current attempt asked for, of the
+    /// version the open observed, or `null` if it does. An `ETag` is compared whether or not it
+    /// was sent as `If-Match`: an endpoint may ignore the condition, and a weak tag cannot be sent.
+    private RangeBody.Refusal refusal(HttpHeaders headers) {
+        String etag = headers.firstValue("ETag").orElse(null);
+        if (etag != null && version.etag() != null && !version.matches(etag)) {
+            return new RangeBody.Refusal(true, "ETag " + etag + " instead of " + version.etag());
+        }
+        ContentRange range = ContentRange.of(headers).orElse(null);
+        if (range != null && range.total() != ContentRange.UNKNOWN_TOTAL && range.total() != version.length()) {
+            return new RangeBody.Refusal(true, "length " + range.total() + " instead of " + version.length());
+        }
+        long start = offset + resumeAt();
+        long end = offset + length - 1;
+        if (range == null || range.start() != start || range.end() != end) {
+            return new RangeBody.Refusal(false,
+                    ContentRange.describe(headers) + ", expected bytes " + start + "-" + end);
+        }
+        return null;
     }
 
     private static final class Receiver implements HttpResponse.BodySubscriber<RangeBody> {
 
         private final ByteBuffer target;
+        private final RangeBody.Refusal refusal;
         private final CompletableFuture<RangeBody> body = new CompletableFuture<>();
         private Flow.Subscription subscription;
 
-        Receiver(ByteBuffer target) {
+        Receiver(ByteBuffer target, RangeBody.Refusal refusal) {
             this.target = target;
+            this.refusal = refusal;
         }
 
         @Override
@@ -136,7 +155,7 @@ public final class RangeBodyHandler implements HttpResponse.BodyHandler<RangeBod
                 if (item.remaining() > target.remaining()) {
                     target.put(item.slice(item.position(), target.remaining()));
                     // Completed before the cancel, which on HTTP/2 signals onError synchronously
-                    body.complete(new RangeBody(target.flip(), true));
+                    body.complete(new RangeBody(target.flip(), true, refusal));
                     subscription.cancel();
                     return;
                 }
@@ -152,7 +171,7 @@ public final class RangeBodyHandler implements HttpResponse.BodyHandler<RangeBod
         @Override
         public void onComplete() {
             if (!body.isDone()) {
-                body.complete(new RangeBody(target.flip(), false));
+                body.complete(new RangeBody(target.flip(), false, refusal));
             }
         }
     }

@@ -26,7 +26,8 @@ class RangeBodyHandlerTest {
 
     @Test
     void overflowCompletesBeforeCancelSignalsError() {
-        HttpResponse.BodySubscriber<RangeBody> subscriber = new RangeBodyHandler(4).apply(responseInfo(206));
+        HttpResponse.BodySubscriber<RangeBody> subscriber = new RangeBodyHandler(0, 4, new FileVersion(null, 5))
+                .apply(responseInfo(206));
         subscriber.onSubscribe(new Flow.Subscription() {
             @Override
             public void request(long n) {
@@ -56,7 +57,7 @@ class RangeBodyHandlerTest {
 
             @Override
             public HttpHeaders headers() {
-                return HttpHeaders.of(Map.of(), (name, value) -> true);
+                return HttpHeaders.of(Map.of("Content-Range", List.of("bytes 0-3/5")), (name, value) -> true);
             }
 
             @Override

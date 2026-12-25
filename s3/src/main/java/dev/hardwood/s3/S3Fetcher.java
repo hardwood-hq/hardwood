@@ -10,6 +10,7 @@ package dev.hardwood.s3;
 import java.io.IOException;
 import java.net.http.HttpResponse;
 
+import dev.hardwood.internal.http.FileVersion;
 import dev.hardwood.internal.http.HttpFetcher;
 import dev.hardwood.internal.http.RangeBody;
 import dev.hardwood.s3.internal.S3Api;
@@ -46,8 +47,8 @@ final class S3Fetcher implements HttpFetcher.Requests {
     }
 
     @Override
-    public HttpResponse<RangeBody> getRange(long offset, int length, String ifMatch) throws IOException {
-        return api.getRange(bucket, key, offset, length, ifMatch);
+    public HttpResponse<RangeBody> getRange(long offset, int length, FileVersion version) throws IOException {
+        return api.getRange(bucket, key, offset, length, version);
     }
 
     /// Points out that a request the object store denied carried no credentials.
