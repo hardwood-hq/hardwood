@@ -121,24 +121,23 @@ public final class VariantValueEncoder {
     /// returned by [BigInteger#toByteArray()]).
     public static int writeDecimal16(byte[] buf, int pos, BigInteger unscaled, int scale) {
         byte[] be = unscaled.toByteArray();
-        if (be.length > 16) {
-            throw new IllegalArgumentException("Decimal16 unscaled value exceeds 16 bytes: " + be.length);
+        return writeDecimal16(buf, pos, be, 0, be.length, scale);
+    }
+
+    /// Write a 16-byte little-endian signed decimal whose unscaled value is the `length`
+    /// big-endian two's-complement bytes at `offset` of `be`, sign-extended to 16 bytes; no
+    /// bytes are zero.
+    public static int writeDecimal16(byte[] buf, int pos, byte[] be, int offset, int length, int scale) {
+        if (length > 16) {
+            throw new IllegalArgumentException("Decimal16 unscaled value exceeds 16 bytes: " + length);
         }
         pos = writeByte(buf, pos, primHeader(VariantBinary.PRIM_DECIMAL16));
         buf[pos++] = (byte) scale;
         // Sign-extend on the left (MSB in big-endian), then emit little-endian.
-        byte sign = (byte) (be[0] < 0 ? 0xFF : 0x00);
-        int padding = 16 - be.length;
+        byte sign = (byte) (length > 0 && be[offset] < 0 ? 0xFF : 0x00);
         for (int i = 0; i < 16; i++) {
-            int beIdx = 15 - i; // little-endian byte i = big-endian byte (16-1-i)
-            byte b;
-            if (beIdx < padding) {
-                b = sign;
-            }
-            else {
-                b = be[beIdx - padding];
-            }
-            buf[pos++] = b;
+            int beIdx = length - 1 - i; // little-endian byte i = big-endian byte (length-1-i)
+            buf[pos++] = beIdx >= 0 ? be[offset + beIdx] : sign;
         }
         return pos;
     }

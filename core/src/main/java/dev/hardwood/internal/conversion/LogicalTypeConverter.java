@@ -220,7 +220,7 @@ public final class LogicalTypeConverter {
 
     /// The big-endian two's-complement value of the `length` bytes at `offset`, at most eight,
     /// sign-extended from the first; `0` for no bytes.
-    private static long unscaledLong(byte[] bytes, int offset, int length) {
+    public static long unscaledLong(byte[] bytes, int offset, int length) {
         if (length == 0) {
             return 0L;
         }
