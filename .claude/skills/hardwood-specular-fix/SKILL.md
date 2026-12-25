@@ -101,13 +101,30 @@ Close an issue only where all of its rows are done. Otherwise write "Part of #<i
 
 Remove the worktree once the branch is pushed. Keep the notes until step 8 is done.
 
+Then report to the user: what was wrong, what changed, what is worth knowing for the review, and what the change costs in code:
+
+- **Production lines:** added, removed and net under `src/main`, without tests and design documents, and how many of them are code, not comments or blank lines:
+
+  ```
+  git diff --numstat origin/main...<branch> -- '*/src/main/*'
+  for s in + -; do echo "code $s"; git diff -U0 origin/main...<branch> -- '*/src/main/*.java' | grep -E "^[$s]" | grep -vE '^(\+\+\+|---)' | grep -vcE '^[+-][[:space:]]*(//|\*|/\*|$)'; done
+  ```
+
+- **Complexity:** in a few sentences, whether the code is simpler or more complex than before, and why. Name the mechanisms that went and those that came, compare them with what the plan says the fix removes, and give the totals of the structure table for a shared fix. Where the code grew, say what the growth buys and whether a simpler form was considered.
+
 ## 8. After the merge
 
 Check each row against "When a row is done" in the plan. Set it to ✅ with the PR's number in #2323, or to ➖ with the reason where it is closed without a fix. Other sessions edit that issue as well: fetch the body right before the edit, change only your rows, then fetch it again and compare it with the one from before. If anything but your rows differs, restore it and repeat. Close an issue whose last row is done if the merge did not.
 
 A bug found on the way that is not in the tables goes to the user before an issue is filed.
 
-Delete the notes, say what the next piece is, and suggest a fresh session for it.
+Delete the notes. Then report the overall progress of #2323, counted from the issue's body after the edit, not from memory:
+
+- the bugs done, closed without a fix and open, of all rows, and which of them this merge added;
+- the stages done, in review and left, of those in the plan;
+- the open rows with High impact, and the open decisions.
+
+A bug's row starts with `| - |` while open, `| ✅ #<PR> |` once done and `| ➖` if closed without a fix. The rows of the Decisions table start with `| open |` or `| ✅ |`, and are not bugs. Say what the next piece is, and suggest a fresh session for it.
 
 ## At the end
 
