@@ -8,6 +8,9 @@
 package dev.hardwood;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -77,6 +80,31 @@ public class GeospatialEndToEndTest {
         assertThat(filteredRows).isGreaterThan(0);
         assertThat(totalRows).isEqualTo(9);
         assertThat(filteredRows).isEqualTo(3);
+    }
+
+    /// Row group 1 holds Tokyo and a box whose `xmax` is `NaN`, which says nothing about its rows.
+    @Test
+    void rowGroupWithANaNBoundIsKeptAcrossTheAntimeridian() throws IOException {
+        byte[] file = Files.readAllBytes(Paths.get("src/test/resources/geospatial_e2e_test.parquet"));
+        ByteBuffer bytes = ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN);
+        // the bound and Tokyo's own longitude have the same bytes: the footer's are the last
+        int xmax = file.length - Double.BYTES;
+        while (bytes.getDouble(xmax) != 139.69) {
+            xmax--;
+        }
+        bytes.putDouble(xmax, Double.NaN);
+
+        List<String> cities = new ArrayList<>();
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)));
+             RowReader rows = reader.buildRowReader()
+                     .filter(FilterPredicate.intersects("location", 130.0, 20.0, -110.0, 45.0))
+                     .build()) {
+            while (rows.hasNext()) {
+                rows.next();
+                cities.add(rows.getString("city_name"));
+            }
+        }
+        assertThat(cities).containsExactly("Tokyo", "Beijing", "Mumbai", "New York", "Chicago", "LA");
     }
 
     @Test

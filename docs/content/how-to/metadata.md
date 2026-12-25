@@ -188,6 +188,6 @@ if (sizeStats != null && sizeStats.definitionLevelHistogram() != null) {
 }
 ```
 
-`Statistics.nanCount()` reports how many NaN values a `FLOAT`, `DOUBLE` or `FLOAT16` chunk holds. NaN sits outside the ordering of `minValue()`/`maxValue()`, so those bounds say nothing about it. A `null` count means the writer recorded none; only a recorded `0` establishes that a chunk holds no NaN.
+`Statistics.nanCount()` reports how many NaN values a `FLOAT`, `DOUBLE` or `FLOAT16` chunk holds. NaN sits outside the ordering of `minValue()`/`maxValue()`, so those bounds say nothing about it. A `null` count means the file records none, or a negative one; only a recorded `0` establishes that a chunk holds no NaN.
 
 `Statistics.minValue()` and `maxValue()` are plain-encoded bytes. `isMinValueExact()` and `isMaxValueExact()` report whether they are the chunk's exact minimum and maximum. A writer may truncate the bound of a long `BYTE_ARRAY` value; the flag is then `false` and the bound only brackets the extreme: a truncated `minValue()` is less than or equal to every value, a truncated `maxValue()` greater than or equal to every value. A fixed-width bound is always exact, and a file that does not record the flags reads as exact.

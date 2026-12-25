@@ -69,6 +69,23 @@ class ColumnIndexReaderTest {
     }
 
     @Test
+    void oneNegativeCountMakesTheWholeListAbsent() throws IOException {
+        byte[] thrift = struct()
+                .field(1, FieldType.LIST).boolList(false, false)
+                .field(2, FieldType.LIST).binaryList(bytes(1), bytes(2))
+                .field(3, FieldType.LIST).binaryList(bytes(9), bytes(9))
+                .field(4, FieldType.I32).i32(0)
+                .field(5, FieldType.LIST).i64List(0, -2)
+                .field(8, FieldType.LIST).i64List(-1, 5)
+                .stop().build();
+
+        ColumnIndex index = ColumnIndexReader.read(new ThriftCompactReader(ByteBuffer.wrap(thrift)));
+
+        assertThat(index.nullCounts()).isNull();
+        assertThat(index.nanCounts()).isNull();
+    }
+
+    @Test
     void skipsStructTypedFieldSevenWithoutCorruptingLaterFields() throws IOException {
         // A malformed/adversarial file places STRUCT-typed elements at field 7, where a
         // list<i64> belongs. The reader must skip them cleanly and still parse the

@@ -140,9 +140,9 @@ structs is read or written.
 | 2 | file_offset | 🟡 | ✅ | required on read, its value unused; [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
 | 3 | meta_data | ✅ | ✅ | |
 | 4 | offset_index_offset | ✅ | ✅ | |
-| 5 | offset_index_length | ✅ | ✅ | |
+| 5 | offset_index_length | ✅ | ✅ | 0 is read as an absent index |
 | 6 | column_index_offset | ✅ | ✅ | |
-| 7 | column_index_length | ✅ | ✅ | |
+| 7 | column_index_length | ✅ | ✅ | 0 is read as an absent index |
 | 8 | crypto_metadata | ❌ | ❌ | [#128](https://github.com/hardwood-hq/hardwood/issues/128) |
 | 9 | encrypted_column_metadata | ❌ | ❌ | [#128](https://github.com/hardwood-hq/hardwood/issues/128) |
 
@@ -183,13 +183,13 @@ structs is read or written.
 |----|-------|------|-------|-------|
 | 1 | max (deprecated) | ✅ | ❌ | superseded by `max_value`, which is written |
 | 2 | min (deprecated) | ✅ | ❌ | superseded by `min_value`, which is written |
-| 3 | null_count | ✅ | ✅ | |
+| 3 | null_count | ✅ | ✅ | negative is read as absent |
 | 4 | distinct_count | 🟡 | ✅ | [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
 | 5 | max_value | ✅ | ✅ | |
 | 6 | min_value | ✅ | ✅ | |
 | 7 | is_max_value_exact | 🟡 | ✅ | [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
 | 8 | is_min_value_exact | 🟡 | ✅ | [#483](https://github.com/hardwood-hq/hardwood/issues/483) |
-| 9 | nan_count | ✅ | ✅ | |
+| 9 | nan_count | ✅ | ✅ | negative is read as absent |
 
 ### SizeStatistics
 | id | field | read | write | notes |
@@ -207,10 +207,10 @@ structs is read or written.
 ### BoundingBox
 | id | field | read | write | notes |
 |----|-------|------|-------|-------|
-| 1 | xmin | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
-| 2 | xmax | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
-| 3 | ymin | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
-| 4 | ymax | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
+| 1 | xmin | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486); a `NaN` makes the box absent |
+| 2 | xmax | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486); a `NaN` makes the box absent |
+| 3 | ymin | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486); a `NaN` makes the box absent |
+| 4 | ymax | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486); a `NaN` makes the box absent |
 | 5 | zmin | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
 | 6 | zmax | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
 | 7 | mmin | ✅ | ❌ | [#1486](https://github.com/hardwood-hq/hardwood/issues/1486) |
@@ -271,10 +271,10 @@ structs is read or written.
 | 2 | min_values | ✅ | ✅ | |
 | 3 | max_values | ✅ | ✅ | |
 | 4 | boundary_order | ✅ | ✅ | |
-| 5 | null_counts | ✅ | ✅ | |
+| 5 | null_counts | ✅ | ✅ | absent where an entry is negative |
 | 6 | repetition_level_histograms | ✅ | ✅ | |
 | 7 | definition_level_histograms | ✅ | ✅ | |
-| 8 | nan_counts | ✅ | ✅ | |
+| 8 | nan_counts | ✅ | ✅ | absent where an entry is negative |
 
 ### OffsetIndex
 | id | field | read | write | notes |

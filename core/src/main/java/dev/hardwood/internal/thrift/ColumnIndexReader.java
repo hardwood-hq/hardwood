@@ -31,7 +31,8 @@ import dev.hardwood.reader.ParquetReadException;
 /// they are surfaced in that layout.
 ///
 /// Every member is indexed by page, so they only describe a column chunk together. The
-/// lengths are cross-checked once the struct has been read — see [#checkPageCounts].
+/// lengths are cross-checked once the struct has been read — see [#checkPageCounts]. A list of
+/// null or `NaN` counts with a negative entry is read as absent.
 public class ColumnIndexReader {
 
     /// Ids of the fields the format requires of a `ColumnIndex`.
@@ -119,8 +120,21 @@ public class ColumnIndexReader {
         checkPageCounts(nullPages.length, minValues.size(), maxValues.size(), nullCounts, nanCounts,
                 repetitionLevelHistograms, definitionLevelHistograms);
 
-        return new ColumnIndex(nullPages, minValues, maxValues, boundaryOrder, nullCounts,
-                repetitionLevelHistograms, definitionLevelHistograms, nanCounts);
+        return new ColumnIndex(nullPages, minValues, maxValues, boundaryOrder,
+                countsOrAbsent(nullCounts), repetitionLevelHistograms, definitionLevelHistograms,
+                countsOrAbsent(nanCounts));
+    }
+
+    /// `counts`, or `null` where one of them is negative and so counts nothing.
+    private static long[] countsOrAbsent(long[] counts) {
+        if (counts != null) {
+            for (long count : counts) {
+                if (count < 0) {
+                    return null;
+                }
+            }
+        }
+        return counts;
     }
 
     private static ColumnIndex.BoundaryOrder boundaryOrder(int value) {

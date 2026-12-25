@@ -151,6 +151,19 @@ class StatisticsReaderTest {
         assertThat(stats.isMinMaxDeprecated()).isFalse();
     }
 
+    @Test
+    void negativeNullAndNanCountsAreAbsent() throws IOException {
+        byte[] thrift = struct()
+                .field(3, FieldType.I64).i64(-2)
+                .field(9, FieldType.I64).i64(-1)
+                .stop().build();
+
+        Statistics stats = read(thrift);
+
+        assertThat(stats.nullCount()).isNull();
+        assertThat(stats.nanCount()).isNull();
+    }
+
     private static Statistics read(byte[] thrift) throws IOException {
         return StatisticsReader.read(new ThriftCompactReader(ByteBuffer.wrap(thrift)));
     }

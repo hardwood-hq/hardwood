@@ -78,7 +78,7 @@ public class RowRanges {
     ///
     /// For each page where `keep[i]` is true, the row range
     /// `[firstRowIndex[i], firstRowIndex[i+1])` is included. The last page's
-    /// end is `rowGroupRowCount`. Adjacent kept ranges are merged.
+    /// end is `rowGroupRowCount`. Adjacent kept ranges are merged, and a page without rows adds none.
     ///
     /// @param pages page locations from the Offset Index
     /// @param keep bitmap indicating which pages to keep
@@ -96,6 +96,10 @@ public class RowRanges {
 
             long rangeStart = pages.get(i).firstRowIndex();
             long rangeEnd = (i + 1 < pages.size()) ? pages.get(i + 1).firstRowIndex() : rowGroupRowCount;
+
+            if (rangeEnd <= rangeStart) {
+                continue;
+            }
 
             // Merge with previous interval if adjacent
             if (pos > 0 && result[pos - 1] >= rangeStart) {

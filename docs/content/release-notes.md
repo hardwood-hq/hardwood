@@ -40,6 +40,9 @@ Highlights of this release:
 - A null shredded Variant below a list or map reads as `null`, where a list element or map value threw `UnsupportedOperationException`; a non-null one throws it with one message, naming the file and the Variant's path ([#2266](https://github.com/hardwood-hq/hardwood/issues/2266))
 - Interrupting a thread that reads or closes a reader of a local file larger than 2 GB no longer fails the other readers of that file ([#2285](https://github.com/hardwood-hq/hardwood/issues/2285), [#1939](https://github.com/hardwood-hq/hardwood/issues/1939))
 - Requests to S3 or over HTTP no longer delay the timeouts an application sets on its own `CompletableFuture`s, and leave nothing queued on the timer the JVM shares for them once they end ([#2298](https://github.com/hardwood-hq/hardwood/issues/2298))
+- An `intersects` filter across the antimeridian no longer drops row groups whose bounding box has a `NaN` bound ([#2280](https://github.com/hardwood-hq/hardwood/issues/2280))
+- A filter on a floating-point column no longer drops matching rows where a file records a negative null count ([#2321](https://github.com/hardwood-hq/hardwood/issues/2321))
+- A filter that matches only the statistics of an empty page no longer fails with `invalid interval` ([#2277](https://github.com/hardwood-hq/hardwood/issues/2277))
 
 ## 1.1
 

@@ -94,6 +94,15 @@ public class ColumnChunkReader {
         }
         requireBothOrNeither(offsetIndexOffset, offsetIndexLength, 4, 5);
         requireBothOrNeither(columnIndexOffset, columnIndexLength, 6, 7);
+        // An index of no bytes holds none of its required fields
+        if (offsetIndexLength != null && offsetIndexLength == 0) {
+            offsetIndexOffset = null;
+            offsetIndexLength = null;
+        }
+        if (columnIndexLength != null && columnIndexLength == 0) {
+            columnIndexOffset = null;
+            columnIndexLength = null;
+        }
         if (metaData == null) {
             // The format leaves meta_data optional for an encrypted column, which carries
             // encrypted_column_metadata instead, and requires writers to set it otherwise
