@@ -123,8 +123,8 @@ public final class VariantShredReassembler {
             case DOUBLE -> pos = VariantValueEncoder.writeDouble(scratch, pos, ((double[]) arr)[idx]);
             case DECIMAL4 -> pos = VariantValueEncoder.writeDecimal4(scratch, pos, ((int[]) arr)[idx], scale(typed));
             case DECIMAL8 -> pos = VariantValueEncoder.writeDecimal8(scratch, pos, ((long[]) arr)[idx], scale(typed));
-            case DECIMAL_BYTE_ARRAY -> encodeByteArrayDecimal(((BinaryBatchValues) arr).byteArrayAt(idx), scale(typed));
-            case DECIMAL_FIXED_LEN_BYTE_ARRAY -> encodeFixedLenDecimal(((BinaryBatchValues) arr).byteArrayAt(idx),
+            case DECIMAL_BYTE_ARRAY -> encodeDecimal16((BinaryBatchValues) arr, idx, scale(typed));
+            case DECIMAL_FIXED_LEN_BYTE_ARRAY -> encodeFixedLenDecimal((BinaryBatchValues) arr, idx,
                     (LogicalType.DecimalType) typed.logicalType());
             case DATE -> pos = VariantValueEncoder.writeDate(scratch, pos, ((int[]) arr)[idx]);
             case TIME_MICROS -> pos = VariantValueEncoder.writeTimeMicros(scratch, pos, ((long[]) arr)[idx]);
@@ -162,22 +162,43 @@ public final class VariantShredReassembler {
         pos = VariantValueEncoder.writeString(scratch, pos, raw);
     }
 
-    private void encodeByteArrayDecimal(byte[] raw, int scale) {
-        ensureCapacity(raw.length + 8);
-        // A payload of no bytes is zero, as the column's accessors read it.
-        BigInteger unscaled = raw.length == 0 ? BigInteger.ZERO : new BigInteger(raw);
-        pos = VariantValueEncoder.writeDecimal16(scratch, pos, unscaled, scale);
+    /// Value `idx`'s `DECIMAL` payload as a 16-byte Variant decimal, read where it sits. A payload
+    /// of no bytes is zero, as the column's accessors read it; one longer than 16 bytes is read
+    /// through its shortest form, which the encoder refuses past 16 bytes.
+    private void encodeDecimal16(BinaryBatchValues values, int idx, int scale) {
+        ensureCapacity(DECIMAL16_SIZE);
+        byte[] buffer = values.buffer(idx);
+        int start = values.start(idx);
+        int length = values.end(idx) - start;
+        pos = length > 16
+                ? VariantValueEncoder.writeDecimal16(scratch, pos, new BigInteger(buffer, start, length), scale)
+                : VariantValueEncoder.writeDecimal16(scratch, pos, buffer, start, length, scale);
     }
 
-    private void encodeFixedLenDecimal(byte[] raw, LogicalType.DecimalType d) {
-        ensureCapacity(raw.length + 8);
-        BigInteger unscaled = new BigInteger(raw);
-        switch (pickDecimalWidth(d.precision())) {
-            case 4 -> pos = VariantValueEncoder.writeDecimal4(scratch, pos, unscaled.intValue(), d.scale());
-            case 8 -> pos = VariantValueEncoder.writeDecimal8(scratch, pos, unscaled.longValue(), d.scale());
-            default -> pos = VariantValueEncoder.writeDecimal16(scratch, pos, unscaled, d.scale());
+    /// Value `idx`'s `FIXED_LEN_BYTE_ARRAY` `DECIMAL` payload in the narrowest Variant decimal its
+    /// precision allows, read where it sits. A 4- or 8-byte decimal takes the payload's low 32 or
+    /// 64 bits, which hold the whole value for a precision that fits them.
+    private void encodeFixedLenDecimal(BinaryBatchValues values, int idx, LogicalType.DecimalType d) {
+        int width = pickDecimalWidth(d.precision());
+        if (width == 16) {
+            encodeDecimal16(values, idx, d.scale());
+            return;
         }
+        ensureCapacity(DECIMAL8_SIZE);
+        byte[] buffer = values.buffer(idx);
+        int start = values.start(idx);
+        int length = values.end(idx) - start;
+        long low = length > Long.BYTES
+                ? LogicalTypeConverter.unscaledLong(buffer, start + length - Long.BYTES, Long.BYTES)
+                : LogicalTypeConverter.unscaledLong(buffer, start, length);
+        pos = width == 4
+                ? VariantValueEncoder.writeDecimal4(scratch, pos, (int) low, d.scale())
+                : VariantValueEncoder.writeDecimal8(scratch, pos, low, d.scale());
     }
+
+    /// The bytes a Variant decimal of 8 and of 16 bytes takes: header, scale and value.
+    private static final int DECIMAL8_SIZE = 2 + 8;
+    private static final int DECIMAL16_SIZE = 2 + 16;
 
     private void encodeUuid(byte[] raw) {
         ensureCapacity(raw.length + 8);

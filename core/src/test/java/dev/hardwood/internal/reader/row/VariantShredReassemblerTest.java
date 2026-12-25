@@ -183,6 +183,23 @@ class VariantShredReassemblerTest {
                 Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.decimal(20, 2),
                         binary(new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 1 }),
                         encode(buf -> VariantValueEncoder.writeDecimal16(buf, 0, BigInteger.ONE, 2))),
+                Arguments.of(PhysicalType.BYTE_ARRAY, LogicalType.decimal(20, 2), binary(new byte[] { (byte) 0xFE, 0x0C }),
+                        encode(buf -> VariantValueEncoder.writeDecimal16(buf, 0, BigInteger.valueOf(-500), 2))),
+                Arguments.of(PhysicalType.BYTE_ARRAY, LogicalType.decimal(38, 0), binary(new byte[] {
+                        (byte) 0xFF, (byte) 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }),
+                        encode(buf -> VariantValueEncoder.writeDecimal16(buf, 0,
+                                BigInteger.ONE.shiftLeft(127).negate(), 0))),
+                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.decimal(9, 2),
+                        binary(new byte[] { (byte) 0xFF, (byte) 0xFF, (byte) 0xFE, 0x0C }),
+                        encode(buf -> VariantValueEncoder.writeDecimal4(buf, 0, -500, 2))),
+                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.decimal(18, 2),
+                        binary(new byte[] { (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
+                                (byte) 0xFF, (byte) 0xFE, 0x0C, }),
+                        encode(buf -> VariantValueEncoder.writeDecimal8(buf, 0, -500L, 2))),
+                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.decimal(10, 2),
+                        binary(new byte[] { (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
+                                (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFE, 0x0C }),
+                        encode(buf -> VariantValueEncoder.writeDecimal8(buf, 0, -500L, 2))),
                 Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.uuid(), binary(uuid),
                         encode(buf -> VariantValueEncoder.writeUuid(buf, 0, new UUID(0L, 1L)))));
     }

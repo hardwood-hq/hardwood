@@ -535,9 +535,9 @@ public final class BinaryBatchValues {
     /// Decode value `idx` as the decimal its `DECIMAL` payload stands for, reading the
     /// bytes where they sit rather than materialising a `byte[]` for them.
     ///
-    /// The copy `byteArrayAt` makes is dropped again as soon as [BigInteger] has read
-    /// it, and whether it survives that is left to escape analysis; reading in place
-    /// does not depend on the decision going the right way.
+    /// The copy `byteArrayAt` makes is dropped again as soon as the decode has read it,
+    /// and whether it survives that is left to escape analysis; reading in place does not
+    /// depend on the decision going the right way.
     public BigDecimal decimalAt(int idx, int scale) {
         int start = start(idx);
         return LogicalTypeConverter.bytesToDecimal(buffer(idx), start, end(idx) - start, scale);
