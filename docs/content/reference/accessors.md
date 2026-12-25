@@ -341,9 +341,14 @@ original NaN bit pattern is preserved (the Parquet spec does not canonicalize Na
 
 ## Timestamps over FIXED_LEN_BYTE_ARRAY(12)
 
-A `TIMESTAMP` column is stored in an `INT64` or in a `FIXED_LEN_BYTE_ARRAY(12)`. The 12 bytes hold a
-signed two's complement little-endian 96-bit count of the annotation's time unit since the Unix
-epoch, which spans the years 0001 to 9999 at every unit, nanoseconds included.
+A `TIMESTAMP` column counts its unit since the Unix epoch, in an `INT64` or in a
+`FIXED_LEN_BYTE_ARRAY(12)` holding a signed little-endian 96-bit integer:
+
+| Unit | `INT64` holds | `FIXED_LEN_BYTE_ARRAY(12)` holds |
+|---|---|---|
+| `MILLIS` | about 292 million years either side of 1970 | every `Instant` and `LocalDateTime` |
+| `MICROS` | about 292,000 years either side of 1970 | every `Instant` and `LocalDateTime` |
+| `NANOS` | 1677-09-21T00:12:43.145224192 to 2262-04-11T23:47:16.854775807 | every `Instant` and `LocalDateTime` |
 
 `getTimestamp`, `getLocalTimestamp`, `getValue` and the `PqList` / `PqStruct` / `PqMap` flyweights
 read both carriers alike and return the same `Instant` or `LocalDateTime`. `getBinary`,

@@ -11,7 +11,7 @@
 -->
 # Write Row by Row
 
-`RowWriter` writes one record at a time, addressing fields by the names they carry in the schema and taking logical-type values as the Java types the reader returns for them. It is the write-side mirror of `RowReader`.
+`RowWriter` writes one record at a time, addressing fields by name and taking logical-type values as the Java types the reader returns for them.
 
 ## Writing a File
 
@@ -49,13 +49,13 @@ try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(Path.of("
 }
 ```
 
-The writer creates the `StructBuilder`, hands it to the filler, and stages the record when the filler returns — there is no separate build or submit step. `RowWriter` is not closeable: the `ParquetFileWriter` owns the file, and closing it writes the staged records along with the footer. A file is written through one API: calling both `rowWriter()` and [`columnWriter()`](write-column-by-column.md) on the same `ParquetFileWriter` is rejected.
+A record is staged when its lambda returns, and written by the time the `ParquetFileWriter` closes; `RowWriter` itself is not closeable. One file is written through either `rowWriter()` or [`columnWriter()`](write-column-by-column.md), not both.
 
 The footer is written last, so **the file is valid only once `close()` returns**. After a failure, see [Handle Write Failures](write-failures.md).
 
 ## Typed Setters
 
-Each setter names the type of the field it writes, and a field's declared type decides which setter fits. Logical-type setters such as `setDate` and `setDecimal` convert the value to the column's physical representation. The full setter map is under [Logical Types and Row Setters](../reference/writer.md#logical-types-and-row-setters).
+Each setter names the type of the field it writes, and logical-type setters such as `setDate` and `setDecimal` convert the value to the column's physical representation. [Logical Types and Row Setters](../reference/writer.md#logical-types-and-row-setters) lists the setter for each type.
 
 Given a schema that also declares a `DECIMAL` `salary`, a `TIMESTAMP` `created_at` and a `UUID` `external_id`:
 
@@ -70,7 +70,7 @@ rows.writeRow(row -> row
 
 A setter that does not fit the field's declared type is rejected, as is a value outside the range the field's annotation declares; see [Value Ranges](../reference/writer.md#value-ranges).
 
-A value carrying more precision than its column can hold — an `Instant` with microseconds written to a `TIMESTAMP(MILLIS)` column — is rejected by default. Configure `precisionLossPolicy(PrecisionLossPolicy.ROUND)` to write the nearest value the column holds instead, or `PrecisionLossPolicy.TRUNCATE` to drop the digits that do not fit.
+A value carrying more precision than its column can hold, such as an `Instant` with microseconds in a `TIMESTAMP(MILLIS)` column, is rejected by default. Configure `precisionLossPolicy(PrecisionLossPolicy.ROUND)` to write the nearest value the column holds instead, or `PrecisionLossPolicy.TRUNCATE` to drop the digits that do not fit.
 
 ## Nulls and Unset Fields
 
@@ -109,13 +109,11 @@ try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(Path.of("
 }
 ```
 
-With the schema above, a person whose `name` is `null` is skipped, with a message naming the field, and `close()` publishes every other person.
-
-Which failures `tryWriteRow` returns as `Rejected`, and which still fail the writer, is described under [`RowWriteResult`](../reference/writer.md#rowwriteresult).
+A person whose `name` is `null` is skipped here, with a message naming the field, and `close()` publishes every other person. [`RowWriteResult`](../reference/writer.md#rowwriteresult) describes which failures still fail the writer.
 
 ## Structs, Lists, and Maps
 
-Nesting is entered with a filler per level. Fields are addressed by their user-visible names throughout — the synthetic `list.element` and `key_value` path segments Parquet's nested layout introduces never appear.
+Each level of nesting takes a lambda of its own. The synthetic `list.element` and `key_value` path segments of Parquet's nested layout do not appear:
 
 ```java
 FileSchema schema = FileSchema.builder("person")
@@ -143,9 +141,9 @@ rows.writeRow(row -> row
                 .addStringKey("writes").setNullValue()));
 ```
 
-A map entry is written as a key followed by exactly one value: `addXKey` takes the key and `setXValue` the value, named as the reader's `PqMap.Entry` accessors are. A null value is `setNullValue()`.
+A map entry is written as a key followed by one value: `addXKey`, then `setXValue`. A null value is `setNullValue()`.
 
-A map key or value that is itself a struct, list or map is declared through the verbs of the builder its lambda receives, and every level ends in a call that declares something: `element -> element.primitive(...)`, not `element -> LogicalType.string()`. This map has a struct key and a list value:
+A map key or value can itself be a struct, list or map. This map has a struct key and a list value:
 
 ```java
 FileSchema schema = FileSchema.builder("measurements")
@@ -158,7 +156,7 @@ FileSchema schema = FileSchema.builder("measurements")
         .build();
 ```
 
-Such a key or value is written through a filler, as a nested field is:
+It is written through a lambda, as a nested field is:
 
 ```java
 rows.writeRow(row -> row
@@ -167,7 +165,7 @@ rows.writeRow(row -> row
                 .setListValue(values -> values.addFloats(1f, 2f))));
 ```
 
-Lists distinguish three states, and each has its own spelling:
+A list has three states:
 
 | State | How to write it |
 |---|---|
@@ -187,7 +185,7 @@ rows.writeRow(row -> row
                 .addList(inner -> inner.addInt(3))));
 ```
 
-A list of primitives also takes a whole array in one call, through `addInts`, `addLongs`, `addFloats`, `addDoubles` or `addBooleans` ([bulk appends](../reference/writer.md#logical-types-and-row-setters)). For a column of fixed-length vectors, see [Store Embedding Vectors](embeddings.md):
+A list of primitives also takes a whole array in one call, through `addInts`, `addLongs`, `addFloats`, `addDoubles` or `addBooleans`:
 
 ```java
 float[] embedding = model.embed(text);
@@ -196,13 +194,13 @@ rows.writeRow(row -> row
         .setList("embedding", values -> values.addFloats(embedding)));
 ```
 
-`rowWriter()` rejects the legacy two-level lists, naming the group; [Write Column by Column](write-column-by-column.md) writes them. See [Schema Shapes](../reference/writer.md#schema-shapes).
+For a column of fixed-length vectors, see [Store Embedding Vectors](embeddings.md). A schema read from an existing file can hold legacy list layouts that `rowWriter()` rejects; see [Schema Shapes](../reference/writer.md#schema-shapes).
 
-A builder is valid only inside the filler it was handed to. A retained one used while no filler of its field is running fails.
+Use a builder only inside the lambda it was handed to.
 
 ## Addressing Fields by Index
 
-Every by-name setter has a by-index twin, addressing a field by its position in the struct being filled. `getFieldCount()` and `getFieldName(int)` report the positions, which lets code that walks a record's fields uniformly write them back without knowing their names.
+Every by-name setter has a by-index twin, addressing a field by its position in the struct being filled. `getFieldCount()` and `getFieldName(int)` report the positions:
 
 ```java
 // person is the record being written; its fields are matched to the schema's by name.
@@ -217,14 +215,12 @@ rows.writeRow(row -> {
 });
 ```
 
-Every rule of the by-name form applies unchanged, and an index outside `[0, getFieldCount())` takes the place of an unknown name.
-
 !!! warning "The reader's index and the writer's index are not always the same position"
-    On the reader, a field index is a position among an accessor's **projected** children. On the writer, it is a position in the struct as **declared** in the schema being written. The two agree when a whole file is read into its own schema — copying a record field by field then works — and diverge as soon as a projection drops or reorders fields. Resolve the name with `getFieldName(int)` on both sides when the two schemas are not identical.
+    On the reader, a field index is a position among the **projected** fields; on the writer, a position in the struct as **declared**. The two agree when a whole file is read and written with its own schema. Otherwise resolve the name with `getFieldName(int)` on both sides.
 
 ## Copying Rows Whose Schema Is Known at Runtime
 
-`setValue(String, Object)` and `setValue(int, Object)` take a value in the form the reader's `getValue` returns, and write it through the setter the field's declared type takes. A copier reads each field with `getValue` and writes it with `setValue`, without switching on the field's type:
+`setValue` takes a value in the form the reader's `getValue` returns, so a copier needs no switch on the field's type:
 
 ```java
 try (RowReader in = reader.rowReader();
@@ -241,9 +237,9 @@ try (RowReader in = reader.rowReader();
 }
 ```
 
-A nested struct, list or map is copied with its contents. A struct's fields are matched by name, so the target struct can declare its fields in another order, or fewer of them; a field the source lacks is written as null. A value not in the field's form, such as a `String` for a `DOUBLE` field, fails with an error. See [Logical Types and Row Setters](../reference/writer.md#logical-types-and-row-setters) for the form each type takes.
+Every top-level field of the source must exist in the target; to drop a column, leave it out of the loop. A nested struct, list or map is copied with its contents, and a nested struct's fields are matched by name, so the target struct can declare them in another order, or fewer of them. A field the source lacks is written as null, and fails the record if it is `REQUIRED`.
 
-To change a list while copying it, rebuild it element by element: `ListBuilder.addValue` appends an element in the form `PqList.get` returns. This copier drops the null elements of `tags` and copies every other field as it is:
+To change a list while copying it, rebuild it with `ListBuilder.addValue`. This copier drops the null elements of `tags`:
 
 ```java
 rows.writeRow(row -> {
@@ -267,7 +263,7 @@ rows.writeRow(row -> {
 });
 ```
 
-A file holding an `INT96` or `VARIANT` column, or a schema shape the row writer does not produce, cannot be copied this way: the copy fails when the writer or its row writer is created, or on the first such value. See [Schema Shapes](../reference/writer.md#schema-shapes) and [Physical Types and Columnar Setters](../reference/writer.md#physical-types-and-columnar-setters).
+A file holding an `INT96` or `VARIANT` column, or a [schema shape](../reference/writer.md#schema-shapes) the row writer does not produce, cannot be copied this way.
 
 To copy the source file's key-value metadata, pass it to the writer:
 
@@ -275,7 +271,7 @@ To copy the source file's key-value metadata, pass it to the writer:
 writer.keyValueMetadata(reader.getFileMetaData().keyValueMetadata());
 ```
 
-Some entries describe the schema they were written with, such as `ARROW:schema`, the pandas descriptor and `org.apache.spark.sql.parquet.row.metadata`. Carry those over only when the target schema is the source's; on a changed schema, a reader that trusts them reads the file under the wrong types or fails.
+Some entries describe the schema they were written with, such as `ARROW:schema`, the pandas descriptor and `org.apache.spark.sql.parquet.row.metadata`. Copy those only when the target schema is the same; on another schema, a reader that trusts them reads the file wrongly or fails.
 
 ## Configuring the Writer
 
@@ -294,4 +290,4 @@ try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {
 }
 ```
 
-Every option, its default and what it rejects is under [Writer Options](../reference/writer.md#writer-options). `ParquetFileWriter.endRowGroup()` closes the open row group after the records written so far; see [Ending a Row Group](write-column-by-column.md#ending-a-row-group). The footer's key-value metadata and `created_by` identifier are set on the `ParquetFileWriter` until `close()`; see [File Metadata](../reference/writer.md#file-metadata).
+[Writer Options](../reference/writer.md#writer-options) lists every option. To end a row group at a point of your choosing, see [Ending a Row Group](write-column-by-column.md#ending-a-row-group); to set the footer's key-value metadata, [File Metadata](../reference/writer.md#file-metadata).
