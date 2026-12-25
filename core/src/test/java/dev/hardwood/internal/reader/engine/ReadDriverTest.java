@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ReadDriverTest {
 
     private static final JobScheduler.Position ANYWHERE = new JobScheduler.Position(0, Long.MAX_VALUE,
-            Long.MAX_VALUE);
+            Long.MAX_VALUE, false, false);
 
     private final List<String> applied = new ArrayList<>();
     private final ArrayDeque<Runnable> fetches = new ArrayDeque<>();
@@ -363,10 +363,9 @@ class ReadDriverTest {
     // ==================== Progress check ====================
 
     /// The consumer's position, which [#checked] reports.
-    private JobScheduler.Position position = new JobScheduler.Position(10, 10, Long.MAX_VALUE);
+    private JobScheduler.Position position = new JobScheduler.Position(10, 10, Long.MAX_VALUE, true, false);
     /// whether the consumer waits on the column the check is asked for
     private boolean consumerWaits = true;
-    private boolean waitsOnOtherRead;
 
     /// A driver whose reconcile reports [#position], and which records what it was abandoned with.
     private ReadDriver checked() {
@@ -375,7 +374,7 @@ class ReadDriverTest {
     }
 
     private void checkProgress(ReadDriver d) {
-        d.checkProgress("c", () -> consumerWaits, () -> waitsOnOtherRead);
+        d.checkProgress("c", () -> consumerWaits);
     }
 
     private void addDecodeAt(ReadDriver d, long sequence) {
@@ -385,15 +384,16 @@ class ReadDriverTest {
     }
 
     @Test
-    void aReadWhoseOnlyJobLiesPastTheLookAheadFailsNamingIt() {
+    void aReadWhoseConsumerWaitsForACompleteBatchFailsNamingItsLowestJob() {
+        position = new JobScheduler.Position(10, 10, Long.MAX_VALUE, false, false);
         ReadDriver d = checked();
         addDecodeAt(d, 10);
 
         checkProgress(d);
 
         assertThat(applied).containsExactly("abandoned: The read of column 'c' stalled: no job is in flight, and the lowest "
-                + "pending job, a decode job at sequence number 10, lies past the look-ahead; the consumer needs "
-                + "sequence numbers below 10, and decodes reach sequence number 10");
+                + "pending job, a decode job at sequence number 10, waits for the consumer to take its next batch, which "
+                + "is complete; the consumer needs sequence numbers below 10, and decodes reach sequence number 10");
         assertThat(queue.runOne()).as("no job starts past the stall").isFalse();
     }
 
@@ -409,7 +409,7 @@ class ReadDriverTest {
 
     @Test
     void aReadWhoseOnlyJobLiesPastItsEndFailsNamingIt() {
-        position = new JobScheduler.Position(10, 10, 5);
+        position = new JobScheduler.Position(10, 10, 5, true, false);
         ReadDriver d = checked();
         JobScheduler s = d.scheduler();
         d.submit(() -> s.add(job("plan", 7, 0, JobScheduler.Kind.PLAN, null, () -> {
@@ -447,24 +447,10 @@ class ReadDriverTest {
         assertThat(applied).isEmpty();
     }
 
-    /// A read whose charge did not fit into R waits for another read to release room, which wakes it.
-    @Test
-    void aReadWaitingForRoomInTheReadAheadBufferIsNotStalled() {
-        ReadDriver d = checked();
-        JobScheduler s = d.scheduler();
-        d.submit(() -> s.add(job("fetch", 20, Long.MAX_VALUE / 2, JobScheduler.Kind.FETCH, new Charge(), () -> {
-        })));
-        assertThat(fetches).as("refused by R").isEmpty();
-
-        checkProgress(d);
-
-        assertThat(applied).isEmpty();
-    }
-
     @Test
     void aReadWaitingForAnotherReadsFooterLoadIsNotStalled() {
         ReadDriver d = checked();
-        waitsOnOtherRead = true;
+        position = position.awaitingFooter();
 
         checkProgress(d);
 
@@ -475,10 +461,11 @@ class ReadDriverTest {
     /// rather than being started by the check.
     @Test
     void aJobNoEventStartedFailsTheRead() {
+        position = new JobScheduler.Position(10, 10, Long.MAX_VALUE, false, false);
         ReadDriver d = checked();
         addDecodeAt(d, 10);
         // the look-ahead moves on without an event that polls the scheduler
-        position = new JobScheduler.Position(10, 20, Long.MAX_VALUE);
+        position = new JobScheduler.Position(10, 20, Long.MAX_VALUE, false, false);
 
         checkProgress(d);
 
@@ -491,11 +478,12 @@ class ReadDriverTest {
     /// what it was charged.
     @Test
     void theCloseOfAReadThatMissedAWakeUpReturnsEveryCharge() {
+        position = new JobScheduler.Position(10, 10, Long.MAX_VALUE, false, false);
         ReadDriver d = checked();
         JobScheduler s = d.scheduler();
         d.submit(() -> s.add(job("decode", 10, 100, JobScheduler.Kind.DECODE, new Charge(), () -> {
         })));
-        position = new JobScheduler.Position(0, 20, Long.MAX_VALUE);
+        position = new JobScheduler.Position(0, 20, Long.MAX_VALUE, false, false);
 
         checkProgress(d);
         assertThat(context.readAheadBuffer().held()).isEqualTo(100);

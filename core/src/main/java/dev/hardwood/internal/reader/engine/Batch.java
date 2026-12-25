@@ -26,6 +26,8 @@ final class Batch {
     private final long readRow;
     private final BatchCell<?>[] cells;
     private final boolean[] complete;
+    /// the columns not `complete`
+    private int incomplete;
     private int columnsLeft;
     /// the ranges its pages were decoded from, held until every column has published it
     private final List<RangeFetch> held = new ArrayList<>(0);
@@ -36,6 +38,7 @@ final class Batch {
         this.endSequence = sequence;
         this.cells = new BatchCell<?>[columns];
         this.complete = new boolean[columns];
+        this.incomplete = columns;
         this.columnsLeft = columns;
     }
 
@@ -74,9 +77,17 @@ final class Batch {
         return complete[column];
     }
 
+    /// Whether every column has completed it.
+    boolean complete() {
+        return incomplete == 0;
+    }
+
     /// `column`'s cell for it is complete, or the column is not read in it.
     void completed(int column) {
-        complete[column] = true;
+        if (!complete[column]) {
+            complete[column] = true;
+            incomplete--;
+        }
     }
 
     /// Whether `column` is not read in it: complete without a cell.

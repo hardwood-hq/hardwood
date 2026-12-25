@@ -170,21 +170,20 @@ final class ReadDriver {
     /// Fails the read where it can no longer progress, for a consumer whose poll of `column` has
     /// waited without a batch. The read is stalled where its consumer still waits, no job of it is
     /// in flight and no result is queued, starting jobs at the consumer's position starts nothing,
-    /// and it waits on nothing another read may release: room in R, or a footer load another read
-    /// runs. Nothing could then wake it, and it is abandoned with an `IllegalStateException`
-    /// naming what holds it back. A reconcile that publishes the consumer's batch, or a job that
-    /// starts, fails it too: work no event tried, a lost wake-up the check does not cover for.
-    /// A check that throws abandons the read with the throw.
+    /// and it does not wait for a footer someone else loads. Room in R is nothing it can wait for:
+    /// the scheduler keeps one job in flight whatever the bounds. Nothing could then wake it, and it
+    /// is abandoned with an `IllegalStateException` naming what holds it back. A reconcile that
+    /// publishes the consumer's batch, or a job that starts, fails it too: work no event tried, a
+    /// lost wake-up the check does not cover for. A check that throws abandons the read with the throw.
     ///
     /// @param waiting whether the consumer still waits on the column; asked under the lock, where
     ///        the column publishes
-    /// @param waitsOnOtherRead whether the read waits for a footer another read loads; under the lock
-    void checkProgress(String column, BooleanSupplier waiting, BooleanSupplier waitsOnOtherRead) {
+    void checkProgress(String column, BooleanSupplier waiting) {
         Throwable stall;
         lock.lock();
         try {
             try {
-                stall = stall(column, waiting, waitsOnOtherRead);
+                stall = stall(column, waiting);
             }
             catch (Throwable t) {
                 // a reconcile or a start that throws, as one does where the heap is exhausted, leaves
@@ -206,14 +205,9 @@ final class ReadDriver {
     }
 
     /// The failure the read stalled with, `null` where it can progress; under the lock.
-    private Throwable stall(String column, BooleanSupplier waiting, BooleanSupplier waitsOnOtherRead) {
+    private Throwable stall(String column, BooleanSupplier waiting) {
         if (state != State.RUNNING || !waiting.getAsBoolean() || !results.isEmpty() || scheduler.inFlight() > 0
                 || !tasks.idle()) {
-            return null;
-        }
-        // a wait on another read first: a release of R on its way has room for a job the start
-        // below would take, before the release's wake-up is queued
-        if (scheduler.waitingForRoom() || waitsOnOtherRead.getAsBoolean()) {
             return null;
         }
         JobScheduler.Position at = reconcile.get();
@@ -221,15 +215,14 @@ final class ReadDriver {
             return new IllegalStateException("The read of column '" + column
                     + "' missed a wake-up: no job was in flight, and its next batch was publishable");
         }
+        if (at.awaitsFooter()) {
+            return null;
+        }
         List<JobScheduler.Job<?>> started = scheduler.start(at);
         if (!started.isEmpty()) {
             JobScheduler.Job<?> job = started.getFirst();
             return new IllegalStateException("The read of column '" + column + "' missed a wake-up: no job was in flight, and a "
                     + job.kind().name().toLowerCase(Locale.ROOT) + " job at sequence number " + job.sequence() + " could start");
-        }
-        if (scheduler.waitingForRoom()) {
-            // the start's charge did not fit: R's next release wakes the read
-            return null;
         }
         return new IllegalStateException("The read of column '" + column + "' stalled: " + scheduler.describeStall(at));
     }

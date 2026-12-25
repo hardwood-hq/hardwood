@@ -144,7 +144,7 @@ public final class PicoEngine {
             Job d = decodesRefused || cpuInFlight == s.cpuSlots() ? null : readyDecodes.peek();
             Job job = f == null ? d : d == null || f.key() <= d.key() ? f : d;
             if (job == null) {
-                return;
+                break;
             }
             boolean needed = job.key() < need;
             // Need: while no job below need is in flight, the lowest one starts, refused by no bound.
@@ -160,6 +160,16 @@ public final class PicoEngine {
                 start(job, needed, forced);
             }
         }
+        // Progress: while the consumer's next batch is incomplete, one job is in flight, the lowest past
+        // every bound where need left it out. Here need covers the whole batch, so this never comes to act.
+        if (inFlight == 0 && consumer < pagesLeftInBatch.length && pagesLeftInBatch[consumer] > 0) {
+            Job f = readyFetches.peek();
+            Job d = readyDecodes.peek();
+            Job lowest = f == null ? d : d == null || f.key() <= d.key() ? f : d;
+            if (lowest != null) {
+                start(lowest, false, true);
+            }
+        }
     }
 
     private void start(Job job, boolean needed, boolean forced) {
@@ -171,7 +181,7 @@ public final class PicoEngine {
             readyFetches.poll();
             held += job.cost();
             peakHeld = Math.max(peakHeld, held);
-            if (!forced) { // the fetch need forces counts against no F
+            if (!forced) { // a fetch forced past F counts against none of it
                 fetchedAhead += job.cost();
                 chargedToF[Math.toIntExact(job.key() / s.pageRows() / s.pagesPerRange())] = job.cost();
             }
@@ -182,7 +192,7 @@ public final class PicoEngine {
         }
         if (TRACE) {
             System.out.printf("%8.1f ms  %-6s key %8d%s%n", (System.nanoTime() - start) / 1e6, job.kind(), job.key(),
-                    forced ? "  forced by need" : "");
+                    !forced ? "" : needed ? "  forced by need" : "  forced to progress");
         }
         (job.kind() == Kind.FETCH ? fetchers : cpu).execute(() -> {
             job.work().run(); // outside the lock
