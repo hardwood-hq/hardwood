@@ -9,7 +9,7 @@
      You may obtain a copy of the License at https://creativecommons.org/licenses/by-sa/4.0/
 
 -->
-# Reading over HTTP(S)
+# Read over HTTP(S)
 
 `HttpSource` reads Parquet files from `http://` and `https://` URLs without downloading them first: each read fetches only the byte ranges it needs. It is part of `hardwood-core`. Column projection, row group filtering and all other reader features work with these files. The server must answer HTTP range requests; the [HTTP Reference](../reference/http.md) lists what a read sends and accepts.
 

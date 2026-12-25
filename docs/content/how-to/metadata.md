@@ -9,7 +9,7 @@
      You may obtain a copy of the License at https://creativecommons.org/licenses/by-sa/4.0/
 
 -->
-# Accessing File Metadata
+# Inspect File Metadata
 
 Hardwood exposes the full Parquet metadata hierarchy of a file without reading any row data.
 

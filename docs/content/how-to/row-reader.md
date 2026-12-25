@@ -9,7 +9,7 @@
      You may obtain a copy of the License at https://creativecommons.org/licenses/by-sa/4.0/
 
 -->
-# Row-Oriented Reading
+# Read Row by Row
 
 The `RowReader` reads a Parquet file row by row, with typed accessor methods for each field.
 

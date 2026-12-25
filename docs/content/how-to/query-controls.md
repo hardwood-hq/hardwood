@@ -9,7 +9,7 @@
      You may obtain a copy of the License at https://creativecommons.org/licenses/by-sa/4.0/
 
 -->
-# Predicate Pushdown, Projection, Limits, and Splits
+# Filter, Project, Limit, and Split
 
 !!! example "Try it yourself"
     Want to run it or explore the capabilities yourself? The [**Query Controls**](https://github.com/hardwood-hq/hardwood-examples/tree/main/query-controls) example filters, projects, limits, paginates, and splits a read by byte range.
@@ -24,7 +24,7 @@ Filter predicates apply at three levels, in this order:
 
 In a row group whose statistics prove that every row matches, the predicate is not evaluated, and a filter column outside the projection is neither fetched nor decoded.
 
-For spatial filtering on GEOMETRY / GEOGRAPHY columns, see [Geospatial Support](geospatial.md).
+For spatial filtering on GEOMETRY / GEOGRAPHY columns, see [Read Geospatial Columns](geospatial.md).
 
 ```java
 import dev.hardwood.reader.FilterPredicate;

@@ -39,7 +39,9 @@ out as bytes on disk, from the first byte to the last:
 |   +====================================================+   |
 |                                                            |
 +------------------------------------------------------------+
-|  FOOTER (Thrift)   schema | rg meta | stats | page index   |
+|  PAGE INDEX (optional)   Column Indexes | Offset Indexes   |
++------------------------------------------------------------+
+|  FOOTER (Thrift)         schema | rg metadata | stats      |
 +------------------------------------------------------------+
 |  footer length (4B)  |  PAR1                               |
 +------------------------------------------------------------+
@@ -47,7 +49,7 @@ out as bytes on disk, from the first byte to the last:
 
 The data comes first and the **footer** comes last: a Thrift metadata block describing every row
 group and column chunk (their byte offsets, sizes, compression codecs, and statistics, plus the
-schema and optional page index), followed by the footer length and a closing `PAR1`. A reader
+schema and the location of the optional page index), followed by the footer length and a closing `PAR1`. A reader
 starts at that trailing magic, steps back four bytes to read the footer length, then reads the
 footer to learn where every row group, column chunk, and page lives before touching any values.
 
@@ -68,7 +70,7 @@ happen. Each page is compressed independently, so the page is the smallest unit 
 decompresses and decodes, and therefore the smallest unit it can decode in parallel or skip.
 
 A file may carry a **Column Index** and **Offset Index**: per-page min/max statistics and byte
-offsets, stored near the footer. On a remote backend like S3, a page these let Hardwood skip is
+offsets, stored just before the footer. On a remote backend like S3, a page these let Hardwood skip is
 never fetched.
 
 ## Why the layout matters

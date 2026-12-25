@@ -9,7 +9,7 @@
      You may obtain a copy of the License at https://creativecommons.org/licenses/by-sa/4.0/
 
 -->
-# Parquet-Java Compatibility
+# Read with the parquet-java API
 
 The `hardwood-parquet-java-compat` module runs code written against Apache parquet-java's `ParquetReader<Group>` API on Hardwood's reader. It implements the same `org.apache.parquet.*` interfaces and includes Hadoop shims (`Path`, `Configuration`), so no Hadoop dependency is required.
 
@@ -19,7 +19,7 @@ The `hardwood-parquet-java-compat` module runs code written against Apache parqu
 !!! warning "Mutually exclusive with parquet-java"
     This module provides its own type shims in the `org.apache.parquet.*` namespace. It **cannot** be used alongside `parquet-java` on the same classpath; pick one or the other.
 
-## Reading Local Files
+## Read local files
 
 ```java
 import org.apache.hadoop.fs.Path;
@@ -41,7 +41,7 @@ try (ParquetReader<Group> reader = ParquetReader.builder(new GroupReadSupport(),
 }
 ```
 
-## Reading from S3
+## Read from S3
 
 ```java
 import org.apache.hadoop.conf.Configuration;

@@ -11,7 +11,7 @@
 -->
 # HTTP Reference
 
-Options and behavior of `HttpSource`, which reads files from `http://` and `https://` URLs; [Reading over HTTP(S)](../how-to/http.md) shows how to use it.
+Options and behavior of `HttpSource`, which reads files from `http://` and `https://` URLs; [Read over HTTP(S)](../how-to/http.md) shows how to use it.
 
 ## `HttpSource` builder options
 
