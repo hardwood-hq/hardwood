@@ -55,8 +55,8 @@ class JobSchedulerTest {
     }
 
     /// What a started job took from R itself is returned by the read's close where the job's end is
-    /// never applied, as where its read was abandoned before the end could be handed to it; an end
-    /// applied after the close returns nothing more.
+    /// never applied, as where its read was abandoned before the end could be handed to it; a job that
+    /// ends after the close returns nothing more.
     @Test
     void releaseAllReturnsWhatAJobWhoseEndIsNeverAppliedTookItself() {
         ReadAheadBuffer r = new ReadAheadBuffer(1000);
@@ -73,7 +73,7 @@ class JobSchedulerTest {
         r.release(s.takeReleased());
 
         assertThat(r.held()).isZero();
-        s.run(job, null).run();
+        s.returnTookItself(job);
         assertThat(s.takeReleased()).isZero();
     }
 
@@ -119,7 +119,7 @@ class JobSchedulerTest {
         JobScheduler.Position at = at(0, NONE, NONE);
 
         assertThat(sequences(s.start(at))).containsExactly(10L, 30L);
-        s.run(first, null).run();
+        s.run(first, null, () -> true).run();
         assertThat(sequences(s.start(at))).containsExactly(20L);
         assertThat(applied).containsExactly("c1");
     }
@@ -188,7 +188,7 @@ class JobSchedulerTest {
         assertThat(r.held()).isZero();
         assertThat(s.start(at)).isEmpty();
 
-        s.run(first, null).run();
+        s.run(first, null, () -> true).run();
         assertThat(sequences(s.start(at))).containsExactly(20L);
     }
 
@@ -209,9 +209,9 @@ class JobSchedulerTest {
         assertThat(s.start(at(10, 20, 100))).isEmpty();
         assertThat(sequences(s.start(incomplete))).containsExactly(60L);
         assertThat(s.start(incomplete)).as("one job at a time").isEmpty();
-        s.run(fetch, null).run();
+        s.run(fetch, null, () -> true).run();
         assertThat(sequences(s.start(incomplete))).containsExactly(70L);
-        s.run(decode, null).run();
+        s.run(decode, null, () -> true).run();
         assertThat(s.start(incomplete)).isEmpty();
         assertThat(r.held()).isZero();
     }
@@ -249,13 +249,13 @@ class JobSchedulerTest {
         assertThat(sequences(s.start(at))).containsExactly(10L, 20L);
         assertThat(r.held()).isEqualTo(80);
 
-        s.run(beside, null).run();
+        s.run(beside, null, () -> true).run();
         r.release(s.takeReleased());
         assertThat(r.held()).isZero();
         assertThat(sequences(s.start(at))).containsExactly(30L);
         assertThat(r.held()).isEqualTo(80);
 
-        s.run(failing, null).run();
+        s.run(failing, null, () -> true).run();
         r.release(s.takeReleased());
         assertThat(r.held()).isZero();
         assertThat(applied).containsExactly("d2", "d3 failed: broken");
@@ -278,7 +278,7 @@ class JobSchedulerTest {
         assertThat(sequences(s.start(at))).containsExactly(50L, 70L);
         assertThat(r.held()).isEqualTo(80);
 
-        s.run(first, null).run();
+        s.run(first, null, () -> true).run();
         r.release(s.takeReleased());
         assertThat(sequences(s.start(at))).containsExactly(60L, 65L);
         assertThat(r.held()).isEqualTo(80);
@@ -344,7 +344,7 @@ class JobSchedulerTest {
                 fail("seed " + seed + ": nothing in flight, the job at sequence number " + consumer + " waits");
             }
             JobScheduler.Job<?> ended = running.remove(random.nextInt(running.size()));
-            s.run(ended, null).run();
+            s.run(ended, null, () -> true).run();
             left.remove(ended);
             // a CPU job returns its charge as it ends; a fetch's is held until the consumer passes it
             if (ended.charge() != null && !ended.cpu()) {
@@ -382,7 +382,7 @@ class JobSchedulerTest {
         s.add(flaky);
         s.start(at(0, NONE, NONE));
 
-        s.run(flaky, null).run();
+        s.run(flaky, null, () -> true).run();
 
         assertThat(runs).hasValue(2);
         assertThat(applied).containsExactly("read");
@@ -398,7 +398,7 @@ class JobSchedulerTest {
         s.add(failing);
         s.start(at(0, NONE, NONE));
 
-        s.run(failing, null).run();
+        s.run(failing, null, () -> true).run();
 
         assertThat(applied).containsExactly("failed: boom");
         assertThat(s.inFlight()).isZero();

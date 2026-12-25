@@ -352,6 +352,40 @@ class FilesAheadTest {
         }
     }
 
+    /// A read closes while it reads a footer another read of the reader waits for, and that request
+    /// fails: the closing read does not repeat it, and the other reads the footer itself.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aReadLoadsAFooterAClosingReadFailedToRead() throws Exception {
+        FooterFailingOnce second = new FooterFailingOnce(InputFile.of(ByteBuffer.wrap(writeFile(1))));
+        List<InputFile> files = List.of(new RemoteLike(InputFile.of(ByteBuffer.wrap(writeFile(0)))), second);
+        try (HardwoodContextImpl context = HardwoodContextImpl.create(2);
+             ParquetFileReader reader = ParquetFileReader.openAll(files, context)) {
+            ColumnReaders closing = reader.buildColumnReaders(ColumnProjection.all()).build();
+            second.held.await();
+            try (ColumnReaders waiting = reader.buildColumnReaders(ColumnProjection.all()).build()) {
+                Thread closer = Thread.ofPlatform().name("closer").start(() -> {
+                    try {
+                        closing.close();
+                    }
+                    catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                });
+                awaitTrue(() -> LockSupport.getBlocker(closer) instanceof ReadTasks, "the close waits for the read");
+                second.released.countDown();
+                closer.join();
+
+                long rows = 0;
+                while (waiting.nextBatch()) {
+                    rows += waiting.getRecordCount();
+                }
+
+                assertThat(rows).isEqualTo(2L * ROWS);
+            }
+        }
+    }
+
     /// A footer that fails while read ahead fails the read only when it reaches that file:
     /// the rows of every file before it are returned first.
     @Test
@@ -627,6 +661,34 @@ class FilesAheadTest {
     @FunctionalInterface
     private interface Build {
         ColumnReaders build() throws IOException;
+    }
+
+    /// A remote-like file whose first footer read is held until released, and then fails.
+    private static final class FooterFailingOnce extends RemoteLike {
+
+        final CountDownLatch held = new CountDownLatch(1);
+        final CountDownLatch released = new CountDownLatch(1);
+        private final AtomicInteger footerReads = new AtomicInteger();
+
+        FooterFailingOnce(InputFile delegate) {
+            super(delegate);
+        }
+
+        @Override
+        public ByteBuffer readRange(long offset, int length) throws IOException {
+            if (FetchReason.current().startsWith("footer-") && footerReads.getAndIncrement() == 0) {
+                held.countDown();
+                try {
+                    released.await();
+                }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new InterruptedIOException("Interrupted at the held footer read");
+                }
+                throw new IOException("Connection reset");
+            }
+            return super.readRange(offset, length);
+        }
     }
 
     /// A remote-like file every footer read of which fails.
