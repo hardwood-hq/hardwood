@@ -29,6 +29,7 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 **Bug fixes:**
 
 - A `RowReader` accessor called before the first `next()` or after `hasNext()` returned `false` throws, where it returned the last row's values or a row that a skip or a filter had left out; the primitive, list, map, Variant and `FILE` accessors throw `IllegalStateException` naming the file ([#2262](https://github.com/hardwood-hq/hardwood/issues/2262))
+- `PqMap.Entry`'s group value accessors (`getStructValue`, `getListValue`, `getMapValue`, `getVariantValue`, `getFileValue`) return `null` on a map without a value column, as its other object value accessors do, where they threw `IllegalArgumentException` ([#2267](https://github.com/hardwood-hq/hardwood/issues/2267))
 
 ## 1.1
 

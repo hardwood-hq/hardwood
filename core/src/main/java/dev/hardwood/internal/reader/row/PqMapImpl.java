@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.conversion.Flba12Timestamps;
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
@@ -445,7 +444,7 @@ final class PqMapImpl implements PqMap {
 
     private PqStructImpl structValueAt(int valueIdx) {
         if (!(mapDesc.valueDesc() instanceof TopLevelFieldMap.FieldDesc.Struct structDesc)) {
-            throw valueMismatch("a struct");
+            return absentValue("a struct");
         }
         return structAt(structDesc, valueIdx);
     }
@@ -461,7 +460,7 @@ final class PqMapImpl implements PqMap {
 
     private PqFile fileValueAt(int valueIdx) {
         if (!(mapDesc.valueDesc() instanceof TopLevelFieldMap.FieldDesc.Struct desc) || !desc.schema().isFile()) {
-            throw valueMismatch("a file");
+            return absentValue("a file");
         }
         return fileAt(desc, valueIdx);
     }
@@ -474,7 +473,7 @@ final class PqMapImpl implements PqMap {
     private PqList listValueAt(int valueIdx) {
         TopLevelFieldMap.FieldDesc vDesc = mapDesc.valueDesc();
         if (!(vDesc instanceof TopLevelFieldMap.FieldDesc.ListOf listDesc)) {
-            throw valueMismatch("a list");
+            return absentValue("a list");
         }
         return PqListImpl.createGenericList(batch, listDesc, valueIdx);
     }
@@ -482,7 +481,7 @@ final class PqMapImpl implements PqMap {
     private PqMap mapValueAt(int valueIdx) {
         TopLevelFieldMap.FieldDesc vDesc = mapDesc.valueDesc();
         if (!(vDesc instanceof TopLevelFieldMap.FieldDesc.MapOf innerMapDesc)) {
-            throw valueMismatch("a map");
+            return absentValue("a map");
         }
         return PqMapImpl.create(batch, innerMapDesc, valueIdx);
     }
@@ -490,7 +489,7 @@ final class PqMapImpl implements PqMap {
     private PqVariant variantValueAt(int valueIdx) {
         TopLevelFieldMap.FieldDesc vDesc = mapDesc.valueDesc();
         if (!(vDesc instanceof TopLevelFieldMap.FieldDesc.Variant variantDesc)) {
-            throw valueMismatch("a variant");
+            return absentValue("a variant");
         }
         return variantAt(variantDesc, valueIdx);
     }
@@ -539,14 +538,19 @@ final class PqMapImpl implements PqMap {
         return RowMistakes.nullValue(batch.fileName, mapDesc.path());
     }
 
+    /// The value of a group value accessor reading `wanted` on a value that is not that group:
+    /// `null` in a map without a value column, whose every value is null, and a refusal otherwise.
+    private <T> T absentValue(String wanted) {
+        if (valueSchema == null) {
+            return null;
+        }
+        throw valueMismatch(wanted);
+    }
+
     /// The rejection of a value accessor asked for `wanted` on a value that does not hold it, built
     /// in a method of its own once the accessor's check has failed.
     private IllegalArgumentException valueMismatch(String wanted) {
         String subject = "The value of map '" + mapDesc.path() + "'";
-        if (valueSchema == null) {
-            return new IllegalArgumentException(ExceptionContext.filePrefix(batch.fileName) + subject
-                    + " is absent, which cannot be read as " + wanted);
-        }
         return LogicalAccessorKind.rejection(batch.fileName, subject, mapDesc.valueDesc(), valueSchema, wanted,
                 LogicalAccessorKind.Surface.MAP_VALUE);
     }
