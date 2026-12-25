@@ -18,8 +18,8 @@ import dev.hardwood.internal.io.ReadRanges;
 import dev.hardwood.reader.ParquetReadException;
 
 /// Fetches a read's ranges ([RangeFetch]), the planner's as well as a batched unit's, each as a job
-/// of the read's [JobScheduler]; lowers the sequence number of a fetch not yet started where it
-/// turns out to serve an earlier row; and releases each range once its last reader is done.
+/// of the read's [JobScheduler]; lowers the sequence number of a fetch where it turns out
+/// to serve an earlier row; and releases each range once its last reader is done.
 /// Used under the read's lock, except the fetches' work.
 final class RangeFetcher {
 
@@ -95,8 +95,9 @@ final class RangeFetcher {
         }
     }
 
-    /// `r` turns out to serve sequence number `sequence`: its fetch, where not started yet, is moved
-    /// there where that is lower, as the consumer's need must reach its bytes.
+    /// `r` turns out to serve sequence number `sequence`: its fetch, waiting or in flight, is moved
+    /// there where that is lower, as the consumer's need must reach its bytes and its failure lies
+    /// there.
     void serves(RangeFetch r, long sequence) {
         JobScheduler.Job<ByteBuffer> job = r.fetch();
         if (job != null) {

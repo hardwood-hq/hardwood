@@ -7,6 +7,7 @@
  */
 package dev.hardwood.internal.reader.plan;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -22,10 +23,13 @@ import dev.hardwood.InMemoryFiles;
 import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
+import dev.hardwood.internal.HardwoodContextImpl;
+import dev.hardwood.internal.ObservedPool;
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader;
+import dev.hardwood.internal.reader.plan.GatedReads.ReadGate;
 import dev.hardwood.internal.reader.plan.GatedReads.RemoteLike;
 import dev.hardwood.internal.thrift.FooterRewriter;
 import dev.hardwood.metadata.ColumnChunk;
@@ -36,10 +40,12 @@ import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ColumnReader;
+import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.reader.RowReader;
+import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ColumnEncoding;
 import dev.hardwood.writer.Compression;
@@ -200,6 +206,52 @@ class ReadRequestsTest {
         assertThat(rows).isEqualTo(10_000);
     }
 
+    /// A request in flight, ordered past the rows it holds by where it lies in its chunk, turns out to
+    /// hold part of the chunk's first page. A failure at a later row then waits for it, and gives way
+    /// to its failure.
+    @Test
+    void aFailureWaitsForARequestInFlightThatServesAnEarlierRow() throws Exception {
+        byte[] indexed = writeFrontLoaded(200, 4096, 9_800, "v");
+        PageLocation firstPage;
+        PageLocation corruptPage;
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(indexed)))) {
+            firstPage = reader.getRowGroupIndexes(0, 0).getOffsetIndex(0).pageLocations().getFirst();
+            corruptPage = reader.getRowGroupIndexes(0, 0).getOffsetIndex(1).pageLocations().get(1);
+        }
+        byte[] bytes = FooterRewriter.withoutPageIndex(indexed);
+        bytes[Math.toIntExact(corruptPage.offset()) + 1] = (byte) 0xFF;
+        int maxSpan = firstPage.compressedPageSize() / 2 + 1;
+        System.setProperty(CoalescingPolicy.MAX_SPAN_BYTES_PROPERTY, String.valueOf(maxSpan));
+        long secondRequest = firstPage.offset() + maxSpan;
+        ReadGate second = new ReadGate(reason -> true);
+        InputFile file = new RemoteLike(InputFile.of(ByteBuffer.wrap(bytes))) {
+            @Override
+            public ByteBuffer readRange(long offset, int length) throws IOException {
+                if (offset == secondRequest) {
+                    second.pass();
+                    throw new IOException("Device not ready");
+                }
+                return super.readRange(offset, length);
+            }
+        };
+        second.arm();
+        ObservedPool pool = new ObservedPool(4, "read-requests-test");
+        QuiescentExecutor io = new QuiescentExecutor();
+        try (HardwoodContextImpl context = pool.context(io);
+             ParquetFileReader reader = ParquetFileReader.open(file, context);
+             ColumnReaders columns = reader.columnReaders(ColumnProjection.columns("b", "v"))) {
+            assertThat(second.awaitInFlight(1)).as("the second request is held").isTrue();
+            GatedReads.awaitSettled(io, second, pool);
+            second.release();
+
+            assertThatThrownBy(columns::nextBatch).isInstanceOf(IOException.class)
+                    .hasMessage("[<memory>] Failed to fetch data at offset " + secondRequest + " (length " + maxSpan + ")");
+        }
+        finally {
+            second.release();
+        }
+    }
+
     @Test
     void overlappingColumnChunksAreRejected() throws Exception {
         byte[] bytes = write(ROWS_PER_ROW_GROUP, ROWS_PER_ROW_GROUP, "a", "b");
@@ -341,10 +393,14 @@ class ReadRequestsTest {
     /// the row's index, in row groups of `rowsPerRowGroup` and pages of 10,000 rows.
     /// One row group of one `BYTE_ARRAY` column: `largeRows` values of `largeLength` bytes, then
     /// `smallRows` values of one byte.
-    private static byte[] writeFrontLoaded(int largeRows, int largeLength, int smallRows) throws Exception {
-        FileSchema schema = FileSchema.builder("front_loaded")
-                .primitive("b", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
-                .build();
+    private static byte[] writeFrontLoaded(int largeRows, int largeLength, int smallRows, String... longColumns)
+            throws Exception {
+        FileSchema.Builder schemaBuilder = FileSchema.builder("front_loaded")
+                .primitive("b", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED);
+        for (String column : longColumns) {
+            schemaBuilder.primitive(column, PhysicalType.INT64, RepetitionType.REQUIRED);
+        }
+        FileSchema schema = schemaBuilder.build();
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
                 .defaultEncoding(ColumnEncoding.PLAIN)
@@ -358,7 +414,13 @@ class ReadRequestsTest {
             RowWriter rowWriter = writer.rowWriter();
             for (int i = 0; i < largeRows + smallRows; i++) {
                 byte[] value = i < largeRows ? large : small;
-                rowWriter.writeRow(row -> row.setBinary("b", value));
+                long number = i;
+                rowWriter.writeRow(row -> {
+                    row.setBinary("b", value);
+                    for (String column : longColumns) {
+                        row.setLong(column, number);
+                    }
+                });
             }
         }
         return InMemoryFiles.toByteArray(out);

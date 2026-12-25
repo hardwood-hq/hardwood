@@ -13,6 +13,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import java.util.zip.CRC32;
 
 import org.junit.jupiter.api.Test;
@@ -312,6 +314,35 @@ class ReadFailurePositionTest {
                                                             + "'v.list.element', page 0] " + failure);
     }
 
+    /// A batch of a column with repetition that goes on into the next row group is filled only once
+    /// its last page is placed. Where that row group fails first, the batch is still filled up to
+    /// it, and a failure there, at an earlier row, is the one reported.
+    @Test
+    void aFailureInABatchHidesTheLaterOneThatEndedIt() throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .list("v", RepetitionType.REQUIRED, el -> el.primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
+                .build();
+        int[] offsets = IntStream.rangeClosed(0, 120).toArray();
+        long[] values = LongStream.range(0, 120).map(i -> (i * 7_919L) % 997).toArray();
+        byte[] file = write(schema, ColumnEncoding.DELTA_BINARY_PACKED, 60,
+                batch -> batch.list("v", offsets).longs("v.list.element", values));
+        String failure = corruptFirstDeltaBlock(file, 1, 1);
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)))) {
+            ColumnMetaData second = reader.getFileMetaData().rowGroups().get(1).columns().get(0).metaData();
+            file[Math.toIntExact(second.dataPageOffset()) + 1] = (byte) 0xFF;
+        }
+
+        assertThatThrownBy(() -> {
+            try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)));
+                 ColumnReader column = reader.columnReader("v.list.element")) {
+                while (column.nextBatch()) {
+                    // read to the first failure
+                }
+            }
+        }).isInstanceOf(ParquetReadException.class).hasMessage("[<memory>: row group 0, column "
+                                                            + "'v.list.element', page 0] " + failure);
+    }
+
     /// The same for a flat column, whose pages fill their segments on their own tasks.
     @Test
     void aDeltaBlockFailureInAFlatCellNamesItsOwnPage() throws Exception {
@@ -372,10 +403,17 @@ class ReadFailurePositionTest {
     /// One row group of uncompressed pages of 20 records each in `encoding`.
     private static byte[] write(FileSchema schema, ColumnEncoding encoding, Consumer<ColumnBatch> batch)
             throws Exception {
+        return write(schema, encoding, 1_000, batch);
+    }
+
+    /// Row groups of `rowGroupRows` records, of uncompressed pages of 20 records each in `encoding`.
+    private static byte[] write(FileSchema schema, ColumnEncoding encoding, int rowGroupRows,
+                                Consumer<ColumnBatch> batch) throws Exception {
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.uncompressed())
                 .defaultEncoding(encoding)
                 .pageTargetRows(20)
+                .rowGroupTargetRows(rowGroupRows)
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {
