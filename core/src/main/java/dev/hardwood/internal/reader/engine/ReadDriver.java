@@ -55,7 +55,7 @@ final class ReadDriver {
         /// a job's end could not be applied: starts nothing, and its jobs' counts no longer
         /// balance, so nothing waits for them
         ABANDONED,
-        /// every charge it held is returned to R
+        /// every charge it held is returned to R, and no result is applied any more
         CLOSED;
 
         /// Whether a wait for the read to go idle can end only with its jobs.
@@ -64,9 +64,9 @@ final class ReadDriver {
         }
     }
 
-    /// A result that ends a job: counted as ended once the lock is let go, after what it returned
+    /// A result that ends `job`: counted as ended once the lock is let go, after what it returned
     /// is released to R, so that a close that finds the read idle finds nothing on its way back to R.
-    private record JobEnd(Runnable apply) implements Runnable {
+    private record JobEnd(JobScheduler.Job<?> job, Runnable apply) implements Runnable {
         @Override
         public void run() {
             apply.run();
@@ -227,8 +227,16 @@ final class ReadDriver {
         return new IllegalStateException("The read of column '" + column + "' stalled: " + scheduler.describeStall(at));
     }
 
-    /// Runs `result` under the lock; one that throws fails the read.
+    /// Runs `result` under the lock; one that throws fails the read. A closed read takes no result:
+    /// the end of a job it did not wait for, as an abandoned read's, only returns what the job took
+    /// from R since.
     private void apply(Runnable result) {
+        if (state == State.CLOSED) {
+            if (result instanceof JobEnd end) {
+                scheduler.returnTookItself(end.job());
+            }
+            return;
+        }
         try {
             result.run();
         }
@@ -368,7 +376,7 @@ final class ReadDriver {
         }
         catch (RejectedExecutionException e) {
             // a closed context refuses the job: it ends here, with its failure
-            submit(new JobEnd(scheduler.refused(job, HardwoodContextImpl.contextClosed(e))));
+            submit(new JobEnd(job, scheduler.refused(job, HardwoodContextImpl.contextClosed(e))));
         }
     }
 
@@ -380,7 +388,7 @@ final class ReadDriver {
         try {
             JobScheduler.Job<?> next = job;
             for (int continued = 0; next != null; continued++) {
-                results.add(new JobEnd(scheduler.run(next, buffers)));
+                results.add(new JobEnd(next, scheduler.run(next, buffers, this::running)));
                 next = lock.tryLock() ? drainAndUnlock(continued < CONTINUATIONS) : null;
             }
         }
@@ -393,11 +401,16 @@ final class ReadDriver {
     /// the result on: building it allocates too.
     private void runJob(JobScheduler.Job<?> job, DecodeBuffers buffers) {
         try {
-            submit(new JobEnd(scheduler.run(job, buffers)));
+            submit(new JobEnd(job, scheduler.run(job, buffers, this::running)));
         }
         catch (Throwable t) {
             abandon(t);
         }
+    }
+
+    /// Whether the read still wants what its jobs fetch: a request that fails otherwise is not repeated.
+    private boolean running() {
+        return state == State.RUNNING;
     }
 
     /// Waits until no job of the read is in flight, running the read's queue meanwhile on a context
@@ -406,10 +419,14 @@ final class ReadDriver {
         tasks.await(() -> tasks.idle() || !state.awaitsJobs(), queue);
     }
 
-    /// Starts no further job, waits until none is in flight, or for an abandoned read not at all,
-    /// and returns every charge still held to R. Interrupts nothing. Idempotent.
-    void close() {
-        runLocked(this::toClosing);
+    /// Starts no further job and runs `onClosing` in the same hold of the lock, waits until no job is
+    /// in flight, or for an abandoned read not at all, and returns every charge still held to R.
+    /// Interrupts nothing. Idempotent where `onClosing` is.
+    void close(Runnable onClosing) {
+        runLocked(() -> {
+            toClosing();
+            onClosing.run();
+        });
         awaitIdle();
         runLocked(() -> {
             if (toClosed()) {

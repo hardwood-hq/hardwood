@@ -248,8 +248,7 @@ public final class ReadEngine implements Closeable {
     /// Interrupts nothing. Idempotent.
     @Override
     public void close() {
-        driver.runLocked(publisher::stop);
-        driver.close();
+        driver.close(publisher::stop);
         // under the lock, beside another read's load ending, which then starts nothing
         driver.runLocked(footers::close);
         closeListener.run();

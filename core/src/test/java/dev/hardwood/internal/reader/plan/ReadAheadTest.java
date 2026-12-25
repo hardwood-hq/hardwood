@@ -73,7 +73,8 @@ class ReadAheadTest {
     private static final long FETCH_AHEAD = 1024;
 
     /// A consumer that takes one batch and stops: the read settles with every row group it fetched
-    /// within the cap of the consumer's first unpublished row, the next unit, and F.
+    /// within the cap of the consumer's first unpublished row, the next unit, and F. Its close
+    /// starts none of the fetches held back.
     @Test
     void aConsumerThatStopsReadingStopsTheFetching() throws Exception {
         System.setProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY, Long.toString(FETCH_AHEAD));
@@ -104,6 +105,10 @@ class ReadAheadTest {
                 }
                 assertThat(speculative).as("bytes fetched past the next unit").isLessThanOrEqualTo(FETCH_AHEAD);
                 assertThat(dataReads(file, ROW_GROUPS - 1)).as("data reads of the last row group").isEmpty();
+
+                List<CountingInputFile.Read> beforeClose = file.reads();
+                column.close();
+                assertThat(file.reads()).as("reads once closed").isEqualTo(beforeClose);
             }
         }
     }

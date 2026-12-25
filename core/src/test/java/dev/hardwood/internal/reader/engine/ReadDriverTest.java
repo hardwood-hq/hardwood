@@ -7,6 +7,7 @@
  */
 package dev.hardwood.internal.reader.engine;
 
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -29,6 +30,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// on the read's queue, and fetches queued for the test to run.
 class ReadDriverTest {
 
+    private static final Runnable NOTHING = () -> {
+    };
     private static final JobScheduler.Position ANYWHERE = new JobScheduler.Position(0, Long.MAX_VALUE,
             Long.MAX_VALUE, false, false);
 
@@ -84,7 +87,7 @@ class ReadDriverTest {
 
         assertThat(applied).containsExactly("result", "broken: poll");
         // a close on another thread takes the lock, which the throw let go of
-        Thread closer = Thread.ofPlatform().start(throwing::close);
+        Thread closer = Thread.ofPlatform().start(() -> throwing.close(NOTHING));
         closer.join();
     }
 
@@ -111,7 +114,7 @@ class ReadDriverTest {
         })).isInstanceOf(IllegalStateException.class).hasMessage("poll");
 
         assertThat(applied).containsExactly("fetch", "broken: poll");
-        throwing.close();
+        throwing.close(NOTHING);
     }
 
     /// A job's end whose application throws, as an `OutOfMemoryError` does where reporting it
@@ -135,7 +138,7 @@ class ReadDriverTest {
         fetches.poll().run();
 
         assertThat(applied).containsExactly("fetch", "broken: poll", "abandoned: poll");
-        throwing.close();
+        throwing.close(NOTHING);
     }
 
     /// A job's end whose application dispatches a further job, and the dispatch throws: the read
@@ -162,7 +165,7 @@ class ReadDriverTest {
             dispatched.poll().run();
 
             assertThat(applied).containsExactly("fetch", "abandoned: dispatch");
-            read.close();
+            read.close(NOTHING);
         }
     }
 
@@ -195,7 +198,7 @@ class ReadDriverTest {
 
         assertThat(applied).containsExactly("charged", "waiting broken: poll", "waiting abandoned: poll");
         driver.awaitIdle();
-        waiting.close();
+        waiting.close(NOTHING);
     }
 
     /// A result applied on a thread that runs none of the read's jobs, the consumer's taking a
@@ -220,7 +223,7 @@ class ReadDriverTest {
         read.submitOrAbandon(() -> applied.add("room"));
 
         assertThat(applied).containsExactly("room", "broken: poll", "abandoned: poll");
-        read.close();
+        read.close(NOTHING);
     }
 
     /// A read abandoned while its close waits for a job that never ends: the close returns.
@@ -234,7 +237,7 @@ class ReadDriverTest {
         // a fetch dispatched and never run, so the close waits for it
         read.submit(() -> s.add(job("fetch", 10, 0, JobScheduler.Kind.FETCH, null, () -> {
         })));
-        Thread closer = Thread.ofPlatform().start(read::close);
+        Thread closer = Thread.ofPlatform().start(() -> read.close(NOTHING));
         while (closer.getState() != Thread.State.TIMED_WAITING && closer.getState() != Thread.State.WAITING) {
             Thread.sleep(1);
         }
@@ -296,7 +299,7 @@ class ReadDriverTest {
 
             read.submit(() -> s.add(chain[0]));
             done.await();
-            read.close();
+            read.close(NOTHING);
 
             List<String> expected = new ArrayList<>();
             for (int i = 0; i <= ReadDriver.CONTINUATIONS; i++) {
@@ -329,22 +332,61 @@ class ReadDriverTest {
         })));
         assertThat(context.readAheadBuffer().held()).isEqualTo(100);
 
-        driver.close();
+        driver.close(NOTHING);
 
         assertThat(applied).containsExactly("decode");
         assertThat(context.readAheadBuffer().held()).isZero();
     }
 
+    /// The close of an abandoned read does not wait for its jobs. The end of one still in flight is
+    /// not applied, and returns only what the job took from R itself since the close returned the rest.
+    @Test
+    void aJobThatEndsAfterTheCloseOfAnAbandonedReadReturnsItsChargeOnce() {
+        JobScheduler s = driver.scheduler();
+        Charge charge = new Charge();
+        driver.submit(() -> s.add(job("decode", 10, 100, JobScheduler.Kind.DECODE, charge, () -> {
+        })));
+        assertThat(context.readAheadBuffer().held()).isEqualTo(100);
+        driver.checkProgress("c", () -> {
+            throw new OutOfMemoryError("check");
+        });
+        driver.close(NOTHING);
+        assertThat(context.readAheadBuffer().held()).isZero();
+
+        assertThat(context.readAheadBuffer().tryCharge(40)).isTrue();
+        charge.tookItself(40);
+        assertThat(queue.runOne()).isTrue();
+
+        assertThat(context.readAheadBuffer().held()).isZero();
+        assertThat(applied).containsExactly("abandoned: java.lang.OutOfMemoryError: check");
+    }
+
+    /// Work that becomes ready as the read closes, as the columns' stop can make it, is not started.
     @Test
     void closeStartsNothingFurther() {
         JobScheduler s = driver.scheduler();
-        driver.close();
 
-        driver.submit(() -> s.add(job("decode", 10, 0, JobScheduler.Kind.DECODE, null, () -> {
+        driver.close(() -> s.add(job("decode", 10, 0, JobScheduler.Kind.DECODE, null, () -> {
         })));
 
         assertThat(queue.runOne()).isFalse();
         assertThat(applied).isEmpty();
+    }
+
+    /// A fetch that fails is run once more only while the read runs: a closing read has no use for it.
+    @Test
+    void aFetchThatFailsWhileTheReadClosesIsNotRunAgain() {
+        JobScheduler s = driver.scheduler();
+        int[] runs = { 0 };
+        driver.submit(() -> s.add(new JobScheduler.Job<String>(10, 0, JobScheduler.Kind.FETCH, null, buffers -> {
+            runs[0]++;
+            throw new IOException("reset");
+        }, applied::add, t -> applied.add("failed: " + t.getMessage()))));
+
+        driver.close(() -> fetches.poll().run());
+
+        assertThat(runs[0]).isEqualTo(1);
+        assertThat(applied).containsExactly("failed: reset");
     }
 
     @Test
@@ -487,7 +529,7 @@ class ReadDriverTest {
 
         checkProgress(d);
         assertThat(context.readAheadBuffer().held()).isEqualTo(100);
-        d.close();
+        d.close(NOTHING);
 
         assertThat(applied).containsExactly("abandoned: The read of column 'c' missed a wake-up: no job was in flight, "
                 + "and a decode job at sequence number 10 could start");
@@ -504,7 +546,7 @@ class ReadDriverTest {
         }, t -> applied.add("broken: " + t.getMessage()), t -> applied.add("abandoned: " + t.getMessage()));
 
         checkProgress(d);
-        d.close();
+        d.close(NOTHING);
 
         assertThat(applied).containsExactly("abandoned: reconcile");
     }

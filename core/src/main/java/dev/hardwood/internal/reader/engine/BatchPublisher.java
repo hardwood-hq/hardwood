@@ -544,7 +544,7 @@ final class BatchPublisher {
     /// of the consumer, so the column furthest ahead may be a batch of the plan no decode has
     /// reached. Kept as the columns publish: a column's next batch only rises and an ended column
     /// does not reopen, so the columns are looked at again only once the last one at it leaves it.
-    /// An abandoned read is not kept, as it asks for its position no more.
+    /// A read closing or abandoned is not kept, as it asks for its position no more.
     private void recountConsumerNext() {
         long next = -1;
         int at = 0;
@@ -593,6 +593,5 @@ final class BatchPublisher {
                 exchange.stop();
             }
         }
-        recountConsumerNext();
     }
 }

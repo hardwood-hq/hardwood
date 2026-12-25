@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -356,12 +357,12 @@ final class JobScheduler {
     /// Runs a started job's work outside the lock; returns what to apply under it once the job has
     /// ended: its `onValue` takes the value its work produced, or its `onFailure` the failure. A CPU
     /// job's charge, the buffers its work holds, is returned as it ends; a fetch's stays with what it
-    /// fetched. A fetch that fails with an exception is run once more: the one place a transient
-    /// fault is retried.
-    <T> Runnable run(Job<T> job, DecodeBuffers buffers) {
+    /// fetched. A fetch that fails with an exception is run once more where `retries` still holds: the one
+    /// place a transient fault is retried.
+    <T> Runnable run(Job<T> job, DecodeBuffers buffers, BooleanSupplier retries) {
         T value;
         try {
-            value = job.cpu() ? job.work().run(buffers) : retried(job.work());
+            value = job.cpu() ? job.work().run(buffers) : retried(job.work(), retries);
         }
         catch (Throwable t) {
             return refused(job, t);
@@ -387,11 +388,14 @@ final class JobScheduler {
         };
     }
 
-    private static <T> T retried(Work<T> work) throws Exception {
+    private static <T> T retried(Work<T> work, BooleanSupplier retries) throws Exception {
         try {
             return work.run(null);
         }
         catch (Exception e) {
+            if (!retries.getAsBoolean()) {
+                throw e;
+            }
             return work.run(null);
         }
     }
@@ -498,12 +502,18 @@ final class JobScheduler {
         // what a job took from R itself is returned with its end; one whose end was never applied,
         // as where the read was abandoned before the end could be handed to it, still holds it
         for (Job<?> job : running) {
-            if (job.charge() != null) {
-                released += job.charge().takeBackItself();
-            }
+            returnTookItself(job);
         }
         released += held;
         held = 0;
         fetchedAhead = 0;
+    }
+
+    /// Returns what `job` took from R itself and still holds, all that is left to return where the
+    /// job ends after [#releaseAll].
+    void returnTookItself(Job<?> job) {
+        if (job.charge() != null) {
+            released += job.charge().takeBackItself();
+        }
     }
 }
