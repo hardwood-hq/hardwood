@@ -352,7 +352,9 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public PqStruct getStruct(int fieldIndex) {
-        return readStruct(structAt(childAt(fieldIndex)));
+        // read here rather than through HeldBatch.struct, which costs a nested struct loop a call level
+        TopLevelFieldMap.FieldDesc.Struct structDesc = structAt(childAt(fieldIndex));
+        return batch.isNull(structDesc, position) ? null : new PqStructImpl(batch, structDesc, position);
     }
 
     @Override
@@ -382,7 +384,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public PqFile getFile(int fieldIndex) {
-        return readFile(fileAt(childAt(fieldIndex)));
+        return batch.file(fileAt(childAt(fieldIndex)), position);
     }
 
     @Override
@@ -392,7 +394,7 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     @Override
     public PqVariant getVariant(int fieldIndex) {
-        return readVariant(variantAt(childAt(fieldIndex)));
+        return batch.variant(variantAt(childAt(fieldIndex)), position, null);
     }
 
     // ==================== Generic Fallback ====================
@@ -471,40 +473,6 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
 
     private boolean testBinaryAt(int col, BinaryValueTest test) {
         return batch.testBinary(col, position, test);
-    }
-
-    private PqStruct readStruct(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        if (isStructNull(structDesc)) {
-            return null;
-        }
-        return structFlyweight(structDesc);
-    }
-
-    private PqStructImpl structFlyweight(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        return new PqStructImpl(batch, structDesc, position);
-    }
-
-    private PqFile readFile(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        if (isStructNull(structDesc)) {
-            return null;
-        }
-        return FileValues.read(structFlyweight(structDesc), structDesc, batch);
-    }
-
-    private PqVariant readVariant(TopLevelFieldMap.FieldDesc.Variant variantDesc) {
-        if (batch.isLeafNull(variantDesc.metadataCol(), position)) {
-            return null;
-        }
-        // The reassembler reads a variant at any position, but no fixture exercises a shredded
-        // variant below a list or map yet (hardwood#467), so such a read is refused rather than
-        // returned untested.
-        if (variantDesc.root().typed() != null && variantDesc.schema().maxRepetitionLevel() > 0) {
-            throw new UnsupportedOperationException(
-                    "Shredded Variant inside a repeated context (list/map element) "
-                            + "is not yet supported; field '" + variantDesc.name() + "'");
-        }
-        VariantShredReassembler reassembler = variantDesc.root().typed() != null ? new VariantShredReassembler() : null;
-        return VariantValues.read(variantDesc, batch, position, reassembler, batch.fileName);
     }
 
     // ==================== Child Resolution ====================
@@ -590,36 +558,15 @@ final class PqStructImpl implements PqStruct, InPlaceBinaryAccessor, FieldSchema
         return batch.isNull(child, position);
     }
 
-    private boolean isStructNull(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        return batch.isNull(structDesc, position);
-    }
-
     private Object readValueImpl(TopLevelFieldMap.FieldDesc child, boolean decode) {
-        return switch (child) {
-            case TopLevelFieldMap.FieldDesc.Primitive p -> {
-                int idx = position;
-                if (batch.isLeafNull(p.projectedCol(), idx)) {
-                    yield null;
-                }
-                yield decode
-                        ? batch.decodeLeaf(p.projectedCol(), idx)
-                        : batch.getValue(p.projectedCol(), idx);
-            }
-            case TopLevelFieldMap.FieldDesc.Struct s -> {
-                if (isStructNull(s)) {
-                    yield null;
-                }
-                yield decode && s.schema().isFile()
-                        ? FileValues.read(structFlyweight(s), s, batch)
-                        : structFlyweight(s);
-            }
-            case TopLevelFieldMap.FieldDesc.ListOf l ->
-                    PqListImpl.createGenericList(batch, l, position);
-            case TopLevelFieldMap.FieldDesc.MapOf m ->
-                    PqMapImpl.create(batch, m, position);
-            // Variants are self-describing; there's no raw-vs-decoded split.
-            case TopLevelFieldMap.FieldDesc.Variant v -> readVariant(v);
-        };
+        if (!(child instanceof TopLevelFieldMap.FieldDesc.Primitive p)) {
+            return batch.groupValue(child, position, decode, null);
+        }
+        int idx = position;
+        if (batch.isLeafNull(p.projectedCol(), idx)) {
+            return null;
+        }
+        return decode ? batch.decodeLeaf(p.projectedCol(), idx) : batch.getValue(p.projectedCol(), idx);
     }
 
     @Override

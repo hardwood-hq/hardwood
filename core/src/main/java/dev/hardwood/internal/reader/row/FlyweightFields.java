@@ -7,7 +7,6 @@
  */
 package dev.hardwood.internal.reader.row;
 
-import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
@@ -152,14 +151,6 @@ final class FlyweightFields {
         return batch.isNull(desc, rowIndex);
     }
 
-    private boolean isVariantNull(TopLevelFieldMap.FieldDesc.Variant desc) {
-        return batch.isNull(desc, rowIndex);
-    }
-
-    private boolean isStructNull(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        return batch.isNull(structDesc, rowIndex);
-    }
-
     // ==================== Nested Type Accessors (by index) ====================
 
     PqList getList(int projectedIndex) {
@@ -188,11 +179,7 @@ final class FlyweightFields {
     }
 
     PqStruct getStruct(String name) {
-        TopLevelFieldMap.FieldDesc.Struct structDesc = (TopLevelFieldMap.FieldDesc.Struct) lookupField(name);
-        if (isStructNull(structDesc)) {
-            return null;
-        }
-        return new PqStructImpl(batch, structDesc, rowIndex);
+        return batch.struct((TopLevelFieldMap.FieldDesc.Struct) lookupField(name), rowIndex);
     }
 
     private TopLevelFieldMap.FieldDesc lookupField(String name) {
@@ -210,19 +197,7 @@ final class FlyweightFields {
     }
 
     private Object readValueImpl(TopLevelFieldMap.FieldDesc desc, boolean decode) {
-        return switch (desc) {
-            case TopLevelFieldMap.FieldDesc.Primitive p ->
-                    throw new IllegalStateException("Field '" + p.name() + "' is a primitive, not a group");
-            case TopLevelFieldMap.FieldDesc.Struct s -> {
-                if (isStructNull(s)) {
-                    yield null;
-                }
-                yield decode && s.schema().isFile() ? createFile(s) : new PqStructImpl(batch, s, rowIndex);
-            }
-            case TopLevelFieldMap.FieldDesc.ListOf l -> createList(l);
-            case TopLevelFieldMap.FieldDesc.MapOf m -> createMap(m);
-            case TopLevelFieldMap.FieldDesc.Variant v -> createVariant(v);
-        };
+        return batch.groupValue(desc, rowIndex, decode, variantReassembler);
     }
 
     // ==================== FILE accessor ====================
@@ -233,36 +208,15 @@ final class FlyweightFields {
 
     private PqFile readFile(TopLevelFieldMap.FieldDesc desc) {
         // RowReaderImpl.getFile has established that the field is a FILE group
-        TopLevelFieldMap.FieldDesc.Struct structDesc = (TopLevelFieldMap.FieldDesc.Struct) desc;
-        return isStructNull(structDesc) ? null : createFile(structDesc);
-    }
-
-    private PqFile createFile(TopLevelFieldMap.FieldDesc.Struct structDesc) {
-        return FileValues.read(new PqStructImpl(batch, structDesc, rowIndex), structDesc, batch);
+        return batch.file((TopLevelFieldMap.FieldDesc.Struct) desc, rowIndex);
     }
 
     // ==================== Variant accessor ====================
 
     PqVariant getVariant(int projectedIndex) {
-        return createVariant((TopLevelFieldMap.FieldDesc.Variant) fieldDescs[projectedIndex]);
+        return batch.variant((TopLevelFieldMap.FieldDesc.Variant) fieldDescs[projectedIndex], rowIndex,
+                variantReassembler);
     }
 
     private final VariantShredReassembler variantReassembler = new VariantShredReassembler();
-
-    private PqVariant createVariant(TopLevelFieldMap.FieldDesc.Variant desc) {
-        // A malformed `metadata` / `value` is the file's fault and names the
-        // column as well (createVariantInternal), matching what the read
-        // pipeline reports; any other failure gets the file name here.
-        try {
-            return createVariantInternal(desc);
-        }
-        catch (RuntimeException e) {
-            throw ExceptionContext.addFileContext(currentFileName, e);
-        }
-    }
-
-    private PqVariant createVariantInternal(TopLevelFieldMap.FieldDesc.Variant desc) {
-        return isVariantNull(desc) ? null
-                : VariantValues.read(desc, batch, rowIndex, variantReassembler, currentFileName);
-    }
 }

@@ -246,7 +246,7 @@ Tests: `FileSchemaLogicalTypeTest`, `LogicalTypeWriterTest`, `LogicalTypeReferen
 
 ## Boundaries
 
-- **Shredded Variants in repeated contexts** (#467). A shredded Variant as a list element or map value raises `UnsupportedOperationException`; the unshredded form reads.
+- **Shredded Variants in repeated contexts** (#467). Reading a non-null shredded Variant below a list or map (an element, a value, or a field of either) raises `UnsupportedOperationException` naming the file and the Variant's path; the unshredded form reads.
 - **Shredded Variant bytes are materialized eagerly** (#308): every `getVariant` on a shredded column re-encodes and copies the whole value, even for a caller that reads one field.
 - **Bare repeated Variant groups** (#1378). A repeated `VARIANT` group outside a `LIST` or `MAP` group is refused rather than read as a list of variants.
 - **No Variant-aware filtering or path projection** (#309, #700), and no typed primitive-array access on `PqVariant` (#314).

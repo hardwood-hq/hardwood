@@ -19,6 +19,8 @@ import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetReadException;
+import dev.hardwood.row.PqFile;
+import dev.hardwood.row.PqVariant;
 import dev.hardwood.schema.ColumnSchema;
 
 /// One batch of a row read as the flyweights navigate it: each column's values at its real leaf
@@ -253,6 +255,69 @@ final class HeldBatch {
                 yield col < 0 || isLayerNull(col, v.layer(), position);
             }
         };
+    }
+
+    /// The group `desc` describes at `position`, `null` where it is null: a struct, read as a
+    /// [PqFile] when it is a `FILE` group and `decode` is set, a list, a map or a Variant.
+    ///
+    /// @param reassembler the reassembler a shredded Variant is read with, or `null` for one made
+    ///        per read
+    Object groupValue(TopLevelFieldMap.FieldDesc desc, int position, boolean decode,
+                      VariantShredReassembler reassembler) {
+        return switch (desc) {
+            case TopLevelFieldMap.FieldDesc.Struct s -> decode && s.schema().isFile() ? file(s, position) : struct(s, position);
+            case TopLevelFieldMap.FieldDesc.ListOf l -> PqListImpl.createGenericList(this, l, position);
+            case TopLevelFieldMap.FieldDesc.MapOf m -> PqMapImpl.create(this, m, position);
+            case TopLevelFieldMap.FieldDesc.Variant v -> variant(v, position, reassembler);
+            case TopLevelFieldMap.FieldDesc.Primitive p ->
+                    throw new IllegalStateException("Field '" + p.path() + "' is a primitive, not a group");
+        };
+    }
+
+    /// The struct `desc` describes at `position`, `null` where it is null.
+    PqStructImpl struct(TopLevelFieldMap.FieldDesc.Struct desc, int position) {
+        return isNull(desc, position) ? null : new PqStructImpl(this, desc, position);
+    }
+
+    /// The `FILE` group `desc` describes at `position`, `null` where it is null.
+    PqFile file(TopLevelFieldMap.FieldDesc.Struct desc, int position) {
+        PqStructImpl group = struct(desc, position);
+        return group == null ? null : FileValues.read(group, desc, this);
+    }
+
+    /// The Variant `desc` describes at `position`, `null` where it is null. A failure names the
+    /// file.
+    ///
+    /// @param reassembler the reassembler a shredded Variant is read with, or `null` for one made
+    ///        per read
+    /// @throws UnsupportedOperationException if the Variant is shredded and below a list or map
+    PqVariant variant(TopLevelFieldMap.FieldDesc.Variant desc, int position, VariantShredReassembler reassembler) {
+        try {
+            if (isNull(desc, position)) {
+                return null;
+            }
+            return VariantValues.read(desc, this, position, shreddedReassembler(desc, reassembler), fileName);
+        }
+        catch (RuntimeException e) {
+            throw ExceptionContext.addFileContext(fileName, e);
+        }
+    }
+
+    /// The reassembler to read the Variant `desc` describes with: `null` for an unshredded one,
+    /// `reassembler` or a new one for a shredded one.
+    private VariantShredReassembler shreddedReassembler(TopLevelFieldMap.FieldDesc.Variant desc,
+                                                         VariantShredReassembler reassembler) {
+        if (desc.root().typed() == null) {
+            return null;
+        }
+        // The reassembler reads a variant at any position, but no fixture of a writer exercises a
+        // shredded variant below a list or map yet (hardwood#467), so such a read is refused
+        // rather than returned untested.
+        if (desc.schema().maxRepetitionLevel() > 0) {
+            throw new UnsupportedOperationException(ExceptionContext.filePrefix(fileName) + "Shredded Variant '"
+                    + desc.path() + "' below a list or map is not yet supported");
+        }
+        return reassembler != null ? reassembler : new VariantShredReassembler();
     }
 
     /// The validity of layer `layer` of column `projCol` over its items, `null` where every item

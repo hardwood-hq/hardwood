@@ -302,10 +302,10 @@ public interface PqMap {
         /// Get the value as a VARIANT.
         ///
         /// Only unshredded variants are supported in repeated contexts today;
-        /// shredded variant values throw [UnsupportedOperationException].
+        /// a non-null shredded variant value throws [UnsupportedOperationException].
         ///
         /// @return the variant, or null if the value is null
-        /// @throws UnsupportedOperationException if the variant is shredded
+        /// @throws UnsupportedOperationException if the variant is shredded and not null
         PqVariant getVariantValue();
 
         /// Get the value as a `FILE` reference.

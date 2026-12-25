@@ -18,22 +18,30 @@ import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.row.PqList;
 import dev.hardwood.row.PqMap;
+import dev.hardwood.row.PqStruct;
 import dev.hardwood.row.PqVariant;
 import dev.hardwood.row.VariantType;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// Coverage for hardwood#464: variant accessors on `PqMap.Entry`,
 /// `PqList`, and `RowReader.getVariant(int)`. The fixture carries one
 /// top-level variant column plus a `Map<String, Variant>` and a
-/// `List<Variant>`, all unshredded. Shredded variants in repeated
-/// contexts remain deferred (tracked in #467) and are exercised by an
-/// `UnsupportedOperationException` assertion in a sibling test once
-/// that work lands.
+/// `List<Variant>`, all unshredded. A shredded Variant in these contexts
+/// is refused (#467) on every accessor that reads it.
 class VariantInRepeatedAccessorsTest {
 
     private static final Path FIXTURE =
             Paths.get("src/test/resources/variant_in_repeated_test.parquet");
+
+    private static final Path SHREDDED_FIXTURE =
+            Paths.get("src/test/resources/shredded_variant_in_repeated_test.parquet");
+
+    private static String shreddedMessage(String path) {
+        return "[shredded_variant_in_repeated_test.parquet] Shredded Variant '" + path
+                + "' below a list or map is not yet supported";
+    }
 
     @Test
     void rowReaderGetVariantByIndexReturnsTopLevelVariant() throws Exception {
@@ -112,6 +120,44 @@ class VariantInRepeatedAccessorsTest {
             // Indexed access through PqList.get(int) also returns the variant.
             assertThat(varList.get(1)).isInstanceOf(PqVariant.class);
             assertThat(((PqVariant) varList.get(1)).asInt()).isEqualTo(7);
+        }
+    }
+
+    @Test
+    void shreddedVariantBelowListOrMapIsRefusedWithOneMessage() throws Exception {
+        try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(SHREDDED_FIXTURE));
+             RowReader rowReader = fileReader.rowReader()) {
+            rowReader.next();
+
+            PqList varList = rowReader.getList("var_list");
+            String listMessage = shreddedMessage("var_list.list.element");
+            assertThatThrownBy(() -> varList.get(0))
+                    .isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessage(listMessage);
+            assertThatThrownBy(() -> varList.variants().get(0))
+                    .isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessage(listMessage);
+            assertThat(varList.get(1)).isNull();
+
+            List<PqMap.Entry> entries = rowReader.getMap("var_map").getEntries();
+            String mapMessage = shreddedMessage("var_map.key_value.value");
+            assertThatThrownBy(() -> entries.get(0).getVariantValue())
+                    .isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessage(mapMessage);
+            assertThatThrownBy(() -> entries.get(0).getValue())
+                    .isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessage(mapMessage);
+            assertThat(entries.get(1).getVariantValue()).isNull();
+
+            List<PqStruct> structs = rowReader.getList("struct_list").structs();
+            String structMessage = shreddedMessage("struct_list.list.element.v");
+            assertThatThrownBy(() -> structs.get(0).getVariant("v"))
+                    .isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessage(structMessage);
+            assertThatThrownBy(() -> structs.get(0).getValue("v"))
+                    .isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessage(structMessage);
+            assertThat(structs.get(1).getVariant("v")).isNull();
         }
     }
 }

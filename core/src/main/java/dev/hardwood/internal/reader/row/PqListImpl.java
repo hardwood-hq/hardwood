@@ -82,8 +82,8 @@ final class PqListImpl implements PqList {
     @Override
     public Object get(int index) {
         checkBounds(index);
-        if (elementSchema instanceof SchemaNode.GroupNode group) {
-            return createInnerGroup(group, index, true);
+        if (elementSchema instanceof SchemaNode.GroupNode) {
+            return createInnerGroup(index, true);
         }
         return getLeafValue(index);
     }
@@ -110,8 +110,8 @@ final class PqListImpl implements PqList {
     @Override
     public Object getRaw(int index) {
         checkBounds(index);
-        if (elementSchema instanceof SchemaNode.GroupNode group) {
-            return createInnerGroup(group, index, false);
+        if (elementSchema instanceof SchemaNode.GroupNode) {
+            return createInnerGroup(index, false);
         }
         int projCol = listDesc.firstLeafProjCol();
         int valueIdx = start + index;
@@ -345,34 +345,19 @@ final class PqListImpl implements PqList {
         return batch.decodeLeaf(projCol, valueIdx);
     }
 
-    /// The element flyweight for a group element, chosen as [TopLevelFieldMap] chose the
-    /// element's descriptor: a variant, list or map by the group's annotation, a [PqFile] for
-    /// a `FILE` group when `decode`, and a struct for any other group.
-    private Object createInnerGroup(SchemaNode.GroupNode group, int index, boolean decode) {
-        if (decode && group.isFile()) {
-            return createInnerFile(index);
-        } else if (group.isVariant()) {
-            return createInnerVariant(index);
-        } else if (group.isList()) {
-            return createInnerGenericList(index);
-        } else if (group.isMap()) {
-            return createInnerMap(index);
-        }
-        return createInnerStruct(index);
+    /// The element flyweight for a group element, read as [HeldBatch#groupValue] reads the
+    /// element's descriptor.
+    private Object createInnerGroup(int index, boolean decode) {
+        return batch.groupValue(listDesc.elementDesc(), start + index, decode, null);
     }
 
     // ==================== Internal: Inner List/Struct Creation ====================
 
     private PqStructImpl createInnerStruct(int index) {
-        int valueIdx = start + index;
-        TopLevelFieldMap.FieldDesc elementDesc = listDesc.elementDesc();
-        if (!(elementDesc instanceof TopLevelFieldMap.FieldDesc.Struct structDesc)) {
+        if (!(listDesc.elementDesc() instanceof TopLevelFieldMap.FieldDesc.Struct structDesc)) {
             throw elementMismatch("a struct");
         }
-        if (batch.isNull(structDesc, valueIdx)) {
-            return null;
-        }
-        return new PqStructImpl(batch, structDesc, valueIdx);
+        return batch.struct(structDesc, start + index);
     }
 
     private boolean isFileElement() {
@@ -380,9 +365,7 @@ final class PqListImpl implements PqList {
     }
 
     private PqFile createInnerFile(int index) {
-        PqStructImpl group = createInnerStruct(index);
-        return group == null ? null
-                : FileValues.read(group, (TopLevelFieldMap.FieldDesc.Struct) listDesc.elementDesc(), batch);
+        return batch.file((TopLevelFieldMap.FieldDesc.Struct) listDesc.elementDesc(), start + index);
     }
 
     private PqList createInnerGenericList(int index) {
@@ -404,18 +387,7 @@ final class PqListImpl implements PqList {
         if (!(elementDesc instanceof TopLevelFieldMap.FieldDesc.Variant variantDesc)) {
             throw elementMismatch("a variant");
         }
-        if (variantDesc.root().typed() != null) {
-            // No fixture exercises a shredded variant in a list yet (hardwood#467), so such a
-            // read is refused rather than returned untested.
-            throw new UnsupportedOperationException(
-                    "Shredded Variant inside a list element is not yet supported");
-        }
-        int valueIdx = start + index;
-        if (batch.isLeafNull(variantDesc.metadataCol(), valueIdx)) {
-            return null;
-        }
-        // unshredded, so no reassembler is needed
-        return VariantValues.read(variantDesc, batch, valueIdx, null, batch.fileName);
+        return batch.variant(variantDesc, start + index, null);
     }
 
     @Override
