@@ -150,7 +150,7 @@ public final class S3OutputFile extends AbstractOutputFile {
     private void startPartUpload(boolean last) throws IOException {
         if (uploadId == null) {
             uploadId = api.createMultipartUpload(bucket, key);
-            uploads = Executors.newVirtualThreadPerTaskExecutor();
+            uploads = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("hardwood-s3-upload").factory());
         }
         raiseFailedPart();
         if (inFlight.size() == MAX_UPLOADS_IN_FLIGHT) {
