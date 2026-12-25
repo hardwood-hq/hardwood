@@ -13,7 +13,7 @@ Related documents:
 
 ## Fetch sequence
 
-On a local file up to 2 GB a `readRange` is a zero-copy slice of the whole-file mapping, so a fetch is a slice and reading ahead costs nothing; above 2 GB it is one `FileChannel.map` call ([INPUT_FILES.md](INPUT_FILES.md#local-files-memory-mapping)). On a remote file each `readRange` that is not served locally is a round trip. The order below is the same for both; only its cost differs.
+On a local file a `readRange` is a zero-copy slice of a mapping made at open, so a fetch is a slice and reading ahead costs nothing ([INPUT_FILES.md](INPUT_FILES.md#local-files-memory-mapping)). On a remote file each `readRange` that is not served locally is a round trip. The order below is the same for both; only its cost differs.
 
 ### Per file
 
@@ -119,7 +119,7 @@ Tests: `CoalescingPolicyTest`, `CrossColumnCoalesceTest`, `PageRangeIoTest`, `Di
 
 ## Requests
 
-Every read a read makes of a file whose bytes are not in memory is a fetch job on a virtual thread of the context's I/O executor: a unit's ranges, its window's Bloom filters and page index, a dictionary that dictionary pruning reads, and the footer reads ([READ_PIPELINE.md](READ_PIPELINE.md#units-and-files)). A read issues no other request. A fetch starts by the read's priority and bounds ([READ_PIPELINE.md](READ_PIPELINE.md#scheduling)): lowest sequence number first, while less than F is fetched ahead of the consumer's need and R has room for its bytes; the fetch the consumer's next batch needs starts whatever F and R hold, uncharged to R, while no other work of that batch is in flight. A fetch is charged to R from its start until its last reader is done ([lifetimes](READ_PIPELINE.md#scheduling)).
+Every read a read makes of a file whose bytes are not in memory, or of a range of a local file [no single mapping holds](INPUT_FILES.md#local-files-memory-mapping), is a fetch job on a virtual thread of the context's I/O executor: a unit's ranges, its window's Bloom filters and page index, a dictionary that dictionary pruning reads, and the footer reads ([READ_PIPELINE.md](READ_PIPELINE.md#units-and-files)). A read issues no other request. A fetch starts by the read's priority and bounds ([READ_PIPELINE.md](READ_PIPELINE.md#scheduling)): lowest sequence number first, while less than F is fetched ahead of the consumer's need and R has room for its bytes; the fetch the consumer's next batch needs starts whatever F and R hold, uncharged to R, while no other work of that batch is in flight. A fetch is charged to R from its start until its last reader is done ([lifetimes](READ_PIPELINE.md#scheduling)).
 
 A fetch that fails with an exception is run once more inside its job; a second failure is final, an `IOException` naming the file, offset and length, or a `ParquetReadException` the file raised ([EXCEPTION_MODEL.md](EXCEPTION_MODEL.md#crossing-a-thread-boundary)), placed at the first row the fetch served ([READ_PIPELINE.md](READ_PIPELINE.md#failures)). An `Error` is not read again. The read's close returns the charges of every fetch and waits for the fetches in flight without interrupting them ([READ_PIPELINE.md](READ_PIPELINE.md#cancellation-and-close)).
 

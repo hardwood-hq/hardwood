@@ -121,19 +121,19 @@ class LargeDecodeTaskTest {
 
     /// Six columns whose dictionary decompresses to 32 MiB of zeros, a few KiB on disk, listed by
     /// an offset index and read without a filter from a file that holds every byte but slices none,
-    /// as a file mapped by region does, with no read-ahead buffer on a pool of eight threads: each
+    /// as a local file does for a range no mapping covers, with no read-ahead buffer on a pool of eight threads: each
     /// dictionary page's parse is charged from its header once its range has arrived, and the read
     /// returns every row in a heap that cannot hold the six parses at once.
     @ParameterizedTest
     @ValueSource(ints = { 8, 0 })
-    void largeDictionariesOfAFileMappedByRegionReadInAHeapSmallerThanTheirSum(int threads) throws IOException {
+    void largeDictionariesFetchedFromAFileInMemoryReadInAHeapSmallerThanTheirSum(int threads) throws IOException {
         int columns = 6;
         assertThat(Runtime.getRuntime().maxMemory()).isLessThan(columns * 2L * DICTIONARY_BYTES);
         System.setProperty(ReadAheadBuffer.READ_AHEAD_BYTES_PROPERTY, "0");
         byte[] file = RleExpansionFile.buildWide(columns, 1, DICTIONARY_BYTES, PAGE_VALUES, true);
 
         try (HardwoodContext context = HardwoodContext.create(threads);
-                ParquetFileReader reader = ParquetFileReader.open(new MappedByRegion(file), context);
+                ParquetFileReader reader = ParquetFileReader.open(new UnslicedInMemoryFile(file), context);
                 RowReader rows = reader.buildRowReader().build()) {
             long count = 0;
             while (rows.hasNext()) {
@@ -144,13 +144,13 @@ class LargeDecodeTaskTest {
         }
     }
 
-    /// A file in memory that holds every byte but slices none, as a file mapped by region does:
-    /// each range is read as a request.
-    private static final class MappedByRegion implements InputFile, HeldBytes {
+    /// A file in memory that holds every byte but slices none, as a local file does for a range no
+    /// mapping covers: each range is read as a request.
+    private static final class UnslicedInMemoryFile implements InputFile, HeldBytes {
 
         private final InputFile delegate;
 
-        MappedByRegion(byte[] bytes) {
+        UnslicedInMemoryFile(byte[] bytes) {
             this.delegate = InputFile.of(ByteBuffer.wrap(bytes));
         }
 
@@ -171,7 +171,7 @@ class LargeDecodeTaskTest {
 
         @Override
         public String name() {
-            return "mapped-by-region";
+            return "unsliced";
         }
 
         @Override

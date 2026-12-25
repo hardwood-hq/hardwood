@@ -10,7 +10,6 @@ package dev.hardwood.internal.reader.engine;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
-import java.nio.channels.ClosedChannelException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
@@ -22,54 +21,27 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.reader.fetch.FileRange;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RangeFetchTest {
 
     private static final byte[] MARKER = "BEYOND-2GB-MARK!".getBytes(StandardCharsets.US_ASCII);
     private static final long OFFSET = (long) Integer.MAX_VALUE + 4096;
 
-    /// A local file larger than 2 GB is mapped range by range, and still holds every byte: its
-    /// range arrives in place, mapped where it is listed, with no fetch job to wait for.
+    /// A range of a local file larger than 2 GB is a slice of its mapping, with no fetch job to wait
+    /// for; one no mapping covers is left to its fetch, neither arrived nor failed.
     @Test
-    void aRangeOfAFileMappedByRegionArrivesInPlace(@TempDir Path tmpDir) throws Exception {
+    void aRangeOfALocalFileArrivesInPlaceWhereAMappingCoversIt(@TempDir Path tmpDir) throws Exception {
         try (InputFile file = InputFile.of(largeFile(tmpDir))) {
             file.open();
 
-            RangeFetch range = RangeFetch.of(file, new FileRange(OFFSET, MARKER.length, "test"));
+            RangeFetch covered = RangeFetch.of(file, new FileRange(OFFSET, MARKER.length, "test"));
+            RangeFetch uncovered = RangeFetch.of(file, new FileRange(1, Integer.MAX_VALUE, "test"));
 
-            assertThat(range.output().hasValue()).isTrue();
-            ByteBuffer bytes = range.output().value();
-            byte[] read = new byte[MARKER.length];
-            bytes.get(read);
-            assertThat(read).isEqualTo(MARKER);
+            assertThat(covered.output().value()).isEqualTo(ByteBuffer.wrap(MARKER));
+            assertThat(uncovered.output().ended()).isFalse();
         }
     }
 
-    /// A range whose map in place fails is left to its fetch, neither arrived nor failed. Mapping
-    /// on an interrupted thread fails and closes the file's channel for every later read.
-    @Test
-    void aRangeWhoseMapInPlaceFailsIsLeftToItsFetch(@TempDir Path tmpDir) throws Exception {
-        try (InputFile file = InputFile.of(largeFile(tmpDir))) {
-            file.open();
-
-            RangeFetch range;
-            Thread.currentThread().interrupt();
-            try {
-                range = RangeFetch.of(file, new FileRange(OFFSET, MARKER.length, "test"));
-            }
-            finally {
-                Thread.interrupted();
-            }
-
-            assertThat(range.output().hasValue()).isFalse();
-            assertThat(range.output().ended()).isFalse();
-            assertThatThrownBy(() -> file.readRange(OFFSET, MARKER.length))
-                    .isExactlyInstanceOf(ClosedChannelException.class);
-        }
-    }
-
-    /// A sparse file larger than 2 GB, so mapped range by range, with [#MARKER] at [#OFFSET].
     /// A read is answered from a range that holds it whatever the ranges' order, including one a
     /// later range lies inside, as a footer laying one page-index structure over another makes.
     @Test
@@ -110,6 +82,7 @@ class RangeFetchTest {
         return ByteBuffer.wrap(bytes);
     }
 
+    /// A sparse file larger than 2 GB with [#MARKER] at [#OFFSET].
     private static Path largeFile(Path tmpDir) throws IOException {
         Path path = tmpDir.resolve("large.bin");
         try (RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw")) {

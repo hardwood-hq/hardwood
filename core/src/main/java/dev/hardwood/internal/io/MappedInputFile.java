@@ -20,50 +20,32 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Optional;
 
 import dev.hardwood.InputFile;
+import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.jfr.FileMappingEvent;
+import dev.hardwood.reader.ParquetReadException;
 
 /// [InputFile] backed by a memory-mapped file.
 ///
-/// Starts in an unopened state. [#open()] inspects the file size and selects
-/// one of two backing strategies:
+/// [#open()] maps every byte of the file and closes the channel it mapped them through. A
+/// [MappedByteBuffer] has `int` offsets, so a file is mapped in windows of at most
+/// [Integer#MAX_VALUE] bytes that start every [#STRIDE] bytes; one of up to that size has a single
+/// window. A range of up to 1 GB lies within one window wherever it starts, and is a slice of it.
 ///
-/// - **Files up to 2 GB** are mapped in their entirety; [#readRange] returns
-///   zero-copy slices of the single mapping.
-/// - **Files larger than 2 GB** cannot be addressed by a single
-///   [MappedByteBuffer] (its offsets are `int`). The [FileChannel] is kept open
-///   and each [#readRange] maps just the requested region on demand. A single
-///   requested region must still fit in an `int` length — in practice a column
-///   chunk, page group, or merged page-index request, each at most 2 GB — but the
-///   file as a whole may be arbitrarily large.
+/// A longer range that crosses its window's end is mapped on its own, through a channel opened for
+/// it alone ([#mapReopened]).
 ///
-/// **Interruption (larger-than-2 GB path only).** That path keeps the
-/// [FileChannel] open across reads, and `FileChannel` is an `InterruptibleChannel`:
-/// interrupting a thread while it is inside [#readRange] — or entering one with its
-/// interrupt flag already set — closes the channel for every reader, after which
-/// reads fail with `ClosedChannelException`. Callers that cancel reads by
-/// interrupting the reading thread (for example `Future.cancel(true)`) must not do
-/// so against a larger-than-2 GB file they intend to keep reading. The up-to-2 GB
-/// path is unaffected: its channel is closed before any read, so reads are pure
-/// mapped-memory slices with no channel operation to interrupt.
+/// No channel is shared between reads. `FileChannel` is an `InterruptibleChannel`: a thread
+/// interrupted inside a channel operation closes the channel for all its users.
 public class MappedInputFile implements InputFile, HeldBytes {
+
+    /// The distance between the starts of two windows.
+    private static final long STRIDE = 1L << 30;
 
     private final Path path;
     private final String name;
 
-    /// Whole-file mode (file ≤ 2 GB): single mapping; the channel is closed eagerly in [#open()].
-    private MappedByteBuffer wholeFile;
-
-    /// Per-region mode (file > 2 GB): channel kept open for lazy per-region mapping.
-    private FileChannel channel;
-    private long size;
-
-    /// The file's attributes, from which [#identity()] is spelled when it is asked for: read by
-    /// [#open()], or by the first [#identity()] call after [#openDeferringIdentity()]; `null`
-    /// before either.
-    private volatile BasicFileAttributes openedAttributes;
-
-    /// Whether [#open()] or [#openDeferringIdentity()] succeeded; stays set after [#close()].
-    private volatile boolean opened;
+    /// What the open mapped, `null` while the file is not open.
+    private volatile Mapped mapped;
 
     public MappedInputFile(Path path) {
         this.path = path;
@@ -77,87 +59,101 @@ public class MappedInputFile implements InputFile, HeldBytes {
 
     /// Opens the file without reading its attributes, for a reader whose context has no
     /// [dev.hardwood.MetadataSource] and so never asks for the identity. A later
-    /// [#identity()] call reads them then.
+    /// [#identity()] call reads them then. Those of a file mapped in several windows are read all
+    /// the same, for [#mapReopened] to compare.
     public void openDeferringIdentity() throws IOException {
         open(false);
     }
 
     private void open(boolean resolveIdentity) throws IOException {
-        if (isOpen()) {
+        if (mapped != null) {
             return;
         }
         // Stat before opening: should the file be replaced in between, the identity names the
         // content the path held before, which no later open finds again, so a footer recorded
         // against it is never taken for the content that was mapped.
         BasicFileAttributes attributes = resolveIdentity ? readAttributes() : null;
-        FileChannel ch = openChannel();
-        boolean keepOpen = false;
-        try {
-            long fileSize = ch.size();
-            if (fileSize > Integer.MAX_VALUE) {
-                channel = ch;
-                size = fileSize;
-                keepOpen = true;
-            }
-            else {
-                wholeFile = map(ch, 0L, fileSize);
-            }
-            openedAttributes = attributes;
-            opened = true;
-        }
-        finally {
-            if (!keepOpen) {
-                // Whole-file mode: the mapping survives channel close, released by GC.
-                // Failure: release the channel we just opened.
-                ch.close();
+        try (FileChannel channel = openChannel()) {
+            long size = channel.size();
+            if (attributes != null || size <= Integer.MAX_VALUE) {
+                publish(new Mapped(mapWindows(channel, size), size, attributes));
+                return;
             }
         }
+        // The size called for attributes only once the channel was open: open again after a stat
+        open(true);
+    }
+
+    /// Of opens that race, the first to get here decides what the file holds, as reads may use it already.
+    private synchronized void publish(Mapped opened) {
+        if (mapped == null) {
+            mapped = opened;
+        }
+    }
+
+    private MappedByteBuffer[] mapWindows(FileChannel channel, long size) throws IOException {
+        MappedByteBuffer[] windows = new MappedByteBuffer[windowCount(size)];
+        for (int i = 0; i < windows.length; i++) {
+            long start = i * STRIDE;
+            windows[i] = map(channel, start, Math.min(Integer.MAX_VALUE, size - start));
+        }
+        return windows;
+    }
+
+    /// The windows up to the first that reaches the end of a file of `size` bytes.
+    private static int windowCount(long size) {
+        long pastFirst = Math.max(0, size - Integer.MAX_VALUE);
+        return Math.toIntExact(1 + Math.ceilDiv(pastFirst, STRIDE));
     }
 
     @Override
     public ByteBuffer readRange(long offset, int length) throws IOException {
-        long fileBytes;
-        if (wholeFile != null) {
-            fileBytes = wholeFile.capacity();
-        }
-        else if (channel != null) {
-            fileBytes = size;
-        }
-        else {
-            throw new IllegalStateException("File not opened: " + name);
-        }
-
-        // Validate explicitly: FileChannel.map does not reject a region past EOF
-        // (it would map beyond the file and SIGBUS on access), unlike ByteBuffer.slice.
-        ReadRanges.checkBounds(name, offset, length, fileBytes);
-
-        if (wholeFile != null) {
-            return wholeFile.slice(Math.toIntExact(offset), length);
-        }
-        return map(channel, offset, length);
+        Mapped file = opened();
+        ByteBuffer slice = slice(file, offset, length);
+        return slice != null ? slice : mapReopened(file, offset, length);
     }
 
-    /// A slice of the whole-file mapping; `null` for a file mapped by region, whose range is
-    /// mapped as it is read ([#readRange]).
+    /// A slice of the window that holds the range; `null` for a range longer than 1 GB that crosses
+    /// its window's end, which [#readRange] maps on its own.
     @Override
     public ByteBuffer sliceHeld(long offset, int length) {
-        MappedByteBuffer whole = wholeFile;
-        if (whole == null) {
-            return null;
+        return slice(opened(), offset, length);
+    }
+
+    private ByteBuffer slice(Mapped file, long offset, int length) {
+        ReadRanges.checkBounds(name, offset, length, file.size());
+        int window = Math.toIntExact(Math.min(offset / STRIDE, file.windows().length - 1));
+        MappedByteBuffer bytes = file.windows()[window];
+        int start = Math.toIntExact(offset - window * STRIDE);
+        return length <= bytes.capacity() - start ? bytes.slice(start, length) : null;
+    }
+
+    /// Maps a range no window holds through a channel of its own.
+    ///
+    /// @throws ParquetReadException if the path no longer holds the content `file` was mapped from
+    private ByteBuffer mapReopened(Mapped file, long offset, int length) throws IOException {
+        try (FileChannel channel = openChannel()) {
+            // Stat after opening: a file replaced in between fails the read, where a stat before
+            // would let the replacement's bytes pass for the file's
+            if (!identityOf(readAttributes()).equals(identityOf(file.attributes()))) {
+                throw new ParquetReadException(ExceptionContext.filePrefix(name) + "readRange(" + offset + ", "
+                        + length + ") failed: the file changed since it was opened");
+            }
+            return map(channel, offset, length);
         }
-        ReadRanges.checkBounds(name, offset, length, whole.capacity());
-        return whole.slice(Math.toIntExact(offset), length);
     }
 
     @Override
     public long length() {
-        if (wholeFile != null) {
-            return wholeFile.capacity();
-        }
-        if (channel == null) {
+        return opened().size();
+    }
+
+    private Mapped opened() {
+        Mapped file = mapped;
+        if (file == null) {
             throw new IllegalStateException("File not opened: " + name);
         }
-        return size;
+        return file;
     }
 
     @Override
@@ -172,25 +168,23 @@ public class MappedInputFile implements InputFile, HeldBytes {
     /// share an identity.
     @Override
     public Optional<String> identity() throws IOException {
-        BasicFileAttributes attributes = openedAttributes;
-        if (attributes == null) {
-            if (!opened) {
-                throw new IllegalStateException("File not opened: " + name);
-            }
-            attributes = resolveDeferredAttributes();
-        }
+        Mapped file = opened();
+        return Optional.of(identityOf(file.attributes() != null ? file.attributes() : resolveDeferredAttributes()));
+    }
+
+    private String identityOf(BasicFileAttributes attributes) {
         Object fileKey = attributes.fileKey();
-        return Optional.of(attributes.size() + ":" + attributes.lastModifiedTime().toInstant() + ":"
-                + (fileKey != null ? fileKey : path.toAbsolutePath().normalize()));
+        return attributes.size() + ":" + attributes.lastModifiedTime().toInstant() + ":"
+                + (fileKey != null ? fileKey : path.toAbsolutePath().normalize());
     }
 
     private synchronized BasicFileAttributes resolveDeferredAttributes() throws IOException {
-        BasicFileAttributes attributes = openedAttributes;
-        if (attributes == null) {
-            attributes = readAttributes();
-            openedAttributes = attributes;
+        Mapped file = opened();
+        if (file.attributes() == null) {
+            file = new Mapped(file.windows(), file.size(), readAttributes());
+            mapped = file;
         }
-        return attributes;
+        return file.attributes();
     }
 
     private BasicFileAttributes readAttributes() throws IOException {
@@ -230,23 +224,14 @@ public class MappedInputFile implements InputFile, HeldBytes {
         return restated;
     }
 
-    private boolean isOpen() {
-        return wholeFile != null || channel != null;
-    }
-
+    /// Lets go of the mappings, which GC releases once no buffer read from them is left. A read that
+    /// this races with is served or finds the file not open.
     @Override
-    public void close() throws IOException {
-        // Whole-file mode: channel was closed eagerly in open(); the mapping is released by GC.
-        // Per-region mode: close the channel held open for lazy mapping.
-        if (channel != null) {
-            channel.close();
-            channel = null;
-        }
+    public synchronized void close() {
+        mapped = null;
     }
 
-    /// Maps a single region of the file and emits a [FileMappingEvent]. The region
-    /// length is bounded by the `int` argument from [#readRange]; the offset is a
-    /// `long`, so regions beyond the 2 GB mark in a large file map correctly.
+    /// Maps `[offset, offset + length)`, which lies within the file, and emits a [FileMappingEvent].
     private MappedByteBuffer map(FileChannel ch, long offset, long length) throws IOException {
         FileMappingEvent event = new FileMappingEvent();
         event.begin();
@@ -258,5 +243,14 @@ public class MappedInputFile implements InputFile, HeldBytes {
         event.size = length;
         event.commit();
         return region;
+    }
+
+    /// What an open mapped, published as one.
+    ///
+    /// @param windows the windows, each [#STRIDE] past the one before; the last reaches the end of the file
+    /// @param size the file's size in bytes
+    /// @param attributes the file's attributes, from which [#identity()] is spelled; `null` for a file of
+    ///        one window opened by [#openDeferringIdentity()], until [#identity()] is called
+    private record Mapped(MappedByteBuffer[] windows, long size, BasicFileAttributes attributes) {
     }
 }
