@@ -56,18 +56,20 @@ A fix release, such as `1.0.1.Final` after `1.0.0.Final`, ships a fix without th
 
 ## Publishing the documentation
 
-Versioned documentation is published after the release, so that the announcement link and release-notes errata can be added without moving the release tag:
+Versioned documentation is published after the release from a branch of its own, `v<VERSION>-docs`, so that the announcement link and release-notes errata can be added without moving the release tag:
 
 1. Add the blog post link and any errata to `docs/content/release-notes.md` on `main`.
-2. On top of the release tag, point the CLI links at the release and take over those release notes, then tag the commit `v<VERSION>-docs`:
+2. On top of the release tag, point the CLI links at the release and take over those release notes, on a new branch `v<VERSION>-docs`:
    ```shell
    git fetch origin main
-   git switch --detach v<VERSION>
+   git switch --no-track -c v<VERSION>-docs v<VERSION>
    perl -pi -e 's|^  cli_release_tag: .*|  cli_release_tag: v<VERSION>|; s|^  cli_docker_tag: .*|  cli_docker_tag: <VERSION>|' docs/mkdocs.yml
    git checkout origin/main -- docs/content/release-notes.md
    git commit -am "[docs] <VERSION> documentation"
-   git tag v<VERSION>-docs && git push origin v<VERSION>-docs
+   git push -u origin v<VERSION>-docs
    ```
 3. Run the **Publish versioned documentation** workflow with **ref** `v<VERSION>-docs`, **version** `<VERSION>`, and **update-latest** unchecked for a release of an older line.
+
+To update the published documentation later, cherry-pick the change from `main` onto `v<VERSION>-docs`, push the branch and run the workflow again.
 
 The workflow has `hardwood-hq/hardwood-hq.github.io` build the site at that commit, and hides the versions the release supersedes from the version selector; they stay published, and the release notes link them. The `dev` documentation is refreshed after every successful Main Build of `main`.

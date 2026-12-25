@@ -94,7 +94,7 @@ The site is built with MkDocs and the Material theme, configured in `docs/mkdocs
 | SEO patch | `docs/patch-seo.sh` | Post-build canonical and `noindex` tags (see below) |
 | Version selector | `docs/hide-superseded-versions.py` | Hides superseded releases, run by the SEO patch script (see below) |
 
-The `extra` block carries the values that change per release: `hardwood_version` (the Maven coordinates in examples), `cli_release_tag` and `cli_docker_tag` (the CLI download and image). Pages refer to them only through placeholders, never as literals, so that a release sets them by editing `docs/mkdocs.yml` alone: `hardwood_version` in the release's pull request, the CLI values on the commit tagged `v<VERSION>-docs` the versioned docs are built from (see [RELEASING.md](../RELEASING.md#publishing-the-documentation)); on `main` the CLI values point at the rolling `1.0-early-access` release.
+The `extra` block carries the values that change per release: `hardwood_version` (the Maven coordinates in examples), `cli_release_tag` and `cli_docker_tag` (the CLI download and image). Pages refer to them only through placeholders, never as literals, so that a release sets them by editing `docs/mkdocs.yml` alone: `hardwood_version` in the release's pull request, the CLI values on the `v<VERSION>-docs` branch the versioned docs are built from (see [RELEASING.md](../RELEASING.md#publishing-the-documentation)); on `main` the CLI values point at the rolling `1.0-early-access` release.
 
 The footer's "Built from" link names the Hardwood commit the site was built from. `git_commit.py` takes it from the `SOURCE_REF` environment variable when set, and from `git rev-parse HEAD` otherwise. The order matters: in the publish workflow the working directory is the site repository, whose `HEAD` and `GITHUB_SHA` belong to the site repository, and only `SOURCE_REF` names the Hardwood commit. Any stamp of the source commit on published output follows the same rule.
 
@@ -116,9 +116,9 @@ The source repository never writes to the site repository. It sends a `repositor
 | Version | Fired by | Ref | `update_latest` |
 |---|---|---|---|
 | `dev` | `docs-trigger.yml`, after every successful Main Build on `main` | The built commit | `false` |
-| A release, e.g. `1.0.0.CR1` | `docs-publish.yml`, run by hand | The ref given, resolved to a SHA; by convention the `v<VERSION>-docs` tag | Chosen per run; unchecked for a back-port so it does not displace a newer line |
+| A release, e.g. `1.0.0.CR1` | `docs-publish.yml`, run by hand | The ref given, resolved to a SHA; by convention the `v<VERSION>-docs` branch | Chosen per run; unchecked for a back-port so it does not displace a newer line |
 
-Versioned docs are published by hand after a release, from a `-docs` tag, so that post-release additions (the announcement link, release-note errata) reach the published version without moving the release tag. The procedure is in `RELEASING.md`.
+Versioned docs are published by hand after a release, from a `-docs` branch that starts at the release tag, so that post-release additions (the announcement link, release-note errata) reach the published version without moving the release tag. The head of the branch is what the next publish of that version builds. The procedure is in `RELEASING.md`.
 
 The version selector lists `dev`, the newest `Final` of each minor line, and the newest preview of a line without a `Final`. Every other version stays published at its URL but carries mike's `hidden` property in `versions.json`, which the Material theme's selector filters out. `docs/hide-superseded-versions.py` sets the property for all versions on every publish, `dev` included; it fails on a release version it cannot parse (untested). The release notes link the documentation of every release, so a hidden version remains reachable.
 

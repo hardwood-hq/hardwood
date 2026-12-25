@@ -10,7 +10,7 @@ name: Publish versioned documentation
 
 # Manual follow-up to a release: fires the publish-docs repository_dispatch
 # at the site repo for a specific version. Run this once any post-release
-# touch-ups (blog post link, errata) have landed on a `-docs` tag, so the
+# touch-ups (blog post link, errata) have landed on the `-docs` branch, so the
 # release tag itself stays immutable.
 
 on:
