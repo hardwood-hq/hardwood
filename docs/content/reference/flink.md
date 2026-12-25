@@ -75,7 +75,7 @@ A filter is used when it compares a top-level column of the table with a literal
 | `VARCHAR`, `STRING` | always |
 | `DECIMAL` | always; `=` and `<>` not with a literal of more decimal places than the column |
 | `DATE` | the column is a `DATE` |
-| `TIMESTAMP` | `utc-timezone` is set, or the JVM's time zone has one offset; `=` and `<>` not with a literal finer than the column; not on an `INT96` column |
+| `TIMESTAMP` | `=` and `<>` not with a literal finer than the column; not on an `INT96` column; without `utc-timezone`, not with a literal before 1582-10-15, and `<>` and `NOT` not with a literal within 18 hours of a clock change in the JVM's time zone |
 
 A filter on another type, a partition key, a nested field, or a cast column is not used.
 

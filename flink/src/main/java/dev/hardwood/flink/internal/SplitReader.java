@@ -11,9 +11,9 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.URI;
 import java.nio.file.Path;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TimeZone;
 
 import org.apache.flink.connector.file.src.FileSourceSplit;
 import org.apache.flink.connector.file.src.reader.BulkFormat;
@@ -101,7 +101,7 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
                     .filter(RowGroupPredicate.byteRange(start, end))
                     .batchSize(batchSize);
             FilterPredicate predicate = FilterPredicates.toPredicate(filters, schema.getRootNode(), rowType,
-                    FilterPredicates.timestampOffset(utcTimestamps, ZoneId.systemDefault()));
+                    utcTimestamps, TimeZone.getDefault());
             if (predicate != null) {
                 builder.filter(predicate);
             }

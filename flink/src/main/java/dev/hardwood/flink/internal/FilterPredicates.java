@@ -11,10 +11,11 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TimeZone;
 import java.util.function.BiFunction;
 
 import org.apache.flink.table.types.logical.LogicalType;
@@ -47,28 +48,36 @@ import dev.hardwood.schema.SchemaNode.PrimitiveNode;
 ///
 /// Not expressed: fields the file lacks, or has repeated or nested; `TIME`, `INT96` and
 /// `TIMESTAMP WITH LOCAL TIME ZONE`; `CHAR`, binary strings and unsigned integers, which the
-/// two compare differently; `TIMESTAMP` when the produced value is not a fixed shift of the
-/// stored one; `FLOAT` and `DOUBLE` under a `NOT`; an equality against a literal the column
+/// two compare differently; `TIMESTAMP` produced in a time zone and compared with a literal
+/// before the Gregorian cutover; `FLOAT` and `DOUBLE` under a `NOT`; an equality against a literal the column
 /// cannot store, which Hardwood rejects.
 public final class FilterPredicates {
 
+    /// The bound of a time zone's offset from UTC, either way.
+    private static final long MAX_OFFSET_MILLIS = 18 * 3_600_000L;
+    /// The step at which a zone's offsets are sampled; no zone keeps an offset for less.
+    private static final long OFFSET_STEP_MILLIS = 15 * 60_000L;
+
     private final GroupNode root;
     private final RowType rowType;
-    private final ZoneOffset timestampOffset;
+    private final boolean utcTimestamps;
+    private final TimeZone zone;
 
-    private FilterPredicates(GroupNode root, RowType rowType, ZoneOffset timestampOffset) {
+    private FilterPredicates(GroupNode root, RowType rowType, boolean utcTimestamps, TimeZone zone) {
         this.root = root;
         this.rowType = rowType;
-        this.timestampOffset = timestampOffset;
+        this.utcTimestamps = utcTimestamps;
+        this.zone = zone;
     }
 
     /// Returns the predicate for `filters` against the file of schema `root`, read as
     /// `rowType`, or `null` if no part of them can be expressed.
     ///
-    /// @param timestampOffset the shift from a stored timestamp's UTC wall clock to the produced
-    ///        one ([#timestampOffset]), or `null` if it varies, which pushes no timestamp comparison
-    public static FilterPredicate toPredicate(List<Filter> filters, GroupNode root, RowType rowType, ZoneOffset timestampOffset) {
-        FilterPredicates predicates = new FilterPredicates(root, rowType, timestampOffset);
+    /// @param utcTimestamps whether timestamps are produced in UTC rather than in `zone`
+    /// @param zone the zone timestamps are produced in without `utcTimestamps`
+    public static FilterPredicate toPredicate(List<Filter> filters, GroupNode root, RowType rowType, boolean utcTimestamps,
+                                              TimeZone zone) {
+        FilterPredicates predicates = new FilterPredicates(root, rowType, utcTimestamps, zone);
         List<FilterPredicate> conjuncts = new ArrayList<>(filters.size());
         for (Filter filter : filters) {
             FilterPredicate predicate = predicates.convert(filter, true);
@@ -77,17 +86,6 @@ public final class FilterPredicates {
             }
         }
         return and(conjuncts);
-    }
-
-    /// The shift from a stored timestamp's UTC wall clock to the one the format produces: none
-    /// in UTC, otherwise the offset of `zone`, or `null` if `zone` has more than one offset.
-    ///
-    /// @param utcTimestamps whether timestamps are produced in UTC rather than in `zone`
-    public static ZoneOffset timestampOffset(boolean utcTimestamps, ZoneId zone) {
-        if (utcTimestamps) {
-            return ZoneOffset.UTC;
-        }
-        return zone.getRules().isFixedOffset() ? zone.getRules().getOffset(Instant.EPOCH) : null;
     }
 
     /// @param widen whether the predicate may keep more rows than `filter`; otherwise it keeps exactly those
@@ -168,7 +166,8 @@ public final class FilterPredicates {
             case FLOAT -> !annotated && widen ? floatComparison(field, op, (Float) literal) : null;
             case DOUBLE -> !annotated && widen ? doubleComparison(field, op, (Double) literal) : null;
             case BYTES -> isString(flinkType, column) ? Factory.STRINGS.of(field, op, (String) literal) : null;
-            case TIMESTAMP_MILLIS, TIMESTAMP_MICROS, TIMESTAMP_NANOS -> timestampComparison(field, op, literal, flinkType, column);
+            case TIMESTAMP_MILLIS, TIMESTAMP_MICROS, TIMESTAMP_NANOS ->
+                    timestampComparison(field, op, (LocalDateTime) literal, flinkType, column, widen);
             case DECIMAL_INT, DECIMAL_LONG, DECIMAL_BYTES ->
                     decimalComparison(field, op, (BigDecimal) literal, (DecimalType) column.logicalType());
             case TIME_MICROS, TIME_NANOS, TIMESTAMP_INT96 -> null;
@@ -219,18 +218,61 @@ public final class FilterPredicates {
         };
     }
 
-    /// The format produces a stored timestamp's UTC wall clock shifted by [#timestampOffset],
-    /// so the literal shifts back to compare with the stored value.
-    private FilterPredicate timestampComparison(String field, Filter.Op op, Object literal, LogicalType flinkType,
-                                                ColumnSchema column) {
-        if (flinkType.getTypeRoot() != LogicalTypeRoot.TIMESTAMP_WITHOUT_TIME_ZONE || timestampOffset == null) {
+    private FilterPredicate timestampComparison(String field, Filter.Op op, LocalDateTime literal, LogicalType flinkType,
+                                                ColumnSchema column, boolean widen) {
+        if (flinkType.getTypeRoot() != LogicalTypeRoot.TIMESTAMP_WITHOUT_TIME_ZONE) {
             return null;
         }
         TimestampType timestamp = (TimestampType) column.logicalType();
-        LocalDateTime stored = ((LocalDateTime) literal).minusSeconds(timestampOffset.getTotalSeconds());
-        if (isEquality(op) && stored.getNano() % nanosPerUnit(timestamp) != 0) {
+        if (isEquality(op) && literal.getNano() % nanosPerUnit(timestamp) != 0) {
             return null;
         }
+        return utcTimestamps
+                ? storedComparison(field, op, literal, timestamp)
+                : zonedComparison(field, op, literal, timestamp, widen);
+    }
+
+    /// Compares a timestamp the format produces in [#zone], the stored value's UTC wall clock
+    /// shifted by the zone's offset at it. A stored value further from the literal than any offset
+    /// compares with it as the produced value does, so only the offsets the zone has within
+    /// that distance matter. Where that is one offset, the literal shifted back by it compares
+    /// exactly; where the clocks change, the literal stands for the stored values between the
+    /// shifts by the largest and the smallest offset, and the predicate keeps all of them.
+    ///
+    /// Before the Gregorian cutover the produced value counts Julian days ([Leaf#localTimestamp]),
+    /// no shift of the stored one; such values are below every literal from the cutover on.
+    private FilterPredicate zonedComparison(String field, Filter.Op op, LocalDateTime literal, TimestampType timestamp,
+                                            boolean widen) {
+        long literalMillis = literal.toInstant(ZoneOffset.UTC).toEpochMilli();
+        if (literalMillis < Leaf.GREGORIAN_CUTOVER_MILLIS) {
+            return null;
+        }
+        int smallest = Integer.MAX_VALUE;
+        int largest = Integer.MIN_VALUE;
+        for (long distance = -MAX_OFFSET_MILLIS; distance <= MAX_OFFSET_MILLIS; distance += OFFSET_STEP_MILLIS) {
+            int offset = zone.getOffset(literalMillis + distance);
+            smallest = Math.min(smallest, offset);
+            largest = Math.max(largest, offset);
+        }
+        LocalDateTime earliest = literal.minus(largest, ChronoUnit.MILLIS);
+        if (smallest == largest) {
+            return storedComparison(field, op, earliest, timestamp);
+        }
+        if (!widen) {
+            return null;
+        }
+        LocalDateTime latest = literal.minus(smallest, ChronoUnit.MILLIS);
+        return switch (op) {
+            case EQ -> FilterPredicate.and(storedComparison(field, Filter.Op.GT_EQ, earliest, timestamp),
+                    storedComparison(field, Filter.Op.LT_EQ, latest, timestamp));
+            case NOT_EQ -> null;
+            case LT, LT_EQ -> storedComparison(field, op, latest, timestamp);
+            case GT, GT_EQ -> storedComparison(field, op, earliest, timestamp);
+        };
+    }
+
+    /// Compares the stored value, whose UTC wall clock is `stored` where it equals the literal.
+    private static FilterPredicate storedComparison(String field, Filter.Op op, LocalDateTime stored, TimestampType timestamp) {
         return timestamp.isAdjustedToUTC()
                 ? Factory.INSTANTS.of(field, op, stored.toInstant(ZoneOffset.UTC))
                 : Factory.LOCAL_DATE_TIMES.of(field, op, stored);

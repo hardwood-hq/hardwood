@@ -71,7 +71,7 @@ final class Leaf {
     /// 1582-10-15T00:00 as epoch milliseconds of a local date-time: from it on, the calendar of
     /// `java.sql.Timestamp` is the proleptic Gregorian one `TimestampData` counts in; before
     /// it, `Timestamp` counts Julian days.
-    private static final long GREGORIAN_CUTOVER_MILLIS = -12_219_292_800_000L;
+    static final long GREGORIAN_CUTOVER_MILLIS = -12_219_292_800_000L;
 
     private final ColumnReader reader;
     private final Kind kind;

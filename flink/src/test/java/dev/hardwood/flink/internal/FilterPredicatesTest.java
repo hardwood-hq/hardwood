@@ -10,10 +10,9 @@ package dev.hardwood.flink.internal;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.TimeZone;
 
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.expressions.CallExpression;
@@ -58,6 +57,8 @@ class FilterPredicatesTest {
             DataTypes.FIELD("tsu", DataTypes.TIMESTAMP(3)), DataTypes.FIELD("absent", DataTypes.INT()))
             .getLogicalType();
 
+    private static final TimeZone BERLIN = TimeZone.getTimeZone("Europe/Berlin");
+
     private static final LocalDateTime NOON = LocalDateTime.of(2025, 1, 1, 12, 0);
 
     @Test
@@ -81,7 +82,7 @@ class FilterPredicatesTest {
                 call(BuiltInFunctionDefinitions.LIKE, field("s", DataTypes.STRING()), literal("a%")),
                 call(BuiltInFunctionDefinitions.EQUALS, field("absent", DataTypes.INT()), literal(1)),
                 call(BuiltInFunctionDefinitions.EQUALS, field("u", DataTypes.INT()), literal(1)));
-        assertThat(FilterPredicates.toPredicate(FilterExpressions.convert(conjuncts), FILE, ROW, ZoneOffset.UTC))
+        assertThat(FilterPredicates.toPredicate(FilterExpressions.convert(conjuncts), FILE, ROW, true, BERLIN))
                 .isEqualTo(FilterPredicate.gt("i", 5));
     }
 
@@ -114,29 +115,59 @@ class FilterPredicatesTest {
     }
 
     @Test
-    void shiftsTimestampsByTheProducedOffset() {
-        ZoneOffset plusTwo = ZoneOffset.ofHours(2);
+    void shiftsTimestampsByTheZonesOffsetAroundTheLiteral() {
         ResolvedExpression ts = call(BuiltInFunctionDefinitions.GREATER_THAN_OR_EQUAL, field("ts", DataTypes.TIMESTAMP(6)), literal(NOON));
         ResolvedExpression tsu = call(BuiltInFunctionDefinitions.LESS_THAN, field("tsu", DataTypes.TIMESTAMP(3)), literal(NOON));
-        assertThat(predicate(ts, plusTwo)).isEqualTo(FilterPredicate.gtEq("ts", NOON.minusHours(2)));
-        assertThat(predicate(tsu, plusTwo)).isEqualTo(FilterPredicate.lt("tsu", Instant.parse("2025-01-01T10:00:00Z")));
-        assertThat(predicate(ts, null)).isNull();
+        assertThat(predicate(ts)).isEqualTo(FilterPredicate.gtEq("ts", NOON));
+        assertThat(predicate(ts, BERLIN)).isEqualTo(FilterPredicate.gtEq("ts", NOON.minusHours(1)));
+        assertThat(predicate(tsu, BERLIN)).isEqualTo(FilterPredicate.lt("tsu", Instant.parse("2025-01-01T11:00:00Z")));
+        assertThat(predicate(call(BuiltInFunctionDefinitions.NOT, ts), BERLIN))
+                .isEqualTo(FilterPredicate.not(FilterPredicate.gtEq("ts", NOON.minusHours(1))));
     }
 
     @Test
-    void producesTimestampsAtAFixedOffsetOnlyInZonesOfOne() {
-        assertThat(FilterPredicates.timestampOffset(true, ZoneId.of("Europe/Berlin"))).isEqualTo(ZoneOffset.UTC);
-        assertThat(FilterPredicates.timestampOffset(false, ZoneId.of("+02:00"))).isEqualTo(ZoneOffset.ofHours(2));
-        assertThat(FilterPredicates.timestampOffset(false, ZoneId.of("Europe/Berlin"))).isNull();
+    void widensTimestampComparisonsNearAClockChange() {
+        LocalDateTime repeated = LocalDateTime.of(2025, 10, 26, 2, 30);
+        LocalDateTime first = repeated.minusHours(2);
+        LocalDateTime second = repeated.minusHours(1);
+        assertThat(predicate(timestampComparison(BuiltInFunctionDefinitions.EQUALS, repeated), BERLIN))
+                .isEqualTo(FilterPredicate.and(FilterPredicate.gtEq("ts", first), FilterPredicate.ltEq("ts", second)));
+        assertThat(predicate(timestampComparison(BuiltInFunctionDefinitions.LESS_THAN, repeated), BERLIN))
+                .isEqualTo(FilterPredicate.lt("ts", second));
+        assertThat(predicate(timestampComparison(BuiltInFunctionDefinitions.GREATER_THAN, repeated), BERLIN))
+                .isEqualTo(FilterPredicate.gt("ts", first));
+        assertThat(predicate(timestampComparison(BuiltInFunctionDefinitions.NOT_EQUALS, repeated), BERLIN)).isNull();
+        assertThat(predicate(call(BuiltInFunctionDefinitions.NOT,
+                timestampComparison(BuiltInFunctionDefinitions.LESS_THAN, repeated)), BERLIN)).isNull();
     }
 
+    @Test
+    void dropsAZonedTimestampComparisonBeforeTheGregorianCutover() {
+        LocalDateTime cutover = LocalDateTime.of(1582, 10, 15, 0, 0);
+        ResolvedExpression before = timestampComparison(BuiltInFunctionDefinitions.GREATER_THAN, cutover.minusNanos(1_000));
+        assertThat(predicate(before)).isEqualTo(FilterPredicate.gt("ts", cutover.minusNanos(1_000)));
+        assertThat(predicate(before, TimeZone.getTimeZone("UTC"))).isNull();
+        assertThat(predicate(timestampComparison(BuiltInFunctionDefinitions.GREATER_THAN, cutover), TimeZone.getTimeZone("UTC")))
+                .isEqualTo(FilterPredicate.gt("ts", cutover));
+    }
+
+    /// The predicate with timestamps produced in UTC (`utc-timezone`).
     private static FilterPredicate predicate(ResolvedExpression expression) {
-        return predicate(expression, ZoneOffset.UTC);
+        return predicate(expression, true, BERLIN);
     }
 
-    private static FilterPredicate predicate(ResolvedExpression expression, ZoneOffset timestampOffset) {
+    /// The predicate with timestamps produced in `zone`.
+    private static FilterPredicate predicate(ResolvedExpression expression, TimeZone zone) {
+        return predicate(expression, false, zone);
+    }
+
+    private static FilterPredicate predicate(ResolvedExpression expression, boolean utcTimestamps, TimeZone zone) {
         Optional<Filter> filter = FilterExpressions.convert(expression);
-        return filter.isEmpty() ? null : FilterPredicates.toPredicate(List.of(filter.get()), FILE, ROW, timestampOffset);
+        return filter.isEmpty() ? null : FilterPredicates.toPredicate(List.of(filter.get()), FILE, ROW, utcTimestamps, zone);
+    }
+
+    private static ResolvedExpression timestampComparison(BuiltInFunctionDefinition comparison, LocalDateTime literal) {
+        return call(comparison, field("ts", DataTypes.TIMESTAMP(6)), literal(literal));
     }
 
     private static ResolvedExpression doubleComparison(BuiltInFunctionDefinition comparison, double literal) {
