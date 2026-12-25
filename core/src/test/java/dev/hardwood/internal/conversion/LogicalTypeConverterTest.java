@@ -8,6 +8,7 @@
 package dev.hardwood.internal.conversion;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.DateTimeException;
@@ -157,6 +158,29 @@ class LogicalTypeConverterTest {
         assertThat(LogicalTypeConverter.bytesToDecimal(new byte[0], 3)).isEqualTo(new BigDecimal("0.000"));
         assertThat(LogicalTypeConverter.bytesToDecimal(new byte[] { 0x7F, 0x01 }, 1, 0, 2))
                 .isEqualTo(new BigDecimal("0.00"));
+    }
+
+    /// Every payload width reads the value its two's-complement bytes hold, the widths that fit a
+    /// `long` included, at the edges of each width's range.
+    @ParameterizedTest
+    @MethodSource("decimalPayloads")
+    void aDecimalPayloadOfAnyWidthReadsItsTwosComplementValue(String hex) {
+        byte[] payload = HexFormat.of().parseHex(hex);
+        byte[] buffer = new byte[payload.length + 2];
+        System.arraycopy(payload, 0, buffer, 1, payload.length);
+        BigDecimal expected = new BigDecimal(new BigInteger(payload), 4);
+
+        BigDecimal actual = LogicalTypeConverter.bytesToDecimal(buffer, 1, payload.length, 4);
+
+        assertThat(actual).isEqualTo(expected);
+        assertThat(actual.scale()).isEqualTo(4);
+    }
+
+    static Stream<String> decimalPayloads() {
+        return Stream.of("00", "01", "7f", "80", "ff", "0001", "8000", "7fff", "ffff", "ff7f",
+                "00ff00", "800000", "7fffffff", "80000000", "fffffffe", "7fffffffffffffff", "8000000000000000",
+                "ffffffffffffffff", "0102030405060708", "00ffffffffffffffff", "ff0000000000000000",
+                "7fffffffffffffffffffffffffffffff", "80000000000000000000000000000000");
     }
 
     @Test
