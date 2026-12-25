@@ -15,7 +15,7 @@
 field, a list, a map, or any combination), those flat arrays need extra structure to say which
 leaf values belong to which record, and where the nulls and empty containers sit. The **layer
 model** is how `ColumnReader` expresses that structure without boxing or per-row objects. For
-worked code against it, see [Column-Oriented Reading](../how-to/column-reader.md).
+worked code against it, see [Read Column by Column](../how-to/column-reader.md).
 
 !!! example "Try it yourself"
     Want to run it or explore the capabilities yourself?

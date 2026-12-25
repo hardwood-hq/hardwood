@@ -72,7 +72,7 @@ require a reverse scan over the whole file.
 
 ## Further reading
 
-- [Predicate Pushdown, Projection, Limits, and Splits](../how-to/query-controls.md) — the
+- [Filter, Project, Limit, and Split](../how-to/query-controls.md) — the
   step-by-step guide for each control.
 - [How a Parquet File Is Laid Out](parquet-layout.md) — row groups, pages, and why statistics
   let whole groups be skipped.

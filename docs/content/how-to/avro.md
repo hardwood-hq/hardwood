@@ -9,7 +9,7 @@
      You may obtain a copy of the License at https://creativecommons.org/licenses/by-sa/4.0/
 
 -->
-# Avro Support
+# Read into Avro GenericRecords
 
 The `hardwood-avro` module reads Parquet files into Avro `GenericRecord` instances, converting the schema and materializing records as parquet-java's `AvroReadSupport` does. Add it alongside `hardwood-core`:
 

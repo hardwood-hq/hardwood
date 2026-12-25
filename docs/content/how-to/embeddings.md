@@ -77,7 +77,7 @@ try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(Path.of("doc
 
 The schema node carries the declared length, so a reader can size its buffers before the first row: `((LogicalType.FiniteVectorType) node.logicalType()).numElements()`.
 
-For the columnar APIs, which write and read a vector column as a list, see [Column-Oriented Writing](write-column-by-column.md#nested-columns) and [Column-Oriented Reading](column-reader.md#simple-list).
+For the columnar APIs, which write and read a vector column as a list, see [Write Column by Column](write-column-by-column.md#nested-columns) and [Read Column by Column](column-reader.md#simple-list).
 
 ## Half-Precision Vectors
 

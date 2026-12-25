@@ -12,7 +12,7 @@
 # Query Controls
 
 The predicate and projection controls. For worked examples and the I/O behavior of each control,
-see [Predicate Pushdown, Projection, Limits, and Splits](../how-to/query-controls.md).
+see [Filter, Project, Limit, and Split](../how-to/query-controls.md).
 
 ## Supported filter predicates
 
@@ -21,7 +21,7 @@ see [Predicate Pushdown, Projection, Limits, and Splits](../how-to/query-control
 | Comparison operators | `eq`, `notEq` on every column; `lt`, `ltEq`, `gt`, `gtEq` on a column whose type defines an order |
 | Set operators | `in`, over every literal type but `boolean` |
 | Null operators | `isNull`, `isNotNull` (any type) |
-| Spatial operators | `intersects`, on a `GEOMETRY` or `GEOGRAPHY` column, by row-group bounding-box overlap (see [Geospatial](../how-to/geospatial.md#spatial-filter-pushdown)) |
+| Spatial operators | `intersects`, on a `GEOMETRY` or `GEOGRAPHY` column, by row-group bounding-box overlap (see [Read Geospatial Columns](../how-to/geospatial.md#spatial-filter-pushdown)) |
 | Combinators | `and`, `or`, `not` (`and` / `or` accept varargs for three or more conditions, and require at least one) |
 | Column form | By name or dot-separated path (`address.city`). Comparison predicates take leaf columns only; `isNull` / `isNotNull` also take the name of a group — a struct, a `LIST` or a `MAP`. Any name below a repeated path is rejected, and so is a name that is the path of more than one field. A filter that tests columns under two sibling fields of one name is rejected when the reader is built |
 

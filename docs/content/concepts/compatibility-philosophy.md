@@ -47,7 +47,7 @@ matches what a SQL engine would do.
 
 A reader spanning multiple files checks every column a read touches against the first file's
 schema, and throws `SchemaIncompatibleException` on a mismatch (see
-[Reading Multiple Files](../how-to/multi-file.md)). The match is by field path, never by
+[Read Multiple Files as One Dataset](../how-to/multi-file.md)). The match is by field path, never by
 position. A Parquet footer lists column chunks in the order of the schema's flattened leaves, so a
 column's ordinal belongs to the file that was written, not to the column; two files that declare
 the same columns in a different order describe the same data.
@@ -56,7 +56,7 @@ the same columns in a different order describe the same data.
 
 The `hardwood-parquet-java-compat` module is an API-compatibility shim, not a behavioral clone:
 filters routed through it evaluate under Hardwood's semantics. See
-[parquet-java Compatibility](../how-to/compat.md).
+[Read with the parquet-java API](../how-to/compat.md).
 
 ## Format version
 
@@ -71,7 +71,7 @@ terms, with the issue tracking each gap.
 
 ## Further reading
 
-- [parquet-java Compatibility](../how-to/compat.md) — the drop-in API surface and its constraints.
+- [Read with the parquet-java API](../how-to/compat.md) — the drop-in API surface and its constraints.
 - [parquet-java Compat Filters](../reference/parquet-java-compat.md) — the filter predicates the
   compat module accepts.
 - [Filter, Project, Limit, and Split](../how-to/query-controls.md#null-handling) — the full null

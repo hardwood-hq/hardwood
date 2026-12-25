@@ -79,7 +79,7 @@ A read of local files, or of files in memory, starts no thread. A read of other 
   *internal*: do not call `next()` / `nextBatch()` on the same reader from
   multiple threads. The batch arrays a `ColumnReader` returns may be handed to other threads while
   the consumer moves on (see
-  [Column-Oriented Reading](../how-to/column-reader.md#retaining-and-handing-off-batch-arrays)).
+  [Read Column by Column](../how-to/column-reader.md#retaining-and-handing-off-batch-arrays)).
   A `ParquetFileWriter` and its views are likewise used from one thread at a time.
 - **Close from any thread to cancel a read.** A reader, or the `ParquetFileReader` it came
   from, may be closed on another thread while the reader's thread waits in `hasNext()` or

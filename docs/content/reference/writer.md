@@ -223,7 +223,7 @@ WriterConfig config = WriterConfig.builder()
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `pageTargetBytes(int)` | `1 MiB` | Encoded bytes before a data page is cut, counting the values as the chunk's chosen encoding writes them, so a dictionary column is measured in indices. A ceiling: the page is cut before the record that would cross it, and only a single record larger than the whole target can breach it, a page holding whole records. Must be at least 4 bytes; a target above 1,073,741,819 bytes cuts at 1,073,741,819 bytes. |
+| `pageTargetBytes(int)` | `1 MiB` | Encoded bytes before a data page is cut, counting the values as the chunk's chosen encoding writes them, so a dictionary column is measured in indices. Under the delta encodings a value counts at its `PLAIN` width, so those pages come out smaller. A ceiling: the page is cut before the record that would cross it, and only a single record larger than the whole target can breach it, a page holding whole records. Must be at least 4 bytes; a target above 1,073,741,819 bytes cuts at 1,073,741,819 bytes. |
 | `pageTargetRows(int)` | `20,000` | Records before a data page is cut. A page holds whole records, so on a repeated column it counts records, not values. Sets how finely the page index lets a reader skip within a column chunk; it binds on columns whose values encode small, such as dictionary-encoded ones. Must be positive. |
 | `rowGroupTargetRows(long)` | `1,048,576` | Records per row group: row groups hold exactly this many records apart from the last. Must be positive; a target above the structural ceiling of `Integer.MAX_VALUE - 9` records is that ceiling, so `Long.MAX_VALUE` means "cut on bytes alone". |
 | `rowGroupBufferTargetBytes(long)` | `128 MiB` | Bytes the writer holds for the open row group before cutting it: level streams, dictionary indices, value stores and dictionaries. A row group passes it by at most one record. A row group is also cut before a repeated column's chunk would reach `Integer.MAX_VALUE - 8` values and nulls, or before any column chunk would pass `Integer.MAX_VALUE - 8` bytes of `BYTE_ARRAY` / `FIXED_LEN_BYTE_ARRAY` values, so a target above 2 GiB can yield smaller row groups. `Long.MAX_VALUE` means "cut on records alone", within those ceilings: what the writer holds then follows `rowGroupTargetRows`. See [The Write Model](../concepts/write-model.md#memory-bounds). Must be positive. |
@@ -520,7 +520,7 @@ try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
 
 Entries reach the file in the order they were added. A `null` value writes a key carrying no value, which the format allows and which is what a reader reports as a `null`, so the map `FileMetaData.keyValueMetadata()` returns can be passed straight to `keyValueMetadata(Map)` to reproduce another file's metadata exactly. A file given no entries carries no `key_value_metadata` field at all.
 
-Reading the field back is covered in [Read File Metadata](../how-to/metadata.md).
+Reading the field back is covered in [Inspect File Metadata](../how-to/metadata.md).
 
 ### The written footer
 

@@ -9,7 +9,7 @@
      You may obtain a copy of the License at https://creativecommons.org/licenses/by-sa/4.0/
 
 -->
-# Column-Oriented Writing
+# Write Column by Column
 
 `ColumnWriter` takes an aligned slice of typed arrays — one per leaf column — through a `ColumnBatch`. It is the write-side mirror of `ColumnReader`, and the API to use when you already hold columns. Obtain one from `ParquetFileWriter.columnWriter()`; the file writer keeps ownership, so the view is not closeable.
 

@@ -11,7 +11,7 @@
 -->
 # parquet-java Compat Filters
 
-Filter predicates of the `hardwood-parquet-java-compat` module. For setting up a filtered read, see [Parquet-Java Compatibility](../how-to/compat.md#filter-pushdown).
+Filter predicates of the `hardwood-parquet-java-compat` module. For setting up a filtered read, see [Read with the parquet-java API](../how-to/compat.md#filter-pushdown).
 
 ## Predicates
 

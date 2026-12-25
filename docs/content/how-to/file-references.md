@@ -9,7 +9,7 @@
      You may obtain a copy of the License at https://creativecommons.org/licenses/by-sa/4.0/
 
 -->
-# File References
+# Read and Write File References
 
 A group annotated with the `FILE` logical type holds a reference to a range of bytes: bytes stored in the value itself, or a URI naming an object in external storage, optionally with an offset and a size. `getFile` reads such a group as a `PqFile`. The children a `FILE` group may define, and the rules a valid value follows, are listed under [FILE groups](../reference/accessors.md#file-groups).
 

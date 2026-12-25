@@ -9,7 +9,7 @@
      You may obtain a copy of the License at https://creativecommons.org/licenses/by-sa/4.0/
 
 -->
-# Row-Oriented Writing
+# Write Row by Row
 
 `RowWriter` writes one record at a time, addressing fields by the names they carry in the schema and taking logical-type values as the Java types the reader returns for them. It is the write-side mirror of `RowReader`.
 
@@ -196,7 +196,7 @@ rows.writeRow(row -> row
         .setList("embedding", values -> values.addFloats(embedding)));
 ```
 
-`rowWriter()` rejects the legacy two-level lists, naming the group; [Column by Column](write-column-by-column.md) writes them. See [Schema Shapes](../reference/writer.md#schema-shapes).
+`rowWriter()` rejects the legacy two-level lists, naming the group; [Write Column by Column](write-column-by-column.md) writes them. See [Schema Shapes](../reference/writer.md#schema-shapes).
 
 A builder is valid only inside the filler it was handed to. A retained one used while no filler of its field is running fails.
 

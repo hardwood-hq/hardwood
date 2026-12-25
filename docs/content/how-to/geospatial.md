@@ -9,7 +9,7 @@
      You may obtain a copy of the License at https://creativecommons.org/licenses/by-sa/4.0/
 
 -->
-# Geospatial Support
+# Read Geospatial Columns
 
 Hardwood reads the [Parquet geospatial metadata layer](https://parquet.apache.org/docs/file-format/types/geospatial/) (GEOMETRY / GEOGRAPHY logical types and per-chunk `GeospatialStatistics`) and offers a bounding-box filter predicate that pushes spatial selectivity down to the row group level. Hardwood does not decode WKB payloads itself. The snippets below decode WKB with the [JTS Topology Suite](https://locationtech.github.io/jts/); any WKB decoder works.
 
