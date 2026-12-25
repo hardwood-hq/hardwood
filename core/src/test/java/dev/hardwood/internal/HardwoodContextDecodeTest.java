@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -39,6 +40,24 @@ class HardwoodContextDecodeTest {
     /// A Snappy dictionary page in a file of one row group; the filter's probe reads it.
     private static final Path FILE = Path.of("src/test/resources/dict_compressed_page.parquet");
 
+    private static final String POOL_THREAD = "hardwood-\\d+-worker-\\d+";
+
+    /// A context's number leads the names of its pool and I/O threads, and no other context has it.
+    @Test
+    void namesItsThreadsByContext() throws Exception {
+        try (HardwoodContextImpl first = HardwoodContextImpl.create(1);
+             HardwoodContextImpl second = HardwoodContextImpl.create(1)) {
+            String firstWorker = first.decode(buffers -> Thread.currentThread().getName());
+            String secondWorker = second.decode(buffers -> Thread.currentThread().getName());
+            CompletableFuture<String> firstIo = CompletableFuture.supplyAsync(
+                    () -> Thread.currentThread().getName(), first.ioExecutor());
+
+            assertThat(firstWorker).matches(POOL_THREAD);
+            assertThat(secondWorker).matches(POOL_THREAD).isNotEqualTo(firstWorker);
+            assertThat(firstIo.get(10, TimeUnit.SECONDS)).isEqualTo(firstWorker.replace("-worker-0", "-io"));
+        }
+    }
+
     /// A set of buffers goes back to the context when its task ends, for the next.
     @Test
     void decodesOnAPoolThreadWithItsBuffers() {
@@ -51,7 +70,7 @@ class HardwoodContextDecodeTest {
                 return Thread.currentThread();
             });
 
-            assertThat(decoder.getName()).startsWith("hardwood-");
+            assertThat(decoder.getName()).matches(POOL_THREAD);
             assertThat(decoder).isNotSameAs(caller);
             DecodeBuffers again = context.decode(buffers -> buffers);
             assertThat(again).as("the set the last task gave back").isSameAs(handed.get());
@@ -67,7 +86,7 @@ class HardwoodContextDecodeTest {
 
             Thread runner = context.compute("test", Thread::currentThread);
 
-            assertThat(runner.getName()).startsWith("hardwood-");
+            assertThat(runner.getName()).matches(POOL_THREAD);
             assertThat(runner).isNotSameAs(caller);
             AtomicReference<Thread[]> threads = new AtomicReference<>();
             CountDownLatch done = new CountDownLatch(1);
@@ -219,7 +238,7 @@ class HardwoodContextDecodeTest {
                     .cause()
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage(message);
-            assertThat(decode.get().getName()).as("thread running the decode").startsWith("hardwood-");
+            assertThat(decode.get().getName()).as("thread running the decode").matches(POOL_THREAD);
         }
     }
 

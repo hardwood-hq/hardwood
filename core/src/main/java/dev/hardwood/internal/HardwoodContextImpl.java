@@ -17,6 +17,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -32,8 +33,8 @@ import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 /// Internal implementation of [HardwoodContext].
 ///
 /// Holds the thread pool every decode of a read runs on ([DecodeExecutor]), the executor its
-/// speculative reads run on ([#ioExecutor()]), the libdeflate decompressor pool for native GZIP
-/// decompression, and the decompressor factory.
+/// I/O runs on ([#ioExecutor()]), the libdeflate decompressor pool for native GZIP decompression,
+/// and the decompressor factory.
 ///
 /// A context of zero threads has no pool ([#hasPool()]): each read keeps its walk advances,
 /// decodes and planning jobs in a queue of its own
@@ -47,8 +48,8 @@ public class HardwoodContextImpl implements HardwoodContext {
     /// thread count they are given; for running the test suites on such contexts.
     private static final String ZERO_THREADS_PROPERTY = "hardwood.internal.zeroThreads";
 
-    /// Starts each task on a virtual thread of its own.
-    private static final Executor IO_EXECUTOR = task -> Thread.ofVirtual().name("hardwood-io").start(task);
+    /// Numbers the contexts of the JVM, for the names of their threads.
+    private static final AtomicLong CONTEXT_COUNTER = new AtomicLong();
 
     /// Told of every decode [#decode] runs, on the thread running it; for tests of where decode
     /// work runs. `null` for none.
@@ -128,7 +129,24 @@ public class HardwoodContextImpl implements HardwoodContext {
     ///
     /// @throws IllegalArgumentException if `threads` is negative
     public static HardwoodContextImpl create(int threads) {
-        return create(checkThreads(threads), ParquetMetadataReader.FROM_FILE, IO_EXECUTOR);
+        return create(threads, ParquetMetadataReader.FROM_FILE);
+    }
+
+    private static HardwoodContextImpl create(int threads, MetadataSource metadataSource) {
+        int checkedThreads = checkThreads(threads);
+        String name = nextContextName();
+        return create(name, checkedThreads, metadataSource, newIoExecutor(name));
+    }
+
+    /// The prefix of the names of a new context's threads: `hardwood-<context>`.
+    private static String nextContextName() {
+        return "hardwood-" + CONTEXT_COUNTER.getAndIncrement();
+    }
+
+    /// Starts each task on a virtual thread of its own, named `<contextName>-io`.
+    private static Executor newIoExecutor(String contextName) {
+        String threadName = contextName + "-io";
+        return task -> Thread.ofVirtual().name(threadName).start(task);
     }
 
     private static int checkThreads(int threads) {
@@ -142,11 +160,11 @@ public class HardwoodContextImpl implements HardwoodContext {
     /// takes as having `threads` threads, run by `poolThreads`, and shuts down when it closes;
     /// for tests that decide the order a read's tasks run in.
     public static HardwoodContextImpl create(ExecutorService executor, int threads, Set<Thread> poolThreads) {
-        return create(executor, threads, poolThreads, IO_EXECUTOR);
+        return create(executor, threads, poolThreads, newIoExecutor(nextContextName()));
     }
 
-    /// Create a context as [#create(ExecutorService, int, Set)] does, whose I/O and speculative work
-    /// run on `ioExecutor`; for tests that wait until a read can make no progress.
+    /// Create a context as [#create(ExecutorService, int, Set)] does, whose I/O runs
+    /// on `ioExecutor`; for tests that wait until a read can make no progress.
     public static HardwoodContextImpl create(ExecutorService executor, int threads, Set<Thread> poolThreads,
                                              Executor ioExecutor) {
         return new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, createLibdeflatePoolIfAvailable(),
@@ -154,12 +172,13 @@ public class HardwoodContextImpl implements HardwoodContext {
     }
 
     /// Create a context with a pool of `threads` threads, or without a pool for zero, whose
-    /// speculative work runs on `ioExecutor`; for tests that wait for or count that work.
+    /// I/O runs on `ioExecutor`; for tests that wait for or count its reads.
     public static HardwoodContextImpl withIoExecutor(int threads, Executor ioExecutor) {
-        return create(threads, ParquetMetadataReader.FROM_FILE, ioExecutor);
+        return create(nextContextName(), threads, ParquetMetadataReader.FROM_FILE, ioExecutor);
     }
 
-    private static HardwoodContextImpl create(int threads, MetadataSource metadataSource, Executor ioExecutor) {
+    private static HardwoodContextImpl create(String name, int threads, MetadataSource metadataSource,
+                                              Executor ioExecutor) {
         LibdeflatePool libdeflatePool = createLibdeflatePoolIfAvailable();
         if (threads == 0) {
             return new HardwoodContextImpl(null, 0, Set.of(), ioExecutor, libdeflatePool, metadataSource);
@@ -167,7 +186,7 @@ public class HardwoodContextImpl implements HardwoodContext {
         AtomicInteger threadCounter = new AtomicInteger(0);
         Set<Thread> poolThreads = ConcurrentHashMap.newKeySet();
         ThreadFactory threadFactory = r -> {
-            Thread t = new Thread(r, "hardwood-" + threadCounter.getAndIncrement());
+            Thread t = new Thread(r, name + "-worker-" + threadCounter.getAndIncrement());
             t.setDaemon(true);
             poolThreads.add(t);
             return t;
@@ -226,10 +245,10 @@ public class HardwoodContextImpl implements HardwoodContext {
         return executor != null ? executor.isShutdown() : closed;
     }
 
-    /// The executor a read's speculative work runs on: prefetches and footer loads, which spend
-    /// their time waiting for I/O. Each task gets a virtual thread of its own, so none holds a
-    /// thread of the decode pool or of the JVM's common pool while it waits; decode work such a
-    /// task needs goes to the pool through [#decode].
+    /// The executor a read's fetches and footer reads run on, of files not in memory and of ranges
+    /// of a local file no single mapping holds, which spend their time waiting for I/O. Each task
+    /// gets a virtual thread of its own, so none holds a thread of the context's pool or of the
+    /// JVM's common pool while it waits.
     public Executor ioExecutor() {
         return ioExecutor;
     }
@@ -390,7 +409,7 @@ public class HardwoodContextImpl implements HardwoodContext {
 
         @Override
         public HardwoodContext build() {
-            return create(checkThreads(threads), metadataSource, IO_EXECUTOR);
+            return create(threads, metadataSource);
         }
     }
 

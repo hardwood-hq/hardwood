@@ -222,7 +222,7 @@ class ParentCloseTest {
         GatedInputFile file = new GatedInputFile(Files.readAllBytes(INDEXED_FILE));
         try (HardwoodContext context = HardwoodContext.create(2)) {
             ParquetFileReader reader = ParquetFileReader.open(file, context);
-            file.arm(t -> t.getName().equals("hardwood-io"));
+            file.arm(t -> t.getName().matches("hardwood-\\d+-io"));
             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.all())
                     .batchSize(INDEXED_BATCH_SIZE)
                     .build();

@@ -40,7 +40,7 @@ class MetadataParseThreadTest {
     private record Computed(String what, Thread caller, Thread runner) {
     }
 
-    private static final String POOL_THREAD = "hardwood-\\d+";
+    private static final String POOL_THREAD = "hardwood-\\d+-worker-\\d+";
 
     private final List<Computed> computed = new CopyOnWriteArrayList<>();
 
