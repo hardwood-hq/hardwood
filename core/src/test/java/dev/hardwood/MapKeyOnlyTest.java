@@ -94,6 +94,36 @@ class MapKeyOnlyTest {
         }
     }
 
+    /// Every value of a map without a value column is null: the object and group value accessors
+    /// return `null`, and the primitive ones raise the null value's exception.
+    @Test
+    void everyValueAccessorReadsAKeyOnlyMapsValueAsNull() throws IOException {
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(FILE));
+             RowReader rowReader = reader.rowReader()) {
+            rowReader.next();
+            PqMap.Entry entry = rowReader.getMap("tags").getEntries().get(0);
+
+            assertThat(entry.getStringValue()).isNull();
+            assertThat(entry.getBinaryValue()).isNull();
+            assertThat(entry.getDateValue()).isNull();
+            assertThat(entry.getDecimalValue()).isNull();
+            assertThat(entry.getRawValue()).isNull();
+            assertThat(entry.getStructValue()).isNull();
+            assertThat(entry.getListValue()).isNull();
+            assertThat(entry.getMapValue()).isNull();
+            assertThat(entry.getVariantValue()).isNull();
+            assertThat(entry.getFileValue()).isNull();
+
+            String nullValue = "[map_key_only_test.parquet] Value of 'tags' is null";
+            assertThatThrownBy(entry::getIntValue)
+                    .isExactlyInstanceOf(NullPointerException.class)
+                    .hasMessage(nullValue);
+            assertThatThrownBy(entry::getFloatValue)
+                    .isExactlyInstanceOf(NullPointerException.class)
+                    .hasMessage(nullValue);
+        }
+    }
+
     /// The ColumnReader path has only the `key` leaf (no `value` column exists),
     /// so the map's single REPEATED layer is driven entirely by the key reader.
     /// Mirrors [#testReadKeyOnlyMap()] across the column-oriented read path.
