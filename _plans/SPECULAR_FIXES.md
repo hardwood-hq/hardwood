@@ -2,7 +2,7 @@
 
 Tracking issue: #2323. Related: #1531, #1939, #2049, #2262.
 
-Specular reported 50 issues (#2272 to #2321) holding 83 bugs. Twelve shared fixes cover 38 of them; the other 45 are independent and get local fixes. This plan describes the shared fixes and the order of all the work. The bug list, with what fixes each row, is in the tracking issue.
+Specular reported 50 issues (#2272 to #2321) holding 83 bugs. Twelve shared fixes cover 36 of them; two, of #2277, are closed without a fix; the other 45 are independent and get local fixes. This plan describes the shared fixes and the order of all the work. The bug list, with what fixes each row, is in the tracking issue.
 
 The analysis is from reading the code. Of the reports' scripts, only #2313's has been run here, which reproduced the bug. Nothing below is prototyped or measured.
 
@@ -20,7 +20,7 @@ The `hardwood-specular-fix` skill turns these into the steps of a session, one s
 
 ## Priority
 
-All 83 bugs are valid and get fixed. The order follows how likely a user is to hit a bug first, and what it does to them second:
+All 83 bugs are valid, and all but those closed as described below get fixed. The order follows how likely a user is to hit a bug first, and what it does to them second:
 
 1. **Ordinary use** (stages 1 to 11): valid files and normal calls, or everyday events such as an unreadable file, an overwritten object or a cancelled task. A shared fix brings its rarer bugs along.
 2. **Rare, but severe** (stages 12 to 15): an unusual file, server, size or call that mostly ends in wrong data, a hang or a refused valid file.
@@ -47,7 +47,7 @@ All of it goes into 1.2.
 | 9 | [Mapped windows](#mapped-windows), #1939 | #2285 (two of three), #2291 (both) | failed read, leak |
 | 10 | [Close as one transition](#close-as-one-transition) | #2306, #2307 | memory limit exceeded |
 | 11 | [HTTP attempt timer](#http-attempt-timer) | #2298 (all three), #2312 | failed read |
-| 12 | [Rest of parse-time validation](#parse-time-validation) | #2277 (all three), #2280, #2320, #2321 | wrong data |
+| 12 | [Rest of parse-time validation](#parse-time-validation) | #2277 (one of three, the others closed without a fix), #2280, #2320, #2321 | wrong data |
 | 13 | [Writer size limit](#writer-size-limit) | #2275, #2294 (two of three) | wrong data |
 | 14 | Local fixes for wrong data and hangs | #2273, #2276, #2279, #2281, #2314, #2317, #2319 | wrong data |
 | 15 | Local fixes for failures and leaks | #2295, #2297, #2300, #2302 | failed read, leak |
@@ -148,16 +148,16 @@ It is a backstop. A read that depends on it proceeds one job at a time, so a cas
 |---|---|---|
 | #2313 | min and max come from the same pair of fields: the current pair where either is present, else the deprecated one | `StatisticsReader` |
 | #2321 | a negative null or NaN count counts as absent; in a page index, one negative entry makes the whole list absent | `StatisticsReader`, `ColumnIndexReader` |
-| #2280 | a bounding box with a NaN bound counts as absent | `BoundingBoxReader` |
+| #2280 | a bounding box with a NaN x or y bound counts as absent | `BoundingBoxReader` |
 | #2320 | an index of length zero counts as absent | `ColumnChunkReader` |
 
-#2277 is not a parse rule: `OffsetIndexReader` also serves `ParquetFileReader.getRowGroupIndexes` and `hardwood inspect`, which show an index as it is stored. Its rule belongs in the read's page planning (`UnitPageIndex`) and covers every page that spans no row, a last page starting at the row count included. What the rule is, is a decision in #2323. `RowRanges.fromPages` leaves out empty ranges whatever the answer.
+#2277 is not a parse rule: `OffsetIndexReader` also serves `ParquetFileReader.getRowGroupIndexes` and `hardwood inspect`, which show an index as it is stored. A read of some rows trusts the index, so a record split over pages, which the format forbids, is still returned cut short or fails the read, as FETCH_PLANNING.md states. `RowRanges.fromPages` leaves out empty ranges.
 
-The parsed statistics are also what `hardwood` commands print, so a dropped value no longer shows there; check that this is acceptable for a tool used to inspect broken files.
+The parsed statistics are also what `hardwood` commands print, so a dropped value no longer shows there.
 
 **Removes** no code; it saves a guard in each consumer.
 
-**Documents:** FILE_METADATA.md, STATISTICS_PRUNING.md, FORMAT_COVERAGE.md.
+**Documents:** FILE_METADATA.md, FETCH_PLANNING.md, STATISTICS_PRUNING.md, FORMAT_COVERAGE.md.
 
 ### HTTP response check
 

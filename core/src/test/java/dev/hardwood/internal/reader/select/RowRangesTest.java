@@ -47,6 +47,16 @@ class RowRangesTest {
     }
 
     @Test
+    void fromPagesLeavesOutAPageWithoutRows() {
+        List<PageLocation> pages = List.of(
+                new PageLocation(0, 100, 0),
+                new PageLocation(100, 100, 50),
+                new PageLocation(200, 100, 50));
+
+        assertTrue(RowRanges.fromPages(pages, new boolean[]{ false, true, false }, 100).isEmpty());
+    }
+
+    @Test
     void testFromPagesKeepAll() {
         List<PageLocation> pages = List.of(
                 new PageLocation(0, 100, 0),

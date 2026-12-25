@@ -45,6 +45,19 @@ class BoundingBoxReaderTest {
     }
 
     @Test
+    void boxWithANaNBoundIsAbsent() throws IOException {
+        for (int nan = 1; nan <= 4; nan++) {
+            ThriftStructBuilder box = bbox();
+            for (int field = 1; field <= 4; field++) {
+                box.field(field, FieldType.DOUBLE).doubleValue(field == nan ? Double.NaN : field);
+            }
+
+            assertThat(BoundingBoxReader.read(new ThriftCompactReader(ByteBuffer.wrap(box.stop().build()))))
+                    .as("NaN in field %d", nan).isNull();
+        }
+    }
+
+    @Test
     void throwsWhenRequiredFieldMissing() {
         // Missing field 4 (ymax)
         byte[] thrift = bbox()

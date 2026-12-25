@@ -143,6 +143,25 @@ class MalformedMetadataValidationTest {
                 .hasMessage("ColumnChunk.offset_index_length \u2014 must be non-negative but was -1");
     }
 
+    /// An index of no bytes holds none of its required fields, and its range inside another
+    /// column's index would split that index's fetch.
+    @Test
+    void pageIndexesOfLengthZeroAreAbsent() {
+        byte[] chunk = new ThriftStructBuilder()
+                .field(2, FieldType.I64).i64(0)
+                .field(3, FieldType.STRUCT).nested(columnMetaData())
+                .field(4, FieldType.I64).i64(1000)
+                .field(5, FieldType.I32).i32(0)
+                .field(6, FieldType.I64).i64(2000)
+                .field(7, FieldType.I32).i32(0)
+                .stop().build();
+        ColumnChunk columnChunk = assertDoesNotThrow(() -> ColumnChunkReader.read(reader(chunk)));
+        assertThat(columnChunk.offsetIndexOffset()).isNull();
+        assertThat(columnChunk.offsetIndexLength()).isNull();
+        assertThat(columnChunk.columnIndexOffset()).isNull();
+        assertThat(columnChunk.columnIndexLength()).isNull();
+    }
+
     @Test
     void offsetIndexOffsetWithoutLengthRejected() {
         // ColumnChunk: field2 file_offset, field4 offset_index_offset, no offset_index_length.

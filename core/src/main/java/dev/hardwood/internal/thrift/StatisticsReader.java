@@ -13,7 +13,8 @@ import dev.hardwood.metadata.Statistics;
 /// Reader for the Thrift Statistics struct from Parquet metadata.
 ///
 /// Takes the bounds from fields 5/6 (`max_value`/`min_value` with correct sort order) where
-/// either is present, else from the deprecated fields 1/2 (`max`/`min`).
+/// either is present, else from the deprecated fields 1/2 (`max`/`min`). A negative null or `NaN`
+/// count counts nothing and is read as absent.
 public class StatisticsReader {
 
     public static Statistics read(ThriftCompactReader reader) {
@@ -57,7 +58,7 @@ public class StatisticsReader {
                     break;
                 case 3: // null_count
                     if (reader.acceptField(header, Codes.I64)) {
-                        nullCount = reader.readI64();
+                        nullCount = countOrAbsent(reader.readI64());
                     }
                     break;
                 case 4: // distinct_count
@@ -83,7 +84,7 @@ public class StatisticsReader {
                     break;
                 case 9: // nan_count (optional)
                     if (reader.acceptField(header, Codes.I64)) {
-                        nanCount = reader.readI64();
+                        nanCount = countOrAbsent(reader.readI64());
                     }
                     break;
                 default:
@@ -102,5 +103,9 @@ public class StatisticsReader {
 
         return new Statistics(deprecated ? deprecatedMin : minValue, deprecated ? deprecatedMax : maxValue,
                 nullCount, distinctCount, deprecated, minValueExact, maxValueExact, nanCount);
+    }
+
+    private static Long countOrAbsent(long count) {
+        return count < 0 ? null : count;
     }
 }

@@ -129,6 +129,14 @@ Tests: `ReadYieldTest`, `ReadAheadTest`, `SpeculativeErrorTest`, `FilesAheadTest
 
 A `PageRowMask` selects the records of one page to keep, as sorted, non-overlapping `[start, end)` intervals relative to the page's first row, counted in values for a column without repetition and in top-level records (repetition level 0) for a column with repetition. `PageRowMask.ALL` keeps the page whole; a page with no matching row gets no mask and is not read. Masks come from the rows the unit reads (`UnitPlan.rows`), one `RowRanges`: the rows its listing takes, from the residue a fast `tail` masks in the row group it lands in ([ROW_READER.md](ROW_READER.md#tail)) to the last the row limit reaches ([row limits](#row-limits)), intersected under a filter with the column-index result ([STATISTICS_PRUNING.md](STATISTICS_PRUNING.md#column-index)). A page's decode trims it to its kept records, a flat page and a nested page alike, so filling, and a nested page's placement, see only kept records ([NESTED_DECODE.md](NESTED_DECODE.md#masked-pages)).
 
+### Pages without rows
+
+An OffsetIndex may give a page no rows: the next page starts at the same row, or the last page at the row group's end. In a valid file such a page is empty, since every page of a chunk with an OffsetIndex begins a record. A read of some rows trusts the index: it does not load the page, and `RowRanges.fromPages` adds no interval for it.
+
+A file that breaks the rule and continues a record on a later page is read differently by the two. A read of all rows passes every page in order and returns the record complete. A read of some rows returns it without the values of a page it did not load, and without an error, whether the index gives that page no rows or only the rows after the record. It fails where a page it loads begins inside a record, and the page before was not loaded or its mask drops that record ([NESTED_DECODE.md](NESTED_DECODE.md)). Finding such a page would take loading pages that no row of the read needs, in valid files too.
+
+Tests: `RowRangesTest`. The behaviour on files that split a record is untested.
+
 ### The mask-capability gate
 
 **Per-page masks apply to every decoded column of a row group or to none**, but for the row limit's cut (below). Columns have their own page boundaries; a column that ignored the masks its siblings applied would place rows its siblings dropped, and the batches would misalign. A column without repetition, a struct's leaf included, takes a mask whether or not it has an OffsetIndex: its values are its rows, so its OffsetIndex gives each page's first row, and a scan counts its rows from each page header's `num_values`. A column with repetition takes one only with an OffsetIndex, since only a page's repetition levels say where its records start.

@@ -88,7 +88,9 @@ A length or offset from the file reaches an allocation, an array index or a `Byt
 
 A count or length that exceeds the remaining bytes raises `ThriftTruncatedException`, the internal `ParquetReadException` subclass the page-header readers use to grow their peek ([EXCEPTION_MODEL.md](EXCEPTION_MODEL.md)).
 
-Statistical counts (`null_count`, `distinct_count`, `nan_count`, `unencoded_byte_array_data_bytes`, histogram entries and the page index's per-page counts) reach no allocation or slice and are carried as the file records them.
+Statistical counts reach no allocation or slice, so none fails the parse. Pruning adds and compares the null and `NaN` counts, so a negative `null_count` or `nan_count` is read as absent, and a page index's `null_counts` or `nan_counts` with one negative entry is absent as a whole. The others (`distinct_count`, `unencoded_byte_array_data_bytes` and histogram entries) are carried as the file records them.
+
+Two more structures no reader can use are read as absent, so that no consumer has to guard against them: a `BoundingBox` with a `NaN` x or y bound (`BoundingBoxReader`), which bounds nothing on that axis and with a `NaN` x bound compares as disjoint from some query boxes, and a page index of length zero (`ColumnChunkReader`), which holds none of its required fields. The metadata records show them as absent too, and so do the CLI and dive.
 
 ### Nesting depth is bounded where it is read
 
@@ -179,7 +181,7 @@ Tests: `SizeStatisticsMetadataTest`, `ColumnIndexTest`, `ColumnChunkTest`, `KeyV
 - **Preferred bounds.** `min_value` / `max_value` (fields 6 and 5) are preferred over the deprecated `min` / `max` (fields 2 and 1), which older writers filled in a signed byte order (PARQUET-1025). Both bounds come from the same pair: the preferred one where either of its fields is present, else the deprecated one. A bound of each pair would bracket nothing, so where only one preferred field is present the other bound is absent.
 - **`isMinMaxDeprecated`.** Set when neither preferred field is present and at least one deprecated one is. A struct with no bounds at all (a null count alone) is not marked deprecated. What pruning reads from the flag is in [STATISTICS_PRUNING.md](STATISTICS_PRUNING.md).
 - **Exactness.** `is_min_value_exact` / `is_max_value_exact` default to `true` when absent, as `parquet.thrift` specifies.
-- **`nan_count`.** `null` when absent; only a recorded `0` proves a chunk holds no NaN.
+- **`nan_count`.** `null` when absent or negative; only a recorded `0` proves a chunk holds no NaN.
 
 Bounds are kept as the raw bytes of the plain encoding. Their interpretation (column order, `INT96`, unreadable sort orders) belongs to [STATISTICS_PRUNING.md](STATISTICS_PRUNING.md#bounds-readability); how the CLI renders them to [CLI_VALUE_RENDERING.md](CLI_VALUE_RENDERING.md).
 
@@ -204,7 +206,7 @@ Consistency is checked at the parse boundary, so page filtering can walk every p
 | the first page's `first_row_index` is 0, each later page's is no less than the previous page's, and none exceeds the row group's `num_rows` | `OffsetIndexReader` |
 | no page spans more rows than a page may hold values (`PageLimit.MAX_PAGE_VALUES`), since every row holds a value in each column | `OffsetIndexReader` |
 
-The checks against the chunk bound the index by the chunk's bytes: pages that hold bytes and do not overlap number at most the chunk's length, and chunks do not overlap ([FETCH_PLANNING.md](FETCH_PLANNING.md)), so the pages a row group's indexes list number at most the file's length, however many columns' footer entries point at one index region. The row checks give every page a row span of zero or more rows from the next page's first row, or from `num_rows` for the last; a span of zero is a page that begins and ends inside one record.
+The checks against the chunk bound the index by the chunk's bytes: pages that hold bytes and do not overlap number at most the chunk's length, and chunks do not overlap ([FETCH_PLANNING.md](FETCH_PLANNING.md)), so the pages a row group's indexes list number at most the file's length, however many columns' footer entries point at one index region. The row checks give every page a row span of zero or more rows from the next page's first row, or from `num_rows` for the last; a span of zero is an empty page in a valid file ([FETCH_PLANNING.md](FETCH_PLANNING.md#pages-without-rows)).
 
 The CLI and dive parse an offset index without these checks and run them separately, to list its pages and flag the contradiction rather than fail ([CLI_VALUE_RENDERING.md](CLI_VALUE_RENDERING.md#contradicted-offset-index)).
 

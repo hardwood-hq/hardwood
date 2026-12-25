@@ -16,6 +16,7 @@ public class BoundingBoxReader {
     /// Ids of the fields the format requires of a `BoundingBox`.
     private static final int[] REQUIRED_FIELDS = { 1, 2, 3, 4 };
 
+    /// Reads a `BoundingBox`, `null` where an x or y bound is `NaN`: such a box bounds nothing.
     public static BoundingBox read(ThriftCompactReader reader) {
         int saved = reader.pushFieldIdContext(ThriftStruct.BOUNDING_BOX);
         try {
@@ -59,6 +60,9 @@ public class BoundingBoxReader {
                 | (ymin != null ? 1L << 3 : 0) | (ymax != null ? 1L << 4 : 0);
         ThriftCompactReader.requireFields(ThriftStruct.BOUNDING_BOX, seen, REQUIRED_FIELDS);
 
+        if (xmin.isNaN() || xmax.isNaN() || ymin.isNaN() || ymax.isNaN()) {
+            return null;
+        }
         return new BoundingBox(xmin, xmax, ymin, ymax, zmin, zmax, mmin, mmax);
     }
 

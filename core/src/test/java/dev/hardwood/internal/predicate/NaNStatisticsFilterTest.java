@@ -19,10 +19,14 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import dev.hardwood.InMemoryFiles;
 import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.io.CountingInputFile;
+import dev.hardwood.internal.thrift.FooterRewriter;
+import dev.hardwood.internal.thrift.ThriftCompactConstants.FieldType;
+import dev.hardwood.internal.thrift.ThriftStructBuilder;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.PhysicalType;
@@ -525,6 +529,33 @@ class NaNStatisticsFilterTest {
             float max, boolean dropsWhereNaNMayBePresent, boolean dropsWhereNaNFree) {
         rows.add(Arguments.of(op, value, min, max, false, dropsWhereNaNMayBePresent));
         rows.add(Arguments.of(op, value, min, max, true, dropsWhereNaNFree));
+    }
+
+    /// `null_count` and `nan_count` add up to the row count, as an all-`NaN` chunk's do.
+    @Test
+    void aNegativeNullCountDoesNotMakeTheChunkAllNaN() throws Exception {
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, FileSchema.builder("s")
+                .primitive("v", PhysicalType.DOUBLE, RepetitionType.REQUIRED)
+                .build())) {
+            writer.columnWriter().writeBatch(batch -> batch.doubles(0, new double[] { 1.0, 2.0, 3.0 }));
+        }
+        byte[] file = FooterRewriter.withStatistics(InMemoryFiles.toByteArray(out), new ThriftStructBuilder()
+                .field(3, FieldType.I64).i64(-2)
+                .field(5, FieldType.BINARY).binary(doubleBytes(3.0))
+                .field(6, FieldType.BINARY).binary(doubleBytes(1.0))
+                .field(9, FieldType.I64).i64(5)
+                .stop().build());
+
+        List<Double> values = new ArrayList<>();
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)));
+                RowReader rows = reader.buildRowReader().filter(FilterPredicate.lt("v", 10.0)).build()) {
+            while (rows.hasNext()) {
+                rows.next();
+                values.add(rows.getDouble("v"));
+            }
+        }
+        assertThat(values).containsExactly(1.0, 2.0, 3.0);
     }
 
     /// Whether the leaf drops a unit with these bounds, sourced the way the evaluators source
