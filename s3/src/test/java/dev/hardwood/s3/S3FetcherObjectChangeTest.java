@@ -138,24 +138,23 @@ class S3FetcherObjectChangeTest {
     }
 
     private void assertReplacedMidReadFails(String answer) throws IOException {
-        S3InputFile file = source.inputFile(URI);
-        file.open();
         byte[] replaced = object.clone();
         // The last byte before the footer: a value, so the new version decodes without an error
         replaced[177] ^= 1;
-        object = replaced;
-        etag = "\"v2\"";
 
         assertThatThrownBy(() -> {
-            try (ParquetFileReader reader = ParquetFileReader.open(file);
-                    RowReader rows = reader.rowReader()) {
-                while (rows.hasNext()) {
-                    rows.next();
+            try (ParquetFileReader reader = ParquetFileReader.open(source.inputFile(URI))) {
+                object = replaced;
+                etag = "\"v2\"";
+                try (RowReader rows = reader.rowReader()) {
+                    while (rows.hasNext()) {
+                        rows.next();
+                    }
                 }
             }
         })
                 .isInstanceOf(ParquetReadException.class)
-                .hasMessage("[" + URI + "] Failed to read range [178, 714) from " + URI
+                .hasMessage("[" + URI + "] Failed to read range [4, 178) from " + URI
                         + ": the file changed since it was opened (" + answer + ")");
     }
 
