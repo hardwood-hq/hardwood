@@ -78,7 +78,7 @@ public class S3InputFile implements InputFile {
     }
 
     /// The object's `ETag`, taken from the response to the request [#open()] issues; empty when
-    /// the endpoint sent none.
+    /// the endpoint sent none, or a value that is no entity tag, such as `*`.
     @Override
     @Experimental
     public Optional<String> identity() {

@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.hardwood.internal.http.FileVersion;
 import dev.hardwood.internal.http.RangeBody;
 import dev.hardwood.s3.S3Credentials;
 
@@ -129,7 +130,7 @@ class S3ApiRetryTest {
     @Test
     void rangeRetryReleasesFailedResponse() throws Exception {
         HttpResponse<RangeBody> response = api.getRange("bucket", "object.parquet", 0, RANGE_BODY.length,
-                null);
+                new FileVersion(null, RANGE_BODY.length));
 
         assertThat(response.statusCode()).isEqualTo(206);
         assertThat(bytes(response.body())).isEqualTo(RANGE_BODY);
@@ -145,7 +146,7 @@ class S3ApiRetryTest {
 
         // Only a conditional range resumes; the endpoint sends no ETag and ignores If-Match
         HttpResponse<RangeBody> response = api.getRange("bucket", "object.parquet", 0, RANGE_BODY.length,
-                "\"v1\"");
+                new FileVersion("\"v1\"", RANGE_BODY.length));
 
         assertThat(response.statusCode()).isEqualTo(206);
         assertThat(response.body().overflow()).isFalse();

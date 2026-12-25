@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.hardwood.internal.http.FileVersion;
 import dev.hardwood.internal.http.RangeBody;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -77,7 +78,7 @@ class S3ApiAnonymousTest {
     @Test
     void requestsAreUnsigned() throws IOException {
         HttpResponse<RangeBody> response = api.getRange("bucket", "object.parquet", 0,
-                RANGE_BODY.length, null);
+                RANGE_BODY.length, new FileVersion(null, RANGE_BODY.length));
 
         assertThat(api.anonymous()).isTrue();
         assertThat(response.statusCode()).isEqualTo(206);

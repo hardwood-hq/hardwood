@@ -44,8 +44,8 @@ Tests: `ByteBufferInputFileTest`, `MappedInputFileLargeFileTest`, `FileNameInExc
 | Backend | Identity | Cost |
 |---|---|---|
 | `MappedInputFile` | `size:mtime:fileKey` from `BasicFileAttributes`, the modification time at the file system's full precision; the absolute path takes the file key's place where the file system has none, since size and modification time alone can be shared by two different files | one stat in `open()`, none when a reader without a `MetadataSource` opens it |
-| `S3InputFile` | the object's `ETag` ([S3_STORAGE.md](S3_STORAGE.md#object-identity)) | none |
-| a file of `HttpSource` | the file's name and its strong `ETag`; empty for a weak or missing one ([HTTP_STORAGE.md](HTTP_STORAGE.md#identity)) | none |
+| `S3InputFile` | the object's `ETag`; empty when it is missing or no entity tag ([S3_STORAGE.md](S3_STORAGE.md#object-identity)) | none |
+| a file of `HttpSource` | the file's name and its strong `ETag`; empty when it is weak, missing or no entity tag ([HTTP_STORAGE.md](HTTP_STORAGE.md#identity)) | none |
 | `ByteBufferInputFile` | empty | none |
 | `RangeBackedInputFile` | its wrapped file's | none |
 

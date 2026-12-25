@@ -31,15 +31,15 @@ A file's `InputFile.name()`, which messages and logs show, is its URL without th
 
 ## Requests
 
-A file is read with `GET` requests carrying a `Range` header. Opening it fetches the last 256 KiB, or the whole file if it is smaller, and takes the file's length from the response. Some servers refuse that range with HTTP 416 when the file is smaller; opening such a file takes a second request, for the file's whole length. The [S3 footer pre-fetch](s3.md#footer-pre-fetch) describes this window and the `If-Match` condition on later requests, which are the same for HTTP. Every later read must be answered with HTTP 206; a server that ignores the `Range` header and answers HTTP 200 makes the read fail. The ranges a read fetches are the ones listed under [S3 I/O behavior](s3.md#io-behavior).
+A file is read with `GET` requests carrying a `Range` header. Opening it fetches the last 256 KiB, or the whole file if it is smaller, and takes the file's length from the response. Some servers refuse that range with HTTP 416 when the file is smaller; opening such a file takes a second request, for the file's whole length. The [S3 footer pre-fetch](s3.md#footer-pre-fetch) describes this window, what the response must contain, and how a file replaced since the open is detected, which are the same for HTTP. Every later read must be answered with HTTP 206 and a `Content-Range` header that names the bytes asked for; a server that leaves the header out, sends other bytes, or ignores the `Range` header and answers HTTP 200 makes the read fail. The ranges a read fetches are the ones listed under [S3 I/O behavior](s3.md#io-behavior).
 
-A range read whose connection fails is retried for the bytes not yet received. When the retry budget is exhausted, the read fails; [Error Handling](error-handling.md) describes how failures are reported.
+A range read whose connection fails is retried for the bytes not yet received; for a file without a strong `ETag` the retry reads the whole range again. When the retry budget is exhausted, the read fails; [Error Handling](error-handling.md) describes how failures are reported.
 
 When a presigned URL passed to `inputFile(...)` expires during a read, the next range request fails and the read cannot be resumed; open the file again with a newly signed URL.
 
 ## Identity
 
-A file's `InputFile.identity()` is its name, followed by `?sha256=` and the SHA-256 of its query when the URL has one, then a space and the `ETag` of the response that opened it, quotes included, such as `https://example.com/data.parquet "v1"`. It is empty when the server sends no `ETag` or a weak one (`W/"<tag>"`). A URL signed again has a new query and therefore a new identity.
+A file's `InputFile.identity()` is its name, followed by `?sha256=` and the SHA-256 of its query when the URL has one, then a space and the `ETag` of the response that opened it, quotes included, such as `https://example.com/data.parquet "v1"`. It is empty when the server sends no `ETag`, a weak one (`W/"<tag>"`), or one that is not a quoted entity tag, such as `*`. A URL signed again has a new query and therefore a new identity.
 
 ## Redirects
 

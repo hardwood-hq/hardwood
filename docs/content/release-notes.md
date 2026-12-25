@@ -23,6 +23,8 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 - An accessor of another type than its column holds, such as `getString` on a `DECIMAL` or `getTimestamp` on a local `TIMESTAMP`, fails on a null value too, where it returned `null`, on `RowReader`, `PqStruct` and `PqMap.Entry` alike ([#971](https://github.com/hardwood-hq/hardwood/issues/971))
 - `ColumnReader.getLayerKind`, `getLayerValidity` and `getLayerOffsets` throw `IndexOutOfBoundsException` for a layer index out of range, where they threw `IllegalStateException` ([#2265](https://github.com/hardwood-hq/hardwood/issues/2265))
 - `ParquetFileWriter.rowWriter()` refuses a schema in which a list, a map or an `OPTIONAL` struct has the same dotted path as another field ([#2274](https://github.com/hardwood-hq/hardwood/issues/2274))
+- Reading from S3 or over HTTP fails when a server answers a range request with HTTP 206 but no valid `Content-Range` header, which HTTP requires ([#2315](https://github.com/hardwood-hq/hardwood/issues/2315))
+- `InputFile.identity()` of an S3 object or a file read over HTTP is empty when the server's `ETag` is not a quoted entity tag, such as `*` ([#2278](https://github.com/hardwood-hq/hardwood/issues/2278))
 
 ## 1.1
 

@@ -36,6 +36,7 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.hardwood.internal.http.FileVersion;
 import dev.hardwood.internal.http.RangeBody;
 import dev.hardwood.s3.S3Credentials;
 
@@ -112,7 +113,7 @@ class S3ApiHostSigningTest {
                 REGION, URI.create(endpoint), true, Duration.ofSeconds(10), 0);
 
         HttpResponse<RangeBody> response = api.getRange("bucket", "object.parquet", 0,
-                RANGE_BODY.length, null);
+                RANGE_BODY.length, new FileVersion(null, RANGE_BODY.length));
 
         assertThat(response.statusCode()).isEqualTo(206);
         assertThat(response.body().bytes()).isEqualTo(ByteBuffer.wrap(RANGE_BODY));

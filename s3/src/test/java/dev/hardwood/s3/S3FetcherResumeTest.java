@@ -26,6 +26,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -76,6 +79,8 @@ class S3FetcherResumeTest {
     private volatile String etag = "\"v1\"";
     private volatile String resumedEtag = "\"v1\"";
     private volatile byte[] resumedObject = object;
+    /// The range requests after the first are answered with, or `null` for the range asked for.
+    private volatile String resumedRange;
     private ExecutorService executor;
     private HttpServer server;
     private HttpClient httpClient;
@@ -130,9 +135,9 @@ class S3FetcherResumeTest {
         int attempt = rangeRequests.incrementAndGet();
         ranges.add(range);
         ifMatches.add(String.valueOf(exchange.getRequestHeaders().getFirst("If-Match")));
-        int dash = range.indexOf('-');
-        int from = Integer.parseInt(range.substring(0, dash));
-        int to = Integer.parseInt(range.substring(dash + 1));
+        String sent = attempt > 1 && resumedRange != null ? resumedRange : range;
+        int from = Integer.parseInt(sent.substring(0, sent.indexOf('-')));
+        int to = Integer.parseInt(sent.substring(sent.indexOf('-') + 1));
         int length = to - from + 1;
         byte[] current = attempt == 1 ? object : resumedObject;
         String currentEtag = attempt == 1 ? etag : resumedEtag;
@@ -231,7 +236,19 @@ class S3FetcherResumeTest {
         assertThatThrownBy(() -> fetcher.readRange(100_000, 1000))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("Failed to read range [100000, 101000) from " + NAME
-                        + ": the file changed since it was opened (ETag \"v2\" for If-Match \"v1\")");
+                        + ": the file changed since it was opened (ETag \"v2\" instead of \"v1\")");
+    }
+
+    @Test
+    void resumedBodyOfAnotherRangeFailsRead() throws IOException {
+        fetcher.open();
+        answers = List.of(Answer.HALF_THEN_CLOSE);
+        resumedRange = "100000-100499";
+
+        assertThatThrownBy(() -> fetcher.readRange(100_000, 1000))
+                .isInstanceOf(IOException.class)
+                .hasMessage("Failed to read range [100000, 101000) from " + NAME + ": HTTP 206 with"
+                        + " Content-Range bytes 100000-100499/1048576, expected bytes 100500-100999");
     }
 
     @Test
@@ -269,12 +286,16 @@ class S3FetcherResumeTest {
         assertThat(ranges).containsExactly("100000-100999", "100500-100999", "100500-100999");
     }
 
-    @Test
-    void rangeWithoutEtagStartsOverOnRetry() throws IOException {
-        etag = null;
-        resumedEtag = null;
+    /// `*` is no entity tag: as `If-Match`, it would match any version.
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "*")
+    void rangeWithoutEntityTagStartsOverOnRetry(String sent) throws IOException {
+        etag = sent;
+        resumedEtag = sent;
         resumedObject = replaced;
         fetcher.open();
+        assertThat(fetcher.identity()).isEmpty();
         answers = List.of(Answer.HALF_THEN_CLOSE);
 
         ByteBuffer range = fetcher.readRange(100_000, 1000);

@@ -16,7 +16,15 @@ import java.nio.charset.StandardCharsets;
 ///                 were received into
 /// @param overflow whether the body was longer than that buffer; the response was then cancelled
 ///                 once the buffer was full
-public record RangeBody(ByteBuffer bytes, boolean overflow) {
+/// @param refusal  why the body of a `206` is not the range asked for, or `null` if nothing says so
+public record RangeBody(ByteBuffer bytes, boolean overflow, Refusal refusal) {
+
+    /// Why a `206` does not answer its request.
+    ///
+    /// @param fileChanged whether it is of another version of the file, rather than another range
+    /// @param reason      what the response said, for the message of the failure
+    public record Refusal(boolean fileChanged, String reason) {
+    }
 
     /// The bytes received, decoded as UTF-8, such as an error document.
     public String text() {
