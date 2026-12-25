@@ -223,7 +223,8 @@ public final class AvroSchemaConverter {
                     + "' must contain a repeated key/value group with a key");
         }
         requireAvroStringKey(keyNode, path);
-        if (valueNode == null) {
+        if (valueNode == null || !isValueProjected(mapGroup, valueNode)) {
+            // No value column, or one the projection left out: the map holds keys only
             Schema nullSchema = Schema.create(Schema.Type.NULL);
             AvroPlanNode value = AvroPlanNode.leaf(nullSchema, Kind.NULL, mapGroup);
             return AvroPlanNode.container(
@@ -234,6 +235,12 @@ public final class AvroSchemaConverter {
         AvroPlanNode value = convertNode(valueNode, childPath(path, valueNode.name()));
         return AvroPlanNode.container(
                 Schema.createMap(fieldSchema(value, valueNode)), Kind.MAP, mapGroup, value);
+    }
+
+    /// Whether the projection keeps a leaf of the map's value.
+    private boolean isValueProjected(SchemaNode.GroupNode mapGroup, SchemaNode valueNode) {
+        return projected == null
+                || projected.projectedChildren((SchemaNode.GroupNode) mapGroup.children().get(0)).contains(valueNode);
     }
 
     /// An Avro `MAP` carries no key schema — the spec fixes keys as strings — so a

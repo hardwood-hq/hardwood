@@ -111,7 +111,8 @@ UUID, interval, `FLOAT16`, `INT96`, and byte-array values are JSON strings.
 Decimals are always plain strings: `0.0000001`, never `1E-7`.
 
 Nested values are native JSON: a struct is an object, a list or repeated field
-an array, and a map an object keyed by each map key's text. Values inside them
+an array, and a map an object keyed by each map key's text, or the array of its keys where
+`--columns` selects only the keys (`m.key_value.key`). Values inside them
 follow the same rules as top-level fields. CSV has no nested structure, so a
 list, repeated field, map, or Variant in a CSV cell is the same JSON as text.
 A `FILE` group converts as a struct of its stored children (`uri`, `offset`,
@@ -172,7 +173,8 @@ Every command spells a value of a given logical type the same way:
 `INT96` min/max statistics render as timestamps too.
 
 `print` and `dive` render nested and Variant values in one unquoted display
-grammar: structs and maps as `{ a : 1 }`, lists as `[1, 2]`, Variant objects
+grammar: structs and maps as `{ a : 1 }`, a map whose keys alone are selected as
+`{ a, b }`, lists as `[1, 2]`, Variant objects
 and arrays in the same shape. A `FILE` group renders as the struct of its stored
 children, including a value that is not a valid reference. `convert` follows
 [Convert output](#convert-output).

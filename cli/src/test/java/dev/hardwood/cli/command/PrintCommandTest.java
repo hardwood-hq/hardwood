@@ -28,6 +28,8 @@ class PrintCommandTest implements PrintCommandContract {
 
     private final String VARIANT_FILE = Cli.file("/variant_test.parquet");
 
+    private final String MAP_STRUCT_VALUE_FILE = Cli.file("/map_struct_value_test.parquet");
+
     private final String VARIANT_SHREDDED_FILE = Cli.file("/variant_shredded_test.parquet");
 
     private final String VARIANT_ATTRIBUTES_FILE = Cli.file("/variant_attributes_example.parquet");
@@ -73,6 +75,46 @@ class PrintCommandTest implements PrintCommandContract {
 
         assertThat(result.exitCode()).isNotZero();
         assertThat(result.errorOutput()).isEqualTo("Remote URIs are not implemented yet.");
+    }
+
+    /// A map projected to its keys renders the keys alone: the projection read no value.
+    @Test
+    void rendersAMapProjectedToItsKeysAsItsKeys() {
+        Cli.Result print = Cli.launch("print", "-f", MAP_STRUCT_VALUE_FILE, "-c", "people.key_value.key");
+
+        assertThat(print.exitCode()).isZero();
+        assertThat(print.output()).isEqualTo("""
+                +--------------------------+
+                | people                   |
+                +--------------------------+
+                | { employee1, employee2 } |
+                | { manager }              |
+                | {}                       |
+                +--------------------------+""");
+    }
+
+    /// A map projected to its keys inside a struct renders its keys alone too.
+    @Test
+    void rendersANestedMapProjectedToItsKeysAsItsKeys(@TempDir Path tempDir) throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .struct("s", RepetitionType.OPTIONAL, s -> s.map("m", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
+                        v -> v.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL)))
+                .build();
+        Path file = tempDir.resolve("nested_map.parquet");
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
+            writer.rowWriter().writeRow(row -> row.setStruct("s", s -> s.setMap("m", m -> m.addStringKey("n").setLongValue(8))));
+        }
+
+        Cli.Result print = Cli.launch("print", "-f", file.toString(), "-c", "s.m.key_value.key");
+
+        assertThat(print.exitCode()).isZero();
+        assertThat(print.output()).isEqualTo("""
+                +---------------+
+                | s             |
+                +---------------+
+                | { m : { n } } |
+                +---------------+""");
     }
 
     @Test

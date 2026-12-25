@@ -23,6 +23,7 @@ import dev.hardwood.internal.conversion.LogicalTypeConverter;
 import dev.hardwood.internal.predicate.StatisticsDecoder;
 import dev.hardwood.internal.reader.row.FieldSchemaAccessor;
 import dev.hardwood.internal.reader.row.LeafDecoder;
+import dev.hardwood.internal.reader.row.MapProjection;
 import dev.hardwood.internal.schema.AnnotationKind;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
@@ -328,6 +329,14 @@ public final class ValueFormatter {
         List<PqMap.Entry> all = map.getEntries();
         int shown = shownEntries(all.size(), style);
         List<String> entries = new ArrayList<>(shown);
+        if (MapProjection.valueLeftOut(map)) {
+            // The projection kept the keys only: they render on their own, as a JSON array in export
+            for (int i = 0; i < shown; i++) {
+                Object key = mapKey(all.get(i), keySchema, useLogicalType, style);
+                entries.add(render(key, keySchema, useLogicalType, style, depth + 1, budget, marks));
+            }
+            return enclose(style != Style.EXPORT, entries, all.size(), style, depth);
+        }
         for (int i = 0; i < shown; i++) {
             PqMap.Entry entry = all.get(i);
             Object key = mapKey(entry, keySchema, useLogicalType, style);

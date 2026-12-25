@@ -30,6 +30,7 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 - A `RowReader` accessor called before the first `next()` or after `hasNext()` returned `false` throws, where it returned the last row's values or a row that a skip or a filter had left out; the primitive, list, map, Variant and `FILE` accessors throw `IllegalStateException` naming the file ([#2262](https://github.com/hardwood-hq/hardwood/issues/2262))
 - `PqMap.Entry`'s group value accessors (`getStructValue`, `getListValue`, `getMapValue`, `getVariantValue`, `getFileValue`) return `null` on a map without a value column, as its other object value accessors do, where they threw `IllegalArgumentException` ([#2267](https://github.com/hardwood-hq/hardwood/issues/2267))
+- A map read with a projection that selects only its keys (`m.key_value.key`) fails on its value accessors with `IllegalArgumentException` "Field 'm.key_value.value' not in projection", where it read every value the file holds as null; `AvroRowReader` gives such a map the value type `null`, and the CLI renders its keys alone ([#2341](https://github.com/hardwood-hq/hardwood/issues/2341))
 
 ## 1.1
 

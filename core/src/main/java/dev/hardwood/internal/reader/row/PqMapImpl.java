@@ -511,6 +511,9 @@ final class PqMapImpl implements PqMap {
     private boolean isValueNullAt(int valueIdx) {
         int valueProjCol = mapDesc.valueProjCol();
         if (valueProjCol < 0) {
+            if (valueSchema != null) {
+                throw valueNotInProjection();
+            }
             return true;
         }
         // A group value's nullness is its layer's, not its first leaf's
@@ -534,8 +537,23 @@ final class PqMapImpl implements PqMap {
         return RowMistakes.nullKey(batch.fileName, mapDesc.path());
     }
 
-    private NullPointerException nullValue() {
-        return RowMistakes.nullValue(batch.fileName, mapDesc.path());
+    /// The failure of a primitive value accessor on a value with no column to read: a null value,
+    /// or one the projection left out.
+    private RuntimeException nullValue() {
+        return isValueUnprojected() ? valueNotInProjection() : RowMistakes.nullValue(batch.fileName, mapDesc.path());
+    }
+
+    /// Whether the map has a value the projection left out: a value schema without a projected
+    /// column. A map without a value column has no value schema, and every value of it is null.
+    boolean isValueUnprojected() {
+        return valueSchema != null && mapDesc.valueProjCol() < 0;
+    }
+
+    /// The failure of a value accessor on a value the projection left out, worded as a struct
+    /// child's is.
+    private IllegalArgumentException valueNotInProjection() {
+        String path = mapDesc.path() + "." + mapDesc.schema().children().get(0).name() + "." + valueSchema.name();
+        return RowMistakes.unknownName(batch.fileName, path, -1);
     }
 
     /// The value of a group value accessor reading `wanted` on a value that is not that group:
@@ -550,6 +568,9 @@ final class PqMapImpl implements PqMap {
     /// The rejection of a value accessor asked for `wanted` on a value that does not hold it, built
     /// in a method of its own once the accessor's check has failed.
     private IllegalArgumentException valueMismatch(String wanted) {
+        if (isValueUnprojected()) {
+            return valueNotInProjection();
+        }
         String subject = "The value of map '" + mapDesc.path() + "'";
         return LogicalAccessorKind.rejection(batch.fileName, subject, mapDesc.valueDesc(), valueSchema, wanted,
                 LogicalAccessorKind.Surface.MAP_VALUE);
@@ -698,6 +719,10 @@ final class PqMapImpl implements PqMap {
 			}
             first = false;
             FlyweightFormatter.appendValue(sb, e.getKey());
+            if (isValueUnprojected()) {
+                // a value the projection left out renders as absent rather than failing
+                continue;
+            }
             sb.append('=');
             // A FILE value renders as its stored fields, so an invalid reference does not throw.
             FlyweightFormatter.appendValue(sb, isFileValued() ? e.getRawValue() : e.getValue());
@@ -956,8 +981,10 @@ final class PqMapImpl implements PqMap {
         public String toString() {
             StringBuilder sb = new StringBuilder();
             FlyweightFormatter.appendValue(sb, getKey());
-            sb.append('=');
-            FlyweightFormatter.appendValue(sb, isFileValued() ? getRawValue() : getValue());
+            if (!isValueUnprojected()) {
+                sb.append('=');
+                FlyweightFormatter.appendValue(sb, isFileValued() ? getRawValue() : getValue());
+            }
             return sb.toString();
         }
     }
