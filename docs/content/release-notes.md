@@ -39,6 +39,7 @@ Highlights of this release:
 - A map read with a projection that selects only its keys (`m.key_value.key`) fails on its value accessors with `IllegalArgumentException` "Field 'm.key_value.value' not in projection", where it read every value the file holds as null; `AvroRowReader` gives such a map the value type `null`, and the CLI renders its keys alone ([#2341](https://github.com/hardwood-hq/hardwood/issues/2341))
 - A null shredded Variant below a list or map reads as `null`, where a list element or map value threw `UnsupportedOperationException`; a non-null one throws it with one message, naming the file and the Variant's path ([#2266](https://github.com/hardwood-hq/hardwood/issues/2266))
 - Interrupting a thread that reads or closes a reader of a local file larger than 2 GB no longer fails the other readers of that file ([#2285](https://github.com/hardwood-hq/hardwood/issues/2285), [#1939](https://github.com/hardwood-hq/hardwood/issues/1939))
+- Requests to S3 or over HTTP no longer delay the timeouts an application sets on its own `CompletableFuture`s, and leave nothing queued on the timer the JVM shares for them once they end ([#2298](https://github.com/hardwood-hq/hardwood/issues/2298))
 
 ## 1.1
 

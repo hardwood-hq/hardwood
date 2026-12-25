@@ -239,6 +239,17 @@ class HttpSourceTest {
         });
     }
 
+    /// 300 years, more nanoseconds than a `long` holds.
+    @Test
+    void readsFileWithTimeoutOfCenturies() throws IOException {
+        try (HttpSource patient = HttpSource.builder()
+                .requestTimeout(Duration.ofDays(300 * 365))
+                .maxRetries(0)
+                .build()) {
+            assertThat(sum(patient.inputFile(originBase + "/data.parquet"))).isEqualTo(expectedSum);
+        }
+    }
+
     @Test
     void readsSeveralFilesAsOneDataset() throws IOException {
         List<InputFile> files = source.inputFiles(originBase + "/data.parquet", originBase + "/data.parquet");

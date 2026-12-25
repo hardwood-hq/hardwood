@@ -64,7 +64,7 @@ class S3FetcherStallTest {
         httpClient = HttpClient.newHttpClient();
         URI endpoint = URI.create("http://localhost:" + server.getAddress().getPort());
         S3Credentials credentials = S3Credentials.of("access", "secret");
-        IdleTimer onceStalled = (check, delay) -> executor.execute(() -> {
+        IdleTimer onceStalled = (check, delay) -> executor.submit(() -> {
             awaitUninterruptibly(stalled);
             check.run();
         });
