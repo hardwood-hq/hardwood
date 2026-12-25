@@ -10,7 +10,7 @@ package dev.hardwood.internal.writer;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.compression.Compressor;
@@ -215,7 +215,7 @@ public final class RowGroupBuffer {
     /// and advances the row count. The check runs first, so a range out of order is appended to
     /// no column.
     private void appendRecords(RecordShredder shredder, ColumnSource[] sources, ParallelAppend parallel, int from,
-                               int count) {
+                               int count) throws IOException {
         if (sortOrder != null) {
             sortOrder.check(shredder, sources, from, count, rowCount);
         }
@@ -359,15 +359,16 @@ public final class RowGroupBuffer {
     /// Encodes the buffered column chunks, on up to `workers` tasks of `executor` besides the
     /// calling thread, writes them to `out` in schema order, and returns the row group's metadata,
     /// with the page index and Bloom filter of each chunk, which the writer places after the last
-    /// row group. The file is the same whatever `workers` and `handOffPages` are; see
+    /// row group. The file is the same whatever `workers` and `pageTasks` are; see
     /// [RowGroupFlush].
     ///
-    /// @param executor runs the worker tasks; unused where `workers` is `0`
-    /// @param handOffPages whether a worker with no chunk left compresses the page bodies of the
-    ///        chunks still being encoded
-    public FlushedRowGroup flushTo(OutputFile out, ExecutorService executor, int workers, boolean handOffPages)
+    /// @param executor runs the worker tasks; unused where `workers` and `pageTasks` are `0`
+    /// @param pageTasks the most page bodies the chunks still being encoded have handed to
+    ///        `executor` at once, `0` for chunks that compress their own
+    public FlushedRowGroup flushTo(OutputFile out, Executor executor, int workers, int pageTasks)
             throws IOException {
-        List<ColumnChunkBuffer.Flushed> written = new RowGroupFlush(columns, schema, handOffPages).writeTo(out, executor, workers);
+        List<ColumnChunkBuffer.Flushed> written = new RowGroupFlush(columns, schema, out, executor, pageTasks)
+                .write(workers);
         List<ColumnChunk> chunks = new ArrayList<>(columns.length);
         List<ColumnIndex> columnIndexes = new ArrayList<>(columns.length);
         List<OffsetIndex> offsetIndexes = new ArrayList<>(columns.length);

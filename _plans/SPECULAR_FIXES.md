@@ -202,7 +202,7 @@ A range that fits no window reopens the file by path and compares its identity. 
 ### Writer tasks
 
 #1531 replaces the writer's three concurrency mechanisms with one. Its requirements gain:
-- no task holds a pool thread while it waits;
+- no task holds a pool thread for more than 1 ms without work, except a chunk's, which waits at its end for the page bodies other threads are compressing;
 - a failure stops tasks not yet started;
 - recording a failure allocates nothing;
 - every wait looks again after a bounded time.

@@ -84,7 +84,7 @@ The `zero-threads` Maven profile runs the core test suite a second time on conte
 
 ## Writes
 
-A writer runs on the same pool and the caller's thread: each slice of a batch is appended one column per task, and at flush the column chunks are encoded and compressed one per task, with the caller claiming work too ([WRITER.md](WRITER.md#threading)). A writer's task never waits for a task queued on the pool: a chunk's thread waits only for a page body a worker has claimed, and an append worker waits between slices for the caller, spinning and then parked, for a bounded time before it returns its pool thread. A writer and readers can therefore share a context. On a context of zero threads the caller appends and encodes alone.
+A writer runs on the same pool and the caller's thread: each slice of a batch is appended one column per task, and at flush the column chunks are encoded and compressed one per task, with the caller claiming work too ([WRITER.md](WRITER.md#threading)). A writer's task never waits for a task queued on the pool: a chunk's thread waits only for a page body another thread is compressing, and an append worker waits between slices for the caller, spinning and then parked, for a bounded time before it returns its pool thread. A writer and readers can therefore share a context. On a context of zero threads the caller appends and encodes alone.
 
 ## Boundaries
 

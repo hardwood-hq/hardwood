@@ -7,9 +7,13 @@
  */
 package dev.hardwood.internal.writer;
 
+import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.locks.LockSupport;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -19,51 +23,107 @@ import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
 import dev.hardwood.writer.DataPageVersion;
-import dev.hardwood.writer.ParquetWriteException;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// A [DataPageWriter] hands a page body off while a worker is idle in [PageCompression#help], and
-/// raises a failure compressing it unchanged, whichever thread took the body.
+/// A [DataPageWriter] hands page bodies to the pool once every chunk of the flush is claimed. It
+/// writes a page whether or not the pool takes the body, and a failure leaves the chunk only once
+/// no thread compresses one of its bodies.
+@Timeout(value = 30, unit = TimeUnit.SECONDS)
 class PageHandOffTest {
 
+    /// A pool shut down while a chunk is encoded takes no page; the chunk compresses it itself.
     @Test
-    @Timeout(value = 30, unit = TimeUnit.SECONDS)
-    void reportsAHandedOffPageFailureUnchanged() throws Exception {
-        ParquetWriteException failure = new ParquetWriteException("handed-off page failed");
-        Compressor failing = new Compressor() {
+    void compressesABodyThePoolRefuses() throws Exception {
+        AtomicInteger compressed = new AtomicInteger();
+        Compressor counting = new TestCompressor() {
             @Override
             public byte[] compress(byte[] data, int offset, int length) {
-                throw failure;
-            }
-
-            @Override
-            public String getName() {
-                return "TEST";
+                compressed.incrementAndGet();
+                return Arrays.copyOfRange(data, offset, offset + length);
             }
         };
-        PageCompression handoff = new PageCompression();
-        AtomicBoolean done = new AtomicBoolean();
-        Thread worker = Thread.ofPlatform().start(() -> handoff.help(done::get));
-        try {
-            while (LockSupport.getBlocker(worker) != handoff) {
-                Thread.sleep(1);
-            }
-            DataPageWriter pages = new DataPageWriter(new ChunkSink.Buffered(), CompressionCodec.GZIP,
-                    failing, DataPageVersion.V1, handoff, 0);
-            ByteArrayBuilder body = new ByteArrayBuilder();
-            body.writeBytes(new byte[]{ 1, 2, 3, 4 });
+        DataPageWriter pages = pageWriter(counting, command -> {
+            throw new RejectedExecutionException("pool is shut down");
+        });
 
-            // The worker may take the body and fail before the write returns, which then raises it
-            assertThatThrownBy(() -> {
-                pages.write(body, new DataPageWriter.Shape(4, 0, 4, 0, 0, Encoding.PLAIN, 0));
-                pages.finish();
-            }).isSameAs(failure);
+        writePage(pages);
+        writePage(pages);
+        pages.finish();
+
+        assertThat(compressed).hasValue(2);
+        assertThat(pages.locations()).hasSize(2);
+    }
+
+    /// The pool starts compressing the body, and handing it off then fails for lack of heap.
+    @Test
+    void waitsForABodyTheFailedHandOffStarted() {
+        OutOfMemoryError failure = new OutOfMemoryError("injected");
+        CountDownLatch compressing = new CountDownLatch(1);
+        CountDownLatch failed = new CountDownLatch(1);
+        AtomicBoolean compressed = new AtomicBoolean();
+        Compressor slow = new TestCompressor() {
+            @Override
+            public byte[] compress(byte[] data, int offset, int length) {
+                compressing.countDown();
+                await(failed);
+                sleep();
+                compressed.set(true);
+                return data;
+            }
+        };
+        DataPageWriter pages = pageWriter(slow, command -> {
+            Thread.ofPlatform().start(command);
+            await(compressing);
+            throw failure;
+        });
+
+        assertThatThrownBy(() -> writePage(pages)).isSameAs(failure);
+        failed.countDown();
+        pages.abandon();
+
+        assertThat(compressed).isTrue();
+    }
+
+    /// A writer whose flush has no chunk left to claim, so that pages are handed off.
+    private static DataPageWriter pageWriter(Compressor compressor, Executor executor) {
+        TaskRun chunks = new TaskRun(1, c -> {
+        });
+        chunks.work();
+        return new DataPageWriter(new ChunkSink.Buffered(), CompressionCodec.GZIP, compressor, DataPageVersion.V1,
+                new PageHandOff(executor, 1, chunks), 0);
+    }
+
+    private static void writePage(DataPageWriter pages) throws Exception {
+        ByteArrayBuilder body = new ByteArrayBuilder();
+        body.writeBytes(new byte[]{ 1, 2, 3, 4 });
+        pages.write(body, new DataPageWriter.Shape(4, 0, 4, 0, 0, Encoding.PLAIN, 0));
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await();
         }
-        finally {
-            done.set(true);
-            handoff.wakeAll();
-            worker.join();
+        catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void sleep() {
+        try {
+            Thread.sleep(50);
+        }
+        catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private abstract static class TestCompressor implements Compressor {
+
+        @Override
+        public String getName() {
+            return "TEST";
         }
     }
 }

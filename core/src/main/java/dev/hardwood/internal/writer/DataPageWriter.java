@@ -24,7 +24,7 @@ import dev.hardwood.metadata.PageLocation;
 import dev.hardwood.writer.DataPageVersion;
 
 /// Writes one column chunk's data pages to its sink in page order, each body compressed on the
-/// chunk's thread or, while a flush thread is idle, handed to [PageCompression].
+/// chunk's thread or handed to the pool ([PageHandOff]).
 ///
 /// A `DATA_PAGE` compresses its whole body, levels included. A `DATA_PAGE_V2` stores its level
 /// streams as encoded and compresses only the value section after them, or stores that as it is
@@ -34,8 +34,10 @@ import dev.hardwood.writer.DataPageVersion;
 /// A page's header carries its stored size and CRC, and its place in the file follows the pages
 /// before it, so a page handed off is written once its compression is done and every page before
 /// it is written. Behind a page still being compressed elsewhere, the chunk's thread goes on
-/// compressing its next pages itself and holds them until their turn. The bytes are the same
-/// whichever thread compressed which body.
+/// compressing its next pages itself and holds them until their turn. At the end of the chunk it
+/// takes back a body no thread has started, so a chunk never waits for a pool to run a task, only
+/// for one another thread is running. The bytes are the same whichever thread compressed which
+/// body.
 final class DataPageWriter {
 
     private static final byte[] NO_LEVELS = new byte[0];
@@ -45,7 +47,7 @@ final class DataPageWriter {
     private final Compressor compressor;
     private final DataPageVersion version;
     /// Where bodies are handed off; `null` where every body is compressed here.
-    private final PageCompression handoff;
+    private final PageHandOff handoff;
     private final long firstPageOffset;
     /// Pages not yet written, in page order: those handed off, and those compressed here behind a
     /// page a worker still holds.
@@ -73,7 +75,51 @@ final class DataPageWriter {
         }
     }
 
-    private record Pending(PageCompression.Page page, Shape shape, int uncompressedLength) {
+    /// A page whose compression is a task of its own, a [TaskRun] of one: its body, and once that
+    /// has run, what is written for it.
+    private static final class Pending {
+
+        private final TaskRun compression = new TaskRun(1, index -> compress());
+        private final Compressor compressor;
+        private final Shape shape;
+        private final int uncompressedLength;
+        /// The levels a `DATA_PAGE_V2` stores uncompressed ahead of the body, which the CRC covers
+        /// too; empty for a `DATA_PAGE`, whose levels are part of the body.
+        private final byte[] levels;
+        /// Whether the body is stored as it is where compressing it does not shrink it.
+        private final boolean rawIfNotSmaller;
+        /// Let go of once compressed.
+        private byte[] body;
+        private final int offset;
+        private final int length;
+        private byte[] stored;
+        private boolean compressed;
+        private int crc;
+
+        /// @param body holds the `length` bytes to compress from `offset`
+        private Pending(Compressor compressor, Shape shape, int uncompressedLength, byte[] levels,
+                        boolean rawIfNotSmaller, byte[] body, int offset, int length) {
+            this.compressor = compressor;
+            this.shape = shape;
+            this.uncompressedLength = uncompressedLength;
+            this.levels = levels;
+            this.rawIfNotSmaller = rawIfNotSmaller;
+            this.body = body;
+            this.offset = offset;
+            this.length = length;
+        }
+
+        private void compress() {
+            byte[] out = compressor.compress(body, offset, length);
+            compressed = !rawIfNotSmaller || out.length < length;
+            // Copied: the body may be the chunk's buffer, which its next page overwrites.
+            stored = compressed ? out : Arrays.copyOfRange(body, offset, offset + length);
+            body = null;
+            CRC32 checksum = new CRC32();
+            checksum.update(levels, 0, levels.length);
+            checksum.update(stored, 0, stored.length);
+            crc = (int) checksum.getValue();
+        }
     }
 
     /// @param sink takes the chunk's bytes
@@ -83,7 +129,7 @@ final class DataPageWriter {
     /// @param handoff where bodies are handed off, or `null` to compress every body here
     /// @param firstPageOffset the chunk-relative offset of the first data page
     DataPageWriter(ChunkSink sink, CompressionCodec codec, Compressor compressor, DataPageVersion version,
-                   PageCompression handoff, long firstPageOffset) {
+                   PageHandOff handoff, long firstPageOffset) {
         this.sink = sink;
         this.codec = codec;
         this.compressor = compressor;
@@ -107,19 +153,22 @@ final class DataPageWriter {
         boolean v2 = version == DataPageVersion.V2;
         int prefix = v2 ? shape.levelsLength() : 0;
         if (handoff != null && handoff.tryReserve()) {
-            byte[] levels = prefix > 0 ? Arrays.copyOf(body.array(), prefix) : NO_LEVELS;
-            PageCompression.Page page = handoff.offer(compressor, levels,
-                    Arrays.copyOfRange(body.array(), prefix, length), length - prefix, v2);
-            pending.add(new Pending(page, shape, length));
+            Pending page = new Pending(compressor, shape, length, levels(body, prefix), v2,
+                    Arrays.copyOfRange(body.array(), prefix, length), 0, length - prefix);
+            // Pending before another thread can start it, so that a failure in between leaves no
+            // body being compressed that [#abandon()] does not know of.
+            pending.add(page);
+            handoff.submit(page.compression);
             writeDone();
             return;
         }
         if (!pending.isEmpty()) {
-            // Compressed here without waiting for the pages handed off before it, which a worker
-            // polling for bodies takes up a moment after they are queued, and written after them.
-            byte[] levels = prefix > 0 ? Arrays.copyOf(body.array(), prefix) : NO_LEVELS;
-            pending.add(new Pending(handoff.compressHere(compressor, levels, body.array(), prefix, length - prefix,
-                    v2), shape, length));
+            // Compressed here without waiting for the pages handed off before it, and written after
+            // them.
+            Pending page = new Pending(compressor, shape, length, levels(body, prefix), v2, body.array(), prefix,
+                    length - prefix);
+            page.compression.work();
+            pending.add(page);
             writeDone();
             return;
         }
@@ -138,6 +187,11 @@ final class DataPageWriter {
                 (int) crc.getValue(), false, true);
     }
 
+    /// A copy of the `prefix` bytes of level streams a V2 page stores ahead of its values.
+    private static byte[] levels(ByteArrayBuilder body, int prefix) {
+        return prefix > 0 ? Arrays.copyOf(body.array(), prefix) : NO_LEVELS;
+    }
+
     /// Writes the page as `body` holds it, uncompressed, straight out of the body buffer, which
     /// the next page overwrites.
     private void writeAsBuilt(ByteArrayBuilder body, Shape shape) throws IOException {
@@ -147,20 +201,22 @@ final class DataPageWriter {
         frame(shape, length, NO_LEVELS, 0, false, body.array(), length, (int) crc.getValue(), true, false);
     }
 
-    /// Writes every page handed off and not yet written.
+    /// Writes every page handed off and not yet written, compressing those no thread has started
+    /// here.
     void finish() throws IOException {
-        writePending();
+        while (!pending.isEmpty()) {
+            pending.peek().compression.finish();
+            writePending(pending.poll());
+        }
     }
 
-    /// Takes back every body handed off and still unclaimed, and waits for those another thread
-    /// claimed, so no thread still compresses one of this chunk's bodies once a failure leaves.
+    /// Takes back every body handed off and not started, and waits for those another thread is
+    /// compressing, so no thread still compresses one of this chunk's bodies once a failure leaves.
+    /// Allocates nothing, an iterator included, since the failure may be a failed allocation.
     void abandon() {
-        for (Pending p : pending) {
-            if (!p.page().claim()) {
-                p.page().await();
-            }
+        for (Pending page = pending.poll(); page != null; page = pending.poll()) {
+            page.compression.cancel();
         }
-        pending.clear();
     }
 
     /// The chunk's data pages as stored: headers and bodies.
@@ -179,40 +235,15 @@ final class DataPageWriter {
 
     /// Writes the pages at the head of [#pending] whose compression is done.
     private void writeDone() throws IOException {
-        while (!pending.isEmpty() && pending.peek().page().isDone()) {
-            writeHandedOff(pending.poll());
+        while (!pending.isEmpty() && pending.peek().compression.isDone(0)) {
+            pending.peek().compression.finish();
+            writePending(pending.poll());
         }
     }
 
-    /// Writes every pending page, compressing those still unclaimed here.
-    private void writePending() throws IOException {
-        while (!pending.isEmpty()) {
-            Pending next = pending.peek();
-            if (next.page().claim()) {
-                next.page().run();
-            }
-            else {
-                next.page().await();
-            }
-            writeHandedOff(pending.poll());
-        }
-    }
-
-    private void writeHandedOff(Pending p) throws IOException {
-        PageCompression.Page page = p.page();
-        Throwable failure = page.failure();
-        if (failure instanceof RuntimeException runtime) {
-            throw runtime;
-        }
-        if (failure instanceof Error error) {
-            throw error;
-        }
-        if (failure != null) {
-            throw new IllegalStateException("Compressing a page failed", failure);
-        }
-        byte[] levels = page.levels();
-        frame(p.shape(), p.uncompressedLength(), levels, levels.length, false, page.stored(), page.stored().length,
-                page.crc(), false, page.compressed());
+    private void writePending(Pending page) throws IOException {
+        frame(page.shape, page.uncompressedLength, page.levels, page.levels.length, false, page.stored,
+                page.stored.length, page.crc, false, page.compressed);
     }
 
     /// Writes the header of a page, then the `levelsLength` bytes of `levels` stored ahead of its

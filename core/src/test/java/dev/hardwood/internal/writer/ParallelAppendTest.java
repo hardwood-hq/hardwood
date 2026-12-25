@@ -16,7 +16,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicIntegerArray;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -44,7 +43,7 @@ class ParallelAppendTest {
     /// threads in consecutive slices sees what the previous slice left, and the caller sees what
     /// every column holds once a slice returns.
     @Test
-    void appendsEveryColumnOncePerSlice() {
+    void appendsEveryColumnOncePerSlice() throws Exception {
         ParallelAppend parallel = new ParallelAppend(COLUMNS, pool, 4);
         int[] runs = new int[COLUMNS];
         for (int slice = 1; slice <= 2_000; slice++) {
@@ -56,37 +55,47 @@ class ParallelAppendTest {
         parallel.retire();
     }
 
-    /// A worker that cannot be started fails the slice, but only once every column claimed has
-    /// finished, the caller taking those no worker took.
+    /// A worker that cannot be started fails the slice, but only once the column another worker is
+    /// appending has finished.
     @Test
-    void finishesTheSliceBeforeReportingAWorkerThatCannotStart() throws Exception {
-        AtomicInteger accepted = new AtomicInteger();
-        ExecutorService rejecting = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>()) {
-            @Override
-            public void execute(Runnable command) {
-                if (accepted.getAndIncrement() > 0) {
-                    throw new RejectedExecutionException("pool is full");
-                }
-                super.execute(command);
-            }
-        };
+    void waitsForClaimedColumnsBeforeReportingAWorkerThatCannotStart() {
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        ExecutorService rejecting = refusingASecondTask(workerEntered);
         try {
             ParallelAppend parallel = new ParallelAppend(COLUMNS, rejecting, 2);
-            AtomicIntegerArray runs = new AtomicIntegerArray(COLUMNS);
             AtomicInteger appending = new AtomicInteger();
             assertTimeoutPreemptively(NO_HANG, () -> assertThatThrownBy(() -> parallel.append(c -> {
                 appending.incrementAndGet();
+                workerEntered.countDown();
                 sleep();
-                runs.incrementAndGet(c);
                 appending.decrementAndGet();
             }))
                     .isInstanceOf(RejectedExecutionException.class)
                     .hasMessage("pool is full"));
             assertThat(appending).hasValue(0);
-            for (int c = 0; c < COLUMNS; c++) {
-                assertThat(runs.get(c)).as("column %d", c).isEqualTo(1);
-            }
             parallel.retire();
+        }
+        finally {
+            rejecting.shutdownNow();
+        }
+    }
+
+    /// A worker cannot be started while the column another worker holds fails: the column's failure
+    /// is the one raised.
+    @Test
+    void reportsAColumnsFailureAheadOfAWorkerThatCannotStart() {
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        ExecutorService rejecting = refusingASecondTask(workerEntered);
+        try {
+            ParallelAppend parallel = new ParallelAppend(COLUMNS, rejecting, 2);
+            assertTimeoutPreemptively(NO_HANG, () -> assertThatThrownBy(() -> parallel.append(c -> {
+                workerEntered.countDown();
+                throw new IllegalStateException("column failed");
+            }))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("column failed")
+                    .satisfies(t -> assertThat(t.getSuppressed()).singleElement()
+                            .isInstanceOf(RejectedExecutionException.class)));
         }
         finally {
             rejecting.shutdownNow();
@@ -204,6 +213,22 @@ class ParallelAppendTest {
                 Thread.sleep(1);
             }
         });
+    }
+
+    /// A pool that runs the first task and refuses every later one, once `workerEntered` is
+    /// counted down.
+    private static ExecutorService refusingASecondTask(CountDownLatch workerEntered) {
+        AtomicInteger accepted = new AtomicInteger();
+        return new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>()) {
+            @Override
+            public void execute(Runnable command) {
+                if (accepted.getAndIncrement() > 0) {
+                    await(workerEntered);
+                    throw new RejectedExecutionException("pool is full");
+                }
+                super.execute(command);
+            }
+        };
     }
 
     private static void await(CountDownLatch latch) {
