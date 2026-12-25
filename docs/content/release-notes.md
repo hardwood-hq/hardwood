@@ -30,6 +30,7 @@ Highlights of this release:
 - `ParquetFileWriter.rowWriter()` refuses a schema in which a list, a map or an `OPTIONAL` struct has the same dotted path as another field ([#2274](https://github.com/hardwood-hq/hardwood/issues/2274))
 - Reading from S3 or over HTTP fails when a server answers a range request with HTTP 206 but no valid `Content-Range` header, which HTTP requires ([#2315](https://github.com/hardwood-hq/hardwood/issues/2315))
 - `InputFile.identity()` of an S3 object or a file read over HTTP is empty when the server's `ETag` is not a quoted entity tag, such as `*` ([#2278](https://github.com/hardwood-hq/hardwood/issues/2278))
+- A local `InputFile` throws `IllegalStateException` when it is used after `close()` without being opened again, where one of up to 2 GB still served reads, and opening it again reads the file's current content ([#1939](https://github.com/hardwood-hq/hardwood/issues/1939))
 
 **Bug fixes:**
 
@@ -37,6 +38,7 @@ Highlights of this release:
 - `PqMap.Entry`'s group value accessors (`getStructValue`, `getListValue`, `getMapValue`, `getVariantValue`, `getFileValue`) return `null` on a map without a value column, as its other object value accessors do, where they threw `IllegalArgumentException` ([#2267](https://github.com/hardwood-hq/hardwood/issues/2267))
 - A map read with a projection that selects only its keys (`m.key_value.key`) fails on its value accessors with `IllegalArgumentException` "Field 'm.key_value.value' not in projection", where it read every value the file holds as null; `AvroRowReader` gives such a map the value type `null`, and the CLI renders its keys alone ([#2341](https://github.com/hardwood-hq/hardwood/issues/2341))
 - A null shredded Variant below a list or map reads as `null`, where a list element or map value threw `UnsupportedOperationException`; a non-null one throws it with one message, naming the file and the Variant's path ([#2266](https://github.com/hardwood-hq/hardwood/issues/2266))
+- Interrupting a thread that reads or closes a reader of a local file larger than 2 GB no longer fails the other readers of that file ([#2285](https://github.com/hardwood-hq/hardwood/issues/2285), [#1939](https://github.com/hardwood-hq/hardwood/issues/1939))
 
 ## 1.1
 

@@ -19,8 +19,8 @@ public interface HeldBytes {
 
     /// A slice of `[offset, offset + length)` where the file holds all of it and slicing it takes
     /// no I/O, `null` otherwise: never a request, also where the held bytes are dropped meanwhile.
-    /// A file mapped by region holds every byte but maps each range as it is read, so it slices
-    /// none here.
+    /// A local file has no slice of a range over 1 GB that no single mapping of it covers, though it
+    /// holds every byte.
     ByteBuffer sliceHeld(long offset, int length);
 
     /// The offset from which the file holds every byte to its end, [Long#MAX_VALUE] once it holds

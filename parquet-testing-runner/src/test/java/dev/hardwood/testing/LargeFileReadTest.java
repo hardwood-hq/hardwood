@@ -29,8 +29,8 @@ import dev.hardwood.reader.RowReader;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// End-to-end read of a Parquet file larger than 2 GB, proving the per-region
-/// memory mapping (#75) works through the full read stack.
+/// End-to-end read of a Parquet file larger than 2 GB, proving that mapping
+/// it in windows (#75, #1939) works through the full read stack.
 ///
 /// Opt-in: generating a multi-GB file is slow and disk-heavy, so this runs only
 /// with `-Dhardwood.largeFileTests=true`.

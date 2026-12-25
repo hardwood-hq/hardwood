@@ -30,7 +30,8 @@ import dev.hardwood.internal.io.MappedInputFile;
 /// calls `open()` automatically and takes ownership of the files passed to it:
 /// the reader closes them when it is closed or when opening it fails. Callers
 /// create instances via [#of(Path)] and close only files they have not handed
-/// to a reader. [#close()] may be called on a file that was never opened.
+/// to a reader. [#close()] may be called on a file that was never opened. A closed file must be
+/// opened again before it is read.
 ///
 /// Implementations must be safe for concurrent use from multiple threads once opened.
 /// The returned [ByteBuffer] instances are owned by the caller and may
@@ -73,14 +74,14 @@ public interface InputFile extends Closeable {
     /// An identifier of the file's content, which differs for different content, if the
     /// backend can supply one without a request of its own; empty when it cannot.
     ///
-    /// Resolved by [#open()] and fixed for the file's lifetime: it names the content the file was
+    /// Resolved by [#open()] and fixed until the file is closed: it names the content the file was
     /// opened against, not the content at its location at the time of the call. A
     /// [dev.hardwood.metadata.ParsedFooter] records the identity of the file it was read from,
     /// and a reader compares the two before using a footer a [MetadataSource] supplied.
     ///
     /// | Backend | Identity |
     /// |---|---|
-    /// | Local file ([#of(Path)]) | the file's size, modification time and file key (or absolute path where the file system has no file keys), read when it is opened; when a reader whose context has no [MetadataSource] opened it, read when first asked for |
+    /// | Local file ([#of(Path)]) | the file's size, modification time and file key (or absolute path where the file system has no file keys), read when it is opened; when a reader whose context has no [MetadataSource] opened it, they may be read only when first asked for |
     /// | S3 | the object's `ETag` |
     /// | In-memory ([#of(ByteBuffer)]) | empty |
     ///
