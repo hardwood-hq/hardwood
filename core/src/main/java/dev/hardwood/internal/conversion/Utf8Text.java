@@ -80,20 +80,86 @@ public final class Utf8Text {
 
     /// Whether the `length` bytes at `p` are the UTF-8 encoding of `codePoint`, which takes that many.
     private static boolean encodesCodePoint(byte[] bytes, int p, int codePoint, int length) {
-        int lead = switch (length) {
-            case 2 -> 0xC0 | (codePoint >>> 6);
-            case 3 -> 0xE0 | (codePoint >>> 12);
-            default -> 0xF0 | (codePoint >>> 18);
-        };
-        if (bytes[p] != (byte) lead) {
-            return false;
-        }
-        for (int k = 1; k < length; k++) {
-            int shift = 6 * (length - 1 - k);
-            if (bytes[p + k] != (byte) (0x80 | ((codePoint >>> shift) & 0x3F))) {
+        for (int k = 0; k < length; k++) {
+            if (bytes[p + k] != (byte) utf8Byte(codePoint, length, k)) {
                 return false;
             }
         }
         return true;
+    }
+
+    /// The bytes `[from, to)` of `bytes` against the UTF-8 encoding of `text` in unsigned byte
+    /// order, negative where the stored bytes sort first, compared where they sit without encoding
+    /// `text`. `text` must hold no unpaired surrogate ([#encodedLength] is not `-1`).
+    public static int compare(byte[] bytes, int from, int to, String text) {
+        int p = from;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < 0x80) {
+                if (p == to) {
+                    return -1;
+                }
+                int difference = (bytes[p++] & 0xFF) - c;
+                if (difference != 0) {
+                    return difference;
+                }
+                continue;
+            }
+            int codePoint = c;
+            int length;
+            if (c < 0x800) {
+                length = 2;
+            }
+            else if (Character.isHighSurrogate(c)) {
+                codePoint = Character.toCodePoint(c, text.charAt(++i));
+                length = 4;
+            }
+            else {
+                length = 3;
+            }
+            for (int k = 0; k < length; k++) {
+                if (p == to) {
+                    // the stored bytes are a prefix of the text's
+                    return -1;
+                }
+                int difference = (bytes[p++] & 0xFF) - utf8Byte(codePoint, length, k);
+                if (difference != 0) {
+                    return difference;
+                }
+            }
+        }
+        return p == to ? 0 : 1;
+    }
+
+    /// `a` against `b` in the order of their UTF-8 encodings, which is code point order, compared
+    /// without encoding either. Neither may hold an unpaired surrogate.
+    public static int compare(String a, String b) {
+        int i = 0;
+        int j = 0;
+        while (i < a.length() && j < b.length()) {
+            int x = a.codePointAt(i);
+            int y = b.codePointAt(j);
+            if (x != y) {
+                return Integer.compare(x, y);
+            }
+            i += Character.charCount(x);
+            j += Character.charCount(y);
+        }
+        return Boolean.compare(i < a.length(), j < b.length());
+    }
+
+    /// Byte `k` of the `length`-byte UTF-8 encoding of `codePoint`.
+    private static int utf8Byte(int codePoint, int length, int k) {
+        if (length == 1) {
+            return codePoint;
+        }
+        if (k == 0) {
+            return switch (length) {
+                case 2 -> 0xC0 | (codePoint >>> 6);
+                case 3 -> 0xE0 | (codePoint >>> 12);
+                default -> 0xF0 | (codePoint >>> 18);
+            };
+        }
+        return 0x80 | ((codePoint >>> (6 * (length - 1 - k))) & 0x3F);
     }
 }

@@ -263,6 +263,20 @@ class PqVariantInvalidInputTest {
         assertThat(object.getInt("a")).isEqualTo(42);
     }
 
+    /// A field whose name is not UTF-8 is found by the name [PqVariantObject#getFieldName] gives
+    /// it, `\uFFFD`, also in a sorted dictionary, whose search compares the stored bytes.
+    @Test
+    void objectFieldIsFoundByTheDecodedNameOfANameThatIsNotUtf8() {
+        byte[] metadata = { 0x11, 0x02, 0x00, 0x01, 0x02, 0x61, (byte) 0xFF };
+        byte[] encoded = new byte[32];
+        int length = VariantValueEncoder.writeObject(
+                encoded, 0, new int[] { 1 }, new byte[][] { LEAF_INT8 }, 1);
+        PqVariantObject object = new PqVariantImpl(metadata, Arrays.copyOf(encoded, length)).asObject();
+
+        assertThat(object.getFieldName(0)).isEqualTo("\uFFFD");
+        assertThat(object.getInt("\uFFFD")).isEqualTo(42);
+    }
+
     @Test
     void objectFieldNameChecksCallerIndexBeforeEncodedDictionaryId() {
         byte[] encoded = new byte[32];

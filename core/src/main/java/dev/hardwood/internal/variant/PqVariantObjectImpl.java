@@ -15,6 +15,7 @@ import java.time.LocalTime;
 import java.util.Objects;
 import java.util.UUID;
 
+import dev.hardwood.internal.conversion.Utf8Text;
 import dev.hardwood.internal.variant.VariantValueDecoder.ObjectLayout;
 import dev.hardwood.row.PqInterval;
 import dev.hardwood.row.PqVariant;
@@ -77,9 +78,17 @@ final class PqVariantObjectImpl implements PqVariantObject {
     /// holds its name twice, is flagged sorted but is not, or holds bytes that are not UTF-8,
     /// and [#getFieldName] still names that field.
     private int indexOfByName(String name) {
+        int encodedLength = Utf8Text.encodedLength(name);
+        if (encodedLength < 0) {
+            // an unpaired surrogate is no field's decoded name
+            return -1;
+        }
+        // a name holding \uFFFD may be the decoded form of a name that is not UTF-8
+        boolean decoded = name.indexOf('\uFFFD') >= 0;
         int n = layout.numElements();
         for (int i = 0; i < n; i++) {
-            if (name.equals(metadata.getField(fieldIdAt(i)))) {
+            int id = fieldIdAt(i);
+            if (decoded ? name.equals(metadata.getField(id)) : metadata.fieldEquals(id, name, encodedLength)) {
                 return i;
             }
         }

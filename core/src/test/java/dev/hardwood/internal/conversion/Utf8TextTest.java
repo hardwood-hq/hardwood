@@ -50,6 +50,25 @@ class Utf8TextTest {
         }
     }
 
+    /// Stored bytes order against a text as its UTF-8 bytes do, unsigned, and two texts order as
+    /// their UTF-8 bytes do: code point order, where a supplementary character sorts after every
+    /// other.
+    @Test
+    void textsOrderAsTheirUtf8Bytes() {
+        for (String stored : TEXTS) {
+            byte[] encoded = stored.getBytes(StandardCharsets.UTF_8);
+            for (String text : TEXTS) {
+                int expected = Integer.signum(Arrays.compareUnsigned(encoded, text.getBytes(StandardCharsets.UTF_8)));
+                assertThat(Integer.signum(Utf8Text.compare(encoded, 0, encoded.length, text)))
+                        .as("stored '%s' against '%s'", stored, text)
+                        .isEqualTo(expected);
+                assertThat(Integer.signum(Utf8Text.compare(stored, text)))
+                        .as("'%s' against '%s'", stored, text)
+                        .isEqualTo(expected);
+            }
+        }
+    }
+
     /// Bytes that are no text's UTF-8, such as an overlong encoding or a cut-off character, match
     /// no text.
     @Test

@@ -10,6 +10,7 @@ package dev.hardwood.internal.variant;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
+import dev.hardwood.internal.conversion.Utf8Text;
 import dev.hardwood.reader.ParquetReadException;
 
 /// Parses the Variant metadata byte buffer and provides dictionary lookup by
@@ -104,10 +105,44 @@ public final class VariantMetadata {
 
     /// Looks up a field id by its string name. Returns `-1` if not found. Uses
     /// binary search when the dictionary is marked sorted, linear scan otherwise.
+    ///
+    /// The name is compared with each entry's bytes where they sit, so a lookup encodes and
+    /// decodes nothing. Two names keep the comparison they had through a decoded or encoded
+    /// copy: one holding `\uFFFD`, which an entry that is not UTF-8 decodes to, and one holding
+    /// an unpaired surrogate, which encodes to `?`.
     public int findField(String name) {
+        int encodedLength = Utf8Text.encodedLength(name);
+        if (encodedLength < 0) {
+            // no entry decodes to an unpaired surrogate, but its encoded copy is a '?'
+            return sorted ? binarySearch(name.getBytes(StandardCharsets.UTF_8)) : -1;
+        }
         if (sorted) {
             return binarySearch(name);
         }
+        if (name.indexOf('\uFFFD') >= 0) {
+            return findDecodedField(name);
+        }
+        for (int i = 0; i < dictionarySize; i++) {
+            if (fieldEquals(i, name, encodedLength)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /// Whether entry `id` holds the UTF-8 encoding of `name`, of `encodedLength` bytes
+    /// ([Utf8Text#encodedLength]), compared where it sits.
+    public boolean fieldEquals(int id, String name, int encodedLength) {
+        checkFieldId(id);
+        int start = readOffset(id);
+        int end = readOffset(id + 1);
+        validateStringRange(start, end);
+        return Utf8Text.encodes(buf, stringsStart + start, stringsStart + end, name, encodedLength);
+    }
+
+    /// The first entry whose decoded form equals `name`, for a name an entry that is not UTF-8
+    /// may decode to.
+    private int findDecodedField(String name) {
         for (int i = 0; i < dictionarySize; i++) {
             if (name.equals(getField(i))) {
                 return i;
@@ -117,7 +152,28 @@ public final class VariantMetadata {
     }
 
     private int binarySearch(String name) {
-        byte[] target = name.getBytes(StandardCharsets.UTF_8);
+        int lo = 0;
+        int hi = dictionarySize - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            int start = readOffset(mid);
+            int end = readOffset(mid + 1);
+            validateStringRange(start, end);
+            int cmp = Utf8Text.compare(buf, stringsStart + start, stringsStart + end, name);
+            if (cmp < 0) {
+                lo = mid + 1;
+            }
+            else if (cmp > 0) {
+                hi = mid - 1;
+            }
+            else {
+                return mid;
+            }
+        }
+        return -1;
+    }
+
+    private int binarySearch(byte[] target) {
         int lo = 0;
         int hi = dictionarySize - 1;
         while (lo <= hi) {

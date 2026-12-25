@@ -8,13 +8,12 @@
 package dev.hardwood.internal.reader.row;
 
 import java.math.BigInteger;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
+import dev.hardwood.internal.conversion.Utf8Text;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.variant.ShredLevel;
 import dev.hardwood.internal.variant.ShredLevel.Typed;
@@ -239,6 +238,8 @@ public final class VariantShredReassembler {
         ObjectLayout unshredded = valuePresent ? parseUnshreddedObject(raw) : null;
         int extraFromMerge = valuePresent ? unshredded.numElements() : 0;
         String[] names = new String[fieldCount + extraFromMerge];
+        // the dictionary id of each field, -1 for a shredded one, which emitObject looks up by name
+        int[] ids = new int[fieldCount + extraFromMerge];
         byte[][] values = new byte[fieldCount + extraFromMerge][];
         int count = 0;
         for (int i = 0; i < fieldCount; i++) {
@@ -252,15 +253,16 @@ public final class VariantShredReassembler {
             System.arraycopy(scratch, snap, fieldBytes, 0, produced);
             pos = snap; // object-framing writer re-emits into scratch below
             names[count] = typed.fieldNames()[i];
+            ids[count] = -1;
             values[count] = fieldBytes;
             count++;
         }
 
         if (valuePresent) {
-            count = mergeUnshreddedObject(raw, unshredded, names, values, count);
+            count = mergeUnshreddedObject(raw, unshredded, names, ids, values, count);
         }
 
-        emitObject(names, values, count);
+        emitObject(names, ids, values, count);
         return pos - before;
     }
 
@@ -277,14 +279,15 @@ public final class VariantShredReassembler {
     }
 
     /// Decode the partial-unshredded object bytes in `raw`, appending each
-    /// (name, valueBytes) pair into `names` / `values` starting at `count`.
+    /// (name, field id, valueBytes) triple into `names` / `ids` / `values` starting at `count`.
     /// The spec requires these names to be disjoint from the shredded set
     /// (`names[0..count)`); a collision is a malformed file that would yield a
     /// Variant object with duplicate field ids, so we reject it via
     /// [#rejectFieldCollision] rather than append blindly. Field ids index into
     /// the top-level metadata dictionary (same for all nesting depths within a
     /// variant), resolved via `currentMetadata`. Returns the new count.
-    private int mergeUnshreddedObject(byte[] raw, ObjectLayout layout, String[] names, byte[][] values, int count) {
+    private int mergeUnshreddedObject(byte[] raw, ObjectLayout layout, String[] names, int[] ids, byte[][] values,
+                                      int count) {
         int shreddedCount = count;
         int n = layout.numElements();
         for (int i = 0; i < n; i++) {
@@ -298,6 +301,8 @@ public final class VariantShredReassembler {
             byte[] fieldBytes = new byte[valueEnd - valueStart];
             System.arraycopy(raw, valueStart, fieldBytes, 0, fieldBytes.length);
             names[count] = fieldName;
+            // the field keeps the id it has, rather than the one its decoded name looks up
+            ids[count] = fieldId;
             values[count] = fieldBytes;
             count++;
         }
@@ -322,14 +327,15 @@ public final class VariantShredReassembler {
     }
 
     /// Emit the object framing with fields sorted alphabetically (spec
-    /// requirement) and field-ids resolved from the top-level metadata, which
-    /// the caller sets via [#setCurrentMetadata] before invoking.
+    /// requirement): an unshredded field with the id it has, and a shredded one, whose `ids`
+    /// slot is `-1`, with the id its name looks up in the top-level metadata, which the caller
+    /// sets via [#setCurrentMetadata] before invoking.
     ///
     /// Uses a primitive `int[]` index permutation + insertion sort to avoid
     /// the `Integer[]` boxing that a `Comparator<Integer>` sort would
     /// introduce. Insertion sort is chosen because Variant objects typically
     /// have small `n`.
-    private void emitObject(String[] names, byte[][] values, int n) {
+    private void emitObject(String[] names, int[] ids, byte[][] values, int n) {
         int[] order = new int[n];
         for (int i = 0; i < n; i++) {
             order[i] = i;
@@ -343,7 +349,7 @@ public final class VariantShredReassembler {
         for (int i = 0; i < n; i++) {
             int src = order[i];
             String name = names[src];
-            int id = currentMetadata.findField(name);
+            int id = ids[src] >= 0 ? ids[src] : currentMetadata.findField(name);
             if (id < 0) {
                 throw new ParquetReadException(
                         "Shredded Variant field '" + name + "' not present in metadata dictionary");
@@ -363,16 +369,15 @@ public final class VariantShredReassembler {
     }
 
     /// In-place insertion sort over `order[0..n)`, stable, using unsigned-lex
-    /// ordering of `names[order[i]]`. Small `n` (Variant objects rarely have
-    /// many fields) — O(n²) is fine.
+    /// ordering of the UTF-8 of `names[order[i]]`, compared without encoding them. Small `n`
+    /// (Variant objects rarely have many fields) — O(n²) is fine.
     private static void insertionSortByName(int[] order, String[] names, int n) {
         for (int i = 1; i < n; i++) {
             int cur = order[i];
-            byte[] curBytes = names[cur].getBytes(StandardCharsets.UTF_8);
+            String curName = names[cur];
             int j = i - 1;
             while (j >= 0) {
-                byte[] prev = names[order[j]].getBytes(StandardCharsets.UTF_8);
-                if (Arrays.compareUnsigned(prev, curBytes) <= 0) {
+                if (Utf8Text.compare(names[order[j]], curName) <= 0) {
                     break;
                 }
                 order[j + 1] = order[j];

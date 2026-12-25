@@ -9,6 +9,10 @@ package dev.hardwood.internal.variant;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -59,6 +63,83 @@ class VariantMetadataTest {
             assertThat(metadata.getField(id)).isEqualTo(name);
         }
         assertThat(metadata.findField("missing_field")).isEqualTo(-1);
+    }
+
+    /// The lookup finds the entry the decoded or encoded comparison it replaces found, on a sorted
+    /// and an unsorted dictionary of names beyond ASCII, one entry that is not UTF-8 among them,
+    /// for every name an entry decodes to and for names no entry holds.
+    @Test
+    void findFieldFindsWhatTheDecodedLookupFound() {
+        byte[][] names = {
+                utf8("?"), utf8("a"), utf8("ab"), utf8("é"), utf8("€"), utf8("\uD83D\uDE00"), { (byte) 0xFF }, utf8("\uFFFD") };
+        List<String> probes = new ArrayList<>(List.of("", "b", "aa", "e", "€a", "\uD83D\uDE01", "\uD83D", "?"));
+        for (byte[] name : names) {
+            probes.add(new String(name, StandardCharsets.UTF_8));
+        }
+        byte[][] sorted = names.clone();
+        Arrays.sort(sorted, Arrays::compareUnsigned);
+        VariantMetadata unsortedMetadata = new VariantMetadata(metadata(false, names));
+        VariantMetadata sortedMetadata = new VariantMetadata(metadata(true, sorted));
+        for (String probe : probes) {
+            assertThat(unsortedMetadata.findField(probe)).as("unsorted %s", probe).isEqualTo(decodedLookup(names, probe));
+            assertThat(sortedMetadata.findField(probe)).as("sorted %s", probe).isEqualTo(encodedSearch(sorted, probe));
+        }
+    }
+
+    private static byte[] utf8(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /// The unsorted lookup as it was: each entry decoded and compared with the name.
+    private static int decodedLookup(byte[][] names, String name) {
+        for (int i = 0; i < names.length; i++) {
+            if (name.equals(new String(names[i], StandardCharsets.UTF_8))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /// The sorted lookup as it was: a binary search for the name's encoded bytes.
+    private static int encodedSearch(byte[][] sorted, String name) {
+        byte[] target = name.getBytes(StandardCharsets.UTF_8);
+        int lo = 0;
+        int hi = sorted.length - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            int cmp = Arrays.compareUnsigned(sorted[mid], target);
+            if (cmp < 0) {
+                lo = mid + 1;
+            }
+            else if (cmp > 0) {
+                hi = mid - 1;
+            }
+            else {
+                return mid;
+            }
+        }
+        return -1;
+    }
+
+    /// A version-1 metadata buffer with one-byte offsets over `names`.
+    private static byte[] metadata(boolean sorted, byte[][] names) {
+        int total = 0;
+        for (byte[] name : names) {
+            total += name.length;
+        }
+        byte[] out = new byte[2 + names.length + 1 + total];
+        out[0] = (byte) (0x01 | (sorted ? 0x10 : 0));
+        out[1] = (byte) names.length;
+        int offset = 0;
+        int p = 2 + names.length + 1;
+        for (int i = 0; i < names.length; i++) {
+            out[2 + i] = (byte) offset;
+            System.arraycopy(names[i], 0, out, p, names[i].length);
+            p += names[i].length;
+            offset += names[i].length;
+        }
+        out[2 + names.length] = (byte) offset;
+        return out;
     }
 
     @Test
