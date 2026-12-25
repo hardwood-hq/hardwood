@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RangeFetcherTest {
 
     private static final long NONE = Long.MAX_VALUE;
-    private static final JobScheduler.Position AT_START = new JobScheduler.Position(0, NONE, NONE);
+    private static final JobScheduler.Position AT_START = new JobScheduler.Position(0, NONE, NONE, false, false);
 
     private final JobScheduler scheduler = new JobScheduler(new ReadAheadBuffer(1000), () -> {
     }, 4, 1000);

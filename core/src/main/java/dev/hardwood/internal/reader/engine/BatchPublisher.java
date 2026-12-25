@@ -467,11 +467,25 @@ final class BatchPublisher {
         }
     }
 
-    /// Where the consumer stands: its need, the work [JobScheduler] guarantees progress to ([#need]).
+    /// Where the consumer stands: its need, the work [JobScheduler] guarantees progress to ([#need]),
+    /// and whether its next batch still lacks work of the read ([#nextIncomplete]).
     /// Decodes reach the cap's kept rows past the first row some column has not published. Nothing past the
     /// failure starts.
     JobScheduler.Position position(long batchedTo, LongUnaryOperator pastBatched) {
-        return new JobScheduler.Position(need(batchedTo), reach(pastBatched), readFailure.sequence());
+        return new JobScheduler.Position(need(batchedTo), reach(pastBatched), readFailure.sequence(),
+                nextIncomplete(), false);
+    }
+
+    /// Whether the consumer's next batch, or the end or the failure in its place, still takes work of
+    /// the read: not where every column has filled it, which then waits only for room in an
+    /// exchange, nor where every column has ended. A batch that reaches past the failure is not
+    /// published until the failure has settled, however full it is.
+    private boolean nextIncomplete() {
+        if (consumerNext < 0) {
+            return false;
+        }
+        Batch b = consumerNext < planned ? madeBatch(consumerNext) : null;
+        return b == null || !b.complete() || b.endSequence() > readFailure.sequence();
     }
 
     /// The sequence number past the first row of the batch after the consumer's next one. A column

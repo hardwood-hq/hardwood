@@ -10,7 +10,7 @@ It shows, each in a few lines:
 - Three bounds: F (a fetch ahead starts while less than F is fetched ahead), the decode look-ahead in batches past the consumer, and the CPU slots. A refusal holds back only the later jobs of its own kind.
 - Need: while no job keyed below the end of the consumer's next batch is in flight, the lowest such job starts past the bounds: a fetch at once, uncounted against F; a decode at the next free CPU slot.
 - Lifetimes: a range's bytes are held by its pages, and once a page is decoded by the batch it lies in, until that batch is published; only then do they count no more against F.
-- Progress: a consumer that waits with nothing in flight fails the read instead of waiting forever.
+- Progress: while the consumer's next batch is incomplete, one job is in flight: where need and the bounds start none, the lowest ready one starts. A consumer that still waits with nothing in flight fails the read instead of waiting forever.
 
 ## Running it
 
@@ -22,7 +22,7 @@ java -cp /tmp/pico dev.hardwood.internal.reader.engine.pico.PicoEngine
 java -Dtrace=true -cp /tmp/pico dev.hardwood.internal.reader.engine.pico.PicoEngine
 ```
 
-`main` prints one row per setting: latency, F, look-ahead and CPU slots, with the wall time and the peak range bytes held. `-Dtrace=true` adds one line per job start (time, kind, key, and `forced by need` when need started it past the bounds), showing the order the priority produces.
+`main` prints one row per setting: latency, F, look-ahead and CPU slots, with the wall time and the peak range bytes held. `-Dtrace=true` adds one line per job start (time, kind, key, and `forced by need` or `forced to progress` when it started past the bounds), showing the order the priority produces.
 
 ## Left out
 

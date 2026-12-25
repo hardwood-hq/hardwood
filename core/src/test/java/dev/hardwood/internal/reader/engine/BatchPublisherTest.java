@@ -194,6 +194,36 @@ class BatchPublisherTest {
         assertThat(two.position(5 * BATCH_ROWS, pastBatched(5 * BATCH_ROWS)).need()).isEqualTo(3 * BATCH_ROWS + 1);
     }
 
+    /// The read owes the consumer's next batch work until every column has filled it. Once only its
+    /// exchange's room holds it back, the read may rest; a failure in the batch's rows has to settle
+    /// first, which takes work again.
+    @Test
+    void theNextBatchIsIncompleteUntilItWaitsForRoomAlone() throws Exception {
+        BatchExchange exchange = BatchExchange.recycling("c", FlatColumnBatch::new);
+        ReadFailure failure = new ReadFailure();
+        BatchPublisher one = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
+        }, 1, 1000)), failure, List.of(exchange), BATCH_ROWS, 50);
+        one.add(new BatchPlan(BATCH_ROWS, false, false, 0).plan(0, 0, "a", false, 5 * BATCH_ROWS, 0), new BitSet());
+        // the exchange takes the first two batches and has no room for the third
+        for (int b = 0; b < 3; b++) {
+            TestCell c = cell(exchange, (long) b * BATCH_ROWS);
+            assertThat(nextIncomplete(one)).as("not made").isTrue();
+            one.open(0, c);
+            assertThat(nextIncomplete(one)).as("not filled").isTrue();
+            one.completed(0, c);
+        }
+
+        assertThat(nextIncomplete(one)).isFalse();
+
+        failure.failAt(250, new IOException("broken"));
+        assertThat(nextIncomplete(one)).isTrue();
+    }
+
+    private static boolean nextIncomplete(BatchPublisher publisher) {
+        publisher.publish(5 * BATCH_ROWS, false);
+        return publisher.position(5 * BATCH_ROWS, pastBatched(5 * BATCH_ROWS)).nextIncomplete();
+    }
+
     /// Past the batched units, every row up from `batchedTo` counts.
     private static LongUnaryOperator pastBatched(long batchedTo) {
         return left -> batchedTo + left;

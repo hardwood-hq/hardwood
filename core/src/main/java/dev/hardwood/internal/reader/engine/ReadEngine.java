@@ -142,7 +142,7 @@ public final class ReadEngine implements Closeable {
             }
             started.get(c).setRoomListener(() -> driver.submitOrAbandon(() -> publisher.publishable(column)));
             String name = schemas[c].name();
-            started.get(c).setProgressCheck(waiting -> driver.checkProgress(name, waiting, footers::awaitsOtherRead));
+            started.get(c).setProgressCheck(waiting -> driver.checkProgress(name, waiting));
         }
         try {
             driver.runLocked(() -> {
@@ -200,7 +200,7 @@ public final class ReadEngine implements Closeable {
         if (cells.allPlacementEnded()) {
             // no column takes a further page: nothing of a unit not batched starts, neither its
             // pruning, plan and index fetches nor a footer past it
-            at = new JobScheduler.Position(at.need(), at.reach(), Math.min(at.end(), batchedTo - 1));
+            at = at.endingAt(batchedTo - 1);
         }
         // footers start ahead of the file the read's data has reached, which F bounds, or of the
         // consumer's need where that is further: the data never waits for a footer F would let
@@ -219,7 +219,7 @@ public final class ReadEngine implements Closeable {
             columns.dropHeldDictionariesBefore(firstUnpublishedReadRow);
             heldDictionariesDroppedBefore = firstUnpublishedReadRow;
         }
-        return at;
+        return footers.awaitsNext() ? at.awaitingFooter() : at;
     }
 
     /// Settles the read's failure once no work at or before its row is left. The columns first seal

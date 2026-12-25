@@ -110,8 +110,6 @@ final class FooterReader {
     /// once set, no footer starts and no file is listed: every file is, the row limit is covered, or
     /// the read has failed, needs no further file or is closed
     private boolean ended;
-    /// the jobs of footers someone else runs that the read waits for, until their end is applied
-    private int awaitingOthers;
 
     FooterReader(FileMetadataCache files, JobScheduler scheduler, RowGroupPlanner planner, ReadFailure readFailure,
                  SchemaCompatibility compatibility, ResolvedPredicate filter, RowGroupPruning pruning, boolean limited,
@@ -181,10 +179,10 @@ final class FooterReader {
         }
     }
 
-    /// Whether the read waits for a job of a footer someone else runs, whose end wakes it; under the
-    /// lock.
-    boolean awaitsOtherRead() {
-        return awaitingOthers > 0;
+    /// Whether the next file to list waits for a job of its footer someone else runs, whose end wakes
+    /// the read; the footers of this read not started yet are then all of files after it.
+    boolean awaitsNext() {
+        return nextList < footers.length && footers[nextList] instanceof Waiting;
     }
 
     /// Leaves file `i`, which the consumer has `passed` or the read ends before.
@@ -210,11 +208,7 @@ final class FooterReader {
             case FileMetadataCache.Next.Failed failed -> failed(i, failed.failure());
             case FileMetadataCache.Next.Running running -> {
                 footers[i] = new Waiting(footer, f.charge());
-                awaitingOthers++;
-                running.job().whenComplete((ignored, t) -> results.accept(() -> {
-                    awaitingOthers--;
-                    resume(i);
-                }));
+                running.job().whenComplete((ignored, t) -> results.accept(() -> resume(i)));
             }
             case FileMetadataCache.Next.Step step -> {
                 JobScheduler.Job<?> job = step == FileMetadataCache.Next.Step.READ ? read(i, footer) : parse(i, footer);

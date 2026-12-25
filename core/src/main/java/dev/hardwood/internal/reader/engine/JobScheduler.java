@@ -38,6 +38,12 @@ import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 /// one job at a time where the bounds hold everything else back. A job counts by where it stood as
 /// it started: one that started at or past need does not hold the next forced job back once need
 /// passes it, and ends on its own.
+///
+/// **Invariant: while the consumer's next batch is incomplete and a job up to the read's end is
+/// ready, one is in flight.** Where nothing else is, the lowest starts as the job need forces does,
+/// wherever it stands. Need covers the work of the next batch, so a read that comes to this has a
+/// need or a job's sequence number that is wrong: it goes on one job at a time instead of waiting
+/// for a wake-up no one owes it.
 final class JobScheduler {
 
     enum Kind {
@@ -155,10 +161,23 @@ final class JobScheduler {
     /// Where the consumer stands: below `need`, the next job in start order starts whatever R and F
     /// while no job that started below `need` is in flight; decodes start only below `reach`, which is never below
     /// `need`; nothing past `end` starts, so the jobs at a failure's row still run and the
-    /// lowest column's failure there wins.
-    record Position(long need, long reach, long end) {
+    /// lowest column's failure there wins. While `nextIncomplete`, the consumer's next batch lacks
+    /// work of the read, not only room in an exchange, and one job is kept in flight; while
+    /// `awaitsFooter`, that work may lie in the next file, whose footer someone outside the read
+    /// loads, and the footers waiting here, all of later files, start only as the bounds let them.
+    record Position(long need, long reach, long end, boolean nextIncomplete, boolean awaitsFooter) {
         Position {
             reach = Math.max(reach, need);
+        }
+
+        /// This position in a read of which nothing past `last` starts.
+        Position endingAt(long last) {
+            return new Position(need, reach, Math.min(end, last), nextIncomplete, awaitsFooter);
+        }
+
+        /// This position in a read that waits for the next file's footer.
+        Position awaitingFooter() {
+            return new Position(need, reach, end, nextIncomplete, true);
         }
     }
 
@@ -173,11 +192,8 @@ final class JobScheduler {
     private static final int PLANS = 1 << Kind.PLAN.ordinal();
 
     private final ReadAheadBuffer budget;
-    /// set once a charge did not fit, and cleared under the lock by the first [#start] after R's
-    /// release reached the read: until then the release is on its way, which wakes the read
+    /// whether [#roomReleased] is registered with R
     private final AtomicBoolean waitingForRoom = new AtomicBoolean();
-    /// set by R's release, on the releasing thread, for the next [#start] to clear the wait
-    private final AtomicBoolean roomArrived = new AtomicBoolean();
     /// registered with R once a charge did not fit; runs `wake` on its next release
     private final Runnable roomReleased;
     private final int cpuSlots;
@@ -204,7 +220,8 @@ final class JobScheduler {
     JobScheduler(ReadAheadBuffer budget, Runnable wake, int cpuSlots, long fetchAheadLimit) {
         this.budget = budget;
         this.roomReleased = () -> {
-            roomArrived.set(true);
+            // first, so that a charge the woken read is refused registers again
+            waitingForRoom.set(false);
             wake.run();
         };
         this.cpuSlots = cpuSlots;
@@ -240,11 +257,10 @@ final class JobScheduler {
         return ready.get(job.kind().ordinal()).remove(job);
     }
 
-    /// Starts what the position and the bounds let start, lowest sequence number first.
+    /// Starts what the position and the bounds let start, lowest sequence number first; where that
+    /// leaves nothing in flight and the consumer's next batch incomplete, the lowest job whatever the
+    /// bounds.
     List<Job<?>> start(Position at) {
-        if (roomArrived.getAndSet(false)) {
-            waitingForRoom.set(false);
-        }
         List<Job<?>> out = new ArrayList<>();
         int refused = 0;
         while (true) {
@@ -257,10 +273,32 @@ final class JobScheduler {
                 }
             }
             if (job == null) {
-                return out;
+                break;
             }
             refused |= tryStart(job, at, out);
         }
+        if (running.isEmpty() && at.nextIncomplete()) {
+            Job<?> lowest = null;
+            for (Kind k : KINDS) {
+                lowest = servesNext(k, at) ? lower(lowest, k) : lowest;
+            }
+            if (lowest != null && lowest.sequence() <= at.end()) {
+                begin(lowest, 0, false, false, out);
+            }
+        }
+        return out;
+    }
+
+    /// Whether a ready job of kind `k` can serve the consumer's next batch: not a footer's read while
+    /// the next file's footer is awaited, since it is of a file after that one.
+    private static boolean servesNext(Kind k, Position at) {
+        return k != Kind.FOOTER || !at.awaitsFooter();
+    }
+
+    /// The first in sequence order of `job`, `null` for none, and the ready jobs of kind `k`.
+    private Job<?> lower(Job<?> job, Kind k) {
+        TreeSet<Job<?>> set = ready.get(k.ordinal());
+        return set.isEmpty() || job != null && ORDER.compare(job, set.first()) < 0 ? job : set.first();
     }
 
     private static boolean before(Job<?> a, Job<?> b) {
@@ -269,7 +307,7 @@ final class JobScheduler {
 
     /// Starts `job`, or returns the kinds the bound that refused it holds back.
     private int tryStart(Job<?> job, Position at, List<Job<?>> out) {
-        boolean needed = job.sequence() < at.need();
+        boolean needed = job.sequence() < at.need() && servesNext(job.kind(), at);
         if (job.kind() == Kind.DECODE && job.sequence() >= at.reach()) {
             return DECODES;
         }
@@ -287,6 +325,13 @@ final class JobScheduler {
             // it: work below it, need's among it, is still tried
             return job.kind() == Kind.PLAN ? PLANS : FETCHES | DECODES;
         }
+        begin(job, charged, needed, ahead, out);
+        return 0;
+    }
+
+    /// Starts `job`, `charged` bytes of it taken from R, `needed` where it stands below need, and
+    /// counted against F where it fetches `ahead`.
+    private void begin(Job<?> job, long charged, boolean needed, boolean ahead, List<Job<?>> out) {
         if (needed) {
             job.startedNeeded();
             neededInFlight++;
@@ -306,7 +351,6 @@ final class JobScheduler {
         }
         running.add(job);
         out.add(job);
-        return 0;
     }
 
     /// Runs a started job's work outside the lock; returns what to apply under it once the job has
@@ -408,44 +452,22 @@ final class JobScheduler {
         return running.size();
     }
 
-    /// Whether a charge did not fit into R and the read waits for its next release, which another
-    /// read's work may bring: true until a [#start] after the release has reached the read, so
-    /// that a release on its way, whose wake-up is not yet queued, counts as the read's waker.
-    boolean waitingForRoom() {
-        return waitingForRoom.get();
-    }
-
     /// What holds the read back at `at` where no job is in flight and none starts: the lowest
-    /// pending job and the bound that refuses it, and where the consumer stands.
+    /// pending job and why it does not start, and where the consumer stands.
     String describeStall(Position at) {
         String position = "the consumer needs sequence numbers below " + at.need()
                 + ", and decodes reach sequence number " + at.reach();
         Job<?> lowest = null;
-        for (TreeSet<Job<?>> set : ready) {
-            if (!set.isEmpty() && (lowest == null || ORDER.compare(set.first(), lowest) < 0)) {
-                lowest = set.first();
-            }
+        for (Kind k : KINDS) {
+            lowest = lower(lowest, k);
         }
         if (lowest == null) {
             return "no job is in flight or pending; " + position;
         }
         return "no job is in flight, and the lowest pending job, a " + lowest.kind().name().toLowerCase(Locale.ROOT)
-                + " job at sequence number " + lowest.sequence() + ", " + refusal(lowest, at) + "; " + position;
-    }
-
-    /// The bound that refuses `job` at `at`, as [#tryStart] applies them.
-    private String refusal(Job<?> job, Position at) {
-        if (job.sequence() > at.end()) {
-            return "lies past the read's end at sequence number " + at.end();
-        }
-        if (job.kind() == Kind.DECODE && job.sequence() >= at.reach()) {
-            return "lies past the look-ahead";
-        }
-        boolean forced = job.sequence() < at.need() && neededInFlight == 0;
-        if (!job.cpu() && !forced && fetchedAhead >= fetchAheadLimit) {
-            return "waits for F, with " + fetchedAhead + " bytes fetched ahead of " + fetchAheadLimit;
-        }
-        return "is held back by a job refused before it";
+                + " job at sequence number " + lowest.sequence() + ", " + (lowest.sequence() > at.end()
+                        ? "lies past the read's end at sequence number " + at.end()
+                        : "waits for the consumer to take its next batch, which is complete") + "; " + position;
     }
 
     /// Whether a job at or below `sequence` is ready or running: work that may still fail at a
