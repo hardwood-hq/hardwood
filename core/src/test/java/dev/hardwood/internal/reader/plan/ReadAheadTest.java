@@ -13,9 +13,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import dev.hardwood.InMemoryFiles;
 import dev.hardwood.InMemoryOutputFile;
@@ -28,10 +32,15 @@ import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.reader.plan.GatedReads.ReadGate;
 import dev.hardwood.internal.reader.plan.GatedReads.RemoteLike;
 import dev.hardwood.internal.schema.ProjectedSchema;
+import dev.hardwood.internal.thrift.FooterRewriter;
+import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.FileMetaData;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ColumnReader;
+import dev.hardwood.reader.ColumnReaders;
+import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
@@ -97,6 +106,70 @@ class ReadAheadTest {
                 assertThat(dataReads(file, ROW_GROUPS - 1)).as("data reads of the last row group").isEmpty();
             }
         }
+    }
+
+    /// With no room to fetch ahead, a read goes on from its first row group to the next across the
+    /// rows its filter drops between them, more than a batch: a batch open at the end of the first
+    /// is sealed only once a page of the next is placed. A repeated column (`l`) seals even a full
+    /// batch there. A flat one (`id`) seals there a batch the plan closes for the next row group's
+    /// always-match flag, and places its pages before their bytes arrive unless they are found by a
+    /// scan, as without a page index.
+    @ParameterizedTest
+    @CsvSource({ "l, 100, true", "id, 200, false" })
+    void aReadWithoutRoomAheadCrossesTheRowsItsFilterDropsBetweenRowGroups(String column, int batchSize,
+            boolean secondIndexed) throws Exception {
+        System.setProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY, "0");
+        byte[] indexed = matchesAtTheStartAndInTheSecondRowGroup();
+        byte[] bytes = secondIndexed ? indexed : FooterRewriter.rewrite(indexed, ReadAheadTest::withoutSecondPageIndex);
+        InputFile file = new RemoteLike(InputFile.of(ByteBuffer.wrap(bytes)));
+
+        long rows = 0;
+        try (ParquetFileReader reader = ParquetFileReader.open(file);
+             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns(column))
+                     .filter(FilterPredicate.eq("id", 1L)).batchSize(batchSize).build()) {
+            while (columns.nextBatch()) {
+                rows += columns.getRecordCount();
+            }
+        }
+
+        assertThat(rows).isEqualTo(100 + 10_000);
+    }
+
+    /// `metaData` with no page index for the second of its two row groups.
+    private static FileMetaData withoutSecondPageIndex(FileMetaData metaData) {
+        RowGroup second = metaData.rowGroups().get(1);
+        RowGroup stripped = new RowGroup(second.columns().stream()
+                .map(chunk -> new ColumnChunk(chunk.metaData(), null, null, null, null, chunk.filePath())).toList(),
+                second.totalByteSize(), second.numRows());
+        return new FileMetaData(metaData.version(), metaData.schema(), metaData.numRows(),
+                List.of(metaData.rowGroups().getFirst(), stripped), metaData.keyValueMetadata(),
+                metaData.createdBy(), metaData.columnOrders());
+    }
+
+    /// Two row groups of 10,000 rows in pages of 100, of an `id` and a list `l` of one element:
+    /// `id` is 1 in the first page of the first and in every row of the second, 0 elsewhere.
+    private static byte[] matchesAtTheStartAndInTheSecondRowGroup() throws Exception {
+        int rows = 10_000;
+        FileSchema schema = FileSchema.builder("gap")
+                .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .list("l", RepetitionType.REQUIRED,
+                        element -> element.primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
+                .build();
+        int[] offsets = IntStream.rangeClosed(0, rows).toArray();
+        long[] elements = LongStream.range(0, rows).toArray();
+        long[] firstPage = new long[rows];
+        Arrays.fill(firstPage, 0, 100, 1L);
+        long[] everyRow = new long[rows];
+        Arrays.fill(everyRow, 1L);
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,
+                WriterConfig.builder().rowGroupTargetRows(rows).pageTargetRows(100).build())) {
+            for (long[] ids : List.of(firstPage, everyRow)) {
+                writer.columnWriter().writeBatch(batch -> batch.longs("id", ids).list("l", offsets)
+                        .longs("l.list.element", elements));
+            }
+        }
+        return InMemoryFiles.toByteArray(out);
     }
 
     /// The data reads of row group `rowGroup`.

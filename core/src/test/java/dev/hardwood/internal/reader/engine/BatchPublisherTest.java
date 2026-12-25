@@ -93,15 +93,16 @@ class BatchPublisherTest {
         assertThat(at.reach()).isEqualTo(3010);
     }
 
-    /// A batch the plan has closed, by adding the next, ends the need one row past it: a column
-    /// with repetition closes the batch only as it places the record after it.
+    /// A batch the plan has closed, by adding the next, ends the need one row past the next one's
+    /// start, wherever the rows a filter drops between the two put it: a column seals the batch only
+    /// as it places the record after it.
     @Test
-    void needReachesOneRowPastAClosedBatch() {
+    void needReachesTheFirstRowOfTheBatchAfterAClosedOne() {
         BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false, 0);
         publisher.add(plan.plan(0, 0, "a", false, 20, 1000), new BitSet());
-        publisher.add(plan.plan(1, 0, "a", false, 20, 1020), new BitSet());
+        publisher.add(plan.plan(1, 0, "a", false, 20, 2000), new BitSet());
 
-        assertThat(publisher.position(5000, pastBatched(5000)).need()).isEqualTo(1101);
+        assertThat(publisher.position(5000, pastBatched(5000)).need()).isEqualTo(2001);
     }
 
     /// A row group whose first rows continue the batch the one before left open, added before any

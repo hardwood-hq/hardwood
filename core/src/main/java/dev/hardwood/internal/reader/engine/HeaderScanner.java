@@ -376,7 +376,11 @@ final class HeaderScanner {
         if (arrivedTo == s.scannedTo()) {
             // nothing new to walk: it waits for the first range it lacks, or fetches the rest
             if (arrived.size() < s.held().size()) {
-                s.held().get(arrived.size()).output().whenEnded(() -> next(s));
+                RangeFetch missing = s.held().get(arrived.size());
+                // it was ordered by where it lies in the chunk; it serves the scan's row, which may
+                // be lower
+                fetcher.serves(missing, sequence(s));
+                missing.output().whenEnded(() -> next(s));
             }
             else {
                 fetchRest(s);
