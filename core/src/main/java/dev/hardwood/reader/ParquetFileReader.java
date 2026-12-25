@@ -535,8 +535,7 @@ public class ParquetFileReader implements Closeable {
     }
 
     /// The prepared file `fileIndex`, from the per-file cache, which may load its footer. Resolved
-    /// outside [#lifecycleLock]: the load may be one a read claimed, which a close abandons only
-    /// once it holds the lock.
+    /// outside [#lifecycleLock]: a close waits for a running load in the cache's own close.
     ///
     /// @throws IndexOutOfBoundsException if `fileIndex` is outside `[0, getFileCount())`
     /// @throws IllegalStateException if this reader is closed, also while the footer is resolved

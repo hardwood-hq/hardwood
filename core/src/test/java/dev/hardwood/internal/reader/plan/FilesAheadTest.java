@@ -27,6 +27,7 @@ import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import dev.hardwood.InMemoryFiles;
 import dev.hardwood.InMemoryOutputFile;
@@ -322,6 +323,32 @@ class FilesAheadTest {
                     .as("data reads of file %d", i)
                     .hasSize(2)
                     .allSatisfy(read -> assertThat(read.reason()).isEqualTo("rg=0 col=id col=v"));
+        }
+    }
+
+    /// A paused read whose fetch-ahead limit holds back a footer it wants does not hold up another
+    /// read of the reader, which reads that footer itself.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aReadLoadsAFooterAPausedReadHasNoRoomToRead() throws Exception {
+        System.setProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY, "1");
+        List<CountingInputFile> files = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            files.add(new CountingInputFile(new RemoteLike(InputFile.of(ByteBuffer.wrap(writeFile(i))))));
+        }
+        try (HardwoodContextImpl context = HardwoodContextImpl.create(2);
+             ParquetFileReader reader = ParquetFileReader.openAll(List.copyOf(files), context);
+             ColumnReaders paused = reader.buildColumnReaders(ColumnProjection.all()).batchSize(100).build();
+             ColumnReaders active = reader.buildColumnReaders(ColumnProjection.all()).batchSize(100).build()) {
+            assertThat(paused.nextBatch()).isTrue();
+            assertThat(files.get(3).footerReadCount()).as("footer reads of the last file").isZero();
+
+            long rows = 0;
+            while (active.nextBatch()) {
+                rows += active.getRecordCount();
+            }
+
+            assertThat(rows).isEqualTo(4L * ROWS);
         }
     }
 

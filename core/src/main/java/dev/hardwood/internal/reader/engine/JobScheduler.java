@@ -372,14 +372,21 @@ final class JobScheduler {
         // what the job took from R itself, never counted as held, goes back to R as the rest does:
         // once the read's lock is let go of
         released += charge.takeBackItself();
+        released += handOver(charge);
+        fetchedAhead -= charge.takeBackAhead();
+    }
+
+    /// Hands the bytes `charge` holds in R over to a holder outside the read, which returns them
+    /// through [#returnToR]: they are the read's no more, and count against F until its release.
+    long handOver(Charge charge) {
         long bytes = charge.takeBack();
-        if (bytes > 0) {
-            held -= bytes;
-            released += bytes;
-            if (charge.ahead()) {
-                fetchedAhead -= bytes;
-            }
-        }
+        held -= bytes;
+        return bytes;
+    }
+
+    /// Returns `bytes` a holder outside the read held in R, once the read's lock is let go of.
+    void returnToR(long bytes) {
+        released += bytes;
     }
 
     private void ended(Job<?> job) {

@@ -55,10 +55,10 @@ class PlanningEventTimingTest extends AbstractJfrRecorderTest {
         List<InputFile> files = List.of(new NamedFile("f0", write(0), null), new NamedFile("f1", write(1), null));
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2)) {
             FileMetadataCache cache = new FileMetadataCache(files, context);
-            FileMetadataCache.ClaimedLoad load = cache.claim(1).load();
-            load.read();
+            FileMetadataCache.Footer footer = cache.want(1);
+            footer.read();
             Thread.sleep(HOLD_MILLIS);
-            load.parse();
+            footer.load();
             cache.close();
         }
         awaitEvents();
@@ -80,9 +80,9 @@ class PlanningEventTimingTest extends AbstractJfrRecorderTest {
         List<InputFile> files = List.of(new NamedFile("f0", write(0), null), new NamedFile("f1", write(1), null));
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2)) {
             FileMetadataCache cache = new FileMetadataCache(files, context);
-            FileMetadataCache.ClaimedLoad load = cache.claim(1).load();
-            load.read();
-            load.abandon();
+            FileMetadataCache.Footer footer = cache.want(1);
+            footer.read();
+            footer.leave(false);
             cache.close();
         }
         awaitEvents();

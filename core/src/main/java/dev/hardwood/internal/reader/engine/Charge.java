@@ -19,13 +19,16 @@ final class Charge {
     /// the bytes the job took from R itself; set on the job's thread, taken back under the read's
     /// lock by the job's end or the read's close, so taken and returned through the charge's monitor
     private long tookItself;
-    private boolean ahead;
+    /// the bytes of it that count against F, which stay the read's where [#handOver] gives the rest away
+    private long ahead;
     private int readers;
 
     /// Takes `bytes` the scheduler charged as a job started; `ahead` where they count against F.
     void take(long bytes, boolean ahead) {
         this.bytes += bytes;
-        this.ahead = ahead;
+        if (ahead) {
+            this.ahead += bytes;
+        }
     }
 
     /// One more reader, before the charge can be returned.
@@ -33,9 +36,11 @@ final class Charge {
         readers++;
     }
 
-    /// Whether the bytes count against F.
-    boolean ahead() {
-        return ahead;
+    /// Hands back what counts against F: returns it, and counts none from then on.
+    long takeBackAhead() {
+        long returned = ahead;
+        ahead = 0;
+        return returned;
     }
 
     /// The job took `bytes` from R itself, on its own thread, which its end returns.
