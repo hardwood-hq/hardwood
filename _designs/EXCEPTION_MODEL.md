@@ -229,8 +229,9 @@ A read started ahead of demand is the exception: nothing waits on it, so its fir
 does not fail the read. Every read of a read, a request's (a chunk's or a region's) and a file's
 footer (`FileMetadataCache`), that fails with an exception is read once more, at once; only the
 second failure is final. A request's final failure is an `IOException` naming the file, offset
-and length, which a walk that reaches the request raises for its column and a planning stage
-raises as the planning failure every column that reaches the work item takes. A footer's final
+and length, or the `ParquetReadException` an `InputFile` raised for a file that changed since it was
+opened, with the file added, since fetching again does not help there. A walk that reaches the request raises it for its column and a planning stage
+raises it as the planning failure every column that reaches the work item takes. A footer's final
 failure, or an `Error` its read failed with, completes the file's footer entry and is raised when
 the read lists the file; an `Error` of a footer read ahead that no listing raised is thrown once,
 by the read's close ([THREADING.md](THREADING.md#invariants)). An `Error` a request's read fails

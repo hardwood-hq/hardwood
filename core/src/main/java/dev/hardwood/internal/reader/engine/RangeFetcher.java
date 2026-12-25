@@ -15,6 +15,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.io.ReadRanges;
+import dev.hardwood.reader.ParquetReadException;
 
 /// Fetches a read's ranges ([RangeFetch]), the planner's as well as a batched unit's, each as a job
 /// of the read's [JobScheduler]; lowers the sequence number of a fetch not yet started where a page
@@ -52,13 +53,22 @@ final class RangeFetcher {
                     r.output().arrived(bytes);
                 }, t -> {
                     r.fetch(null);
-                    r.output().failed(t instanceof Exception e
-                            ? new IOException(ExceptionContext.filePrefix(file.name()) + "Failed to fetch data at offset "
-                                    + r.range().start() + " (length " + r.range().length() + ")", e)
-                            : t);
+                    r.output().failed(failure(file, r, t));
                 });
         r.fetch(job);
         scheduler.add(job);
+    }
+
+    /// The failure of `r`'s fetch with `t`, naming the file: an [IOException] for bytes that did not
+    /// arrive. A [ParquetReadException] stays one, as an [InputFile] raises it for a file that changed
+    /// since it was opened, where reading again does not help.
+    private static Throwable failure(InputFile file, RangeFetch r, Throwable t) {
+        return switch (t) {
+            case ParquetReadException e -> ExceptionContext.addFileContext(file.name(), e);
+            case Exception e -> new IOException(ExceptionContext.filePrefix(file.name())
+                    + "Failed to fetch data at offset " + r.range().start() + " (length " + r.range().length() + ")", e);
+            default -> t;
+        };
     }
 
     /// A reader of each of `ranges` is done; the last of a range's returns its charge, lets go of
