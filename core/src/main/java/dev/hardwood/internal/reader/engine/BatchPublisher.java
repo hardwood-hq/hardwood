@@ -467,28 +467,25 @@ final class BatchPublisher {
         }
     }
 
-    /// Where the consumer stands: its need, the work [JobScheduler] guarantees progress to, reaches
-    /// the first row past its next batch, which where none is added starts at `batchedTo`: a
-    /// column with repetition closes a batch only as it places the record after it, so the decode
-    /// of a page starting where the batch ends completes it. Where that batch is the last the plan
-    /// added, the units not yet batched may go on with it, so the need reaches the next of them.
+    /// Where the consumer stands: its need, the work [JobScheduler] guarantees progress to ([#need]).
     /// Decodes reach the cap's kept rows past the first row some column has not published. Nothing past the
     /// failure starts.
     JobScheduler.Position position(long batchedTo, LongUnaryOperator pastBatched) {
+        return new JobScheduler.Position(need(batchedTo), reach(pastBatched), readFailure.sequence());
+    }
+
+    /// The sequence number past the first row of the batch after the consumer's next one. A column
+    /// may seal a batch only as it places the row after it: one with repetition at the record after
+    /// its last, any column at the unit after it where the plan closes the batch there. The rows a
+    /// filter drops may put that row any distance past the batch's end, so it is read from the plan.
+    /// Where the plan has added no batch after the consumer's next, the units not yet batched may go
+    /// on with that one or start it, so the need reaches the next of them. It never ends less than a
+    /// batch's rows past the batch's start: the footers of files in memory open as far as it reaches.
+    private long need(long batchedTo) {
         long next = consumerNext;
-        long need = batchedTo + batchRows + 1;
-        if (next >= 0 && next < planned) {
-            // a batch not made is reached by no column yet: it holds at most a batch's rows
-            need = sequenceOf(next) + batchRows + 1;
-            Batch b = madeBatch(next);
-            if (b != null) {
-                need = Math.max(b.endSequence() + 1, need);
-            }
-            if (next == planned - 1) {
-                need = Math.max(need, batchedTo + 1);
-            }
-        }
-        return new JobScheduler.Position(need, reach(pastBatched), readFailure.sequence());
+        long start = next >= 0 && next < planned ? sequenceOf(next) : batchedTo;
+        long after = next >= 0 && next + 1 < planned ? sequenceOf(next + 1) : batchedTo;
+        return Math.max(start + batchRows, after) + 1;
     }
 
     /// The sequence number the cap's kept rows past the first row some column has not published end

@@ -18,8 +18,8 @@ import dev.hardwood.internal.io.ReadRanges;
 import dev.hardwood.reader.ParquetReadException;
 
 /// Fetches a read's ranges ([RangeFetch]), the planner's as well as a batched unit's, each as a job
-/// of the read's [JobScheduler]; lowers the sequence number of a fetch not yet started where a page
-/// in it turns out to serve an earlier row; and releases each range once its last reader is done.
+/// of the read's [JobScheduler]; lowers the sequence number of a fetch not yet started where it
+/// turns out to serve an earlier row; and releases each range once its last reader is done.
 /// Used under the read's lock, except the fetches' work.
 final class RangeFetcher {
 
@@ -87,15 +87,20 @@ final class RangeFetcher {
     }
 
     /// A scan found a page serving sequence number `sequence` in `ranges`: each holds it as one
-    /// more reader until it is done, and a fetch not started yet is moved to `sequence` where that
-    /// is lower, as the consumer's need must reach its bytes.
+    /// more reader until it is done, and serves its row ([#serves]).
     void pageIn(List<RangeFetch> ranges, long sequence) {
         for (RangeFetch r : ranges) {
             r.addReader();
-            JobScheduler.Job<ByteBuffer> job = r.fetch();
-            if (job != null) {
-                scheduler.lower(job, sequence);
-            }
+            serves(r, sequence);
+        }
+    }
+
+    /// `r` turns out to serve sequence number `sequence`: its fetch, where not started yet, is moved
+    /// there where that is lower, as the consumer's need must reach its bytes.
+    void serves(RangeFetch r, long sequence) {
+        JobScheduler.Job<ByteBuffer> job = r.fetch();
+        if (job != null) {
+            scheduler.lower(job, sequence);
         }
     }
 }

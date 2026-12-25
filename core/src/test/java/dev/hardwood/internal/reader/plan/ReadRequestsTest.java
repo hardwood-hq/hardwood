@@ -23,15 +23,19 @@ import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.io.CountingInputFile;
+import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader;
+import dev.hardwood.internal.reader.plan.GatedReads.RemoteLike;
 import dev.hardwood.internal.thrift.FooterRewriter;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.FileMetaData;
+import dev.hardwood.metadata.PageLocation;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.RowGroup;
+import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetReadException;
@@ -56,6 +60,7 @@ class ReadRequestsTest {
     @AfterEach
     void clearProperties() {
         System.clearProperty(CoalescingPolicy.MAX_SPAN_BYTES_PROPERTY);
+        System.clearProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY);
     }
 
     /// A row-limited read of a column without an OffsetIndex fetches its chunk's first part, sized
@@ -165,6 +170,34 @@ class ReadRequestsTest {
         CountingInputFile file = new CountingInputFile(ByteBuffer.wrap(bytes));
         file.open();
         assertThat(readAll(file)).isEqualTo(20 * 50_000);
+    }
+
+    /// A page of a chunk without an OffsetIndex that starts where a request ends lies in no range the
+    /// scan has read, and the next request, ordered by where it lies in the chunk, is estimated past
+    /// the consumer's need: large values at the chunk's start put it at a later row than it holds.
+    /// The scan waiting for it brings it within the need, so the read goes on without room to fetch
+    /// ahead.
+    @Test
+    void theRequestAScanWaitsForIsWithinTheNeedOfItsRow() throws Exception {
+        byte[] indexed = writeFrontLoaded(200, 4096, 9_800);
+        PageLocation firstPage;
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(indexed)))) {
+            firstPage = reader.getRowGroupIndexes(0, 0).getOffsetIndex(0).pageLocations().getFirst();
+        }
+        System.setProperty(CoalescingPolicy.MAX_SPAN_BYTES_PROPERTY,
+                String.valueOf(firstPage.compressedPageSize()));
+        System.setProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY, "0");
+        InputFile file = new RemoteLike(InputFile.of(ByteBuffer.wrap(FooterRewriter.withoutPageIndex(indexed))));
+
+        long rows = 0;
+        try (ParquetFileReader reader = ParquetFileReader.open(file);
+                ColumnReader column = reader.buildColumnReader("b").batchSize(1_000).build()) {
+            while (column.nextBatch()) {
+                rows += column.getRecordCount();
+            }
+        }
+
+        assertThat(rows).isEqualTo(10_000);
     }
 
     @Test
