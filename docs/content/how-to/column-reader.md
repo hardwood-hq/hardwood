@@ -46,25 +46,25 @@ try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path))) {
 }
 ```
 
-The [Validity](/api/latest/dev/hardwood/Validity.html) type wraps the underlying null bitmap behind `isNull(i)` / `isNotNull(i)` / `hasNulls()`. When no item in a batch is null, `getLeafValidity()` (and `getLayerValidity(k)`) returns the shared `Validity.NO_NULLS` singleton, with no per-batch allocation. Its `hasNulls()` returns `false` in O(1); see [Hot loops](#hot-loops-hoist-hasnulls-outside-the-loop).
+For a batch without nulls, `getLeafValidity()` returns the shared `Validity.NO_NULLS`, whose `hasNulls()` is `false`. Reading `hasNulls()` once before the loop, as above, keeps the null check out of the loop for such batches.
 
-Typed accessors are available for each fixed-width physical type: `getInts()`, `getLongs()`, `getFloats()`, `getDoubles()`, `getBooleans()`. `getFloats()` also reads a `FLOAT16` column, widened to `float` (see [FLOAT16 columns](../reference/accessors.md#float16-columns)). For varlength leaves (`BINARY`, `FIXED_LEN_BYTE_ARRAY`, `INT96`) the primary accessor is `getBinaryValues()`, a `BinaryValues` read by value index: value `i` is the bytes `[start(i), end(i))` of the array `buffer(i)`, for `i` in `[0, size())`. Read each value through its own `buffer(i)`: values may lie in different arrays, and bytes outside a value's range are unspecified. A null value's range is empty. `BinaryValues` also offers `length(i)`, `copyTo(i, dst, offset)`, `contentEquals(i, other, offset, length)` and `getBinary(i)`. The convenience accessors `getBinaries()` and `getStrings()` materialise one `byte[]` or `String` per leaf. `getBinaries()` reads all three physical types; `getStrings()` reads a text column and fails on any other (see [Text columns](../reference/accessors.md#text-columns)). `getBinaries()` allocates a fresh `byte[]` per value; `getStrings()` likewise allocates per value, except on dictionary-encoded columns, where each dictionary entry's `String` is cached and reused for every value that refers to it. Compare the strings with `equals`.
+[Column Readers](../reference/column-reader.md#value-accessors) lists the accessor for each physical type.
 
 Pick a binary column's accessor by what you do with its values:
 
 | To | Use |
 |---|---|
-| work once per distinct value of a dictionary-encoded column, e.g. to hash, compare or group | `getDictionaryIds()` and `getBinaryDictionary()` ([Dictionary-Encoded Columns](#dictionary-encoded-columns)) |
+| work once per distinct value, e.g. to hash, compare or group | `getDictionaryIds()` and `getBinaryDictionary()` ([Dictionary-Encoded Columns](#dictionary-encoded-columns)) |
 | read every value in place, e.g. to hash, compare, parse or copy it into an engine's vector | `getBinaryValues()` |
 | keep values or pass them to an API that takes `byte[]` or `String` | `getBinaries()` or `getStrings()` |
 
-Column readers can also be created by index via `columnReader(int columnIndex)`. To attach a filter or customize the batch size, use the builder form: `reader.buildColumnReader("id").filter(predicate).batchSize(1024).build()`.
+To create a reader by leaf-column index, use `columnReader(int)`. To attach a filter or set the batch size, use the builder: `reader.buildColumnReader("id").filter(predicate).batchSize(1024).build()`.
 
-A filtered column reader returns **only** the matching rows: each batch's `getRecordCount()` and typed arrays exclude non-matching rows, and `nextBatch()` passes over batches without a matching row, so every batch holds at least one. The predicate may reference the column being read, another column, or a column outside the projection; for `columnReaders(projection)` every column is filtered to the same row set and stays row-aligned. Predicate columns that are not part of the projection are decoded internally to evaluate the filter but are not exposed.
+A filtered column reader returns **only** the matching rows. The predicate may test any column of the file; a column outside the projection is not exposed.
 
 ### Selecting Rows by Position
 
-The column builders take `head(long)` and `skip(long)` with the meaning they have on a `RowReader`:
+The column builders take `head(long)` and `skip(long)` as a row reader's builder does (see [Row Limit](query-controls.md#row-limit) and [Skipping Rows](query-controls.md#skipping-rows-skip)):
 
 ```java
 try (ParquetFileReader parquet = ParquetFileReader.open(InputFile.of(path));
@@ -78,11 +78,9 @@ try (ParquetFileReader parquet = ParquetFileReader.open(InputFile.of(path));
 }
 ```
 
-The controls apply to every column of a `ColumnReaders` alike. They count records, not leaf values: on a repeated column, a record is kept or dropped with all its values, so `getValueCount()` can exceed the number of rows selected. How each counts with and without a filter is in [Row Limit](query-controls.md#row-limit) and [Skipping Rows](query-controls.md#skipping-rows-skip).
-
 ### Reading Multiple Columns
 
-For reading multiple columns together, use `columnReaders(projection)` which returns a `ColumnReaders` collection. `getColumnReader(String)` takes a column's field path and `getColumnReader(int)` its position in the projection (see [Index order](../reference/query-controls.md#index-order)). Drive every reader in lockstep with `ColumnReaders.nextBatch()`. Open the columns together rather than building one `ColumnReader` per column: separately built readers batch at different row boundaries, so pairing their values by position reads different rows from each (see [RowReader vs. ColumnReader](../concepts/reader-models.md#several-columns-means-one-columnreaders-not-several-columnreaders)).
+To read several columns together, build a `ColumnReaders` from a projection and advance all of them with `ColumnReaders.nextBatch()`. Do not build one `ColumnReader` per column: separately built readers batch at different row boundaries, so pairing their values by position reads different rows from each (see [RowReader vs. ColumnReader](../concepts/reader-models.md#several-columns-means-one-columnreaders-not-several-columnreaders)).
 
 ```java
 import dev.hardwood.Hardwood;
@@ -113,7 +111,9 @@ try (ParquetFileReader parquet = ParquetFileReader.open(InputFile.of(path));
 }
 ```
 
-By default the batch size is chosen adaptively from the projected columns' physical widths, so the per-batch arrays stay within a fixed memory budget regardless of how wide or how many columns you project. It is capped at the rows the read can produce, so a read shorter than one batch does not allocate arrays for rows that cannot arrive. To pin a specific record count instead, use `.batchSize(int)` on the builder:
+`getColumnReader(int)` takes a column's position in the projection instead of its name (see [Index order](../reference/query-controls.md#index-order)). `nextBatch()` on a single reader of the group fails, and closing the group closes them all.
+
+The batch size is chosen from the widths of the projected columns. To set it, use `.batchSize(int)` on the builder:
 
 ```java
 try (ColumnReaders columns = parquet.buildColumnReaders(
@@ -124,17 +124,11 @@ try (ColumnReaders columns = parquet.buildColumnReaders(
 }
 ```
 
-When the read includes a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` column, filter columns included, every batch ends at a row-group boundary, so the last batch of a row group can hold fewer records than the batch size.
-
-The batch size caps the number of **records** per batch, never the number of leaf values. A batch boundary always falls between records: a record, including all the leaf values a repeated column holds for it, is never split across two batches. A consequence for repeated columns is that `getValueCount()` can exceed the configured batch size, since one record may carry many leaf values; size any per-value buffers off `getValueCount()`, not the batch size.
-
-`ColumnReaders.nextBatch()` advances every underlying reader to the next batch and returns `false` when the readers are exhausted. The aligned record count is exposed via `ColumnReaders.getRecordCount()`. As a defensive guard, mismatched per-column record counts fail the call.
-
-The readers from `getColumnReader(...)` show the group's current batch. `ColumnReaders.nextBatch()` is the only way to advance them: `ColumnReader.nextBatch()` on one of them fails. Close the group with `ColumnReaders.close()`; closing one of its readers has no effect.
+The batch size counts records. A record of a repeated column holds many values, so size per-value buffers by `getValueCount()`, not by the batch size. [Batches](../reference/column-reader.md#batches) lists where batches end.
 
 ### Retaining and Handing Off Batch Arrays
 
-Each `nextBatch()` allocates new arrays and `Validity` objects for the batch, and never reuses or overwrites those returned for an earlier batch. You can keep a returned array after advancing and process it later, including on another thread:
+Each batch has arrays of its own. You can keep a returned array after advancing and process it later, including on another thread:
 
 ```java
 while (columns.nextBatch()) {
@@ -146,17 +140,11 @@ while (columns.nextBatch()) {
 }
 ```
 
-The reader stays a single-threaded cursor: only the loop thread calls `nextBatch()`. The *returned arrays* are detached and safe to read on other threads, as is the `BinaryValues` from `getBinaryValues()`.
-
-Three returned objects are shared across batches instead of allocated per batch:
-
-- `Validity.NO_NULLS` is one immutable instance.
-- The `BinaryDictionary` from `getBinaryDictionary()` is the column chunk's dictionary, whose entries never change (see [Dictionary-Encoded Columns](#dictionary-encoded-columns)).
-- For a dictionary-encoded value, `getBinaryValues().buffer(i)` returns one of the arrays holding the dictionary's entries, the one holding the value's entry, which every batch using that dictionary shares. Do not write to it.
+Only the loop thread calls `nextBatch()`. Treat the arrays as read-only: some hold dictionary entries that [batches share](../reference/column-reader.md#batches).
 
 ### Dictionary-Encoded Columns
 
-For a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` column other than a `FLOAT16` one, which the reader holds as floats ([FLOAT16 columns](../reference/accessors.md#float16-columns)), `getDictionaryIds()` returns each value's entry in the column chunk's dictionary, and `getBinaryDictionary()` returns that dictionary, a `BinaryDictionary` with `size()`, `getBinary(e)` and `getString(e)`. Work done per entry then runs once per dictionary instead of once per value. This example counts the rows of each station, tallying per entry and adding the tallies up by name whenever the dictionary changes:
+On a dictionary-encoded binary column, `getDictionaryIds()` returns each value's entry in the dictionary that `getBinaryDictionary()` returns, so work can run once per entry instead of once per value. This example counts the rows of each station, tallying per entry and adding the tallies up by name whenever the dictionary changes:
 
 ```java
 import java.util.HashMap;
@@ -216,28 +204,22 @@ static void addTallies(BinaryDictionary dictionary, long[] rowsPerEntry, Map<Str
 }
 ```
 
-- Both accessors return `null` for a batch holding any non-null value without an entry: every batch of a column with no dictionary, and, where a writer switched to plain encoding after its dictionary filled up, the batch holding the switch and the rest of that row group. Such a batch is read like a plain one, through `getStrings()` or the binary accessors; the next row group's batches have ids again.
-- A batch draws on one dictionary, because a read that includes a binary column ends its batches at row-group boundaries. Each row group has its own dictionary, so the same value can have different ids in different row groups.
-- Every batch drawn from the same dictionary returns the same `BinaryDictionary`, which is how the example detects the next row group's dictionary (`!=`).
-- The id at a null value is `-1`.
-- `getString(e)` reads a column that holds text, as `getStrings()` does, and caches each entry's `String`; `getBinary(e)` returns a copy of the entry's bytes.
-- On an `INT32`, `INT64`, `FLOAT`, `DOUBLE` or `BOOLEAN` column, `getDictionaryIds()` returns `null` and `getBinaryDictionary()` fails.
-- Treat the returned ids as read-only: they also back `getStrings()` for the same batch.
+Keep the `ids == null` branch: a writer may leave a chunk, or the rest of one, without a dictionary, and such a batch is read through `getStrings()` or the binary accessors. [Dictionary ids](../reference/column-reader.md#dictionary-ids) states when ids are available.
 
 ### Nested and Repeated Columns
 
 #### Navigating nested groups in the schema
 
-Before opening a reader for a nested column, you usually need to walk the file's schema tree to find the leaf you want. `SchemaNode.GroupNode` exposes the structural primitives:
+To find the leaf you want, walk the file's schema tree. `SchemaNode.GroupNode` has these methods:
 
-- `isList()` / `isMap()` / `isVariant()` / `isStruct()` — disambiguate which kind of group a node is. A group annotated `FILE` answers both `isStruct()` and `isFile()`: its children are ordinary fields.
-- `getListElement()` — for LIST groups, returns the element node, applying Parquet's backward-compatibility rules for legacy 2-level encodings. Walk to the leaf uniformly by recursing while the result `isList()`; [Logical element versus physical encoding](../concepts/nested-columns.md#logical-element-versus-physical-encoding) describes the returned node under each encoding.
-- `getMapKey()` / `getMapValue()` — for MAP groups, returns the key and value nodes from the standard `map.key_value.key` / `map.key_value.value` encoding.
-- `children()` — for plain struct groups, iterate to get each field.
+- `isList()` / `isMap()` / `isVariant()` / `isStruct()` / `isFile()` tell which kind of group a node is. A `FILE` group is also a struct.
+- `getListElement()` returns the element node of a list, whichever [list encoding](../concepts/nested-columns.md#logical-element-versus-physical-encoding) the file uses.
+- `getMapKey()` / `getMapValue()` return the key and value nodes of a map.
+- `children()` returns the fields of a struct.
 
-All three navigation methods return `null` when the group isn't of the expected kind or its encoding is malformed. Callers decide whether `null` is fatal at their layer.
+The navigation methods return `null` when the group is of another kind or malformed.
 
-The walk ends at a `SchemaNode.PrimitiveNode`. Its `column()` returns the leaf's `ColumnSchema`, the entry `FileSchema.getColumns()` lists for it; pass `column().columnIndex()` to `columnReader(int)`, or `column().fieldPath().toString()` to `columnReader(String)`.
+The walk ends at a `SchemaNode.PrimitiveNode`. Pass its `column().columnIndex()` to `columnReader(int)`, or `column().fieldPath().toString()` to `columnReader(String)`.
 
 #### Reading nested data: the layer model
 
@@ -252,29 +234,13 @@ and maps, `getLayerOffsets(k)`; the leaf has `getLeafValidity()`. The model is d
 
 | Loop shape | Use when |
 |---|---|
-| `isNull(i)` / `isNotNull(i)` direct | Cold paths: debug output, schema introspection, small batches. Reads best. |
-| Hoisted `hasNulls()` + `isNotNull(i)` | Default for hot inner loops on analytical data, where most batches hit the `NO_NULLS` fast path. |
-| `words()` word-wise + `Long.numberOfTrailingZeros` | Null-dense regions where you want to skip whole runs of clear bits instead of scanning every position. |
-
-#### Hot loops: hoist `hasNulls()` outside the loop
-
-In a per-element inner loop, **call `hasNulls()` once outside the loop and use a local boolean inside**, rather than calling `isNotNull(i)` directly per element:
-
-```java
-Validity validity = col.getLeafValidity();
-boolean hasNulls = validity.hasNulls();
-for (int i = 0; i < count; i++) {
-    if (!hasNulls || validity.isNotNull(i)) {
-        sum += values[i];
-    }
-}
-```
-
-On no-nulls data, the common case for analytical workloads, this is faster than calling `isNotNull(i)` per element. The examples below apply the hoist.
+| `isNull(i)` / `isNotNull(i)` on every element | The loop is not performance-critical. |
+| `hasNulls()` read before the loop, then `isNotNull(i)` | Default for hot loops: most batches of analytical data have no nulls. The examples below use it. |
+| `words()` with `Long.numberOfTrailingZeros` | Most values are null, so whole runs of nulls can be skipped. |
 
 #### Word-wise iteration via `Validity.words()`
 
-For null-dense regions where most elements are null, scanning bit-by-bit via `isNotNull(i)` does work proportional to the count. `Validity.words()` exposes the backing `long[]` (set-bit = present polarity) so callers can iterate only the present positions via `Long.numberOfTrailingZeros`:
+`Validity.words()` returns the bitmap behind the `Validity`, in which a set bit means present. Iterate the set bits to visit only the present values:
 
 ```java
 Validity validity = col.getLeafValidity();
@@ -295,7 +261,7 @@ if (words == null) {
 }
 ```
 
-The returned array is the `Validity`'s backing storage, not a copy. Callers must not mutate it. Bits at indices `>= count` are undefined and must not be read.
+Do not write to the returned array, or read bits at indices `>= count`.
 
 #### Optional struct above an optional leaf
 
@@ -354,8 +320,6 @@ try (ColumnReader col = reader.columnReader("fare_components.list.element")) {
 }
 ```
 
-The sentinel suffix on `offsets` removes the last-record special case from the inner loop bounds.
-
 #### Multi-Level Nesting
 
 For `list<list<int>>` (`getLayerCount() == 2`, both layers `REPEATED`), layer 0's offsets index into layer 1's offsets, which in turn index into the leaf array. The pattern generalises to arbitrary depth:
@@ -395,7 +359,7 @@ try (ColumnReader col = reader.columnReader("matrix.list.element.list.element"))
 
 #### List of strings
 
-Layer offsets and binary ranges are orthogonal axes: layer offsets walk which leaf values belong to a record (across the `getValueCount()` axis); `getBinaryValues()` locates the bytes of a single varlength leaf.
+Layer offsets tell which values belong to a record, and `getBinaryValues()` locates the bytes of each value:
 
 ```java
 try (ColumnReader col = reader.columnReader("tags.list.element")) {
@@ -425,9 +389,7 @@ try (ColumnReader col = reader.columnReader("tags.list.element")) {
 
 #### Map
 
-Maps report as `REPEATED` (Hardwood does not distinguish map-shape from list-shape on the layer enum; consult `getColumnSchema()` if you need that distinction).
-
-To pair keys with values, open both leaves through `columnReaders(...)` and drive them with `ColumnReaders.nextBatch()`. The two columns share the same `map.key_value` parent, so their layer offsets agree: entry `i` of one is entry `i` of the other.
+A map has one `REPEATED` layer, as a list does. To pair keys with values, open both leaves through `columnReaders(...)` and drive them with `ColumnReaders.nextBatch()`. The two columns share the same `map.key_value` parent, so their layer offsets agree: entry `i` of one is entry `i` of the other.
 
 ```java
 try (ColumnReaders columns = reader.columnReaders(
@@ -463,8 +425,6 @@ try (ColumnReaders columns = reader.columnReaders(
     }
 }
 ```
-
-As in `list<string>`, `entryOffsets` walks map entries within a record, and `keyStrings` holds the keys.
 
 If the map sits under an `OPTIONAL` group (e.g. `optional group meta { map<string, int> tags }`), the chain gains a `STRUCT` layer on top. The same key/value walk applies, with `getLayerValidity(0)` for `meta`, `getLayerValidity(1)` plus `getLayerOffsets(1)` for the map, and `getLeafValidity()` for the value:
 

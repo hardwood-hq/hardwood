@@ -25,9 +25,6 @@ Selection has two independent axes, and each control belongs to exactly one of t
 - **Where data lives in the file: the physical layout.** `RowGroupPredicate.byteRange(...)`,
   at row-group granularity. This is the lever for splitting a file across parallel readers.
 
-Keeping these apart is what makes the controls predictable: physical positioning is `byteRange`'s
-job, and nothing else's.
-
 ## The result set
 
 The `FilterPredicate` defines a **result set**: the rows that match, in file order. The
@@ -59,16 +56,16 @@ them, though groups whose statistics prove no row can match are skipped wholesal
 
 ## Physical splitting is separate
 
-`byteRange(start, end)` assigns each row group to exactly one of a set of disjoint byte ranges
-(see [Split-Aware Reading](../how-to/query-controls.md#split-aware-reading)). It composes with the
-logical controls by intersection: under `byteRange(...).filter(p).skip(n).head(k)`, the result
-set is the matching rows *within this reader's row groups*, and `skip`/`head` count over that.
+`byteRange(start, end)` assigns each row group to exactly one of a set of disjoint byte ranges, so
+that parallel readers divide a file between them. It composes with the logical controls by
+intersection: under `byteRange(...).filter(p).skip(n).head(k)`, the result set is the matching rows
+*within this reader's row groups*, and `skip`/`head` count over that.
 
 ## Supported combinations
 
-`head`, `skip`, and `byteRange` each compose with a `FilterPredicate`. `tail` + filter is rejected
-at `build()`: the *last* `n` matching rows have no row-group-statistics shortcut, so it would
-require a reverse scan over the whole file.
+`head`, `skip`, and `byteRange` each compose with a `FilterPredicate`. `tail` does not: statistics
+do not say how many rows match, so finding the *last* `n` matching rows would take a reverse scan over the
+whole file. [Row selection](../reference/query-controls.md#row-selection) lists every combination.
 
 ## Further reading
 
