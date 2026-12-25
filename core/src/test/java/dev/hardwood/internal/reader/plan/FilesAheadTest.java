@@ -15,7 +15,9 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -35,6 +37,7 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.ObservedPool;
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.io.HeldBytes;
+import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.reader.plan.GatedReads.GatedFile;
 import dev.hardwood.internal.reader.plan.GatedReads.ReadGate;
 import dev.hardwood.internal.reader.plan.GatedReads.RemoteLike;
@@ -70,6 +73,7 @@ class FilesAheadTest {
     void clearProperties() {
         System.clearProperty(MAX_FILES_AHEAD);
         System.clearProperty(READ_AHEAD_BYTES);
+        System.clearProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY);
     }
 
     @Test
@@ -353,6 +357,80 @@ class FilesAheadTest {
                     .hasMessage("[unreadable] Failed to read metadata");
         }
         assertThat(rows.get()).isEqualTo(2L * ROWS);
+    }
+
+    /// A file whose footer cannot be read ends the read there: its failure reaches the consumer
+    /// while a later file's footer is still being read, and no file after it is opened any more,
+    /// though the consumer's progress would have brought it within the files read ahead.
+    @Test
+    void aFailedFooterIsReportedWhileALaterFootersReadIsHeld() throws Exception {
+        System.setProperty(MAX_FILES_AHEAD, "2");
+        ReadGate footer = footerGate();
+        UnreadableFooter unreadable = new UnreadableFooter(InputFile.of(ByteBuffer.wrap(writeFile(1))));
+        CountingInputFile last = new CountingInputFile(new RemoteLike(InputFile.of(ByteBuffer.wrap(writeFile(3)))));
+        List<InputFile> files = List.of(new RemoteLike(InputFile.of(ByteBuffer.wrap(writeFile(0)))), unreadable,
+                new GatedFile(InputFile.of(ByteBuffer.wrap(writeFile(2))), footer), last);
+        ObservedPool pool = new ObservedPool(4, "files-ahead-test");
+        QuiescentExecutor io = new QuiescentExecutor();
+        try (HardwoodContextImpl context = pool.context(io);
+             ParquetFileReader reader = ParquetFileReader.openAll(files, context)) {
+            footer.arm();
+            // batches this small leave the consumer's need within the first file
+            try (ColumnReaders cols = reader.buildColumnReaders(ColumnProjection.all()).batchSize(ROWS / 4).build()) {
+                try {
+                    assertThat(footer.awaitInFlight(1)).as("the later footer's read is held").isTrue();
+                    awaitSettled(io, footer, pool);
+                    assertThat(unreadable.footerReads.get()).as("footer reads of the unreadable file").isEqualTo(2);
+
+                    AtomicLong rows = new AtomicLong();
+                    CompletableFuture<Void> consumer = CompletableFuture.runAsync(() -> {
+                        try {
+                            while (cols.nextBatch()) {
+                                rows.addAndGet(cols.getRecordCount());
+                            }
+                        }
+                        catch (IOException e) {
+                            throw new UncheckedIOException(e);
+                        }
+                    }, task -> Thread.ofPlatform().name("consumer").start(task));
+
+                    assertThat(consumer).as("the read's end while the later footer's read is held")
+                            .failsWithin(10, TimeUnit.SECONDS)
+                            .withThrowableOfType(ExecutionException.class)
+                            .havingCause().havingCause().withMessage("[unreadable] Failed to read metadata");
+                    assertThat(rows.get()).isEqualTo(ROWS);
+                    assertThat(last.reads()).as("reads of the file after").isEmpty();
+                }
+                finally {
+                    // before the close, which waits for the read held
+                    footer.release();
+                }
+            }
+        }
+    }
+
+    /// A footer waiting for room to fetch ahead when an earlier file's fails is never read.
+    @Test
+    void aFooterQueuedBehindAFailedOneIsNotRead() throws Exception {
+        // one footer read ahead takes all the room
+        System.setProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY, "1");
+        CountingInputFile last = new CountingInputFile(new RemoteLike(InputFile.of(ByteBuffer.wrap(writeFile(2)))));
+        List<InputFile> files = List.of(new RemoteLike(InputFile.of(ByteBuffer.wrap(writeFile(0)))),
+                new UnreadableFooter(InputFile.of(ByteBuffer.wrap(writeFile(1)))), last);
+        AtomicLong rows = new AtomicLong();
+        try (HardwoodContextImpl context = HardwoodContextImpl.create(4);
+             ParquetFileReader reader = ParquetFileReader.openAll(files, context)) {
+            assertThatThrownBy(() -> {
+                try (ColumnReaders cols = reader.buildColumnReaders(ColumnProjection.all()).build()) {
+                    while (cols.nextBatch()) {
+                        rows.addAndGet(cols.getRecordCount());
+                    }
+                }
+            }).isInstanceOf(IOException.class)
+                    .hasMessage("[unreadable] Failed to read metadata");
+        }
+        assertThat(rows.get()).isEqualTo(ROWS);
+        assertThat(last.reads()).as("reads of the file after").isEmpty();
     }
 
     /// Eight small files, the first of which holds its data read at `firstData`.

@@ -191,16 +191,10 @@ public final class ReadEngine implements Closeable {
         if (planner.allBatched() && !readFailure.failed()) {
             cells.end();
         }
-        // the failure stands once no work at or before its row is left; only then do the columns
-        // seal or abandon their open cells at it, which can move it to a lower row
-        while (readFailure.failed() && !readFailure.settled()) {
-            if (!readFailure.settle(driver.scheduler().pendingThrough(readFailure.sequence()))) {
-                break;
-            }
-            // every column meets it now
-            publisher.allPublishable();
-            cells.sealAt(readFailure.cause(), readFailure.sequence(), batchedTo >= readFailure.sequence());
+        if (readFailure.failed() || cells.allPlacementEnded()) {
+            footers.end();
         }
+        settleFailure(batchedTo);
         publisher.publish(batchedTo, planner.allBatched());
         JobScheduler.Position at = publisher.position(batchedTo, planner::sequencePastBatched);
         if (cells.allPlacementEnded()) {
@@ -212,8 +206,10 @@ public final class ReadEngine implements Closeable {
         // consumer's need where that is further: the data never waits for a footer F would let
         // it fetch
         footers.advance(publisher.firstUnpublished(batchedTo), Math.max(at.need(), driver.scheduler().fetchedTo() + 1));
-        if (at.end() != Long.MAX_VALUE) {
-            footers.endAt(at.end());
+        if (readFailure.sequence() < at.end()) {
+            // a file whose footer was loaded already was listed as it started, and failed the read:
+            // with no job in flight, nothing else would settle that failure
+            return reconcile();
         }
         planner.report(publisher.firstUnpublished(batchedTo));
         // a dictionary not charged yet lies in a batch some column has not published; that row
@@ -224,6 +220,21 @@ public final class ReadEngine implements Closeable {
             heldDictionariesDroppedBefore = firstUnpublishedReadRow;
         }
         return at;
+    }
+
+    /// Settles the read's failure once no work at or before its row is left. The columns first seal
+    /// or abandon their open cells at it, which can move it to a lower row, or add fills of earlier
+    /// rows that can fail in turn and are waited for.
+    private void settleFailure(long batchedTo) {
+        while (readFailure.failed() && !readFailure.settled()
+                && !driver.scheduler().pendingThrough(readFailure.sequence())) {
+            long failedAt = readFailure.sequence();
+            cells.sealAt(readFailure.cause(), failedAt, batchedTo >= failedAt);
+            if (readFailure.sequence() == failedAt && !driver.scheduler().pendingThrough(failedAt)) {
+                readFailure.settle();
+                publisher.allPublishable();
+            }
+        }
     }
 
     /// The sequence number below which every unit is batched. Visible for testing.

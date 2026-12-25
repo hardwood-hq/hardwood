@@ -65,7 +65,7 @@ final class JobScheduler {
     /// A job: `cost` bytes, taken by `charge` as it starts, then `work` outside the lock; as it
     /// ends, under the lock, `onValue` takes the value its work produced, or `onFailure` its failure.
     static final class Job<T> {
-        /// lowered while the job waits, where the read learns it serves an earlier row ([#lower])
+        /// changed where the read learns that the job serves another row ([#move])
         private long sequence;
         private final long cost;
         private final Kind kind;
@@ -137,7 +137,7 @@ final class JobScheduler {
             this.addedAs = addedAs;
         }
 
-        /// It serves the row at sequence number `sequence`, before it starts.
+        /// It serves the row at sequence number `sequence`.
         void sequenceAt(long sequence) {
             this.sequence = sequence;
         }
@@ -216,14 +216,22 @@ final class JobScheduler {
         ready.get(job.kind().ordinal()).add(job);
     }
 
-    /// Lowers `job`'s sequence number to `sequence` where that is lower and the job has not
-    /// started: work the read ordered by an estimate turns out to serve an earlier row, which need
-    /// must reach.
+    /// Lowers `job`'s sequence number to `sequence` where that is lower: work the read ordered by an
+    /// estimate turns out to serve an earlier row, which need must reach where the job waits, and
+    /// which it may fail at where it is in flight.
     void lower(Job<?> job, long sequence) {
-        TreeSet<Job<?>> set = ready.get(job.kind().ordinal());
-        if (sequence < job.sequence() && set.remove(job)) {
+        if (sequence < job.sequence()) {
+            move(job, sequence);
+        }
+    }
+
+    /// Moves `job`, waiting or in flight, to `sequence`; one that has ended stays as it is.
+    void move(Job<?> job, long sequence) {
+        TreeSet<Job<?>> waiting = ready.get(job.kind().ordinal());
+        TreeSet<Job<?>> holding = waiting.contains(job) ? waiting : running;
+        if (holding.remove(job)) {
             job.sequenceAt(sequence);
-            set.add(job);
+            holding.add(job);
         }
     }
 

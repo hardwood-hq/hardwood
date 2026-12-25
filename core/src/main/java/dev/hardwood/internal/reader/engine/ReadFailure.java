@@ -39,14 +39,9 @@ final class ReadFailure {
         }
     }
 
-    /// Settles the failure once `pending` says no work at or before its row is left; returns
-    /// whether it settled now, after which every column meets it.
-    boolean settle(boolean pending) {
-        if (cause != null && !settled && !pending) {
-            settled = true;
-            return true;
-        }
-        return false;
+    /// No work at or before the failure's row is left: every column meets it now.
+    void settle() {
+        settled = true;
     }
 
     boolean settled() {

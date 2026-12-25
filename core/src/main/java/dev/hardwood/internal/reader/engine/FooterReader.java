@@ -121,8 +121,8 @@ final class FooterReader {
     /// the index past the last file whose footer has started
     private int started;
     private int dropped;
-    /// once set, another read's load ending starts nothing: the read is done with its footers
-    private boolean closed;
+    /// once set, no footer starts: the read has failed, needs no further file or is closed
+    private boolean ended;
     /// the loads of footers another read runs that the read waits for, until their end is applied
     private int awaitingOtherReads;
 
@@ -186,7 +186,7 @@ final class FooterReader {
         int at = planner.fileAt(sequence, true);
         int needed = planner.fileAt(reach - 1, false);
         int reached = needed < 0 ? nextList : needed;
-        for (int i = nextList; i < footers.length && i <= reached + filesAhead && planner.budgetLeft(); i++) {
+        for (int i = nextList; i < footers.length && i <= reached + filesAhead && planner.budgetLeft() && !ended; i++) {
             if (footers[i] == null) {
                 footers[i] = WAITING;
                 started = Math.max(started, i + 1);
@@ -210,7 +210,7 @@ final class FooterReader {
     private void startFooter(int i) {
         // another read's load can end after the consumer has passed the file, and the read is done
         // with it
-        if (closed || i < dropped) {
+        if (ended || i < dropped) {
             return;
         }
         if (!(footers[i] instanceof Waiting waiting)) {
@@ -319,6 +319,7 @@ final class FooterReader {
             if (f instanceof Failed failed) {
                 readFailure.failAt(planner.endSequence(), failed.failure());
                 planner.listed();
+                end();
                 return;
             }
             if (!(f instanceof Listed)) {
@@ -372,23 +373,31 @@ final class FooterReader {
                 file.boundsReadability());
     }
 
-    /// Gives up the loads whose next job is past `end`, where the read ends at its failure or
-    /// at its last page, and has not started: no job past it starts, and other reads of the file
-    /// then load it themselves. A file loading lies past those listed in order and before the
+    /// The read ends before the files not listed yet, at its failure or at its last page: no further
+    /// footer starts. A load whose next job has not started is given up, and other reads of the file
+    /// then load it themselves; a job in flight serves no row of the read any more, so that its
+    /// failure does not wait for it. A file loading lies past those listed in order and before the
     /// last started, at most [#filesAhead] past the file the read has reached.
-    void endAt(long end) {
+    void end() {
+        ended = true;
         for (int i = Math.max(dropped, listedTo); i < started; i++) {
-            if (footers[i] instanceof Loading loading && loading.job().sequence() > end && scheduler.remove(loading.job())) {
+            if (!(footers[i] instanceof Loading loading)) {
+                continue;
+            }
+            if (scheduler.remove(loading.job())) {
                 loading.load().abandon();
                 returnCharge(loading);
                 footers[i] = GIVEN_UP;
+            }
+            else {
+                scheduler.move(loading.job(), Long.MAX_VALUE);
             }
         }
     }
 
     /// Gives up the loads claimed and not completed, as the read closes; once nothing is in flight.
     void close() {
-        closed = true;
+        ended = true;
         for (FooterLoad f : footers) {
             if (f instanceof Loading loading) {
                 loading.load().abandon();
