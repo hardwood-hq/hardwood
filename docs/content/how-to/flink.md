@@ -11,7 +11,7 @@
 -->
 # Read Parquet in Apache Flink
 
-The `hardwood-flink` module reads Parquet files in Apache Flink 2.x jobs with Hardwood. It needs Flink running on Java 21 or later. Add it to the job, or put its jar and `hardwood-core`'s into Flink's `lib/` directory:
+The `hardwood-flink` module reads Parquet files in Apache Flink 2.x jobs with Hardwood. It needs Flink running on Java 21 or later; the start scripts of Flink 2.3 fail on Java 24 and later. Add it to the job, or put its jar and `hardwood-core`'s into Flink's `lib/` directory:
 
 ```xml
 <dependency>
@@ -19,6 +19,8 @@ The `hardwood-flink` module reads Parquet files in Apache Flink 2.x jobs with Ha
     <artifactId>hardwood-flink</artifactId>
 </dependency>
 ```
+
+Files compressed with ZSTD or Brotli also need the codec's library, added in the same place: `zstd-jni` or `brotli4j` ([coordinates](../getting-started.md#compression-libraries)). Flink itself brings the libraries for Snappy and LZ4.
 
 A path of any scheme a Flink file system serves can be read: local files directly, and `s3://`, `hdfs://`, `gs://` and others through the file system plugins installed in Flink, configured as Flink configures them for any other format.
 
