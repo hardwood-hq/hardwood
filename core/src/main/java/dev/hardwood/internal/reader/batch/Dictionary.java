@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
 
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
+import dev.hardwood.internal.conversion.Utf8Text;
 import dev.hardwood.internal.schema.FixedWidthValidator;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.reader.ParquetReadException;
@@ -449,6 +450,16 @@ public sealed interface Dictionary {
             int[] offsets = chunkOffsets[chunk];
             int k = (int) at;
             return Arrays.equals(chunkBytes[chunk], offsets[k], offsets[k + 1], other, 0, other.length);
+        }
+
+        /// Whether entry `entry` holds the UTF-8 encoding of `text`, of `encodedLength` bytes,
+        /// compared where it sits ([Utf8Text#encodes]).
+        public boolean entryEquals(int entry, String text, int encodedLength) {
+            long at = locate(entry);
+            int chunk = (int) (at >>> 32);
+            int[] offsets = chunkOffsets[chunk];
+            int k = (int) at;
+            return Utf8Text.encodes(chunkBytes[chunk], offsets[k], offsets[k + 1], text, encodedLength);
         }
 
         /// Whether any entry passes `test`.

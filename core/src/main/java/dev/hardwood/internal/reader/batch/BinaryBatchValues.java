@@ -16,6 +16,7 @@ import java.util.UUID;
 
 import dev.hardwood.internal.conversion.Flba12Timestamps;
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
+import dev.hardwood.internal.conversion.Utf8Text;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.row.PqInterval;
 
@@ -520,6 +521,14 @@ public final class BinaryBatchValues {
         int entry = entryOf(idx);
         return entry >= 0 ? dictionary.entryEquals(entry, other)
                 : Arrays.equals(viewBuffer(idx), viewStart(idx), viewEnd(idx), other, 0, other.length);
+    }
+
+    /// Whether value `idx` holds the UTF-8 encoding of `text`, of `encodedLength` bytes
+    /// ([Utf8Text#encodedLength]), compared where it sits without encoding `text`.
+    public boolean equalsAt(int idx, String text, int encodedLength) {
+        int entry = entryOf(idx);
+        return entry >= 0 ? dictionary.entryEquals(entry, text, encodedLength)
+                : Utf8Text.encodes(viewBuffer(idx), viewStart(idx), viewEnd(idx), text, encodedLength);
     }
 
     /// Decode value `idx` as the single-precision value its `FLOAT16` payload stands for,

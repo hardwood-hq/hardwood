@@ -190,21 +190,6 @@ final class MapKeys {
 
     // ==================== What a key column holds ====================
 
-    /// Whether `s` is well-formed UTF-16, holding no unpaired surrogate, and so has a UTF-8
-    /// encoding.
-    static boolean wellFormedUtf16(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
-                i++;
-            }
-            else if (Character.isSurrogate(c)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     /// Whether a `DATE` column's `INT32` holds the epoch day of `date`.
     static boolean int32HoldsDay(LocalDate date) {
         long epochDay = date.toEpochDay();

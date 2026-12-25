@@ -12,9 +12,14 @@ import java.nio.file.Paths;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.metadata.LogicalType;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.row.PqMap;
+import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ParquetFileWriter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
@@ -62,6 +67,38 @@ class PqMapLookupTest {
             assertThat(m.getValue("ag")).isNull();
             assertThat(m.getValue("ages")).isNull();
             assertThat(m.getValue("")).isNull();
+        }
+    }
+
+    /// A key beyond ASCII is looked up by its UTF-8 encoding: two-, three- and four-byte characters
+    /// match only the key they spell.
+    @Test
+    void aKeyBeyondAsciiIsLookedUpByItsUtf8() throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .map("m", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
+                        v -> v.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
+            writer.rowWriter().writeRow(row -> row.setMap("m", m -> m
+                    .addStringKey("é").setLongValue(2)
+                    .addStringKey("€").setLongValue(3)
+                    .addStringKey("\uD83D\uDE00").setLongValue(4)
+                    .addStringKey("a").setLongValue(1)));
+        }
+        try (ParquetFileReader f = ParquetFileReader.open(InputFile.of(out.buffer()));
+             RowReader r = f.rowReader()) {
+            r.next();
+            PqMap m = r.getMap("m");
+            assertThat(m.getValue("é")).isEqualTo(2L);
+            assertThat(m.getValue("€")).isEqualTo(3L);
+            assertThat(m.getValue("\uD83D\uDE00")).isEqualTo(4L);
+            assertThat(m.getValue("a")).isEqualTo(1L);
+            assertThat(m.containsKey("e")).isFalse();
+            assertThat(m.containsKey("é€")).isFalse();
+            assertThat(m.containsKey("\uD83D\uDE01")).isFalse();
+            assertThat(m.containsKey("\uD83D")).isFalse();
         }
     }
 

@@ -8,7 +8,6 @@
 package dev.hardwood.internal.reader.row;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -21,6 +20,7 @@ import java.util.UUID;
 
 import dev.hardwood.internal.conversion.Flba12Timestamps;
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
+import dev.hardwood.internal.conversion.Utf8Text;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.schema.TextColumns;
@@ -271,18 +271,19 @@ final class PqMapImpl implements PqMap {
 
     private int indexOfStringKey(String key) {
         requireTextKey();
-        if (!MapKeys.wellFormedUtf16(key)) {
+        int encodedLength = Utf8Text.encodedLength(key);
+        if (encodedLength < 0) {
             // No UTF-8 encoding: encoding would replace the unpaired surrogate and match another key
             return -1;
         }
         int keyProjCol = mapDesc.keyProjCol();
         BinaryBatchValues keys = (BinaryBatchValues) batch.values[keyProjCol];
-        byte[] needle = key.getBytes(StandardCharsets.UTF_8);
+        // compared with each stored key where it sits, so the lookup encodes and allocates nothing
         for (int i = end - 1; i >= start; i--) {
             if (batch.isLeafNull(keyProjCol, i)) {
                 continue;
             }
-            if (keys.equalsAt(i, needle)) {
+            if (keys.equalsAt(i, key, encodedLength)) {
                 return i;
             }
         }

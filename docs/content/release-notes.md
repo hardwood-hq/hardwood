@@ -21,6 +21,7 @@ Highlights of this release:
 
 - Faster reads
     - A `DECIMAL` stored as bytes in at most eight of them is decoded without a `BigInteger`, which cuts the time to read such decimals by up to 45% ([#2268](https://github.com/hardwood-hq/hardwood/issues/2268))
+    - `PqMap` looks up a `String` key by comparing it with the stored keys in place, without encoding it to UTF-8 on each call ([#2269](https://github.com/hardwood-hq/hardwood/issues/2269))
 
 **Breaking Changes:**
 
