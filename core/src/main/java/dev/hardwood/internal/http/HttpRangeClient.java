@@ -154,20 +154,18 @@ public final class HttpRangeClient {
     /// @param description the request, as named in messages
     public <T> HttpResponse<T> send(AttemptRequest request, HttpResponse.BodyHandler<T> handler,
             String description) throws IOException {
-        IdleBoundSubscriber.Handler<T> idleBound = requestTimeout != null
-                ? new IdleBoundSubscriber.Handler<>(handler, requestTimeout, idleTimer, description)
-                : null;
-        HttpResponse.BodyHandler<T> bodyHandler = idleBound != null ? idleBound : handler;
         IOException lastException = null;
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
             if (attempt > 0 && lastException != null) {
                 sleepBeforeRetry(attempt);
             }
-            if (idleBound != null) {
-                idleBound.reset();
-            }
+            // One per attempt, so that a timeout of an earlier attempt is not taken for this one's
+            IdleBoundSubscriber.Handler<T> idleBound = requestTimeout != null
+                    ? new IdleBoundSubscriber.Handler<>(handler, requestTimeout, idleTimer, description)
+                    : null;
             try {
-                HttpResponse<T> response = httpClient.send(request.build(), bodyHandler);
+                HttpResponse<T> response = httpClient.send(request.build(),
+                        idleBound != null ? idleBound : handler);
                 int status = response.statusCode();
                 if ((status == HTTP_INTERNAL_SERVER_ERROR || status == HTTP_SERVICE_UNAVAILABLE) && attempt < maxRetries) {
                     lastException = new IOException(description + " failed: HTTP " + status);
@@ -192,6 +190,11 @@ public final class HttpRangeClient {
                 lastException = idleBound != null && idleBound.timeout() != null ? idleBound.timeout() : e;
                 if (attempt >= maxRetries) {
                     throw lastException;
+                }
+            }
+            finally {
+                if (idleBound != null) {
+                    idleBound.end();
                 }
             }
         }

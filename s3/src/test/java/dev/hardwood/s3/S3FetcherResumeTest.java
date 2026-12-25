@@ -17,6 +17,7 @@ import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -103,11 +104,12 @@ class S3FetcherResumeTest {
         S3Credentials credentials = S3Credentials.of("access", "secret");
         IdleTimer firstRequestOnly = (check, delay) -> {
             if (rangeRequests.get() <= 1) {
-                executor.execute(() -> {
+                return executor.submit(() -> {
                     awaitUninterruptibly(stalled);
                     check.run();
                 });
             }
+            return new CompletableFuture<Void>();
         };
         S3Api api = new S3Api(httpClient, () -> credentials, "us-east-1", endpoint, true,
                 Duration.ofSeconds(30), MAX_RETRIES, firstRequestOnly);

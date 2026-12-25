@@ -173,11 +173,11 @@ The parsed statistics are also what `hardwood` commands print, so a dropped valu
 
 **Today.** Timeouts run on `CompletableFuture.delayedExecutor`, whose thread the whole JVM shares, and stay queued after their request has ended.
 
-**End state.** One timer thread per HTTP source, and one cancellable timeout per attempt that reports into that attempt alone. The delay is capped where it is converted, since `Duration.toNanos` overflows for any timer. The timer thread only marks the attempt; the cancellation, which can block, runs on another thread.
+**End state.** One cancellable timeout per attempt, which `HttpRangeClient.send` ends with the attempt and which reports into that attempt alone. The delay is capped where it is converted, since `Duration.toNanos` overflows for any timer. The JDK's shared thread only starts a check that comes due; the check, which can block as it cancels a body, runs on a virtual thread. No source has a timer thread of its own.
 
-**Removes** `IdleTimer.DELAYED` and the reset of a timeout between attempts.
+**Removes** the reset of a timeout between attempts, and the state a queued check shares with its subscriber.
 
-**Documents:** S3_STORAGE.md, INPUT_FILES.md.
+**Documents:** S3_STORAGE.md, THREADING.md.
 
 ### Mapped windows
 
