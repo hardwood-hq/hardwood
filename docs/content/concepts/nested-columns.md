@@ -96,8 +96,7 @@ Those two rules generate the layer shape of any chain:
 | `list<optional struct { ... }>` | 2 | REPEATED, STRUCT |
 | `optional struct { map<string, int> }` | 2 | STRUCT, REPEATED |
 
-Maps report as `REPEATED`, since the layer enum does not distinguish map-shape from list-shape; consult
-`getColumnSchema()` if you need that distinction.
+Maps report as `REPEATED`, like lists; `isMap()` and `isList()` on the group's `SchemaNode.GroupNode` tell them apart.
 
 ## How schema nodes map to layers
 
@@ -127,10 +126,8 @@ optional group contacts (LIST)  ──┐
 ```
 
 `getLayerCount()` is `2`, with kinds `[REPEATED, STRUCT]`. The list's own nullability is not a
-separate layer: a null `contacts` is recorded in `getLayerValidity(0)` of the `REPEATED` layer, giving the
-same layer shape a `required` list would have, differing only in that validity. Layer 1 is the
-`element` struct, which carries validity but no offsets, so `getLayerOffsets(1)` throws `Layer 1 is
-STRUCT, not REPEATED`.
+separate layer: a null `contacts` is recorded in `getLayerValidity(0)` of the `REPEATED` layer. Layer 1 is
+the `element` struct, which carries validity but no offsets.
 
 ## Logical element versus physical encoding
 

@@ -11,8 +11,7 @@
 -->
 # Query Controls
 
-The predicate and projection controls. For worked examples and the I/O behavior of each control,
-see [Filter, Project, Limit, and Split](../how-to/query-controls.md).
+For worked examples, see [Filter, Project, Limit, and Split](../how-to/query-controls.md).
 
 ## Supported filter predicates
 
@@ -31,14 +30,11 @@ skipping. Filters work with all reader types — `RowReader`, `ColumnReader`,
 
 ## Predicate literals by column type
 
-A column takes the literal types listed for its physical type, and — where it carries an
-annotation — those listed for that annotation as well. A `String` is the one literal that does
-not compose this way: it filters a `STRING`, an `ENUM`, a `JSON` and an unannotated `BYTE_ARRAY`,
-and no other binary column. Where both rows apply, the annotation names the order: a `UINT_32`
-column matches the `INT32` row and the `INT(32, isSigned = false)` row, and compares by unsigned
-magnitude. Set membership follows the same mapping: `in` takes each literal type below but
-`boolean`, and each of its values is an equality literal. An empty set is
-rejected when the predicate is built, a literal a column does not take at reader creation.
+A column takes the literal types listed for its physical type and, where it carries an
+annotation, those listed for the annotation as well; the annotation then names the order. `in`
+takes each literal type but `boolean`, and at least one value. A literal of a type the column does
+not take is rejected at reader creation. `String` is an exception: only [text columns](accessors.md#text-columns)
+take it.
 
 For columns `d DATE`, `ts TIMESTAMP(MICROS, isAdjustedToUTC = true)`, `dec DECIMAL(9, 2)` over
 `BYTE_ARRAY`, whose row A stores `1.25` as `7D` and row B as `00 7D`, and `u INT(32, isSigned = false)`:
@@ -60,10 +56,9 @@ lt("ts", Instant.parse("2026-01-01T00:00:00.000000500Z"))   // ✓ rows up to 00
 eq("ts", Instant.parse("2026-01-01T00:00:00.000000500Z"))   // ✗ rejected: finer than the column's MICROS
 ```
 
-The ordered operators `lt`, `ltEq`, `gt` and `gtEq` are rejected at reader creation
-on an `INTERVAL`, `GEOMETRY`, `GEOGRAPHY` or `UNKNOWN` column, and with a `byte[]` literal
-where [Binary columns](#binary-columns) says so. `BOOLEAN` has no set form, since `eq`, `notEq` and
-`isNotNull` express every set of two values.
+`lt`, `ltEq`, `gt` and `gtEq` are rejected at reader creation on an `INTERVAL`, `GEOMETRY`,
+`GEOGRAPHY` or `UNKNOWN` column, and with a `byte[]` literal where
+[Binary columns](#binary-columns) says so.
 
 | Logical type | Physical type | Literal | Compared as |
 |---|---|---|---|
@@ -91,46 +86,27 @@ where [Binary columns](#binary-columns) says so. `BOOLEAN` has no set form, sinc
 | `UNKNOWN` | any | the literal for the physical type | the stored value; a column that keeps to its annotation holds only nulls, so no comparison matches |
 | `VARIANT` | group of two `BYTE_ARRAY` | `isNull`, `isNotNull` | whether the group is present |
 
-A predicate on a `VARIANT` column reaches the group's presence, not the values inside it. The
-`metadata` and `value` leaves below the group, and a shredded variant's `typed_value` leaves, hold
-the encoded variant, which [`getVariant`](accessors.md) reads off the group; they take `isNull` and
-`isNotNull` only, which test the leaf itself, and any other predicate on one is
-rejected at reader creation. So is a null predicate on a group below the
-variant, such as a shredded `typed_value` group. Filtering on a shredded variant's sub-paths is in
-progress, tracked by [#309](https://github.com/hardwood-hq/hardwood/issues/309).
+A predicate on a `VARIANT` column, or on a column inside its group, is `isNull` or `isNotNull` and
+tests presence, not the values the variant encodes. Filtering on a shredded variant's sub-paths is
+in progress, tracked by [#309](https://github.com/hardwood-hq/hardwood/issues/309).
 
 A `FLOAT` column compares by the `Float.compare` total order and a `DOUBLE` column by
 `Double.compare`, so all `NaN` values equal each other and sort above every other value, and
-`-0.0` sorts below `+0.0`. This holds
-whatever `ColumnOrder` the file declares, `IEEE_754_TOTAL_ORDER` included.
+`-0.0` sorts below `+0.0`, whatever `ColumnOrder` the file declares.
 
-A `BigDecimal` literal is rescaled to the column's scale before it is compared. A column with
-more scale than the literal pads it, so `99.99` against a `DECIMAL(scale = 4)` column compares
-as `99.9900`, and trailing zeros drop the same way. A literal carrying a digit the column's
-scale cannot hold follows the rule under
-[Literals the column cannot hold](#literals-the-column-cannot-hold).
+A `BigDecimal` literal is rescaled to the column's scale before it is compared: `99.99` compares as
+`99.9900` on a `DECIMAL(scale = 4)` column.
 
-An `INT96` column is a legacy timestamp, which [`getTimestamp`](accessors.md) reads as an
-`Instant`. An `Instant` literal compares as the instant the value encodes. The format lets one
-instant be stored under more than one encoding, since the nanoseconds of the day are not bounded by
-one day, and every encoding of an instant matches an `Instant` literal of it. The column also takes
-the 12 stored bytes that `getBinary` returns (see [Binary columns](#binary-columns)).
+An `INT96` column is a legacy timestamp. An `Instant` literal matches every encoding of that instant.
 
-An unsigned column's literal is the stored two's-complement bit pattern, the same form
-[the accessors](accessors.md) hand back for it: `4_000_000_000` in a `UINT_32` column is the `int`
-`-294_967_296`, so a value read from a row can be passed straight back as a predicate literal.
-Write one with `Integer.parseUnsignedInt` / `Long.parseUnsignedLong`. Comparisons order by the
-unsigned magnitude regardless, so that literal is above every positive `int` rather than below
-zero.
-
-An annotated column's physical-type literal compares the value as it is stored: an `int` against a
-`DATE` column tests the epoch day directly.
+An unsigned column's literal is the stored two's-complement bit pattern, the form
+[the accessors](accessors.md) return: `4_000_000_000` in a `UINT_32` column is the `int`
+`-294_967_296`. Write one with `Integer.parseUnsignedInt` / `Long.parseUnsignedLong`.
 
 ### Binary columns
 
-The literal of a `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` column is a `byte[]`, the stored bytes
-that [`getBinary`](accessors.md) returns. The factories copy the array, so a caller reusing it
-does not change a predicate already built.
+Every binary column takes a `byte[]` literal, which matches the rows storing exactly those bytes, as
+[`getBinary`](accessors.md) returns them:
 
 ```java
 FilterPredicate filter = FilterPredicate.eq("code", new byte[] { 0x00, (byte) 0xC8 });
@@ -138,137 +114,99 @@ FilterPredicate members = FilterPredicate.in("code",
         new byte[] { 0x00, (byte) 0xC8 }, new byte[] { 0x00, (byte) 0xC9 });
 ```
 
-A `byte[]` literal matches the rows storing exactly its bytes, on every binary column. On most
-columns the values order as their bytes, unsigned, and a `byte[]` takes every operator. A
-`DECIMAL`, a `FLOAT16`, an `INT96` and a `TIMESTAMP` over `FIXED_LEN_BYTE_ARRAY(12)` order by the
-value their bytes encode, and there a `byte[]` takes `eq`, `notEq` and `in` only; `lt`, `ltEq`, `gt`
-and `gtEq` with a `byte[]` are rejected at reader creation. Pass them a `BigDecimal`, `float`,
-`Instant` or `LocalDateTime` literal instead.
-
-| Column | `byte[]` literal | Matches |
-|---|---|---|
-| `DECIMAL` over `BYTE_ARRAY` | any length | the rows storing these bytes; a padded encoding of the same number is a different literal |
-| `DECIMAL` over `FIXED_LEN_BYTE_ARRAY(n)` | `n` bytes | the rows storing these bytes, which is the one encoding of the number |
-| `FLOAT16` | 2 bytes | the rows storing these bytes; each `NaN` encoding is a different literal |
-| `INT96` | 12 bytes | the rows storing these bytes; another encoding of the same instant is a different literal |
-| `TIMESTAMP` over `FIXED_LEN_BYTE_ARRAY(12)` | 12 bytes | the rows storing these bytes, which is the one encoding of the value |
-
-A `byte[]` literal of another length than the table gives is rejected at reader creation.
-
-On a text column, the columns [`getString`](accessors.md#text-columns) reads, a `String`
-literal's UTF-8 encoding is exactly the stored bytes. On any other binary column a `String`
-literal is rejected at reader creation. A `String` that is not well-formed UTF-16, such as one holding an unpaired surrogate, has
-no UTF-8 encoding and is rejected when the predicate is built. A row whose
-stored bytes are not well-formed UTF-8 matches no `String` literal: `getString` replaces each
-malformed sequence with U+FFFD, so the string it returns for such a row does not match it. Filter
-such a row with its `byte[]`.
-
-An `INTERVAL` column's other literal is the `PqInterval` that [`getInterval`](accessors.md)
-returns, for example `PqInterval.of(0, 1, 3_600_000)`. Each of its three components is stored
-as an unsigned 32-bit value.
-
-Every factory rejects a null column name or literal, and `and`, `or` and `not` a null child.
+- On a `DECIMAL`, a `FLOAT16`, an `INT96` and a `TIMESTAMP` over `FIXED_LEN_BYTE_ARRAY(12)`, whose
+  values do not order as their bytes, a `byte[]` takes `eq`, `notEq` and `in` only.
+- Where a type has several encodings of one value, a `byte[]` matches one of them: a padded `DECIMAL`
+  over `BYTE_ARRAY`, another `INT96` encoding of an instant or another `NaN` of a `FLOAT16` is a different
+  literal. Filter by `BigDecimal`, `Instant` or `float` to match them all.
+- An equality literal has the length of a fixed-width column.
+- A `String` filters the [text columns](accessors.md#text-columns) only, by its UTF-8 bytes. A row whose
+  stored bytes are not well-formed UTF-8 matches no `String`; filter it with its `byte[]`.
+- A `PqInterval` literal's components are each stored as an unsigned 32-bit value.
 
 ## Literals the column cannot hold
 
-A literal can be a value of the column's literal type that the column itself cannot store: finer
-than the time unit of a `TIMESTAMP` or `TIME`, carrying more decimal places than a `DECIMAL`'s
-scale, past the range of the `INT32` or `INT64` that holds the column's values, of a width a
-fixed-width column does not have, a `float` no IEEE half represents, a `PqInterval` with a
-component outside `[0, 4294967295]`, or an `Instant` later or earlier than every instant an
-`INT96` column encodes.
+A literal can have the right type and still be a value the column cannot store: finer than the
+time unit of a `TIMESTAMP`, with more decimal places than a `DECIMAL`'s scale, or past the range of
+the physical type.
 
-Equality (`eq`, `notEq`, a set form and its negation) asks whether a stored value *is* the
-literal. Against a value the column cannot store, `eq` could never match and `notEq` always
-would, so it is rejected when the reader is built, naming the column, what
-bounds it and the literal:
+Equality (`eq`, `notEq`, `in`) with such a literal is rejected when the reader is built:
 
 ```java
-// Column 'ts' holds a whole number of microseconds within the INT64 range;
-// the equality literal 2024-05-01T12:00:00.000000500Z is not a value it can hold
+// 'ts' is a TIMESTAMP(MICROS) column: rejected
 reader.buildRowReader()
         .filter(FilterPredicate.eq("ts", Instant.parse("2024-05-01T12:00:00.000000500Z")))
         .build();
 ```
 
-An ordered predicate (`lt`, `ltEq`, `gt`, `gtEq`) asks instead where the literal sits in the
-column's order, which every value of the literal type has an answer for, and is answered exactly.
+An ordered predicate (`lt`, `ltEq`, `gt`, `gtEq`) is answered exactly.
 `lt("ts", Instant.parse("2024-05-01T12:00:00.000000500Z"))` on a microsecond column returns every
-row up to and including `12:00:00.000000`. Where the literal lies past the range the column's
-carrier holds, the predicate matches every non-null row or none: `lt("d", LocalDate.MAX)` on a
-`DATE` column returns every non-null row, and `gt("d", LocalDate.MAX)` returns none. A comparison
-never matches a null row, and `not` over one of these does not either.
+row up to and including `12:00:00.000000`, and `lt("d", LocalDate.MAX)` on a `DATE` column every
+non-null row.
 
-On a fixed-width column whose bytes compare as a byte string, a byte literal of another width
-compares as given for an ordered predicate, since the comparison is exact on it either way. On a
-fixed-width `DECIMAL`, an ordered predicate against a `BigDecimal` past the column's width matches
-every non-null row or none: against a literal above the largest number the width holds, `lt` and
-`ltEq` return every non-null row and `gt` and `gtEq` none, and against one below the smallest, the
-other way round.
-
-An annotation's value range does not bound a literal. That covers the bit width of an `INT(8)`,
-the precision of a `DECIMAL` and the single day of a `TIME`: [the physical
-accessors](accessors.md#physical-accessors) `getInt` and `getLong` return what a file stores, so
-`eq("i8", 1000)` on an `INT(8)` column is compared as given and matches no row of a file that keeps
-to its annotation.
+An annotation's value range does not bound a literal: `eq("i8", 1000)` on an `INT(8)` column is
+compared as given, and matches no row of a file that keeps to its annotation.
 
 ## When statistics are ignored
 
-Pruning compares a unit's `min` / `max` bounds. A pair a reader cannot compare against is
-ignored rather than trusted, so the row group or page is kept and its rows are read and filtered
-one by one. Results are the same either way and only the I/O saved is lost, except on an ordered
-column index (below). Bounds are ignored when:
+Pruning compares a row group's or page's `min` / `max` bounds. Bounds a reader cannot rely on are
+ignored: the row group or page is read and its rows are filtered one by one. Bounds are ignored when:
 
 | Reason | Bounds |
 |---|---|
-| The minimum sorts above the maximum | `min` and `max` are the wrong way round in the column's order, so the pair brackets nothing |
-| One of them is `NaN` | A `FLOAT`, `DOUBLE` or `FLOAT16` bound. `TYPE_ORDER` forbids it; under `IEEE_754_TOTAL_ORDER` it marks a unit whose every non-null value is `NaN` |
-| They come from the deprecated `min` / `max` fields | Superseded by `min_value` / `max_value`; the deprecated pair is ordered by signed comparison whatever the column's type is, so its order is wrong for every unsigned integer and byte string |
-| The column's annotation defines no order | An `INTERVAL`, `GEOMETRY`, `GEOGRAPHY`, `VARIANT`, `LIST` or `MAP` column, for which the Parquet spec defines no sort order, or an `UNKNOWN` column |
-| The column is `INT96` under `TYPE_ORDER` | The Parquet spec defines no order for `INT96` bounds under `TYPE_ORDER`; `INT96` bounds are read under `INT96_TIMESTAMP_ORDER` only |
-| An `INT96` bound holds nanoseconds of the day outside one day | Under `INT96_TIMESTAMP_ORDER`, which orders the day before the nanoseconds of the day, such a bound does not sort by the instant it encodes |
-| The column's annotation is dropped | An annotation the column's physical type cannot carry, or one this release does not recognize, so the column is read as its physical type while its bounds were recorded in the annotation's order |
-| The file declares a `ColumnOrder` this release does not recognize | The Parquet spec directs a reader to ignore `min` / `max` under a column order it does not support; this applies to every column type |
+| They contradict themselves | The minimum sorts above the maximum, or a floating-point bound is `NaN` |
+| They come from the deprecated `min` / `max` fields | These are ordered by signed comparison whatever the column's type |
+| The column has no defined order | An `INTERVAL`, `GEOMETRY`, `GEOGRAPHY`, `VARIANT`, `LIST`, `MAP` or `UNKNOWN` column, and an `INT96` column unless the file declares `INT96_TIMESTAMP_ORDER` |
+| An `INT96` bound holds more nanoseconds than one day | It does not sort by the instant it encodes |
+| The order is unknown to this release | The annotation is not one this release recognizes or does not fit the physical type, or the file declares an unrecognized `ColumnOrder` |
 
-On a column index that declares its page bounds `ASCENDING` or `DESCENDING` and has no null-only
-page, `eq`, `lt`, `ltEq`, `gt` and `gtEq` on a column other than `FLOAT`, `DOUBLE`, `FLOAT16` and
-`BOOLEAN` binary-search the bounds and skip the pages outside the matching span unread. A skipped
-page whose own bounds would be ignored, such as a minimum above its maximum, loses its matching
-rows. If a page the search reads has bounds that would be ignored, every page is decided on its own.
+`Statistics` on the metadata API, `hardwood inspect` and `hardwood dive` still report such bounds as
+the file carries them.
 
-The bounds themselves are still reported as the file carries them, by `Statistics` on the metadata
-API and by `hardwood inspect` and `hardwood dive`.
+When a column index declares its page bounds `ASCENDING` or `DESCENDING`, `eq`, `lt`, `ltEq`, `gt` and `gtEq` on
+integer and binary columns search the bounds instead of testing each page. If the declaration is wrong, or
+a skipped page's bounds contradict themselves, matching rows on that page are lost. For a file with
+unreliable metadata, set [`hardwood.metadata-filtering`](reader.md) to `false`.
 
-Usable floating-point bounds cover a unit's non-`NaN` values only. A predicate that a `NaN`
-value satisfies — `notEq`, `gt` or `gtEq` against a number, or `eq`, `ltEq` or `gtEq` against
-`NaN` — prunes a `FLOAT`, `DOUBLE` or `FLOAT16` row group or page from its bounds only where the
-unit records a `nan_count` of zero. `eq`, `lt` and `ltEq` against a number, and `gt` against
-`NaN`, prune from the bounds alone.
-
-A row group proves every row matches a floating-point predicate from its bounds where it records
-no nulls and either records a `nan_count` of zero or the predicate is one a `NaN` value satisfies.
-A row group or page whose `nan_count` and null count together equal its row count holds only `NaN`
-and null values; every predicate a `NaN` value fails skips it, with or without bounds.
-
-A comparison whose literal lies past the range the column's carrier holds is decided from the
-unit's null count alone.
+Floating-point bounds do not cover `NaN`. A predicate that `NaN` satisfies, such as `gt("x", 1.0)`,
+`notEq("x", 1.0)` or `eq("x", Double.NaN)`, prunes only where the row group or page records a `nan_count` of
+zero. Pruning never drops a `NaN` row the predicate matches.
 
 ### Bloom filter and dictionary pruning
 
-A Bloom filter and a fully dictionary-encoded column chunk's dictionary answer membership, and
-sharpen `eq` and `in` on integer, floating-point and binary columns. `lt`, `ltEq`, `gt`, `gtEq`
-and `notEq` are left to statistics alone. Some equality probes skip one or both:
+For `eq` and `in` on integer, floating-point and binary columns, a row group that statistics keep is
+checked further: against the column's Bloom filter, or against the column chunk's dictionary when every data
+page is dictionary-encoded. The dictionary is read only where no Bloom filter answers the
+predicate. Some predicates use one or neither:
 
 | Predicate | Bloom filter | Dictionary |
 |---|---|---|
 | `eq(NaN)`, or an `in` list holding `NaN` | not used | used |
 | a `float` literal on a `FLOAT16` column | not used | used |
 | a `BigDecimal` on a `DECIMAL` over `BYTE_ARRAY` | not used | not used |
-| any comparison with an `Instant` on an `INT96` column | not used | not used |
-| `eq` or `in` with the stored 12 bytes on an `INT96` column | used | used |
+| an `Instant` on an `INT96` column | not used | not used |
 
-An `INT96` comparison with an `Instant` therefore skips a row group or page only on its
-`min` / `max` bounds (see [When statistics are ignored](#when-statistics-are-ignored)).
+## Row selection
+
+| Control | Builders | Without a filter | With a filter |
+|---|---|---|---|
+| `head(n)` | all | the first `n` rows | the first `n` matching rows |
+| `skip(n)` | all | every row from row `n` on; row groups before it are not fetched | every matching row after the first `n` |
+| `tail(n)` | `RowReaderBuilder`, on a single file | the last `n` rows; row groups before them are not fetched | rejected |
+| `filter(RowGroupPredicate.byteRange(start, end))` | all, on a single file | the row groups belonging to the range | the matching rows of those row groups |
+
+- `skip` is applied before `head`, and both count within the row groups a `byteRange` selects.
+- `tail` does not combine with `head`, `skip`, a filter or a `RowGroupPredicate`; `build()` rejects it.
+- A `skip` past the last row, or the last matching row, gives an empty reader.
+- Over several files, `skip` and `head` count across the files in order. Without a filter, only the footers of
+  skipped files are read. With one, their data is read to count matches, except row groups whose statistics
+  rule out a match.
+- "All" builders are those of `RowReader`, `ColumnReader` and `ColumnReaders`. The builder of `AvroReaders`
+  takes `head`, `tail` and a `FilterPredicate`, but neither `skip` nor a `RowGroupPredicate`.
+- The column readers count records, and keep or drop a record with all its values.
+- A row group belongs to the byte range that holds its midpoint: the start of its first column
+  chunk plus half its compressed size. A range whose end lies before its start is empty.
+- `RowGroupPredicate.and(...)` intersects several row-group conditions.
 
 ## Column projection forms
 
@@ -279,13 +217,13 @@ An `INT96` comparison with an `Instant` therefore skips a row group or page only
 | `ColumnProjection.columns("address")` | Select an entire struct and all its children |
 | `ColumnProjection.columns("address.city")` | Select a specific nested field (dot notation) |
 
-A name is a top-level field or the full path to a nested field. A nested field is not selected by its own name alone: over `id, address STRUCT<city>`, `columns("city")` fails with an error naming the column. Names may repeat or overlap.
+- A name is a top-level field or the full path to a nested field: over `id, address STRUCT<city>`, `columns("city")` fails. Names may repeat or overlap.
+- A field name may contain dots: `columns("sepal.length")` selects a top-level column of that name. A name that is the path of two fields, such as a top-level `a.b` beside a struct `a` with a field `b`, fails with an error.
+- Sibling fields may share a name, and the projection selects all of them, in schema order. Read them by index; access by that name fails.
+- A row reader reads a `VARIANT` column whole when any field below it is selected, and a `MAP`'s keys when a field below its values is. Where only the keys are selected, the value accessors of the map's entries fail.
+- A column reader reads only the leaves it names.
 
-A row reader reads a `VARIANT` column whole: selecting any field below it, such as `columns("var.value")`, also reads `var.metadata` and any shredded `typed_value` fields, and `getVariant("var")` returns the complete value. Selecting a field below a `MAP`'s values also reads the map's keys. Selecting only a map's keys (`m.key_value.key`) reads none of its values: the value accessors of its entries fail with an error, and the key accessors and `containsKey` read as usual. A column reader reads only the leaves it names.
-
-A field name may contain dots: `columns("sepal.length")` selects a top-level column named `sepal.length`, and `columns("acme.info.x.y")` selects the field `x.y` of a struct named `acme.info`. Predicates and `FileSchema.getColumn(String)` resolve names the same way. A name that is the path of two fields, such as a top-level `a.b` beside a struct `a` with a field `b`, fails with an error; `buildColumnReader(int)` and the positions of `ColumnReaders` reach each of those columns by index.
-
-Sibling fields may share a name. A projection selects every field of such a name, in schema order: over two top-level columns named `id`, `columns("id")` projects both, read with `getLong(0)` and `getLong(1)`. Accessing them by name fails with an error, and so do a predicate on that name and `buildColumnReader("id")`, which resolve to one column.
+Predicates, `buildColumnReader(String)` and `FileSchema.getColumn(String)` take the same names, but a name that several fields share fails. `buildColumnReader(int)` and the positions of `ColumnReaders` reach every column, whatever its name.
 
 ### Index order
 
@@ -306,4 +244,4 @@ Over a schema `id, address STRUCT<street, city, zip>`:
 
 A column listed after a group in `columns(...)` sits at a `ColumnReaders` index that counts the group's leaf columns, so it moves when the group gains or loses a field. By-name accessors do not depend on the order.
 
-A `RowReader`'s accessors reach the projected columns only. A filter column outside the projection is decoded where the filter needs its values and is not readable through the row: an accessor fails on its name, and on an index at or past `getFieldCount()`, on the row and on a `PqStruct`.
+A filter column outside the projection is not readable through the row.

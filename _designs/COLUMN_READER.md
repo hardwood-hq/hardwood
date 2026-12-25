@@ -9,6 +9,7 @@ Related documents:
 - [VALUE_DECODE.md](VALUE_DECODE.md): value decoders and dictionaries
 - [RECORD_FILTERING.md](RECORD_FILTERING.md): exact filtering on the column readers (selection and compaction)
 - [ROW_READER.md](ROW_READER.md): the row readers, whose `head` and `skip` the column readers share
+- [docs/content/reference/column-reader.md](../docs/content/reference/column-reader.md): the accessors, batches, dictionary ids and validity as users see them
 - [docs/content/how-to/column-reader.md](../docs/content/how-to/column-reader.md), [docs/content/concepts/nested-columns.md](../docs/content/concepts/nested-columns.md) and [docs/content/concepts/reader-models.md](../docs/content/concepts/reader-models.md): user-facing semantics
 
 ## Batch model and layers
