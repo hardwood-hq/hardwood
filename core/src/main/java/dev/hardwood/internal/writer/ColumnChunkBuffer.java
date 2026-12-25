@@ -799,9 +799,9 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// of its page bodies handed to `handoff`, so the chunks of one row group can be encoded on
     /// different threads.
     ///
-    /// @param handoff where page bodies are handed to idle workers, or `null` to compress every
+    /// @param handoff where page bodies are handed to the pool, or `null` to compress every
     ///        page on the calling thread
-    Flushed encodeTo(ChunkSink sink, ColumnSchema column, PageCompression handoff) throws IOException {
+    Flushed encodeTo(ChunkSink sink, ColumnSchema column, PageHandOff handoff) throws IOException {
         if (abandonedAtVerdict) {
             recoverDictionary();
         }

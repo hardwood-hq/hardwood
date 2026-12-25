@@ -8,6 +8,7 @@
 package dev.hardwood.writer;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -26,8 +27,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import dev.hardwood.AbstractOutputFile;
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InMemoryOutputFile;
+import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.Validity;
 import dev.hardwood.internal.HardwoodContextImpl;
@@ -36,6 +39,8 @@ import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.RowReader;
 import dev.hardwood.schema.FileSchema;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -132,6 +137,67 @@ class WriterParallelEncodingTest {
                 assertThat(writeIds(context, slow, version)).as("run %d", run).isEqualTo(serial);
             }
         }
+    }
+
+    /// An output may wait for a read on the writer's own context, as one feeding a pipeline does
+    /// under backpressure. The read needs the pool, so a flush holds no thread of it without work.
+    @Test
+    void readsOnTheSameContextProceedWhileAFlushWrites() throws Exception {
+        AtomicInteger rowsRead = new AtomicInteger();
+        try (HardwoodContext context = HardwoodContext.create(2)) {
+            InMemoryOutputFile source = OutputFile.inMemory();
+            try (ParquetFileWriter writer = ParquetFileWriter.create(source, idSchema())) {
+                fillIds(writer);
+            }
+            OutputFile reading = new AbstractOutputFile("reading output") {
+                @Override
+                protected void doWrite(ByteBuffer data) throws IOException {
+                    data.position(data.limit());
+                    if (position() > 0 && rowsRead.get() == 0) {
+                        rowsRead.set(countRows(source, context));
+                    }
+                }
+            };
+
+            assertTimeoutPreemptively(NO_HANG, () -> {
+                try (ParquetFileWriter writer = ParquetFileWriter.create(reading, idSchema(), context,
+                        pagePerBatch(DataPageVersion.V1))) {
+                    fillIds(writer);
+                }
+            });
+        }
+        assertThat(rowsRead).hasValue(RECORDS);
+    }
+
+    /// A pool busy with other work keeps a writer's tasks queued after the writer is closed. They
+    /// hold nothing of the row groups it wrote, tested on the output they were written to.
+    @Test
+    void tasksLeftInABusyPoolHoldNothingOfAClosedWriter() throws Exception {
+        onBusyPool(context -> {
+            WeakReference<OutputFile> oneColumn = writeAndLetGo(context, idSchema(), WriterParallelEncodingTest::fillIds);
+            WeakReference<OutputFile> severalColumns = writeAndLetGo(context, schema(), WriterParallelEncodingTest::fill);
+            // Until the timeout of the write
+            while (oneColumn.get() != null || severalColumns.get() != null) {
+                System.gc();
+                TestCompressor.pause();
+            }
+            return new byte[0];
+        });
+    }
+
+    private static WeakReference<OutputFile> writeAndLetGo(HardwoodContext context, FileSchema schema, Fill fill)
+            throws IOException {
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, context, pagePerBatch(DataPageVersion.V1))) {
+            fill.into(writer);
+        }
+        return new WeakReference<>(out);
+    }
+
+    @FunctionalInterface
+    private interface Fill {
+
+        void into(ParquetFileWriter writer) throws IOException;
     }
 
     /// One page fails while other threads compress the chunk's other pages, slowly; none may still
@@ -334,6 +400,18 @@ class WriterParallelEncodingTest {
         assertThatThrownBy(out::buffer)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Output for an in-memory file is not closed; it was discarded");
+    }
+
+    private static int countRows(InMemoryOutputFile file, HardwoodContext context) throws IOException {
+        int count = 0;
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file.buffer()), context);
+             RowReader rows = reader.rowReader()) {
+            while (rows.hasNext()) {
+                rows.next();
+                count++;
+            }
+        }
+        return count;
     }
 
     private static FileSchema idSchema() {
