@@ -16,7 +16,7 @@ logical-type Java representation through typed accessor methods. For the task-or
 [Read Row by Row](../how-to/row-reader.md).
 
 !!! example "Try it yourself"
-    Want to run it or explore the capabilities yourself? The [**Typed Accessors**](https://github.com/hardwood-hq/hardwood-examples/tree/main/typed-accessors) example decodes dates, times, UTC and local timestamps, decimals, UUIDs, intervals, FLOAT16, and JSON/BSON to their natural Java types.
+    The [**Typed Accessors**](https://github.com/hardwood-hq/hardwood-examples/tree/main/typed-accessors) example decodes dates, times, UTC and local timestamps, decimals, UUIDs, intervals, FLOAT16, and JSON/BSON to their natural Java types.
 
 ## Accessor type mapping
 
@@ -52,14 +52,10 @@ not normalized.
 
 ## Physical accessors
 
-`getInt`, `getLong` and `getBinary` read the stored value of any column their physical type
-holds, whatever it is annotated with. `getInt` reads a `DATE`, a `TIME(MILLIS)` and an `INT32`
-`DECIMAL` as well as a bare `INT32`; `getLong` reads an `INT64` `TIMESTAMP`, a `TIME(MICROS)` or
-`TIME(NANOS)` and an `INT64` `DECIMAL`; `getBinary` reads every `BYTE_ARRAY`,
-`FIXED_LEN_BYTE_ARRAY` and `INT96` column, including a `DECIMAL`, a `UUID`, an `INTERVAL`, a
-`FLOAT16`, a `TIMESTAMP` over `FIXED_LEN_BYTE_ARRAY(12)`, a `BSON` and a `GEOMETRY` or `GEOGRAPHY`
-payload. Use them to skip the logical-type
-decode — see [Reading the physical value](../how-to/row-reader.md#reading-the-physical-value).
+`getInt`, `getLong` and `getBinary` read the stored value of any column of their physical type,
+whatever its annotation: `getInt` returns the epoch day of a `DATE`, `getLong` the unscaled value of an `INT64`
+`DECIMAL`, and `getBinary` the 16 bytes of a `UUID`. See
+[Reading the physical value](../how-to/row-reader.md#reading-the-physical-value).
 
 `getValue` on a signed `INT(8)` or `INT(16)` column returns a `Byte` or a `Short`, and on an
 unsigned one the stored `Integer`. A file can store a value outside the range its annotation
@@ -68,30 +64,20 @@ with a `ParquetReadException`, while `getInt` returns it as stored. Filter predi
 
 ## Generic accessors
 
-When the column type is not known ahead of time, the generic accessors return values decoded to
-their logical-type representation:
+When the column type is not known ahead of time, the generic accessors return a value as the Java type in
+the [mapping above](#accessor-type-mapping):
 
-- `RowReader.getValue(name)` / `getValue(index)`: `Integer` / `Long` / `String` / `LocalDate` /
-  `LocalTime` / `Instant` / `BigDecimal` / `UUID` / `PqInterval` / `PqVariant` / `PqFile` / nested
-  `PqStruct` / `PqList` / `PqMap`, with `byte[]` for un-annotated `BYTE_ARRAY` /
-  `FIXED_LEN_BYTE_ARRAY` columns.
-- `PqStruct.getValue(name)`: same decoded mapping for nested struct fields.
-- `PqMap.Entry.getKey()` / `getValue()`: same decoded mapping for map keys and values. A key that
-  is a group (a struct, a `LIST` or a `MAP`) is returned as its `PqStruct` /
-  `PqList` / `PqMap`, as a value is.
-- `PqList.get(index)` / `PqList.values()`: same decoded mapping for list elements.
+- `RowReader.getValue(name)` / `getValue(index)`, and the same on `PqStruct`
+- `PqMap.Entry.getKey()` / `getValue()`
+- `PqList.get(index)` / `PqList.values()`
 
-The generic accessors, `PqList.get` and `PqList.values()` included, return an un-annotated `BYTE_ARRAY` as
-`byte[]`, since it may hold arbitrary binary payloads (Protobuf, WKB, custom encodings); call
-`getString` when the column is known to hold UTF-8 text from an older writer that omitted the
-`STRING` annotation.
+They return an un-annotated `BYTE_ARRAY` as `byte[]`, since it may hold arbitrary bytes. Call `getString`
+when the column is known to hold UTF-8 text from an older writer that omitted the `STRING` annotation.
 
 A parallel `getRawValue` family (`RowReader.getRawValue`, `PqStruct.getRawValue`,
 `PqMap.Entry.getRawKey` / `getRawValue`, `PqList.getRaw` / `rawValues`) returns the boxed physical
-value. Nested groups (struct / list / map / variant) have no distinct raw form and are returned
-through their typed flyweight (`PqStruct` / `PqList` / `PqMap` / `PqVariant`) in both modes. The
-raw form of a `FILE` group is the `PqStruct` of its children, which `getStruct` also returns and
-which reads whatever values they hold.
+value. A nested group has no raw form of its own and is returned as by `getValue`, except a `FILE` group,
+whose raw form is the `PqStruct` of its children, whatever values they hold.
 
 ## Typed accessors on PqList and PqMap.Entry
 
@@ -207,12 +193,9 @@ The bytes a valid value refers to:
 | `uri`, `size` | bytes `[0, size)` of the object at `uri` | `PqFile.external(uri, size)` |
 | `uri`, `offset`, `size` | bytes `[offset, offset + size)` of the object at `uri` | `PqFile.external(uri, offset, size)` |
 
-Every value of a group with no children is invalid. `getFile`, `files()`, `getFileValue()` and the
-generic accessors throw `ParquetReadException` for an invalid value. Hardwood drops the `FILE`
-annotation from a group with a child the table does not list, a child listed twice, or a child of
-another type or repetition, as it drops other annotations a field cannot carry (see
-[Type mismatches](#type-mismatches)). The group then reads as a plain group, and the file's other
-columns read as declared.
+`getFile`, `files()`, `getFileValue()` and the generic accessors throw `ParquetReadException` for an
+invalid value. A group whose children do not match the first table reads as a plain group (see
+[Annotations a column cannot carry](#annotations-a-column-cannot-carry)).
 
 `checksum` holds a token `<algorithm>:<digest>`. For `MD5`, `CRC32`, `CRC32C` and `SHA-256` the
 digest is lowercase hex of 32, 8, 8 and 64 characters; an `ETAG` digest, and the digest of any other
@@ -234,55 +217,32 @@ The group has the three-level `LIST` structure, with a `REQUIRED` element of one
 | `INT32`, `INT64` | none, `INT` or `DECIMAL` |
 | `FIXED_LEN_BYTE_ARRAY` | `FLOAT16` or `DECIMAL` |
 
-Hardwood drops a `FINITE_VECTOR` annotation from a group of another structure or element type, as
-it drops other annotations a field cannot carry (see [Type mismatches](#type-mismatches)). The
-group then reads as a plain list with no declared length where its only child is repeated, and
-`getFileSchema()` reports it with the `LIST` converted type alone; any other group reads as a plain
-group. The file's other columns read as declared. A non-null vector of
+A group of another structure or element type reads as a plain list or group (see
+[Annotations a column cannot carry](#annotations-a-column-cannot-carry)). A non-null vector of
 another number of elements, an empty one included, fails the read with a `ParquetReadException`.
 The format also requires every element to be finite; the reader does not check this, and returns a
 NaN or infinite element as stored.
 
 ## Text columns
 
-`getString` reads a column whose stored bytes are the UTF-8 encoding of a string: a
-`BYTE_ARRAY` annotated `STRING`, `ENUM` or `JSON`, or one carrying no annotation, which older
-writers used for text before the annotation existed. On any other column — a `DECIMAL`, a
-`UUID`, an `INTERVAL`, a `FLOAT16`, a `BSON`, a `GEOMETRY` or `GEOGRAPHY`, an `INT96`, a
-fixed-width `FIXED_LEN_BYTE_ARRAY`, or a column not held as bytes at all — it fails with a
-message naming the column, its type and the accessor of the same kind that reads it, such as
-`getUuid`, `getUuidValue` or `uuids()` for a `UUID` ([Type mismatches](#type-mismatches)).
-
-The same columns are the ones a `String` filter literal applies to; see
-[Query Controls](query-controls.md#binary-columns). The rule holds for every string accessor:
-`getString` on `RowReader` and `PqStruct`, `strings()` on `PqList`, `getStringKey` /
-`getStringValue` on `PqMap.Entry`, and `ColumnReader.getStrings`.
-
-The refusal does not depend on the values: `getString`, `getStringKey` and `getStringValue`
-refuse such a column on a null value too, and `PqList.strings()` and `ColumnReader.getStrings()`
-refuse it once for a whole run of values.
+`getString` reads a `BYTE_ARRAY` annotated `STRING`, `ENUM` or `JSON`, or one carrying no annotation, which
+older writers used for text. On any other column it fails, on a null value too; on a binary column, `getBinary` returns
+the bytes. The same holds for `PqList.strings()`, `getStringKey` / `getStringValue` on `PqMap.Entry` and
+`ColumnReader.getStrings`, and the same columns take a `String` filter literal (see
+[Query Controls](query-controls.md#binary-columns)).
 
 ## Fields that share a name
 
-Parquet allows sibling fields to share a name. Such a name is ambiguous, and every lookup by it
-fails:
-
-- the by-name accessors of `RowReader` and `PqStruct`, for a name that more than one of the row's or
-  the struct's fields has;
-- `FileSchema.getField(name)`, for a name that more than one top-level field has;
-- `FileSchema.getColumn(FieldPath)` and `FileSchema.getColumn(String)`, for a path that more than
-  one column has.
-
-The by-index accessors and `FileSchema.getColumn(int)` reach each of the fields. A projection by
-such a name selects all of them ([Column projection forms](query-controls.md#column-projection-forms)).
+Parquet allows sibling fields to share a name. Every lookup by such a name fails, through the by-name
+accessors as well as `FileSchema.getField(name)` and `FileSchema.getColumn(...)`. The by-index accessors
+and `FileSchema.getColumn(int)` reach each of the fields. A projection by such a name selects all of
+them ([Column projection forms](query-controls.md#column-projection-forms)).
 
 ## Null handling
 
 Primitive accessors (`getInt`, `getLong`, `getFloat`, `getDouble`, `getBoolean`) throw
-`NullPointerException` if the field is null — always check `isNull()` first. Object accessors
-(`getString`, `getBinary`, `getDate`, `getTime`, `getTimestamp`, `getLocalTimestamp`, `getDecimal`,
-`getUuid`, `getInterval`, `getVariant`, `getStruct`, `getList`, `getMap`, `getFile`, `getValue`,
-`getRawValue`) return `null` for null fields.
+`NullPointerException` if the field is null, so check `isNull()` first. Every other accessor returns
+`null` for a null field.
 
 A column annotated with the `UNKNOWN` logical type (e.g. PyArrow's `pa.null()`) holds a null value at
 every row: `column.logicalType()` returns `LogicalType.NullType`, `isNull(name)` is always `true`,
@@ -290,54 +250,31 @@ and the object accessors return `null`.
 
 ## Type mismatches
 
-Requesting the wrong type for a column (e.g. `getInt` on a `LONG` column, `getDate` on a `STRING`
-column) is a programming error, and the call fails with a runtime exception, typically
-`IllegalArgumentException`, whether or not the value is null. Its message usually names the column,
-what it holds and the accessor that reads it. The exception type and message may change between releases
-and should not be relied upon. A `PqVariantObject` getter on a Variant value of another type
-throws `VariantTypeException`.
+Requesting the wrong type for a column, such as `getInt` on an `INT64` column, fails with a runtime
+exception, whether or not the value is null. The exception type and message may change between releases.
+A `PqVariantObject` getter on a Variant value of another type throws `VariantTypeException`.
 
-If the column type isn't known statically, check it up front via
-`reader.getFileSchema().getColumn(name)` and inspect the returned `ColumnSchema`'s `type()` /
-`logicalType()` — see [Inspect File Metadata](../how-to/metadata.md).
+If the column type isn't known statically, inspect `type()` and `logicalType()` of
+`reader.getFileSchema().getColumn(name)`; see [Inspect File Metadata](../how-to/metadata.md).
 
-A column whose annotation its physical type cannot carry is not an error. `FLOAT16` is defined as
-a two-byte payload, so a `FLOAT16` column that declares three bytes is invalid. So are a
-`TIME(MILLIS)` or an `INT(8)` on an `INT64`, and a `DECIMAL(12, 2)` on an `INT32`, which holds at
-most nine digits. The format tells readers to ignore such an annotation rather than reject the
-file, so Hardwood drops it, and drops one it does not recognize at all. The column is then
-reported and read as its physical type.
+`getTimestamp` requires `isAdjustedToUTC = true` and returns `Instant`; `getLocalTimestamp` requires
+`isAdjustedToUTC = false` and returns `LocalDateTime`. `getValue` returns the one the column's flag calls for.
+[Timestamp Semantics](../concepts/timestamps.md) explains the split. `getTime` returns `LocalTime`
+whatever the flag of the `TIME` annotation.
 
-`getFileSchema()` reports no logical type for it, `getValue` returns the physical value, and the
-physical accessors work. A logical accessor fails as it would on any unannotated column of that
-type. Its `min` / `max` statistics prune nothing (see
-[When statistics are ignored](query-controls.md#when-statistics-are-ignored)), and a logical-type
-predicate on the column is rejected at reader creation.
+### Annotations a column cannot carry
 
-The `getTimestamp` / `getLocalTimestamp` pair is split along the column's `isAdjustedToUTC` flag:
-`getTimestamp` requires `isAdjustedToUTC = true` and returns `Instant`; `getLocalTimestamp`
-requires `isAdjustedToUTC = false` and returns `LocalDateTime`. Calling the wrong one for a column
-fails with a message naming the column, its annotation and the accessor that reads it. If the kind isn't known
-statically, branch on `((LogicalType.TimestampType) column.logicalType()).isAdjustedToUTC()` before
-the accessor call, or use the generic `getValue` accessor, which returns `Instant` or
-`LocalDateTime` per the column's flag. For why the pair is split, see
-[Timestamp Semantics](../concepts/timestamps.md).
-
-The TIME logical type also carries an `isAdjustedToUTC` flag, but `LocalTime` has no zone of its
-own, so `getTime` returns `LocalTime` either way and the flag is informational — inspect
-`((LogicalType.TimeType) column.logicalType()).isAdjustedToUTC()` if the distinction matters to
-your application.
+Hardwood drops an annotation that its column cannot carry, such as a `DECIMAL(12, 2)` on an `INT32`, and
+one it does not recognize, as the format asks of readers. The column is then reported and read as its
+physical type: `getFileSchema()` reports no logical type for it, and accessors and predicates behave as on
+an unannotated column of that type. Its `min` / `max` statistics prune nothing (see
+[When statistics are ignored](query-controls.md#when-statistics-are-ignored)).
 
 ## FLOAT16 columns
 
-`getFloat` accepts FLOAT16 columns (`FIXED_LEN_BYTE_ARRAY(2)` annotated with the `FLOAT16` logical
-type) and decodes the 2-byte IEEE 754 half-precision payload to a single-precision `float`. The
-widening is lossless — half-precision NaN, ±Infinity, and signed zero round-trip cleanly, and the
-original NaN bit pattern is preserved (the Parquet spec does not canonicalize NaNs on write). Use
-`Float.isNaN(value)` for NaN checks rather than equality. `PqList.floats()` and
-`ColumnReader.getFloats()` widen a `FLOAT16` the same way, while `getBinary`,
-`ColumnReader.getBinaryValues()` and `ColumnReader.getBinaries()` return its two stored bytes.
-`ColumnReader.getDictionaryIds()` and `getBinaryDictionary()` return `null` for a `FLOAT16` column.
+`getFloat` widens a `FLOAT16` value to `float` without loss, NaN bit patterns included. `PqList.floats()` and
+`ColumnReader.getFloats()` do the same, while `getBinary`, `ColumnReader.getBinaryValues()` and
+`ColumnReader.getBinaries()` return the two stored bytes.
 
 ## Timestamps over FIXED_LEN_BYTE_ARRAY(12)
 
@@ -346,9 +283,9 @@ A `TIMESTAMP` column counts its unit since the Unix epoch, in an `INT64` or in a
 
 | Unit | `INT64` holds | `FIXED_LEN_BYTE_ARRAY(12)` holds |
 |---|---|---|
-| `MILLIS` | about 292 million years either side of 1970 | every `Instant` and `LocalDateTime` |
-| `MICROS` | about 292,000 years either side of 1970 | every `Instant` and `LocalDateTime` |
-| `NANOS` | 1677-09-21T00:12:43.145224192 to 2262-04-11T23:47:16.854775807 | every `Instant` and `LocalDateTime` |
+| `MILLIS` | about 292 million years either side of 1970 | the whole range of `Instant` and `LocalDateTime` |
+| `MICROS` | about 292,000 years either side of 1970 | the whole range of `Instant` and `LocalDateTime` |
+| `NANOS` | 1677-09-21T00:12:43.145224192 to 2262-04-11T23:47:16.854775807 | the whole range of `Instant` and `LocalDateTime` |
 
 `getTimestamp`, `getLocalTimestamp`, `getValue` and the `PqList` / `PqStruct` / `PqMap` flyweights
 read both carriers alike and return the same `Instant` or `LocalDateTime`. `getBinary`,
@@ -386,18 +323,12 @@ caller-side opt-in:
 | `UINT_8`, `UINT_16`, `UINT_32`, `UINT_64` | `getValue` | `Integer` / `Long` (raw two's-complement bit pattern) |
 | `INTERVAL` | `getInterval` | `PqInterval` |
 
-`TIME_*` columns decode to a UTC-normalized `LocalTime` time-of-day and `TIMESTAMP_*` columns to a
-UTC-normalized `Instant`, matching the parquet-format backward-compatibility rule for these
-annotations. Unsigned columns preserve the stored bit pattern — reinterpret with
-`Integer.toUnsignedLong` / `Long.toUnsignedString` for the unsigned magnitude. When a file carries
-both a `converted_type` and a modern `logicalType`, the `logicalType` takes precedence, except where
-the `logicalType` is `UNKNOWN`: then the `converted_type` decides. parquet-java writes `INTERVAL`
-columns in that form, as `converted_type = INTERVAL` beside `logicalType = UNKNOWN`, and they read
-as `INTERVAL`.
+Unsigned columns preserve the stored bit pattern; `Integer.toUnsignedLong` and `Long.toUnsignedString`
+give the unsigned magnitude. When a file carries both annotations, the `logicalType` takes precedence,
+except where it is `UNKNOWN`: then the `converted_type` decides, as for the `INTERVAL` columns parquet-java
+writes.
 
-The legacy MAP encodings, with `MAP_KEY_VALUE` on the outer group or on the inner repeated group in
-place of a `MAP` annotation, read as maps: `getMap` returns a `PqMap` and `GroupNode.isMap()` reports
-`true`, as for the modern annotation.
+The legacy `MAP_KEY_VALUE` annotation reads as `MAP`.
 
 ## Legacy list encodings
 

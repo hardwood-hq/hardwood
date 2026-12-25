@@ -47,15 +47,10 @@ second Java type to split toward (see [Type mismatches](../reference/accessors.m
 
 ## Two physical carriers
 
-The TIMESTAMP annotation is stored in two physical types, which differ in the range they span.
-Both count the same three units, milliseconds, microseconds and nanoseconds,
-since the epoch. An `INT64` spans about 292 million years either side of 1970 in milliseconds and
-292,000 years in microseconds, but only about 585 years in nanoseconds, from 1677 to 2262. A
-`FIXED_LEN_BYTE_ARRAY(12)` holds the count in 96 bits, which spans every `Instant` in any unit.
-
-So the 12-byte carrier matters for a column that needs nanosecond precision beyond 1677 to 2262,
-such as a SQL `TIMESTAMP(9)` covering the years 0001 to 9999. A millisecond or microsecond column
-reaches those years on an `INT64` already.
+A TIMESTAMP is stored in an `INT64` or in a `FIXED_LEN_BYTE_ARRAY(12)`, which differ in the range they
+span. An `INT64` of nanoseconds reaches only from 1677 to 2262, so the 12-byte carrier matters for a column
+that needs nanosecond precision beyond those years, such as a SQL `TIMESTAMP(9)` covering the years 0001
+to 9999. Milliseconds and microseconds reach them on an `INT64` already.
 
 The annotation means the same on both, so an application reads and writes either carrier alike
 (see [Timestamps over FIXED_LEN_BYTE_ARRAY(12)](../reference/accessors.md#timestamps-over-fixed_len_byte_array12)).

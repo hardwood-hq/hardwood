@@ -14,7 +14,7 @@
 Hardwood reads the [Parquet geospatial metadata layer](https://parquet.apache.org/docs/file-format/types/geospatial/) (GEOMETRY / GEOGRAPHY logical types and per-chunk `GeospatialStatistics`) and offers a bounding-box filter predicate that pushes spatial selectivity down to the row group level. Hardwood does not decode WKB payloads itself. The snippets below decode WKB with the [JTS Topology Suite](https://locationtech.github.io/jts/); any WKB decoder works.
 
 !!! example "Try it yourself"
-    Want to run it or explore the capabilities yourself? The [**Geospatial**](https://github.com/hardwood-hq/hardwood-examples/tree/main/geospatial) example reads a GEOMETRY column, pushes a bounding-box filter down to the row-group level, and decodes WKB points with JTS.
+    The [**Geospatial**](https://github.com/hardwood-hq/hardwood-examples/tree/main/geospatial) example reads a GEOMETRY column, pushes a bounding-box filter down to the row-group level, and decodes WKB points with JTS.
 
 To use JTS in the examples below, add the `jts-core` dependency:
 

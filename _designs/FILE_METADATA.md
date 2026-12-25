@@ -13,7 +13,7 @@ Related documents:
 - [VALUE_DECODE.md](VALUE_DECODE.md): the page limit, the codec expansion bound and the working-set limit a page's decode is held to
 - [TESTING.md](../TESTING.md#fuzzing): the fuzz targets that look for inputs these bounds miss
 - [THREADING.md](THREADING.md): the threads a footer read and a footer load run on
-- [docs/content/how-to/metadata.md](../docs/content/how-to/metadata.md), [docs/content/reference/error-handling.md](../docs/content/reference/error-handling.md) and [docs/content/concepts/parquet-layout.md](../docs/content/concepts/parquet-layout.md): the user-facing pages
+- [docs/content/how-to/metadata.md](../docs/content/how-to/metadata.md), [docs/content/how-to/reuse-footers.md](../docs/content/how-to/reuse-footers.md), [docs/content/reference/error-handling.md](../docs/content/reference/error-handling.md) and [docs/content/concepts/parquet-layout.md](../docs/content/concepts/parquet-layout.md): the user-facing pages
 
 ## Footer read
 
