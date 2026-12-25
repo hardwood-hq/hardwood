@@ -63,7 +63,7 @@ AvroRowReader reader = AvroReaders.buildRowReader(fileReader)
     .build();
 ```
 
-A projected record's fields, and a projected struct's, follow the order the projection names them in, as a `RowReader`'s fields do (see [Index order](../reference/query-controls.md#index-order)), so `GenericRecord.get(int)` takes that position.
+A projected record's fields, and a projected struct's, follow the order the projection names them in, as a `RowReader`'s fields do (see [Index order](../reference/query-controls.md#index-order)), so `GenericRecord.get(int)` takes that position. A map projected to its keys (`m.key_value.key`) has the Avro value type `null`, as a map whose `key_value` group carries no value does.
 
 Values are stored in Avro's standard representations: timestamps as `Long` (millis, micros or nanos since epoch; a nanosecond timestamp is a plain `long` with no Avro logical type), dates as `Integer` (days since epoch), decimals over `INT32`, `INT64` or `BYTE_ARRAY` as `ByteBuffer`, decimals over `FIXED_LEN_BYTE_ARRAY` as `GenericData.Fixed`, binary data as `ByteBuffer`, and ENUM values as `String`. A `TIMESTAMP` over `FIXED_LEN_BYTE_ARRAY(12)` has no Avro counterpart and is a `fixed` of its 12 stored bytes, as an `INT96` is. parquet-java's `AvroReadSupport` reads the same representations, except that it reads decimals over `INT32` and `INT64` as `Integer` and `Long`, and reads an `INT96` as a 12-byte `fixed` only when `parquet.avro.readInt96AsFixed` is set.
 

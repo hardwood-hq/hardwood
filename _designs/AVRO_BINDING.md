@@ -69,7 +69,7 @@ Values keep Avro's raw representation: temporal values are the stored number, an
 | Group with neither annotation nor converted type | `record`, one field per retained child |
 | `LIST` group | `array` of the element schema; the element follows the format's backward-compatibility rules (`GroupNode.getListElement`, see [NESTED_DECODE.md](NESTED_DECODE.md#legacy-list-element-rules)) |
 | `MAP` group | `map` of the value schema; the key must convert to `STRING` |
-| `MAP` group whose `key_value` has no value field | `map` of `null` |
+| `MAP` group whose `key_value` has no value field, or whose value the projection leaves out | `map` of `null` |
 | `VARIANT` group, shredded or not | `record { metadata: bytes, value: bytes }` named after the group, carrying the canonical Variant bytes; `typed_value` does not appear |
 | `OPTIONAL` field, list element or map value | `[null, T]`, or bare `null` when `T` is `null` (Avro unions reject duplicate branches) |
 | `REQUIRED` | `T` |
@@ -85,7 +85,7 @@ A `VARIANT` group of a specification version other than `1` converts like any ot
 
 **Map keys.** An Avro map fixes its keys as strings, and materialization reads each key through `PqMap.Entry.getStringKey`. A map whose key is not a `BYTE_ARRAY` annotated `STRING`, `ENUM` or `JSON` is rejected, naming the map's path and the key type. A `UUID` key converts to an Avro string but is rejected too: `getStringKey` refuses a key that is not text (`LogicalAccessorKind.requireText`), so the map would fail on its first row instead of at `build()`. The check covers the projected schema only, so a file with such a map reads through a projection that excludes it.
 
-**Projection.** With a projection, a record retains only the children that contain a projected leaf, recursively through structs, list elements and map values, in the order the projection names them (the order a `RowReader` indexes them; see [ROW_READER.md](ROW_READER.md#index-space)). A map's key is always retained.
+**Projection.** With a projection, a record retains only the children that contain a projected leaf, recursively through structs, list elements and map values, in the order the projection names them (the order a `RowReader` indexes them; see [ROW_READER.md](ROW_READER.md#index-space)). A map's key is always retained; a map whose value the projection leaves out becomes a `map` of `null`, whose values materialization fills without reading them, since the row reader refuses every value accessor of such a map (`MapProjection.valueLeftOut`).
 
 **Rejections.** Every conversion rejection surfaces from `build()` and follows [EXCEPTION_MODEL.md](EXCEPTION_MODEL.md); unlike the core readers' messages, a conversion message names the column or group path but not the file.
 
@@ -118,7 +118,7 @@ The decision is recorded in a tree of `AvroPlanNode`, one node per value positio
 | `MAP` | map accessor | `java.util.Map` with `String` keys |
 | `NULL` | none | a non-null value is an invariant failure |
 
-Children are positional. A `STRUCT` node has one child per field of its record, at the field's Avro position; a `LIST` node has the element plan (`listElement()`); a `MAP` node has the value plan (`mapValue()`), a `NULL` leaf for a key-only map. Every other node, a `VARIANT` node included, is a leaf.
+Children are positional. A `STRUCT` node has one child per field of its record, at the field's Avro position; a `LIST` node has the element plan (`listElement()`); a `MAP` node has the value plan (`mapValue()`), a `NULL` leaf for a map without a value field or one whose value the projection leaves out. Every other node, a `VARIANT` node included, is a leaf.
 
 **Invariants.**
 

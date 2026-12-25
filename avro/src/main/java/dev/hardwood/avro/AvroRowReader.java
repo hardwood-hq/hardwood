@@ -24,6 +24,7 @@ import org.apache.avro.generic.GenericRecord;
 import dev.hardwood.avro.internal.AvroPlanNode;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.row.FileAwareRowReader;
+import dev.hardwood.internal.reader.row.MapProjection;
 import dev.hardwood.internal.variant.PqVariantImpl;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.row.PqList;
@@ -261,9 +262,11 @@ public class AvroRowReader implements Closeable {
 
     private Map<String, Object> materializeMap(PqMap pqMap, AvroPlanNode value) {
         Map<String, Object> result = new HashMap<>(pqMap.size());
+        // the projection kept the keys only, and the plan reads the value as null
+        boolean valueLeftOut = MapProjection.valueLeftOut(pqMap);
         for (PqMap.Entry entry : pqMap.getEntries()) {
             String key = entry.getStringKey();
-            if (entry.isValueNull()) {
+            if (valueLeftOut || entry.isValueNull()) {
                 result.put(key, null);
                 continue;
             }

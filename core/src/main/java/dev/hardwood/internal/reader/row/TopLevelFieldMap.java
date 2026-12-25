@@ -128,7 +128,8 @@ final class TopLevelFieldMap {
         /// @param keyDesc        pre-built descriptor for a group key, null for a primitive one
         /// @param valueDesc      pre-built descriptor for struct/list/map values, null for primitives
         /// @param valueReads     the object accessors a primitive value answers
-        ///                       ([LogicalAccessorKind#objectReads]), `0` for a group value or none
+        ///                       ([LogicalAccessorKind#objectReads]), `0` for a group value, for none,
+        ///                       and for one the projection left out
         /// @param path           dotted path of the map
         record MapOf(SchemaNode.GroupNode schema, SchemaNode keySchema, SchemaNode valueSchema,
                      int keyProjCol, int valueProjCol, int layer,
@@ -529,8 +530,9 @@ final class TopLevelFieldMap {
 
         int layer = keyProjCol < 0 ? -1
                 : layerOf(keyProjCol, LayerKind.REPEATED, mapGroup.maxDefinitionLevel(), layers, projectedSchema);
+        // A value the projection left out answers no accessor, so each refuses it ahead of its null test
         return new FieldDesc.MapOf(mapGroup, keyNode, valueNode, keyProjCol, valueProjCol, layer, keyDesc, valueDesc,
-                objectReadsOf(valueNode), path);
+                valueProjCol < 0 ? 0 : objectReadsOf(valueNode), path);
     }
 
     private static FieldDesc buildDescForChild(SchemaNode node, String path, NestedLevelComputer.Layers[] layers,

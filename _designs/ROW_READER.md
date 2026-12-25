@@ -87,6 +87,7 @@ The user-facing contract is in [accessors.md](../docs/content/reference/accessor
 | Misuse | Raises | Where |
 |---|---|---|
 | Name outside the projection, or a name several fields share | `IllegalArgumentException` | Name map lookup, `RowMistakes` |
+| Value accessor of a map whose value the projection left out (a map projected to its keys) | `IllegalArgumentException`, worded as a name outside the projection; a map without a value column reads every value as null instead | `PqMapImpl.valueNotInProjection`, `RowMistakes` |
 | Index at or past `getFieldCount()`, a list's or a map's size | `IndexOutOfBoundsException` (the array access's own `ArrayIndexOutOfBoundsException` on the row's typed accessors) | Bounds test, `RowMistakes` |
 | Accessor with no current row: before the first `next()`, or once `hasNext()` has loaded another batch or returned `false` | `IllegalStateException` from the primitive, list, map, Variant and `FILE` accessors; `ArrayIndexOutOfBoundsException` from `isNull` and the accessors that go through it | Row index test, `RowMistakes`; the validity read's bounds check |
 | Primitive accessor on a null value | `NullPointerException` naming the field, list element, map key or map value | Validity test, `RowMistakes` |

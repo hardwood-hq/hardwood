@@ -76,6 +76,21 @@ class ConvertCommandTest implements ConvertCommandContract {
         return Cli.file("/convert_fidelity_test.parquet");
     }
 
+    /// A map projected to its keys converts as the array of its keys: the projection read no value.
+    @Test
+    void convertsAMapProjectedToItsKeysAsItsKeys() {
+        Cli.Result json = Cli.launch("convert", "-f", Cli.file("/map_struct_value_test.parquet"), "--format", "json",
+                "-c", "people.key_value.key");
+
+        assertThat(json.exitCode()).isZero();
+        assertThat(json.output()).isEqualTo("""
+                [
+                  {"people":["employee1", "employee2"]},
+                  {"people":["manager"]},
+                  {"people":[]}
+                ]""");
+    }
+
     /// A `FILE` group converts as its stored fields: CSV flattens them into one column per child,
     /// and JSON writes an object of them.
     @Test

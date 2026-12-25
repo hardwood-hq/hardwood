@@ -1709,6 +1709,29 @@ class AvroRowReaderTest {
     }
 
     @Test
+    void readMapKeyProjection() throws Exception {
+        // map_struct_value_test.parquet, projected to people.key_value.key: the map holds its keys
+        // only, so its Avro value type is null, as a map without a value column's is.
+        try (ParquetFileReader fileReader = ParquetFileReader.open(
+                InputFile.of(TEST_RESOURCES.resolve("map_struct_value_test.parquet")));
+             AvroRowReader reader = AvroReaders.buildRowReader(fileReader)
+                     .projection(ColumnProjection.columns("people.key_value.key")).build()) {
+
+            Schema peopleMap = reader.getSchema().getField("people").schema().getTypes().stream()
+                    .filter(s -> s.getType() == Schema.Type.MAP)
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(peopleMap.getValueType().getType()).isEqualTo(Schema.Type.NULL);
+
+            List<GenericRecord> records = readAll(reader);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> people = (Map<String, Object>) records.get(0).get("people");
+            assertThat(people).containsOnlyKeys("employee1", "employee2");
+            assertThat(people).containsValues((Object) null);
+        }
+    }
+
+    @Test
     void readVariantSubFieldProjection() throws Exception {
         // variant_shredded_test.parquet: var is a shredded Variant
         // {metadata, value, typed_value:int64}; row 0 holds INT64(42) whose

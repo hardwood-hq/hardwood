@@ -12,10 +12,12 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.internal.schema.ProjectedSchema;
+import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.FilterPredicate;
@@ -28,6 +30,7 @@ import dev.hardwood.row.PqVariant;
 import dev.hardwood.row.VariantType;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ParquetFileWriter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -439,7 +442,7 @@ public class ColumnProjectionTest {
         // case: the key is structurally mandatory, but the value is not, so
         // container completion must force-include the key and nothing more — a
         // key-only key_value group is a valid map (the value column stays
-        // unprojected and reads back as absent).
+        // unprojected, and its value accessors fail as not in projection).
         Path parquetFile = Paths.get("src/test/resources/map_struct_value_test.parquet");
 
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(parquetFile))) {
@@ -469,6 +472,70 @@ public class ColumnProjectionTest {
                 }
                 assertThat(keys).containsExactly("employee1", "employee2", "manager");
             }
+
+            // The value the projection left out is not read as null: its accessors fail as a struct
+            // child left out does
+            try (RowReader rows = reader.buildRowReader()
+                    .projection(ColumnProjection.columns("people.key_value.key")).build()) {
+                rows.next();
+                PqMap.Entry entry = rows.getMap("people").getEntries().get(0);
+                String notInProjection = "[map_struct_value_test.parquet] Field 'people.key_value.value' not in projection";
+                assertThatThrownBy(entry::getStructValue)
+                        .isExactlyInstanceOf(IllegalArgumentException.class)
+                        .hasMessage(notInProjection);
+                assertThatThrownBy(entry::getValue)
+                        .isExactlyInstanceOf(IllegalArgumentException.class)
+                        .hasMessage(notInProjection);
+                assertThatThrownBy(entry::isValueNull)
+                        .isExactlyInstanceOf(IllegalArgumentException.class)
+                        .hasMessage(notInProjection);
+            }
+        }
+    }
+
+    /// A map of leaf values projected to its keys: every value accessor fails as a struct child left
+    /// out of the projection does, where it read the values the file holds as null, and the keys
+    /// still read.
+    @Test
+    void mapValueLeftOutOfTheProjectionFailsAsNotInProjection() throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .map("m", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
+                        v -> v.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
+                .struct("s", RepetitionType.OPTIONAL, s -> s.map("m", RepetitionType.OPTIONAL,
+                        k -> k.primitive(LogicalType.string()),
+                        v -> v.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL)))
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
+            writer.rowWriter().writeRow(row -> row.setMap("m", m -> m.addStringKey("k").setLongValue(7))
+                    .setStruct("s", s -> s.setMap("m", m -> m.addStringKey("n").setLongValue(8))));
+        }
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()));
+             RowReader rows = reader.buildRowReader()
+                     .projection(ColumnProjection.columns("m.key_value.key", "s.m.key_value.key")).build()) {
+            rows.next();
+            PqMap map = rows.getMap("m");
+            PqMap.Entry entry = map.getEntries().get(0);
+            assertThat(entry.getStringKey()).isEqualTo("k");
+            assertThat(map.containsKey("k")).isTrue();
+
+            String notInProjection = "[<memory>] Field 'm.key_value.value' not in projection";
+            for (ThrowingCallable call : List.<ThrowingCallable>of(entry::getLongValue, entry::getIntValue,
+                    entry::getFloatValue, entry::getStringValue, entry::getDecimalValue, entry::getStructValue,
+                    entry::getValue, entry::getRawValue, entry::isValueNull, () -> map.getValue("k"),
+                    () -> map.getRawValue("k"))) {
+                assertThatThrownBy(call)
+                        .isExactlyInstanceOf(IllegalArgumentException.class)
+                        .hasMessage(notInProjection);
+            }
+            assertThat(map.toString()).isEqualTo("{k}");
+
+            PqMap nested = rows.getStruct("s").getMap("m");
+            assertThat(nested.getEntries().get(0).getStringKey()).isEqualTo("n");
+            assertThatThrownBy(() -> nested.getValue("n"))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("[<memory>] Field 's.m.key_value.value' not in projection");
         }
     }
 
