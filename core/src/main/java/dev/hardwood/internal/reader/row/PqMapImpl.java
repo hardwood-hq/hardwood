@@ -430,28 +430,16 @@ final class PqMapImpl implements PqMap {
     /// The group `desc` describes, the key or the value of entry `entryIdx`, `null` when `desc`
     /// is `null` for a primitive.
     private Object groupAt(TopLevelFieldMap.FieldDesc desc, int entryIdx, boolean decode) {
-        return switch (desc) {
-            case TopLevelFieldMap.FieldDesc.Struct structDesc -> decode && structDesc.schema().isFile()
-                    ? fileAt(structDesc, entryIdx)
-                    : structAt(structDesc, entryIdx);
-            case TopLevelFieldMap.FieldDesc.ListOf listDesc -> PqListImpl.createGenericList(batch, listDesc, entryIdx);
-            case TopLevelFieldMap.FieldDesc.MapOf innerMapDesc -> PqMapImpl.create(batch, innerMapDesc, entryIdx);
-            case TopLevelFieldMap.FieldDesc.Variant variantDesc -> variantAt(variantDesc, entryIdx);
-            case TopLevelFieldMap.FieldDesc.Primitive primitive -> null;
-            case null -> null;
-        };
+        return desc == null || desc instanceof TopLevelFieldMap.FieldDesc.Primitive ? null
+                : batch.groupValue(desc, entryIdx, decode, null);
     }
 
     private PqStructImpl structValueAt(int valueIdx) {
         if (!(mapDesc.valueDesc() instanceof TopLevelFieldMap.FieldDesc.Struct structDesc)) {
             return absentValue("a struct");
         }
-        return structAt(structDesc, valueIdx);
-    }
-
-    /// The struct `structDesc` describes at entry `entryIdx`, or `null` when it is null.
-    private PqStructImpl structAt(TopLevelFieldMap.FieldDesc.Struct structDesc, int entryIdx) {
-        return batch.isNull(structDesc, entryIdx) ? null : new PqStructImpl(batch, structDesc, entryIdx);
+        // read here rather than through HeldBatch.struct, which costs a struct-valued map loop a call level
+        return batch.isNull(structDesc, valueIdx) ? null : new PqStructImpl(batch, structDesc, valueIdx);
     }
 
     private boolean isFileValued() {
@@ -462,12 +450,7 @@ final class PqMapImpl implements PqMap {
         if (!(mapDesc.valueDesc() instanceof TopLevelFieldMap.FieldDesc.Struct desc) || !desc.schema().isFile()) {
             return absentValue("a file");
         }
-        return fileAt(desc, valueIdx);
-    }
-
-    private PqFile fileAt(TopLevelFieldMap.FieldDesc.Struct desc, int entryIdx) {
-        PqStructImpl group = structAt(desc, entryIdx);
-        return group == null ? null : FileValues.read(group, desc, batch);
+        return batch.file(desc, valueIdx);
     }
 
     private PqList listValueAt(int valueIdx) {
@@ -491,21 +474,7 @@ final class PqMapImpl implements PqMap {
         if (!(vDesc instanceof TopLevelFieldMap.FieldDesc.Variant variantDesc)) {
             return absentValue("a variant");
         }
-        return variantAt(variantDesc, valueIdx);
-    }
-
-    private PqVariant variantAt(TopLevelFieldMap.FieldDesc.Variant variantDesc, int valueIdx) {
-        if (variantDesc.root().typed() != null) {
-            // No fixture exercises a shredded variant in a map yet (hardwood#467), so such a
-            // read is refused rather than returned untested; the unshredded path below is read.
-            throw new UnsupportedOperationException(
-                    "Shredded Variant inside a map value is not yet supported");
-        }
-        if (batch.isLeafNull(variantDesc.metadataCol(), valueIdx)) {
-            return null;
-        }
-        // unshredded, so no reassembler is needed
-        return VariantValues.read(variantDesc, batch, valueIdx, null, batch.fileName);
+        return batch.variant(variantDesc, valueIdx, null);
     }
 
     private boolean isValueNullAt(int valueIdx) {

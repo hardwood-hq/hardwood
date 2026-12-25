@@ -201,8 +201,8 @@ public interface PqList {
     /// View the elements as a [List] of [PqVariant] values.
     ///
     /// Only unshredded variants are supported in repeated contexts today;
-    /// iterating a list of shredded variants throws
-    /// [UnsupportedOperationException] on first access.
+    /// reading a non-null element of a list of shredded variants throws
+    /// [UnsupportedOperationException].
     List<PqVariant> variants();
 
     /// View the elements as a [List] of [PqFile] references, for a list whose element is a

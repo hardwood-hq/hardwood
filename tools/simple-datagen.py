@@ -3757,6 +3757,32 @@ print("\nGenerated variant_in_repeated_test.parquet:")
 print("  - 2 rows covering top-level Variant, Map<String, Variant>, List<Variant>")
 print("  - All unshredded; payloads: BOOLEAN_TRUE, INT32(7), short string 'hi'")
 
+# The same contexts holding a shredded Variant (typed_value: int64), which a read
+# refuses (#467): a list element, a map value and a struct field of a list
+# element, each present in entry 0 and null in entry 1.
+_shredded_variant = pa.struct([
+    pa.field('metadata', pa.binary(), False),
+    pa.field('value', pa.binary(), True),
+    pa.field('typed_value', pa.int64(), True),
+])
+_shredded_42 = {'metadata': _empty_metadata, 'value': None, 'typed_value': 42}
+shredded_variant_in_repeated_table = pa.table({
+    'id': pa.array([1], type=pa.int32()),
+    'var_list': pa.array([[_shredded_42, None]], type=pa.list_(_shredded_variant)),
+    'var_map': pa.array([[('a', _shredded_42), ('b', None)]], type=pa.map_(pa.string(), _shredded_variant)),
+    'struct_list': pa.array([[{'v': _shredded_42}, {'v': None}]],
+                            type=pa.list_(pa.struct([pa.field('v', _shredded_variant, True)]))),
+})
+shredded_variant_in_repeated_path = 'core/src/test/resources/shredded_variant_in_repeated_test.parquet'
+pq.write_table(shredded_variant_in_repeated_table, shredded_variant_in_repeated_path,
+               compression='NONE', use_dictionary=False, data_page_version='1.0')
+for _path in (['var_list', 'list', 'element'], ['var_map', 'key_value', 'value'],
+              ['struct_list', 'list', 'element', 'v']):
+    annotate_group_at_path_as_variant(shredded_variant_in_repeated_path, _path)
+
+print("\nGenerated shredded_variant_in_repeated_test.parquet:")
+print("  - 1 row: a shredded Variant as list element, map value and struct field of a list element; present, then null")
+
 # ============================================================================
 # Variant logical type — identity versus ordinary {metadata, value} records
 # ============================================================================
