@@ -16,15 +16,20 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.Validity;
+import dev.hardwood.internal.compression.Compressor;
 import dev.hardwood.internal.compression.CompressorFactory;
+import dev.hardwood.internal.compression.UncompressedCompressor;
 import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.internal.thrift.FileMetaDataWriter;
 import dev.hardwood.internal.thrift.ThriftCompactWriter;
@@ -144,13 +149,13 @@ class RowGroupBufferStoreCapacityTest {
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
                 .build();
         // 300 distinct values, each three times: a dictionary would win on size, but its body is
-        // 2,400 bytes, past a store capacity of 1,000.
+        // 2,400 bytes, more than the codec takes.
         long[] values = new long[900];
         for (int i = 0; i < values.length; i++) {
             values[i] = i % 300;
         }
 
-        Buffered buffered = new Buffered(schema, DEFAULT_TARGET_ROWS, 1000);
+        Buffered buffered = new Buffered(schema, DEFAULT_TARGET_ROWS, 10_000, new LimitedCompressor(1000));
         buffered.append(Map.of(), new LongArrayColumnSource(values));
 
         assertThat(buffered.readLongs()).isEqualTo(values);
@@ -181,6 +186,98 @@ class RowGroupBufferStoreCapacityTest {
     }
 
     @Test
+    void recordLargerThanTheCodecTakesIsRejected() throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .list("v", RepetitionType.REQUIRED, el -> el.primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
+                .build();
+        // The first record fits a page; the second's 200 values are 1,600 bytes on their own, which
+        // the stores could take.
+        int[] offsets = { 0, 1, 201 };
+
+        Buffered buffered = new Buffered(schema, DEFAULT_TARGET_ROWS, 10_000, new LimitedCompressor(1000));
+        assertThatThrownBy(() -> buffered.append(Map.of("v", offsets), new LongArrayColumnSource(new long[201])))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("A record is too large for a data page: its values for column 'v.list.element'"
+                        + " take up to 1789 bytes encoded, more than a page compressed with UNCOMPRESSED can hold");
+        assertThat(buffered.rowCounts()).containsExactly(1L);
+    }
+
+    @Test
+    void nullElementsOfARecordAreNotChargedAsValues() throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .list("v", RepetitionType.REQUIRED, el -> el.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))
+                .build();
+        // 1,000 elements of which 100 are present: 800 bytes of values, and 8,000 were none null.
+        boolean[] nulls = new boolean[1000];
+        for (int i = 0; i < nulls.length; i++) {
+            nulls[i] = i % 10 != 0;
+        }
+
+        Buffered buffered = new Buffered(schema, DEFAULT_TARGET_ROWS, 10_000, new LimitedCompressor(2000));
+        buffered.append(Map.of("v", new int[]{ 0, 1000 }), new LongArrayColumnSource(new long[1000]),
+                Validity.ofNulls(nulls));
+        buffered.flush();
+
+        assertThat(buffered.rowCounts()).containsExactly(1L);
+    }
+
+    /// Columns whose pages take the most beyond their values.
+    enum CostlyPage {
+        EMPTY_INNER_LISTS, FIXED_LENGTH_DELTA_BYTE_ARRAY, RANDOM_DELTA_BINARY_PACKED
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void recordsPageTakesNoMoreThanTheCodecWasAskedFor(CostlyPage page) throws Exception {
+        Random random = new Random(2294);
+        int count = 20_000;
+        int[] offsets = { 0, count };
+        LimitedCompressor compressor = new LimitedCompressor(Integer.MAX_VALUE);
+        switch (page) {
+            case EMPTY_INNER_LISTS -> {
+                FileSchema schema = FileSchema.builder("schema")
+                        .list("v", RepetitionType.REQUIRED, el -> el.list(RepetitionType.REQUIRED,
+                                inner -> inner.primitive(PhysicalType.INT64, RepetitionType.REQUIRED)))
+                        .build();
+                int[] inner = new int[count + 1];
+                for (int i = 0; i < count; i++) {
+                    inner[i + 1] = inner[i] + (random.nextInt(10) == 0 ? 1 : 0);
+                }
+                new Buffered(schema, compressor, ColumnEncoding.PLAIN).appendAndFlush(
+                        Map.of("v", offsets, "v.list.element", inner), new LongArrayColumnSource(new long[inner[count]]));
+            }
+            case FIXED_LENGTH_DELTA_BYTE_ARRAY -> {
+                byte[][] values = new byte[count][16];
+                for (int i = 0; i < count; i++) {
+                    if (i % 128 == 1) {
+                        values[i] = values[i - 1].clone();
+                        values[i][15]++;
+                    }
+                    else {
+                        random.nextBytes(values[i]);
+                    }
+                }
+                new Buffered(listOf(PhysicalType.FIXED_LEN_BYTE_ARRAY), compressor, ColumnEncoding.DELTA_BYTE_ARRAY)
+                        .appendAndFlush(Map.of("v", offsets), new BinaryArrayColumnSource(values));
+            }
+            case RANDOM_DELTA_BINARY_PACKED -> new Buffered(listOf(PhysicalType.INT64), compressor,
+                    ColumnEncoding.DELTA_BINARY_PACKED)
+                    .appendAndFlush(Map.of("v", offsets), new LongArrayColumnSource(random.longs(count).toArray()));        }
+
+        assertThat(compressor.longestBody).isPositive().isLessThanOrEqualTo(compressor.longestAsked);
+    }
+
+    private static FileSchema listOf(PhysicalType type) {
+        return FileSchema.builder("schema")
+                .list("v", RepetitionType.REQUIRED, el -> el.primitive(type, RepetitionType.REQUIRED, column -> {
+                    if (type == PhysicalType.FIXED_LEN_BYTE_ARRAY) {
+                        column.typeLength(16);
+                    }
+                }))
+                .build();
+    }
+
+    @Test
     void flushThatLeavesRecordsBufferedFailsTheAppend() throws Exception {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
@@ -197,6 +294,31 @@ class RowGroupBufferStoreCapacityTest {
         assertThatThrownBy(() -> buffered.buffer.append(buffered.shredder, sources, null, keepsRecords))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("A row group flush left 10 records buffered");
+    }
+
+    /// Stands for a codec that takes at most `limit` bytes; the real ones stop near 2 GB. Records
+    /// the longest body it was asked about and the longest it was given.
+    private static final class LimitedCompressor extends UncompressedCompressor {
+
+        private final int limit;
+        private long longestAsked;
+        private long longestBody;
+
+        LimitedCompressor(int limit) {
+            this.limit = limit;
+        }
+
+        @Override
+        public boolean accepts(long length) {
+            longestAsked = Math.max(longestAsked, length);
+            return length <= limit;
+        }
+
+        @Override
+        public byte[] compress(byte[] data, int offset, int length) {
+            longestBody = Math.max(longestBody, length);
+            return super.compress(data, offset, length);
+        }
     }
 
     private static byte[][] distinctValues(int count, int length) {
@@ -222,13 +344,29 @@ class RowGroupBufferStoreCapacityTest {
         private final List<RowGroup> rowGroups = new ArrayList<>();
 
         Buffered(FileSchema schema, long targetRows, int storeCapacity) throws IOException {
+            this(schema, targetRows, storeCapacity,
+                    new CompressorFactory().getCompressor(CompressionCodec.UNCOMPRESSED));
+        }
+
+        Buffered(FileSchema schema, long targetRows, int storeCapacity, Compressor compressor) throws IOException {
+            this(schema, targetRows, storeCapacity, compressor, CompressionCodec.UNCOMPRESSED, ColumnEncoding.AUTO);
+        }
+
+        /// Hands every page to `compressor`, which only a codec other than `UNCOMPRESSED` does; the
+        /// file is not meant to be read.
+        Buffered(FileSchema schema, Compressor compressor, ColumnEncoding encoding) throws IOException {
+            this(schema, DEFAULT_TARGET_ROWS, RowGroupBuffer.MAX_STORE_CAPACITY, compressor, CompressionCodec.GZIP,
+                    encoding);
+        }
+
+        private Buffered(FileSchema schema, long targetRows, int storeCapacity, Compressor compressor,
+                         CompressionCodec codec, ColumnEncoding encoding) throws IOException {
             this.schema = schema;
             this.shredder = new RecordShredder(schema);
             ColumnEncoding[] encodings = new ColumnEncoding[schema.getColumnCount()];
-            Arrays.fill(encodings, ColumnEncoding.AUTO);
+            Arrays.fill(encodings, encoding);
             this.buffer = new RowGroupBuffer(schema, 1 << 20, WriterConfig.DEFAULT_PAGE_TARGET_ROWS, LARGE_TARGET_BYTES, targetRows, encodings, 64,
-                    new CompressorFactory().getCompressor(CompressionCodec.UNCOMPRESSED),
-                    CompressionCodec.UNCOMPRESSED, DataPageVersion.V1, new double[schema.getColumnCount()], null,
+                    compressor, codec, DataPageVersion.V1, new double[schema.getColumnCount()], null,
                     storeCapacity);
             out.create();
             out.write(ByteBuffer.wrap(MAGIC));
@@ -236,8 +374,17 @@ class RowGroupBufferStoreCapacityTest {
 
         /// Appends one batch of a single-column schema, whose repeated layers take `listOffsets`.
         void append(Map<String, int[]> listOffsets, ColumnSource source) throws IOException {
+            append(listOffsets, source, null);
+        }
+
+        void appendAndFlush(Map<String, int[]> listOffsets, ColumnSource source) throws IOException {
+            append(listOffsets, source);
+            flush();
+        }
+
+        void append(Map<String, int[]> listOffsets, ColumnSource source, Validity validity) throws IOException {
             ColumnSource[] sources = { source };
-            shredder.bind(sources, new Validity[1], Map.of(), Map.of(), listOffsets, Set.of());
+            shredder.bind(sources, new Validity[]{ validity }, Map.of(), Map.of(), listOffsets, Set.of());
             buffer.append(shredder, sources, null, this::flush);
         }
 

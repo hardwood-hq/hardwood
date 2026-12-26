@@ -159,8 +159,8 @@ public final class RowGroupBuffer {
     /// @param parallel appends each slice's columns in parallel, or `null` to append them on the
     ///        calling thread alone
     /// @param flush writes out and resets the row group each time it is cut
-    /// @throws IllegalArgumentException if a record is more than an empty row group's stores can
-    ///         take
+    /// @throws IllegalArgumentException if a record is more than an empty row group's stores or a
+    ///         page can take
     public void append(RecordShredder shredder, ColumnSource[] sources, ParallelAppend parallel, Flush flush)
             throws IOException {
         int rows = shredder.recordCount();
@@ -233,7 +233,7 @@ public final class RowGroupBuffer {
     /// The largest slice of `[from, from + count)`, halving down from `count`, that this row group
     /// can take without passing `room` — or one record, which goes in whatever it costs, a record
     /// not being divisible across row groups. `0` where not even one more record can go in without
-    /// overflowing one of a column chunk's stores, which closes the row group whatever `room`
+    /// overflowing one of a column chunk's stores or a page, which closes the row group whatever `room`
     /// says.
     ///
     /// The bound is what a slice can cost rather than what it will, so this is a floor on how much
@@ -245,8 +245,8 @@ public final class RowGroupBuffer {
     /// bound in the worst case, and to one wherever a whole slice fits — which is every slice of a
     /// row group but its last few.
     ///
-    /// @throws IllegalArgumentException if the row group is empty and its stores still cannot
-    ///         take the record at `from`, which no row group can then hold
+    /// @throws IllegalArgumentException if the row group is empty and still cannot take the record
+    ///         at `from`, which no row group can then hold
     private int sliceThatFits(RecordShredder shredder, ColumnSource[] sources, int from, int count,
                               long room) {
         for (int slice = count; slice > 0; slice >>= 1) {
@@ -262,12 +262,12 @@ public final class RowGroupBuffer {
     }
 
     /// The most appending `[from, from + count)` can add across every column, or
-    /// [ColumnChunkBuffer#EXCEEDS_STORES] where some column's stores cannot take it.
+    /// [ColumnChunkBuffer#EXCEEDS_STORES] where some column cannot take it.
     private long maxRetainedBytesFor(RecordShredder shredder, ColumnSource[] sources, int from,
                                      int count) {
         long bytes = 0;
         for (int c = 0; c < columns.length; c++) {
-            long column = maxRetainedBytesFor(shredder, sources, c, from, count);
+            long column = columns[c].maxRetainedBytesFor(shredder, sources[c], c, from, count);
             if (column == ColumnChunkBuffer.EXCEEDS_STORES) {
                 return ColumnChunkBuffer.EXCEEDS_STORES;
             }
@@ -276,30 +276,21 @@ public final class RowGroupBuffer {
         return bytes;
     }
 
-    private long maxRetainedBytesFor(RecordShredder shredder, ColumnSource[] sources, int column,
-                                     int from, int count) {
-        long leaves = shredder.leafRange(column, from, count);
-        return columns[column].maxRetainedBytesFor(sources[column], count,
-                (int) (leaves >>> Integer.SIZE), (int) leaves, shredder.phantomLayers(column));
-    }
-
     /// Reports the record at `from` as one that no row group can hold, naming the first column
-    /// whose stores cannot take it.
+    /// that cannot take it.
     private IllegalArgumentException recordTooLarge(RecordShredder shredder, ColumnSource[] sources,
                                                     int from) {
         for (int c = 0; c < columns.length; c++) {
-            if (maxRetainedBytesFor(shredder, sources, c, from, 1) == ColumnChunkBuffer.EXCEEDS_STORES) {
-                long leaves = shredder.leafRange(c, from, 1);
-                return columns[c].recordTooLarge(schema.getColumn(c), sources[c],
-                        (int) (leaves >>> Integer.SIZE), (int) leaves, shredder.phantomLayers(c));
+            if (columns[c].maxRetainedBytesFor(shredder, sources[c], c, from, 1) == ColumnChunkBuffer.EXCEEDS_STORES) {
+                return columns[c].recordTooLarge(shredder, schema.getColumn(c), sources[c], c, from);
             }
         }
         throw new IllegalStateException("No column's stores reject record " + from);
     }
 
     /// The most any of a column chunk's `int`-indexed stores may hold: entries in a level store,
-    /// values or offsets in a value store, indices in the index store, bytes in a binary column's
-    /// packed content, and bytes in a dictionary page body. Below the JVM's array-length ceiling.
+    /// values or offsets in a value store, indices in the index store, and bytes in a binary column's
+    /// packed content. Below the JVM's array-length ceiling.
     ///
     /// A structural cap on a row group, as [#MAX_ROWS] is: [#append] cuts the row group before
     /// the next record could take any chunk's store past it, whatever the byte target says, so a

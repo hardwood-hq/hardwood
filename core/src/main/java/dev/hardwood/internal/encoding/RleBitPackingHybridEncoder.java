@@ -298,8 +298,9 @@ public final class RleBitPackingHybridEncoder {
     }
 
     private void ensureCapacity(int extra) {
-        if (length + extra > buffer.length) {
-            buffer = Arrays.copyOf(buffer, Math.max(length + extra, buffer.length * 2));
+        int needed = Math.addExact(length, extra);
+        if (needed > buffer.length) {
+            buffer = Arrays.copyOf(buffer, ByteArrayBuilder.grownLength(buffer.length, needed));
         }
     }
 }

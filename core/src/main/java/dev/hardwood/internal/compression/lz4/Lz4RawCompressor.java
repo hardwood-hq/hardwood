@@ -10,6 +10,7 @@ package dev.hardwood.internal.compression.lz4;
 import java.util.Arrays;
 
 import dev.hardwood.internal.compression.Compressor;
+import dev.hardwood.internal.thrift.PageLimit;
 import net.jpountz.lz4.LZ4Compressor;
 import net.jpountz.lz4.LZ4Factory;
 
@@ -41,6 +42,20 @@ public class Lz4RawCompressor implements Compressor {
         byte[] output = new byte[compressor.maxCompressedLength(length)];
         int written = compressor.compress(data, offset, length, output, 0, output.length);
         return Arrays.copyOf(output, written);
+    }
+
+    @Override
+    public boolean accepts(long length) {
+        if (!Compressor.super.accepts(length)) {
+            return false;
+        }
+        try {
+            return compressor.maxCompressedLength((int) length) <= PageLimit.MAX_WRITTEN_PAGE_BYTES;
+        }
+        catch (IllegalArgumentException e) {
+            // How the library says that the input is longer than an LZ4 block may be.
+            return false;
+        }
     }
 
     @Override

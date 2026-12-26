@@ -34,6 +34,18 @@ public final class DeltaByteArrayEncoder implements ValueEncoder {
         return Encoding.DELTA_BYTE_ARRAY;
     }
 
+    /// A `FIXED_LEN_BYTE_ARRAY` value takes its bytes and an entry in each of the two length
+    /// streams. A length is at most the type's, so a delta less the least of its block spans at
+    /// most twice that; one bit more covers the block headers.
+    @Override
+    public long maxValueBits(long plainValueBits) {
+        if (plainValueBits < 0) {
+            return plainValueBits;
+        }
+        int lengthBits = Long.SIZE - Long.numberOfLeadingZeros(plainValueBits / Byte.SIZE);
+        return plainValueBits + 2L * (lengthBits + 2);
+    }
+
     @Override
     public void encodeByteArrays(byte[] data, int[] offsets, int from, int count, ByteArrayBuilder out) {
         encode(data, offsets, from, count, out);

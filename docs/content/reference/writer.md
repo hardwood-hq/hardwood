@@ -128,6 +128,8 @@ WriterConfig config = WriterConfig.builder()
 
 A page, and a row group, is cut at whichever of its two targets is reached first. A row group passes a target by no more than one record; targets far above the defaults are capped by the most a page or column chunk can hold.
 
+A record is never split across pages, so what one record holds in one column must fit a page: just under 2 GiB, about 1.84 GB with `SNAPPY` and 2.11 GB with `LZ4_RAW`. A larger record fails the write with an `IllegalArgumentException` naming the column. The size is the most the values can take without a dictionary, levels included, so a list of 4-byte values is refused from about 15% below the limit, and one of narrower values earlier.
+
 Options that take a column name it by its **dotted leaf path** as the schema spells it, synthetic segments included: `readings.list.element`, not `readings`. A path matching no leaf column fails when the writer is created.
 
 ## Sorted Rows

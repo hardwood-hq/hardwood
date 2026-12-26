@@ -273,6 +273,6 @@ final class DataPageWriter {
         long pageBytes = (long) headerBytes.length + pageLength;
         locations.add(new PageLocation(firstPageOffset + storedBytes, Math.toIntExact(pageBytes), shape.firstRow()));
         storedBytes += pageBytes;
-        uncompressedBytes += headerBytes.length + uncompressedLength;
+        uncompressedBytes += (long) headerBytes.length + uncompressedLength;
     }
 }

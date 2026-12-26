@@ -11,6 +11,7 @@ import java.util.Arrays;
 
 import com.github.luben.zstd.Zstd;
 
+import dev.hardwood.internal.thrift.PageLimit;
 import dev.hardwood.writer.ParquetWriteException;
 
 /// [Compressor] for the ZSTD codec, the inverse of [ZstdDecompressor]. Compresses at zstd's
@@ -47,6 +48,11 @@ public class ZstdCompressor implements Compressor {
                     "ZSTD compression failed: " + Zstd.getErrorName(written));
         }
         return Arrays.copyOf(output, Math.toIntExact(written));
+    }
+
+    @Override
+    public boolean accepts(long length) {
+        return Compressor.super.accepts(length) && Zstd.compressBound(length) <= PageLimit.MAX_WRITTEN_PAGE_BYTES;
     }
 
     @Override

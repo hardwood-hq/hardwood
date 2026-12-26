@@ -438,9 +438,6 @@ public final class RecordShredder {
         return recordCount;
     }
 
-    /// Shreds records `[from, from + count)` of column `columnIndex`, pushing each level
-    /// entry into `sink`. Records must be shredded in order, since the column's value window
-    /// advances monotonically across calls.
     /// The leaf slots records `[from, from + count)` reach in one column, packed as
     /// `leafFrom << 32 | leafCount`.
     ///
@@ -460,19 +457,27 @@ public final class RecordShredder {
         return ((long) slotFrom << Integer.SIZE) | Integer.toUnsignedLong(slotTo - slotFrom);
     }
 
-    /// How many entries beyond its leaf slots one record can add to a column: one for every layer
-    /// that can stand in for absent content — a null struct, a null list, an empty list — each of
-    /// which emits an entry carrying no value.
-    public int phantomLayers(int columnIndex) {
-        int phantoms = 0;
+    /// The most entries records `[from, from + count)` can add to a column: one for each leaf slot,
+    /// and one for each instance of a list or map on its path, which emits an entry carrying no
+    /// value where it is null or empty. A null struct adds none of its own: it stands in for the
+    /// leaf slot or the list at its position.
+    public long maxEntries(int columnIndex, int from, int count) {
+        long lists = 0;
+        int slotFrom = from;
+        int slotTo = from + count;
         for (Layer layer : layers[columnIndex]) {
-            if (layer.kind() == Layer.Kind.REPEATED || layer.nullable()) {
-                phantoms++;
+            if (layer.kind() == Layer.Kind.REPEATED) {
+                lists += slotTo - slotFrom;
+                slotFrom = layer.offsets[slotFrom];
+                slotTo = layer.offsets[slotTo];
             }
         }
-        return phantoms;
+        return lists + slotTo - slotFrom;
     }
 
+    /// Shreds records `[from, from + count)` of column `columnIndex`, pushing each level
+    /// entry into `sink`. A `sink` that reads the values has to be given the records in order,
+    /// since the column's value window advances monotonically across calls.
     public void shred(int columnIndex, int from, int count, LevelSink sink) {
         Ctx ctx = new Ctx(columnIndex, layers[columnIndex], maxDef[columnIndex], sink);
         int end = from + count;

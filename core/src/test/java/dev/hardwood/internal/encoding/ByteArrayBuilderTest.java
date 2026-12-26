@@ -96,6 +96,11 @@ class ByteArrayBuilderTest {
     }
 
     @Test
+    void anArrayPastOneGibibyteGrowsToTheLongestAtOnce() {
+        assertThat(ByteArrayBuilder.grownLength(1 << 30, (1 << 30) + 1)).isEqualTo(ByteArrayBuilder.MAX_CAPACITY);
+    }
+
+    @Test
     void reserveOfNothingIsANoOp() {
         ByteArrayBuilder builder = new ByteArrayBuilder();
         builder.write(3);
