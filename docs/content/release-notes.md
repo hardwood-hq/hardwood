@@ -36,6 +36,7 @@ Highlights of this release:
 - Buffers that `InputFile.readRange` returns for S3 objects and files read over HTTP can be read-only; writing to one throws `ReadOnlyBufferException` ([#2308](https://github.com/hardwood-hq/hardwood/issues/2308))
 - `S3InputFile.length()` throws `IllegalStateException` after `close()` with `RangeBacking.SPARSE_TEMPFILE`, as `readRange` does ([#2308](https://github.com/hardwood-hq/hardwood/issues/2308))
 - `ParquetFileWriter.abort()` throws `IllegalStateException` inside a batch or record filler, as `close()` does, and the output is still discarded; it left threads running that nothing stopped ([#2303](https://github.com/hardwood-hq/hardwood/issues/2303))
+- `ParquetFileWriter` refuses a record whose values in one column could take more than a page of its codec can hold, also where a dictionary would have made them fit; see [Writer Options](reference/writer.md#writer-options) ([#2294](https://github.com/hardwood-hq/hardwood/issues/2294))
 
 **Bug fixes:**
 
@@ -65,6 +66,8 @@ Highlights of this release:
 - `ParquetFileWriter.create()` and `close()` throw their own failure where discarding the output throws an unchecked exception, which is suppressed on it ([#2303](https://github.com/hardwood-hq/hardwood/issues/2303))
 - A deeply nested column with millions of small pages is written, without the pages' level histograms, instead of failing with a `NegativeArraySizeException` ([#2294](https://github.com/hardwood-hq/hardwood/issues/2294))
 - The `dev.hardwood.RecordFilter` JFR event of a reader closed on another thread while it reads holds the counts of every batch returned, where they could be wrong or incomplete, and a `hasNext()` or `nextBatch()` the close overtakes always fails, where it could return one more batch ([#2310](https://github.com/hardwood-hq/hardwood/issues/2310))
+- Writing a value of almost 2 GiB no longer produces a file that cannot be opened ([#2275](https://github.com/hardwood-hq/hardwood/issues/2275))
+- A column whose dictionary is too large for the codec is written without one, where closing the writer failed and the file was lost ([#2294](https://github.com/hardwood-hq/hardwood/issues/2294))
 
 ## 1.1
 

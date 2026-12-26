@@ -44,6 +44,20 @@ public class Lz4RawCompressor implements Compressor {
     }
 
     @Override
+    public boolean accepts(long length) {
+        if (!Compressor.super.accepts(length)) {
+            return false;
+        }
+        try {
+            return compressor.maxCompressedLength((int) length) <= MAX_PAGE_BODY_BYTES;
+        }
+        catch (IllegalArgumentException e) {
+            // How the library says that the input is longer than an LZ4 block may be.
+            return false;
+        }
+    }
+
+    @Override
     public String getName() {
         return "LZ4_RAW";
     }

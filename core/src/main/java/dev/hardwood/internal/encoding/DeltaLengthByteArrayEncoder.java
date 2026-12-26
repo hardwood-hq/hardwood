@@ -34,6 +34,11 @@ public final class DeltaLengthByteArrayEncoder implements ValueEncoder {
     }
 
     @Override
+    public long pageOverheadBits() {
+        return DeltaBinaryPackedEncoder.LENGTH_STREAM_OVERHEAD_BITS;
+    }
+
+    @Override
     public void encodeByteArrays(byte[] data, int[] offsets, int from, int count, ByteArrayBuilder out) {
         int[] lengths = new int[count];
         for (int i = 0; i < count; i++) {

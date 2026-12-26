@@ -15,6 +15,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.internal.TestDecodeBuffers;
@@ -110,6 +111,18 @@ class CompressorFactoryTest {
     void namesItsCodec(CompressionCodec codec) {
         assertThat(compressors.getCompressor(codec).getName()).as("%s compressor name", codec)
                 .isEqualTo(codec.name());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+            "SNAPPY,       1840000000, 1841000000",
+            "LZ4_RAW,      2113000000, 2114000000",
+            "ZSTD,         2139000000, 2140000000",
+            "UNCOMPRESSED, 2147483000, 2147483639"
+    })
+    void acceptsBodiesUpToWhatTheCodecTakes(CompressionCodec codec, long accepted, long refused) {
+        assertThat(compressors.getCompressor(codec).accepts(accepted)).as("%s accepts %d", codec, accepted).isTrue();
+        assertThat(compressors.getCompressor(codec).accepts(refused)).as("%s accepts %d", codec, refused).isFalse();
     }
 
     @Test

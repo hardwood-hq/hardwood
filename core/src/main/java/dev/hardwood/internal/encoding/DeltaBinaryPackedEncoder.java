@@ -51,6 +51,11 @@ public final class DeltaBinaryPackedEncoder implements ValueEncoder {
 
     static final int VALUES_PER_MINIBLOCK = BLOCK_SIZE / MINIBLOCK_COUNT;
 
+    /// The most bits a stream of `int` lengths takes beyond its values: its header, and the header
+    /// of its last block and the values that pad it, at up to 32 bits each.
+    static final long LENGTH_STREAM_OVERHEAD_BITS = (2 + 1 + 2 * Uleb128.MAX_BYTES) * Byte.SIZE
+            + (Uleb128.MAX_BYTES + MINIBLOCK_COUNT) * Byte.SIZE + (VALUES_PER_MINIBLOCK - 1) * Integer.SIZE;
+
     /// A block's deltas, then their residues above its minimum.
     private final long[] deltas = new long[BLOCK_SIZE];
     private final byte[] varint = new byte[Uleb128.MAX_BYTES];

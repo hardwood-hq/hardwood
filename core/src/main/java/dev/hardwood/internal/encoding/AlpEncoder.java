@@ -501,7 +501,7 @@ public final class AlpEncoder implements ValueEncoder {
 
     private void ensureCapacity(int bytes) {
         if (page.length - pos < bytes) {
-            page = Arrays.copyOf(page, Math.max(page.length * 2, pos + bytes));
+            page = Arrays.copyOf(page, ByteArrayBuilder.grownLength(page.length, Math.addExact(pos, bytes)));
         }
     }
 }

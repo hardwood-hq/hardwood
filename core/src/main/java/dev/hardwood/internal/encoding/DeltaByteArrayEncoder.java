@@ -34,6 +34,26 @@ public final class DeltaByteArrayEncoder implements ValueEncoder {
         return Encoding.DELTA_BYTE_ARRAY;
     }
 
+    /// A `FIXED_LEN_BYTE_ARRAY` value takes its bytes and an entry in each of the two length
+    /// streams. A length is at most the type's, so a delta less the least of its block spans at
+    /// most twice that; one bit more covers the block headers.
+    @Override
+    public long maxValueBits(long plainValueBits) {
+        if (plainValueBits < 0) {
+            return plainValueBits;
+        }
+        int lengthBits = Long.SIZE - Long.numberOfLeadingZeros(plainValueBits / Byte.SIZE);
+        return plainValueBits + 2L * (lengthBits + 2);
+    }
+
+    /// That of the two length streams, and as much again for the blocks whose lengths take more than
+    /// the 4 bytes a `BYTE_ARRAY` value is charged for both: only values of megabytes make them that
+    /// wide, so a page has few.
+    @Override
+    public long pageOverheadBits() {
+        return 4 * DeltaBinaryPackedEncoder.LENGTH_STREAM_OVERHEAD_BITS;
+    }
+
     @Override
     public void encodeByteArrays(byte[] data, int[] offsets, int from, int count, ByteArrayBuilder out) {
         encode(data, offsets, from, count, out);
