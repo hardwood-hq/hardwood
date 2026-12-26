@@ -34,18 +34,15 @@ import org.opentest4j.TestAbortedException;
 
 /// Runs the tests of a class annotated with [ForkedJvm] in a child JVM ([ForkedJvmMain]), once for
 /// the class at its first test, and reports the child's outcome for each test in the launching JVM.
-/// A test that a child which exited abnormally did not reach runs in a child of its own, so that
-/// one test's crash fails no other; after a child that timed out it fails instead, so that a hang
-/// costs one timeout. After the class's tests, a failure of the class's container in the child
+/// A test that the class's child did not reach before it exited abnormally runs in a child of its
+/// own, so that one test's crash fails no other; one it did not reach before it timed out fails
+/// instead. After the class's tests, a failure of the class's container in the child
 /// fails the class. In the child, where [#CHILD_PROPERTY] is set, every invocation proceeds.
 public final class ForkedJvmExtension implements InvocationInterceptor, AfterAllCallback {
 
     static final String CHILD_PROPERTY = "hardwood.forkedJvm.child";
 
     private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace.create(ForkedJvmExtension.class);
-    /// the store's key, with the class name, of a class's child that timed out running one of its
-    /// tests on its own, whose outcome each test not yet reached takes instead of another child
-    private static final String TIMED_OUT_KEY = "timed out: ";
     private static final List<String> INHERITED_PREFIXES = List.of("--add-modules=", "--add-opens=",
             "--add-exports=", "--add-reads=", "--enable-native-access=", "-D");
 
@@ -137,20 +134,10 @@ public final class ForkedJvmExtension implements InvocationInterceptor, AfterAll
             throw new ExtensionConfigurationException("@ForkedJvm does not run nested test classes: " + testClass.getName());
         }
         String uniqueId = context.getUniqueId();
-        ExtensionContext.Store store = context.getRoot().getStore(NAMESPACE);
-        ChildRun run = store.computeIfAbsent(testClass, c -> run(c, "class:" + c.getName()), ChildRun.class);
+        ChildRun run = context.getRoot().getStore(NAMESPACE)
+                .computeIfAbsent(testClass, c -> run(c, "class:" + c.getName()), ChildRun.class);
         if (!run.reached(uniqueId)) {
-            String timedOutKey = TIMED_OUT_KEY + testClass.getName();
-            ChildRun timedOut = store.get(timedOutKey, ChildRun.class);
-            if (timedOut != null) {
-                run = timedOut;
-            }
-            else {
-                run = run(testClass, "uid:" + uniqueId);
-                if (run.timedOut) {
-                    store.put(timedOutKey, run);
-                }
-            }
+            run = run(testClass, "uid:" + uniqueId);
         }
         run.report(uniqueId);
     }

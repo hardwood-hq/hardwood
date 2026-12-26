@@ -7,13 +7,14 @@
  */
 package dev.hardwood.forked;
 
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.platform.commons.JUnitException;
@@ -95,33 +96,20 @@ class ForkedJvmExtensionTest {
     /// The tests the child did not reach fail rather than run in children of their own, where
     /// they would pass.
     @Test
-    void timeoutFailsEachUnreachedTest() {
-        Map<String, TestExecutionResult> results = run(TimeoutFixture.class);
+    void timeoutFailsEachUnreachedTest(@TempDir Path directory) {
+        Map<String, TestExecutionResult> results;
+        System.setProperty(TimeoutFixture.HUNG_FILE_PROPERTY, directory.resolve("hung").toString());
+        try {
+            results = run(TimeoutFixture.class);
+        }
+        finally {
+            System.clearProperty(TimeoutFixture.HUNG_FILE_PROPERTY);
+        }
 
         assertOutcome(results.get("passes()"), Status.FAILED, AssertionError.class,
                 "The forked JVM did not exit within 1 seconds before running this test");
         assertOutcome(results.get("passesToo()"), Status.FAILED, AssertionError.class,
                 "The forked JVM did not exit within 1 seconds before running this test");
-    }
-
-    /// A crash, then a timeout of the child the next test ran in: the test after that fails
-    /// without a child of its own, where it would pass. On a machine too slow for the first child
-    /// to crash within the timeout, that child times out instead and nothing is forked again, so
-    /// the test has nothing to check and is skipped.
-    @Test
-    void timeoutAfterACrashFailsEachTestNotYetReached() {
-        Map<String, TestExecutionResult> results = run(TimeoutAfterCrashFixture.class);
-
-        String crashed = "The forked JVM exited with status 3 while running this test";
-        Assumptions.assumeTrue(results.get("[1] invocation = 1").getThrowable()
-                .map(Throwable::getMessage).filter(crashed::equals).isPresent(),
-                "the first child did not crash within the timeout");
-        String notReached = "The forked JVM did not exit within 3 seconds before running this test";
-        assertOutcome(results.get("[1] invocation = 1"), Status.FAILED, AssertionError.class, crashed);
-        assertOutcomeIn(results.get("[2] invocation = 2"), Status.FAILED, AssertionError.class,
-                "The forked JVM did not exit within 3 seconds while running this test", notReached);
-        assertOutcome(results.get("[3] invocation = 3"), Status.FAILED, AssertionError.class, notReached);
-        assertThat(results.get("TimeoutAfterCrashFixture").getStatus()).isEqualTo(Status.SUCCESSFUL);
     }
 
     @Test
@@ -146,16 +134,6 @@ class ForkedJvmExtensionTest {
                 .rootCause()
                 .isInstanceOf(OutOfMemoryError.class)
                 .hasMessage("thrown by the fixture"));
-    }
-
-    /// Asserts the outcome ended with one of `messages`, each in full.
-    private static void assertOutcomeIn(TestExecutionResult result, Status status, Class<? extends Throwable> type,
-                                        String... messages) {
-        assertThat(result.getStatus()).isEqualTo(status);
-        assertThat(result.getThrowable()).hasValueSatisfying(throwable -> {
-            assertThat(throwable).isInstanceOf(type);
-            assertThat(throwable.getMessage()).isIn((Object[]) messages);
-        });
     }
 
     private static void assertOutcome(TestExecutionResult result, Status status, Class<? extends Throwable> type,
