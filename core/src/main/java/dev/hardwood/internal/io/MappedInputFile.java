@@ -27,12 +27,13 @@ import dev.hardwood.reader.ParquetReadException;
 /// [InputFile] backed by a memory-mapped file.
 ///
 /// [#open()] maps every byte of the file and closes the channel it mapped them through. A
-/// [MappedByteBuffer] has `int` offsets, so a file is mapped in windows of at most
+/// file larger than a single buffer gets one mapping where [LargeFileMapping] supports it.
+/// Otherwise a [MappedByteBuffer] has `int` offsets, so a file is mapped in windows of at most
 /// [Integer#MAX_VALUE] bytes that start every [#STRIDE] bytes; one of up to that size has a single
 /// window. A range of up to 1 GB lies within one window wherever it starts, and is a slice of it.
 ///
-/// A longer range that crosses its window's end is mapped on its own, through a channel opened for
-/// it alone ([#mapReopened]).
+/// A longer range that crosses its window's end, or that is too long to slice from the single mapping,
+/// is mapped on its own, through a channel opened for it alone ([#mapReopened]).
 ///
 /// No channel is shared between reads. `FileChannel` is an `InterruptibleChannel`: a thread
 /// interrupted inside a channel operation closes the channel for all its users.
@@ -76,7 +77,7 @@ public class MappedInputFile implements InputFile, HeldBytes {
         try (FileChannel channel = openChannel()) {
             long size = channel.size();
             if (attributes != null || size <= Integer.MAX_VALUE) {
-                publish(new Mapped(mapWindows(channel, size), size, attributes));
+                publish(new Mapped(mapFile(channel, size), size, attributes));
                 return;
             }
         }
@@ -91,13 +92,29 @@ public class MappedInputFile implements InputFile, HeldBytes {
         }
     }
 
-    private MappedByteBuffer[] mapWindows(FileChannel channel, long size) throws IOException {
+    interface Mapping {
+        /// A slice of the range, which lies within the file; `null` if the mapping cannot give it as one buffer.
+        ByteBuffer slice(long offset, int length);
+    }
+
+    private Mapping mapFile(FileChannel channel, long size) throws IOException {
+        if (size > Integer.MAX_VALUE) {
+            Mapping mapping = LargeFileMapping.map(channel, size, name);
+            if (mapping != null) {
+                return mapping;
+            }
+        }
         MappedByteBuffer[] windows = new MappedByteBuffer[windowCount(size)];
         for (int i = 0; i < windows.length; i++) {
             long start = i * STRIDE;
             windows[i] = map(channel, start, Math.min(Integer.MAX_VALUE, size - start));
         }
-        return windows;
+        return (offset, length) -> {
+            int window = Math.toIntExact(Math.min(offset / STRIDE, windows.length - 1));
+            MappedByteBuffer bytes = windows[window];
+            int start = Math.toIntExact(offset - window * STRIDE);
+            return length <= bytes.capacity() - start ? bytes.slice(start, length) : null;
+        };
     }
 
     /// The windows up to the first that reaches the end of a file of `size` bytes.
@@ -113,8 +130,9 @@ public class MappedInputFile implements InputFile, HeldBytes {
         return slice != null ? slice : mapReopened(file, offset, length);
     }
 
-    /// A slice of the window that holds the range; `null` for a range longer than 1 GB that crosses
-    /// its window's end, which [#readRange] maps on its own.
+    /// A slice of the mapping that holds the range; `null` for a range longer than 1 GB that crosses
+    /// its window's end, or one too long to slice from a single mapping, which [#readRange] maps on
+    /// its own.
     @Override
     public ByteBuffer sliceHeld(long offset, int length) {
         return slice(opened(), offset, length);
@@ -122,13 +140,10 @@ public class MappedInputFile implements InputFile, HeldBytes {
 
     private ByteBuffer slice(Mapped file, long offset, int length) {
         ReadRanges.checkBounds(name, offset, length, file.size());
-        int window = Math.toIntExact(Math.min(offset / STRIDE, file.windows().length - 1));
-        MappedByteBuffer bytes = file.windows()[window];
-        int start = Math.toIntExact(offset - window * STRIDE);
-        return length <= bytes.capacity() - start ? bytes.slice(start, length) : null;
+        return file.mapping().slice(offset, length);
     }
 
-    /// Maps a range no window holds through a channel of its own.
+    /// Maps a range [Mapping#slice] gives no buffer for through a channel of its own.
     ///
     /// @throws ParquetReadException if the path no longer holds the content `file` was mapped from
     private ByteBuffer mapReopened(Mapped file, long offset, int length) throws IOException {
@@ -181,7 +196,7 @@ public class MappedInputFile implements InputFile, HeldBytes {
     private synchronized BasicFileAttributes resolveDeferredAttributes() throws IOException {
         Mapped file = opened();
         if (file.attributes() == null) {
-            file = new Mapped(file.windows(), file.size(), readAttributes());
+            file = new Mapped(file.mapping(), file.size(), readAttributes());
             mapped = file;
         }
         return file.attributes();
@@ -247,10 +262,10 @@ public class MappedInputFile implements InputFile, HeldBytes {
 
     /// What an open mapped, published as one.
     ///
-    /// @param windows the windows, each [#STRIDE] past the one before; the last reaches the end of the file
+    /// @param mapping the single mapping or overlapping windows
     /// @param size the file's size in bytes
     /// @param attributes the file's attributes, from which [#identity()] is spelled; `null` for a file of
     ///        one window opened by [#openDeferringIdentity()], until [#identity()] is called
-    private record Mapped(MappedByteBuffer[] windows, long size, BasicFileAttributes attributes) {
+    private record Mapped(Mapping mapping, long size, BasicFileAttributes attributes) {
     }
 }

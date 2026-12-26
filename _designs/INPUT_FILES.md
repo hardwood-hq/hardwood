@@ -77,7 +77,11 @@ Tests: `MultiFileRowReaderTest`, `FileMetadataCacheTest`, `ParentCloseTest`, `Pa
 
 ## Local files: memory mapping
 
-`InputFile.of(Path)` returns a `MappedInputFile` (`dev.hardwood.internal.io`). The reader targets Java 21, so the backend maps through `FileChannel.map` into `MappedByteBuffer`s and does not use the FFM API. A `MappedByteBuffer` is addressed with `int` indices, so `open()` maps the file in windows of at most `Integer.MAX_VALUE` bytes that start every 1 GB, the last one ending with the file, and closes the channel. A file of up to `Integer.MAX_VALUE` bytes has a single window.
+`InputFile.of(Path)` returns a `MappedInputFile` (`dev.hardwood.internal.io`).
+
+On Java 22 and later, the multi-release JAR maps files larger than a single buffer with one read-only `MemorySegment` where the provider supports it. An automatic arena keeps the mapping alive while the file or any returned slice refers to it. A range of up to `Integer.MAX_VALUE - 8` bytes, the longest segment the JDK wraps as a `ByteBuffer`, is a slice of that mapping. A longer one is mapped on its own, under the same identity check as a range no window holds (below). Large files still record the identity at open, including when the caller deferred it.
+
+On Java 21 and providers without segment mapping, the window strategy below applies. Files of at most `Integer.MAX_VALUE` bytes always use one `MappedByteBuffer`.
 
 | | |
 |---|---|
@@ -99,7 +103,7 @@ Nothing unmaps explicitly. Mapped address space and, on Windows, the lock on the
 
 **Cold page cache.** A mapped file counts as in memory: the thread that lists a range slices it in place, and scans and decodes read its pages directly on the context's pool. Where a page is not in the page cache, the first touch faults on the thread making it, a pool thread or, on a context of zero threads, the thread driving the read. The read gives the kernel no read-ahead hint and copies no range of a mapped file. A fault costs the kernel's work of loading the page, CPU time that lands on the faulting thread wherever the load happens, and the disk transfer, which the pool's other threads overlap with their decodes. The read's lock parses no page header of a mapped file, so a page's first touch stalls one thread, not the read ([VALUE_DECODE.md](VALUE_DECODE.md#page-headers)).
 
-Tests: `MappedInputFileLargeFileTest`, `RangeFetchTest`, `JfrEventTest`, `LargeFileReadTest` (parquet-testing-runner; opt-in via `hardwood.largeFileTests`).
+Tests: `MappedInputFileLargeFileTest`, `MappedInputFileJava22IT`, `RangeFetchTest`, `JfrEventTest`, `LargeFileReadTest` (parquet-testing-runner; opt-in via `hardwood.largeFileTests`).
 
 ## In-memory input
 
