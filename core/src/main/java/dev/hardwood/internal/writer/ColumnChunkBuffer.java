@@ -7,7 +7,6 @@
  */
 package dev.hardwood.internal.writer;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -709,28 +708,37 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         return bytes;
     }
 
-    /// The most this chunk can grow by when a record range reaching `leafCount` leaf slots from
-    /// `leafFrom` is appended to it, `records` records carrying at most `phantomLayers` entries
-    /// each beyond those slots.
+    /// The most this chunk can grow by when records `[fromRecord, fromRecord + count)` of its column
+    /// are appended to it.
     ///
     /// An upper bound, not a cost. Every leaf slot is charged a present value and a new
-    /// dictionary entry, and every phantom layer an entry it may not emit, because what a value
+    /// dictionary entry, and every list an entry it may not emit, because what a value
     /// actually retains is only known once its dictionary has been asked about it. The writer
     /// sizes a slice with this and then cuts the row group on what the slice turned out to cost,
     /// so being conservative here shortens the last slices of a row group rather than the row
     /// group itself.
     ///
-    /// [#EXCEEDS_STORES] where the range could take one of the chunk's `int`-indexed stores past
-    /// [#storeCapacity]: the entries it may add, which bound every level, index and value store,
-    /// or the content it would add to a binary column's packed store, counted as though every
-    /// present value of the chunk were stored — which is where a dictionary's values go when the
-    /// chunk gives it up.
-    long maxRetainedBytesFor(ColumnSource source, int records, int leafFrom, int leafCount,
-            int phantomLayers) {
-        long entries = maxEntries(records, leafCount, phantomLayers);
-        long content = values.contentBytesFor(source, leafFrom, leafCount);
-        if (!storesCanTake(entries, content)) {
-            return EXCEEDS_STORES;
+    /// [#EXCEEDS_STORES] where the range could encode to more than the codec takes in one page
+    /// ([#maxPageBytes]), which a single record must fit, or could take one of the chunk's
+    /// `int`-indexed stores past [#storeCapacity]: the entries it may add, which bound every
+    /// level, index and value store, or the content it would add to a binary column's packed
+    /// store, counted as though every present value of the chunk were stored — which is where a
+    /// dictionary's values go when the chunk gives it up.
+    long maxRetainedBytesFor(RecordShredder shredder, ColumnSource source, int columnIndex, int fromRecord,
+                             int count) {
+        long leaves = shredder.leafRange(columnIndex, fromRecord, count);
+        int leafCount = (int) leaves;
+        long entries = shredder.maxEntries(columnIndex, fromRecord, count);
+        long content = values.contentBytesFor(source, (int) (leaves >>> Integer.SIZE), leafCount);
+        if (!canTake(entries, leafCount, content)) {
+            // A slice of several records is halved instead, so only a single one is counted.
+            if (count > 1) {
+                return EXCEEDS_STORES;
+            }
+            RecordCount counted = count(shredder, source, columnIndex, fromRecord);
+            if (!canTake(counted.entries, counted.values, counted.content)) {
+                return EXCEEDS_STORES;
+            }
         }
         long bytes = entries * levelBytesPerEntry;
         long perValue = values.maxRetainedBytesPerValue();
@@ -740,12 +748,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         return bytes + leafCount * BinaryChunkValues.variableValueOverheadBytes() + content;
     }
 
-    /// Stands for a record range that one of the chunk's stores cannot take.
+    /// Stands for a record range that one of the chunk's stores, or a page, cannot take.
     static final long EXCEEDS_STORES = -1;
-
-    private static long maxEntries(int records, int leafCount, int phantomLayers) {
-        return (long) leafCount + (long) records * phantomLayers;
-    }
 
     /// Whether the stores can take `entries` more entries and `content` more bytes of packed
     /// content. Entries are held one below the capacity, since a value store keeps one offset past
@@ -755,13 +759,82 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
                 && values.contentBytes(presentCount) + content <= storeCapacity;
     }
 
-    /// The failure for a single record that this chunk's stores cannot take even when empty, and
-    /// which no row group can therefore hold.
-    IllegalArgumentException recordTooLarge(ColumnSchema column, ColumnSource source, int leafFrom,
-                                            int leafCount, int phantomLayers) {
+    /// The most bytes the body of a page takes that holds `entries` entries with `valueCount`
+    /// values, `content` bytes of packed content among them, in the encoding the chunk writes
+    /// without a dictionary: whether a dictionary will be kept is not known while values arrive,
+    /// and an index stream takes no more than the values where it is.
+    ///
+    /// A run-length encoded stream takes at most a bit per entry more than its bit width: eight
+    /// entries cost a run header and either their packed bits or one value. The value section is
+    /// charged the same for the block headers of the delta encodings.
+    private long maxPageBytes(long entries, int valueCount, long content) {
+        long uniformValueBits = values.uniformValueBits();
+        long valueBits = uniformValueBits == ChunkValues.VARIABLE_VALUE_BITS
+                ? (content + (long) valueCount * Integer.BYTES) * Byte.SIZE
+                : valueCount * valueEncoder.maxValueBits(uniformValueBits);
+        // A byte retained per entry for each level stream, so as many streams.
+        long levelBits = entries * (levelBitsPerEntry + levelBytesPerEntry);
+        return ceilDiv(levelBits + valueBits + valueCount + valueEncoder.pageOverheadBits(), Byte.SIZE)
+                + PAGE_FRAMING_BYTES;
+    }
+
+    /// More than the parts of a page body that do not grow with it take, besides what the encoder
+    /// states ([ValueEncoder#pageOverheadBits]): the length prefixes of the level streams, the index
+    /// bit width and the padding that ends each of these streams.
+    private static final int PAGE_FRAMING_BYTES = 64;
+
+    /// Whether the chunk can take `entries` more entries with `valueCount` values, `content` bytes
+    /// of packed content among them: in its stores, and in one page.
+    private boolean canTake(long entries, int valueCount, long content) {
+        return storesCanTake(entries, content) && compressor.accepts(maxPageBytes(entries, valueCount, content));
+    }
+
+    /// Shreds record `record` to count what it holds, where its offsets give only the most it could:
+    /// a null element takes no value.
+    private RecordCount count(RecordShredder shredder, ColumnSource source, int columnIndex, int record) {
+        RecordCount counted = new RecordCount(values, source);
+        shredder.shred(columnIndex, record, 1, counted);
+        return counted;
+    }
+
+    /// Counts the entries, the present values and their packed content shredded into it.
+    private static final class RecordCount implements RecordShredder.LevelSink {
+
+        private final ChunkValues chunkValues;
+        private final ColumnSource source;
+        private long entries;
+        private int values;
+        private long content;
+
+        RecordCount(ChunkValues chunkValues, ColumnSource source) {
+            this.chunkValues = chunkValues;
+            this.source = source;
+        }
+
+        @Override
+        public void accept(int repetitionLevel, int definitionLevel, int valueIndex) {
+            entries++;
+            if (valueIndex >= 0) {
+                values++;
+                content += chunkValues.contentBytesFor(source, valueIndex, 1);
+            }
+        }
+    }
+
+    /// The failure for a single record that this chunk cannot take even when empty, and which no
+    /// row group can therefore hold: one its stores cannot take, or one that no page can.
+    IllegalArgumentException recordTooLarge(RecordShredder shredder, ColumnSchema column, ColumnSource source,
+                                            int columnIndex, int record) {
+        RecordCount counted = count(shredder, source, columnIndex, record);
+        if (storesCanTake(counted.entries, counted.content)) {
+            return new IllegalArgumentException("A record is too large for a data page: its values for column '"
+                    + column.fieldPath() + "' take up to "
+                    + maxPageBytes(counted.entries, counted.values, counted.content)
+                    + " bytes encoded, more than a page compressed with " + codec + " can hold");
+        }
         return new IllegalArgumentException("A record is too large for a row group: its values for column '"
-                + column.fieldPath() + "' take up to " + maxEntries(1, leafCount, phantomLayers) + " entries and "
-                + values.contentBytesFor(source, leafFrom, leafCount) + " bytes, and a column chunk holds at most "
+                + column.fieldPath() + "' take " + counted.entries + " entries and "
+                + counted.content + " bytes, and a column chunk holds at most "
                 + (storeCapacity - 1) + " entries and " + storeCapacity + " bytes of values");
     }
 
@@ -821,12 +894,10 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         long dictionaryCompressedSize = 0;
         long dictionaryUncompressedSize = 0;
         if (hasDictionary) {
-            byte[] dictionaryPage = buildDictionaryPage();
             dictionaryPageOffset = 0L;
-            dataPageOffset = dictionaryPage.length;
-            dictionaryCompressedSize = dictionaryPage.length;
+            dictionaryCompressedSize = writeDictionaryPage(sink);
+            dataPageOffset = dictionaryCompressedSize;
             dictionaryUncompressedSize = dictionaryPageUncompressedSize;
-            sink.write(dictionaryPage, 0, dictionaryPage.length, false);
         }
         // What a value costs is settled now that the encoding is: an index against the
         // dictionary, or the value itself. Read once for the whole chunk where every value costs
@@ -981,8 +1052,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         if (!dictionaryAlive || values.dictionarySize() == 0) {
             return false;
         }
-        // A dictionary whose page body no store can hold is no option at all.
-        if (values.dictionaryPlainBytes() > storeCapacity) {
+        // A dictionary whose page the codec cannot take is no option at all.
+        if (!compressor.accepts(values.dictionaryPlainBytes())) {
             return false;
         }
         long indexBits = (long) indexCount * LevelEncoder.bitWidth(values.dictionarySize() - 1);
@@ -1187,10 +1258,12 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         return distinct;
     }
 
-    /// Builds the dictionary page: a `DICTIONARY_PAGE` header over the distinct values,
+    /// Writes the dictionary page to `sink`: a `DICTIONARY_PAGE` header, then the distinct values,
     /// `PLAIN`-encoded in index order and compressed with the chunk's codec. Records the page's
     /// uncompressed size (header plus uncompressed body) for the chunk metadata.
-    private byte[] buildDictionaryPage() {
+    ///
+    /// @return the page's size as stored, header included
+    private long writeDictionaryPage(ChunkSink sink) throws IOException {
         ByteArrayBuilder body = new ByteArrayBuilder();
         values.encodeDictionaryBody(body);
         int bodyLength = body.length();
@@ -1204,11 +1277,10 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         PageHeaderWriter.writeDictionaryPageV1(header, values.dictionarySize(), bodyLength, storedLength,
                 (int) crc.getValue(), Encoding.PLAIN);
         byte[] headerBytes = header.toByteArray();
-        dictionaryPageUncompressedSize = headerBytes.length + bodyLength;
-        ByteArrayOutputStream page = new ByteArrayOutputStream();
-        page.writeBytes(headerBytes);
-        page.write(stored, 0, storedLength);
-        return page.toByteArray();
+        dictionaryPageUncompressedSize = (long) headerBytes.length + bodyLength;
+        sink.write(headerBytes, 0, headerBytes.length, false);
+        sink.write(stored, 0, storedLength, false);
+        return (long) headerBytes.length + storedLength;
     }
 
     /// The deduplicated set of encodings the chunk actually uses: `RLE` for the level streams

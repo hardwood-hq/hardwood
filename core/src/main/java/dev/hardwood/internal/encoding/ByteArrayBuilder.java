@@ -117,7 +117,12 @@ public final class ByteArrayBuilder {
             throw new IllegalStateException(
                     "A byte buffer cannot hold more than " + MAX_CAPACITY + " bytes");
         }
-        long doubled = Math.min(2L * buf.length, MAX_CAPACITY);
-        buf = Arrays.copyOf(buf, Math.max(needed, (int) doubled));
+        buf = Arrays.copyOf(buf, grownLength(buf.length, needed));
+    }
+
+    /// The length to grow an array of `length` bytes to so that it holds `needed`: twice as long,
+    /// up to [#MAX_CAPACITY].
+    static int grownLength(int length, int needed) {
+        return Math.max(needed, (int) Math.min(2L * length, MAX_CAPACITY));
     }
 }

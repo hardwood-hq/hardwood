@@ -50,6 +50,11 @@ public class ZstdCompressor implements Compressor {
     }
 
     @Override
+    public boolean accepts(long length) {
+        return Compressor.super.accepts(length) && Zstd.compressBound(length) <= MAX_PAGE_BODY_BYTES;
+    }
+
+    @Override
     public String getName() {
         return "ZSTD";
     }

@@ -89,7 +89,8 @@ public interface ValueEncoder {
     ///
     /// @param plainValueBits what each value takes `PLAIN`-encoded, or a negative number where
     ///        that differs from value to value
-    /// @return `plainValueBits` unless the encoding states a bound of its own, as `ALP` does
+    /// @return `plainValueBits` unless the encoding states a bound of its own, as `ALP` does, and
+    ///        `DELTA_BYTE_ARRAY` for values of a fixed width
     default long maxValueBits(long plainValueBits) {
         return plainValueBits;
     }

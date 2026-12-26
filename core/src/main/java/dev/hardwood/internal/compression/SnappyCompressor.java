@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.util.Arrays;
 
 import org.xerial.snappy.Snappy;
+import org.xerial.snappy.SnappyError;
 
 import dev.hardwood.writer.ParquetWriteException;
 
@@ -33,6 +34,22 @@ public class SnappyCompressor implements Compressor {
             throw new ParquetWriteException("Snappy compression failed", e);
         }
         return Arrays.copyOf(output, written);
+    }
+
+    @Override
+    public boolean accepts(long length) {
+        if (!Compressor.super.accepts(length)) {
+            return false;
+        }
+        try {
+            // Up to 1.1.10.8 the library answers with an overflowed, negative length instead.
+            int maxCompressedLength = Snappy.maxCompressedLength((int) length);
+            return maxCompressedLength > 0 && maxCompressedLength <= MAX_PAGE_BODY_BYTES;
+        }
+        catch (SnappyError e) {
+            // How the library says that no array holds the output.
+            return false;
+        }
     }
 
     @Override
