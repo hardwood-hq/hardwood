@@ -25,7 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 /// method's, fails the class. A test the child was running when it exited, as an
 /// `OutOfMemoryError` makes it, fails with the child's exit status and output; each test it did not
 /// reach then runs in a child JVM of its own. A child still running after [#timeoutSeconds] is
-/// killed: the test it was running and each test not yet reached fail, without another child. A
+/// killed, and each test it was to run and had not finished fails, without another child. A
 /// child that exits abnormally, or times out, after its last test fails the class. A child exits
 /// when the JVM that launched it does.
 ///

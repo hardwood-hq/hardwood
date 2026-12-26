@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// The tests run in a JVM of 256 MiB, whatever heap the JVM running the class has, so that the
 /// buffers that exceed it stay a few tens of MiB.
-@ForkedJvm(jvmArgs = "-Xmx256m")
+@ForkedJvm(jvmArgs = "-Xmx256m", timeoutSeconds = 60)
 class LargeDecodeTaskTest {
 
     private static final int COLUMNS = 8;
