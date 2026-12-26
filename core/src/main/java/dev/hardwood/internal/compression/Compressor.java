@@ -7,6 +7,7 @@
  */
 package dev.hardwood.internal.compression;
 
+import dev.hardwood.internal.thrift.PageLimit;
 import dev.hardwood.writer.ParquetWriteException;
 
 /// Compresses a page body on the write path, the inverse of [Decompressor].
@@ -24,6 +25,16 @@ public interface Compressor {
     /// @return the compressed bytes, in an array whose length is the compressed size
     /// @throws ParquetWriteException if the codec rejects the buffer
     byte[] compress(byte[] data, int offset, int length);
+
+    /// Whether a page body of `length` bytes can be written with this codec, whatever its bytes
+    /// are: the page and its header fit the sizes the format states, and the codec takes an input
+    /// that long. A codec whose library bounds its output has it answer; any other takes what a
+    /// page can hold ([PageLimit#MAX_WRITTEN_PAGE_BYTES]).
+    ///
+    /// @param length the size of the body before compression
+    default boolean accepts(long length) {
+        return length <= PageLimit.MAX_WRITTEN_PAGE_BYTES;
+    }
 
     /// The name of this compressor.
     String getName();

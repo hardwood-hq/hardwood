@@ -193,9 +193,9 @@ A range that fits no window reopens the file by path and compares its identity. 
 
 **Today.** The size of a page, of a dictionary and of a single record are each checked in `int`, in different places, or not at all, and overflow near 2 GiB (#2275, #2294).
 
-**End state.** One limit on what a page may hold, headers and compression overhead included, computed in `long` and checked as values are appended, so that a value that cannot be written is refused before the row group is lost. A dictionary that reaches the limit is given up for `PLAIN`, as one that does not pay off is; its values are not refused.
+**End state.** One rule: no page is larger than its codec takes, which the codec answers, from its library where that states a bound. A record's page size is computed in `long` and checked as records are appended, so that a record that cannot be written is refused by the write call and not when the file is closed. A dictionary past the limit is given up for `PLAIN`, as one that does not pay off is; its values are not refused.
 
-**Removes** the separate checks.
+**Removes** the dictionary's own check against the store capacity, and the array that joined the dictionary page's header and body.
 
 **Documents:** WRITER_ENCODING.md.
 
@@ -223,7 +223,7 @@ A range that fits no window reopens the file by path and compares its identity. 
 | Progress rule | scheduling pass | none measurable; it acts only where nothing is in flight |
 | Chunk outcome | column chunk | none measurable |
 | Mapped windows | range of a file above 2 GB | saves a `map` call per range; adds one per GB at open, and about twice the file's size in address space |
-| Writer size limit | append and page | a comparison; benchmarked, since it can run per value |
+| Writer size limit | slice of records, and chunk | none measurable; some arithmetic and a call to the codec's library per column |
 | Writer tasks | chunk and page | regression possible; #1531's acceptance criteria apply |
 
 Local fixes on or near per-value paths, each benchmarked before merging: #2301 and #2318 (row accessors), #2317 (fixed-size-list fast path), #2319 (shredded Variant arrays), #2274 (writer field setters). #2274 should need only a reordering. #2301 goes with #2262.

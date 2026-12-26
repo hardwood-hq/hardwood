@@ -25,6 +25,11 @@ public final class PageLimit {
     /// `byte` array of that length.
     public static final int MAX_PAGE_BYTES = MAX_ARRAY_LENGTH;
 
+    /// The largest page body the writer writes: short of [#MAX_PAGE_BYTES] by more than a page
+    /// header takes, so that a page stored uncompressed fits, with its header, the `int` in which
+    /// an `OffsetIndex` states its size.
+    public static final int MAX_WRITTEN_PAGE_BYTES = MAX_PAGE_BYTES - 64;
+
     /// The most values a data page may declare to a reader: one fewer than the longest array, as
     /// a binary page's offsets take one entry per value and one more.
     public static final int MAX_PAGE_VALUES = MAX_ARRAY_LENGTH - 1;

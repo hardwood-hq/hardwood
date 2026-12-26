@@ -31,6 +31,7 @@ Highlights of this release:
 - Reading from S3 or over HTTP fails when a server answers a range request with HTTP 206 but no valid `Content-Range` header, which HTTP requires ([#2315](https://github.com/hardwood-hq/hardwood/issues/2315))
 - `InputFile.identity()` of an S3 object or a file read over HTTP is empty when the server's `ETag` is not a quoted entity tag, such as `*` ([#2278](https://github.com/hardwood-hq/hardwood/issues/2278))
 - A local `InputFile` throws `IllegalStateException` when it is used after `close()` without being opened again, where one of up to 2 GB still served reads, and opening it again reads the file's current content ([#1939](https://github.com/hardwood-hq/hardwood/issues/1939))
+- `ParquetFileWriter` refuses a record whose values in one column could take more than a page of its codec can hold, also where a dictionary would have made them fit; see [Writer Options](reference/writer.md#writer-options) ([#2294](https://github.com/hardwood-hq/hardwood/issues/2294))
 
 **Bug fixes:**
 
@@ -43,6 +44,8 @@ Highlights of this release:
 - An `intersects` filter across the antimeridian no longer drops row groups whose bounding box has a `NaN` bound ([#2280](https://github.com/hardwood-hq/hardwood/issues/2280))
 - A filter on a floating-point column no longer drops matching rows where a file records a negative null count ([#2321](https://github.com/hardwood-hq/hardwood/issues/2321))
 - A filter that matches only the statistics of an empty page no longer fails with `invalid interval` ([#2277](https://github.com/hardwood-hq/hardwood/issues/2277))
+- Writing a value of almost 2 GiB no longer produces a file that cannot be opened ([#2275](https://github.com/hardwood-hq/hardwood/issues/2275))
+- A column whose dictionary is too large for the codec is written without one, where closing the writer failed and the file was lost ([#2294](https://github.com/hardwood-hq/hardwood/issues/2294))
 
 ## 1.1
 
