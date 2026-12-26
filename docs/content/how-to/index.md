@@ -17,6 +17,7 @@
 - [**Filter, Project, Limit, and Split**](query-controls.md): predicate pushdown, column projection, row limits, split-aware reading. Apply to both reader types.
 - [**Read Multiple Files as One Dataset**](multi-file.md): `Hardwood.openAll(...)` with cross-file prefetching and a shared thread pool.
 - [**Read into Avro GenericRecords**](avro.md): `AvroRowReader` and schema conversion (`hardwood-avro` module).
+- [**Aggregate on a GPU**](gpu.md): `GpuAggregation` and `GpuScan` on a TornadoVM device (`hardwood-tornadovm` module).
 - [**Read from S3**](s3.md): object-store reading without Hadoop (`hardwood-s3` module).
 - [**Read over HTTP(S)**](http.md): range reads from `http://` and `https://` URLs, presigned URLs included.
 - [**Read with the parquet-java API**](compat.md): drop-in `org.apache.parquet.*` replacement (experimental).

@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+     SPDX-License-Identifier: Apache-2.0
+
+     Copyright The original authors
+
+     Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
+
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>dev.hardwood</groupId>
+    <artifactId>hardwood-performance-testing</artifactId>
+    <version>1.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>hardwood-performance-testing-gpu</artifactId>
+  <name>Hardwood Performance Testing - GPU</name>
+  <description>GPU scans and aggregations through TornadoVM, timed against Hardwood's own readers</description>
+
+  <properties>
+    <!-- TornadoVM's jdk22plus artifacts are Java 22 class files; the TornadoVM test setup below is
+         the hardwood-tornadovm module's, which runs its tests the same way -->
+    <maven.compiler.release>22</maven.compiler.release>
+    <tornadovm.home>${env.TORNADOVM_HOME}</tornadovm.home>
+    <!-- The SDK's argument file template is expanded against a copy of its module directory
+         without the JUnit jars of its own test suite: on the module path they would be bound as
+         service providers next to the JUnit the tests run on. Named as the template names it. -->
+    <TORNADOVM_HOME>${project.build.directory}/tornado-sdk</TORNADOVM_HOME>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>dev.hardwood</groupId>
+      <artifactId>hardwood-tornadovm</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>dev.hardwood</groupId>
+      <artifactId>hardwood-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.beehive-lab</groupId>
+      <artifactId>tornado-api</artifactId>
+      <version>${tornadovm.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.github.luben</groupId>
+      <artifactId>zstd-jni</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.xerial.snappy</groupId>
+      <artifactId>snappy-java</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-clean-plugin</artifactId>
+        <executions>
+          <!-- The copy of the SDK's modules below only adds files, so a build against another SDK
+               would leave two versions of a module on the module path -->
+          <execution>
+            <id>clean-tornado-sdk</id>
+            <phase>process-test-resources</phase>
+            <goals>
+              <goal>clean</goal>
+            </goals>
+            <configuration>
+              <excludeDefaultDirectories>true</excludeDefaultDirectories>
+              <filesets>
+                <fileset>
+                  <directory>${project.build.directory}/tornado-sdk</directory>
+                </fileset>
+              </filesets>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>tornado-argfile</id>
+            <phase>process-test-resources</phase>
+            <goals>
+              <goal>copy-resources</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/tornado</outputDirectory>
+              <resources>
+                <resource>
+                  <directory>${tornadovm.home}</directory>
+                  <includes>
+                    <include>tornado-argfile.template</include>
+                  </includes>
+                  <filtering>true</filtering>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+          <execution>
+            <id>tornado-modules</id>
+            <phase>process-test-resources</phase>
+            <goals>
+              <goal>copy-resources</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/tornado-sdk/share/java/tornado</outputDirectory>
+              <resources>
+                <resource>
+                  <directory>${tornadovm.home}/share/java/tornado</directory>
+                  <excludes>
+                    <exclude>tornado-unittests-*.jar</exclude>
+                    <exclude>junit-*.jar</exclude>
+                    <exclude>opentest4j-*.jar</exclude>
+                    <exclude>open-test-reporting-*.jar</exclude>
+                    <exclude>apiguardian-*.jar</exclude>
+                  </excludes>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- -Xmx20g as the end-to-end benchmarks take; a later -Xmx overrides the shared default's.
+               The tests run on the TornadoVM SDK named by TORNADOVM_HOME: its argument file puts
+               TornadoVM on the module path, so the API jar leaves the class path -->
+          <argLine>${test.argLine} -Xmx20g -XX:MaxDirectMemorySize=16g -Djava.library.path=${tornadovm.home}/lib @${project.build.directory}/tornado/tornado-argfile.template</argLine>
+          <classpathDependencyExcludes>
+            <classpathDependencyExclude>io.github.beehive-lab:tornado-api</classpathDependencyExclude>
+            <classpathDependencyExclude>io.github.beehive-lab:tornado-cudf</classpathDependencyExclude>
+            <classpathDependencyExclude>io.github.beehive-lab:tornado-runtime</classpathDependencyExclude>
+          </classpathDependencyExcludes>
+          <!-- The argument file's module path starts with the working directory: an empty one -->
+          <workingDirectory>${project.build.directory}/tornado-cwd</workingDirectory>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

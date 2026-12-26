@@ -161,6 +161,11 @@ public class MappedInputFile implements InputFile, HeldBytes {
         return name;
     }
 
+    /// The file's path, for a reader that reads the file itself, such as a device's.
+    public Path path() {
+        return path;
+    }
+
     /// The file's size, modification time and file key, as read when it was opened, or when it
     /// is first asked for after [#openDeferringIdentity()]. The modification time carries the
     /// file system's full precision. Where the file system has no file key, the file's absolute
