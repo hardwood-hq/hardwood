@@ -60,7 +60,7 @@ public final class TailedInputFile implements InputFile, HeldBytes {
     ///
     /// @throws IOException if the read fails
     public static InputFile take(InputFile inputFile) throws IOException {
-        if (inputFile instanceof HeldBytes) {
+        if (inputFile instanceof HeldBytes || inputFile.supportsNonBlockingSlices()) {
             return inputFile;
         }
         long length = inputFile.length();

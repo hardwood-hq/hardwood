@@ -355,6 +355,11 @@ final class HeaderScanner {
         if (s.running() || s.ended()) {
             return null;
         }
+        Throwable error = error(s.held());
+        if (error != null) {
+            failed(s, error);
+            return null;
+        }
         if (s.position() >= s.end() || s.valuesRead() >= s.values()) {
             end(s);
             return null;
@@ -364,18 +369,21 @@ final class HeaderScanner {
             return null;
         }
         List<RangeFetch> arrived = new ArrayList<>();
+        Throwable failure = null;
         for (RangeFetch r : s.held()) {
-            if (r.output().failure() != null) {
-                failed(s, r.output().failure());
-                return null;
-            }
             if (!r.output().hasValue()) {
+                failure = r.output().failure();
                 break;
             }
             arrived.add(r);
         }
         long arrivedTo = arrived.isEmpty() ? -1 : arrived.getLast().range().end();
-        if (arrivedTo == s.scannedTo()) {
+        if (arrivedTo <= s.scannedTo()) {
+            if (failure != null) {
+                // the scan has walked every byte before the range that failed
+                failed(s, failure);
+                return null;
+            }
             // nothing new to walk: it waits for the first range it lacks, or fetches the rest
             if (arrived.size() < s.held().size()) {
                 RangeFetch missing = s.held().get(arrived.size());
@@ -398,6 +406,18 @@ final class HeaderScanner {
         long storable = columns.workingSet(s.column()).storableBytes();
         s.start(arrivedTo);
         return new Pending(s, arrived, position, end, held, storable, values);
+    }
+
+    /// The first `Error` a fetch of `ranges` failed with, `null` for none: it is the JVM's and no
+    /// row's ([ReadFailure]), so the scan fails with it wherever its range lies, while any other
+    /// failure waits until the scan reaches its range.
+    private static Throwable error(List<RangeFetch> ranges) {
+        for (RangeFetch r : ranges) {
+            if (r.output().failure() instanceof Error e) {
+                return e;
+            }
+        }
+        return null;
     }
 
     /// A walk of `scan` to run on a job: [#walk]'s arguments.

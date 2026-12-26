@@ -75,3 +75,9 @@ catch (StaleMetadataException e) {
 ```
 
 A `ParsedFooter` holds no file resources, and one instance serves any number of readers on any threads.
+
+## In-memory inputs
+
+`InputFile.of(buffer, identity)` associates an identity with the buffer's remaining bytes. Use the same identity only for identical content. All buffer inputs have the same file name, so include the file and its version in the identity. Keep the bytes unchanged while readers use them.
+
+Override `InputFile.supportsNonBlockingSlices()` to return `true` only if `readRange` can serve every range up to `Integer.MAX_VALUE - 8` bytes as a thread-safe slice without blocking or issuing an I/O request. Hardwood can then skip the initial tail fetch and call `readRange` under its planning lock. Return a constant even before `open()`. A shared mapping qualifies if ranges up to that limit fit, even though accessing the returned bytes may fault in pages. Hardwood schedules longer ranges outside the planning lock. Leave the default if any range within the limit can require reopening the file. You can use this option independently of the buffer identity.

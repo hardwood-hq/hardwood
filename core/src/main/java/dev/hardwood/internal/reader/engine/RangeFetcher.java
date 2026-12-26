@@ -14,6 +14,7 @@ import java.util.List;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.FetchReason;
+import dev.hardwood.internal.io.HeldBytes;
 import dev.hardwood.internal.io.ReadRanges;
 import dev.hardwood.reader.ParquetReadException;
 
@@ -22,6 +23,9 @@ import dev.hardwood.reader.ParquetReadException;
 /// to serve an earlier row; and releases each range once its last reader is done.
 /// Used under the read's lock, except the fetches' work.
 final class RangeFetcher {
+
+    /// MemorySegment.asByteBuffer() rejects longer slices. A custom input may have to remap them.
+    private static final int MAX_SLICE_LENGTH = Integer.MAX_VALUE - 8;
 
     private final JobScheduler scheduler;
 
@@ -42,6 +46,19 @@ final class RangeFetcher {
         if (r.output().ended() || r.fetch() != null) {
             throw new IllegalStateException("The range at offset " + r.range().start() + " (length "
                     + r.range().length() + ") is fetched twice");
+        }
+        // Built-in mappings use HeldBytes and can require a separate mapping for oversized ranges.
+        if (!(file instanceof HeldBytes) && r.range().length() <= MAX_SLICE_LENGTH && file.supportsNonBlockingSlices()) {
+            ByteBuffer slice;
+            try {
+                slice = ReadRanges.read(file, r.range().start(), r.range().length());
+            }
+            catch (Exception e) {
+                r.output().failed(failure(file, r, e));
+                return;
+            }
+            r.output().arrived(slice);
+            return;
         }
         JobScheduler.Job<ByteBuffer> job = new JobScheduler.Job<>(sequence, r.range().length(), JobScheduler.Kind.FETCH,
                 r.charge(), buffers -> {

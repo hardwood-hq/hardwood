@@ -8,6 +8,8 @@
 package dev.hardwood.internal.io;
 
 import java.nio.ByteBuffer;
+import java.util.Objects;
+import java.util.Optional;
 
 import dev.hardwood.InputFile;
 
@@ -20,9 +22,20 @@ import dev.hardwood.InputFile;
 public class ByteBufferInputFile implements InputFile, HeldBytes {
 
     private final ByteBuffer buffer;
+    private final Optional<String> identity;
 
     public ByteBufferInputFile(ByteBuffer buffer) {
-        this.buffer = buffer.slice();
+        this.buffer = Objects.requireNonNull(buffer, "buffer must not be null").slice();
+        this.identity = Optional.empty();
+    }
+
+    public ByteBufferInputFile(ByteBuffer buffer, String identity) {
+        this.buffer = Objects.requireNonNull(buffer, "buffer must not be null").slice();
+        Objects.requireNonNull(identity, "identity must not be null");
+        if (identity.isEmpty()) {
+            throw new IllegalArgumentException("identity must not be empty");
+        }
+        this.identity = Optional.of(identity);
     }
 
     @Override
@@ -40,6 +53,16 @@ public class ByteBufferInputFile implements InputFile, HeldBytes {
     @Override
     public ByteBuffer sliceHeld(long offset, int length) {
         return readRange(offset, length);
+    }
+
+    @Override
+    public boolean supportsNonBlockingSlices() {
+        return true;
+    }
+
+    @Override
+    public Optional<String> identity() {
+        return identity;
     }
 
     @Override
