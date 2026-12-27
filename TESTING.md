@@ -82,15 +82,15 @@ Some tests stay in their Maven phase but are selected by JUnit tag or system pro
 
 ## Small batch capacities
 
-The suites that compare the values a read returns run a second time with the internal system property `hardwood.internal.batchSize`, which replaces the auto batch size of every read that does not set one. At 7 pages span many batches and batches span many pages; at 1, every record start is a batch edge. The `small-batches` profiles of `core` and `parquet-testing-runner` hold these Surefire executions and list the test classes they run:
+The suites that compare the values a read returns run a second time with the internal system property `hardwood.internal.batchSize`, which replaces the auto batch size of every read that does not set one. At 7 pages span many batches and batches span many pages; at 1, every record start is a batch edge. JUnit suites, which run in the default Surefire execution next to the classes they list, set the property for the time they run:
 
-| Module | Capacity | Tests |
-|--------|----------|-------|
-| `core` | 7 | the differential, nested, fixed-size-list, filter, dictionary and multi-file read suites, and `EncodingRoundTripTest`, every encoding over flat, repeated and struct leaves |
-| `core` | 1 | the nested and `V1` subset of them, including `NestedV1MidRecordPagesTest`, whose pages begin inside a record, and `EncodingRoundTripTest` |
-| `parquet-testing-runner` | 7 | `ParquetComparisonTest` and `ParquetColumnComparisonTest` |
+| Module | Capacity | Suites | Tests |
+|--------|----------|--------|-------|
+| `core` | 7 | `SmallBatchDifferentialTest`, `SmallBatchLayoutTest`, `SmallBatchFilterTest` | the differential, nested, fixed-size-list, filter, dictionary and multi-file read suites, and `EncodingRoundTripTest`, every encoding over flat, repeated and struct leaves |
+| `core` | 1 | `SingleRowBatchDifferentialTest`, `SingleRowBatchLayoutTest` | the nested and `V1` subset of them, including `NestedV1MidRecordPagesTest`, whose pages begin inside a record, and `EncodingRoundTripTest` |
+| `parquet-testing-runner` | 7 | `SmallBatchRowComparisonTest`, `SmallBatchColumnComparisonTest` | `ParquetComparisonTest` and `ParquetColumnComparisonTest` |
 
-A test that asserts the shape of a batch, such as its record count or a value at a fixed index of its first batch, stays out of these lists. The profiles are inactive under `-Dtest=...`, which would otherwise run the selection once per execution.
+A test that asserts the shape of a batch, such as its record count or a value at a fixed index of its first batch, stays out of the suites, and a test tagged `auto-batch-size`, whose read takes long at a small capacity, is excluded from `SmallBatchFilterTest`. `-Dtest=DifferentialReadTest` runs the class at the auto batch size only, `-Dtest=SmallBatchDifferentialTest` runs a suite, and `-Dtest='DifferentialReadTest#<method>' -Dhardwood.internal.batchSize=7` runs one test at a small capacity; `#<method>` does not select within a suite. The suites extend `SevenRowBatches` or `SingleRowBatches` (test-support), which add the batch capacity to a failure as a suppressed exception. Surefire reports a suite's tests under their own class, so a class's file in `target/surefire-reports` holds only the run that ended last; the build's output has the failures of all of them.
 
 ## Zero-thread contexts
 
@@ -104,7 +104,7 @@ A read's correctness depends on the order its jobs run in: which decode fills an
 
 ## Tests in a JVM of their own
 
-A test whose outcome depends on the heap, such as a read of buffers that together exceed it, runs in a child JVM of a set heap through `@ForkedJvm` (test-support), so that it checks the same thing in the build, whose test JVMs have 1 GiB, and in an IDE, whose JVM may have any heap. The child runs the class's tests and reports each one's outcome to the JVM that launched it; a test during which the child exits, as an `OutOfMemoryError` makes it, fails with the child's output, and the tests it did not reach run in children of their own. A child that outlives the annotation's timeout, five minutes unless the class sets less, is killed, and its unfinished tests fail without another child. The child inherits the launching JVM's module flags, `-D` arguments and `hardwood.` system properties, so the small-batch and zero-thread executions reach it. `LargeDecodeTaskTest` runs in 160 MiB, where buffers of a few tens of MiB exceed the heap; `FilteredReadHeapTest`, in 192 MiB, which its read's look-ahead fits and the rest of its file does not; `HeapExhaustionTest`, in 64 MiB, which its reads exhaust.
+A test whose outcome depends on the heap, such as a read of buffers that together exceed it, runs in a child JVM of a set heap through `@ForkedJvm` (test-support), so that it checks the same thing in the build, whose test JVMs have 1 GiB, and in an IDE, whose JVM may have any heap. The child runs the class's tests and reports each one's outcome to the JVM that launched it; a test during which the child exits, as an `OutOfMemoryError` makes it, fails with the child's output, and the tests it did not reach run in children of their own. A child that outlives the annotation's timeout, five minutes unless the class sets less, is killed, and its unfinished tests fail without another child. The child inherits the launching JVM's module flags, `-D` arguments and `hardwood.` system properties, so the zero-thread execution reaches it. A small-batch suite cannot hold a `@ForkedJvm` class: the extension does not find the outcome of a test that runs in a suite. `LargeDecodeTaskTest` runs in 160 MiB, where buffers of a few tens of MiB exceed the heap; `FilteredReadHeapTest`, in 192 MiB, which its read's look-ahead fits and the rest of its file does not; `HeapExhaustionTest`, in 64 MiB, which its reads exhaust.
 
 ## Waiting in concurrent tests
 
