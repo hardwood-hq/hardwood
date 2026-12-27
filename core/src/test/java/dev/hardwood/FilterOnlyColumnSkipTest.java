@@ -8,6 +8,7 @@
 package dev.hardwood;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -692,29 +694,58 @@ class FilterOnlyColumnSkipTest {
     /// close only at the read's end.
     private static Path longFixture;
 
+    private static final int WIDE_ROW_GROUPS = 30;
+    private static final int WIDE_ROWS_PER_GROUP = 100;
+    private static final long WIDE_ROWS = (long) WIDE_ROW_GROUPS * WIDE_ROWS_PER_GROUP;
+    private static final long WIDE_PARTIAL = 50;
+
     private static long value(long key) {
         return key * 3 + 1;
     }
 
     static Stream<Arguments> partialRowGroupFilters() {
+        return partialRowGroupFilters(LONG_ROWS, PARTIAL);
+    }
+
+    static Stream<Arguments> partialWideRowGroupFilters() {
+        return partialRowGroupFilters(WIDE_ROWS, WIDE_PARTIAL);
+    }
+
+    /// Filters on the `key` of a file of `rows` rows which leave out the first or the last `partial`
+    /// rows, part of a row group, with the first row and the end of the rows they keep.
+    private static Stream<Arguments> partialRowGroupFilters(long rows, long partial) {
         return Stream.of(
                 // part of the first row group, then fully matching ones
-                Arguments.of(FilterPredicate.gtEq("key", PARTIAL), PARTIAL, LONG_ROWS),
+                Arguments.of(FilterPredicate.gtEq("key", partial), partial, rows),
                 // fully matching row groups, then part of the last
-                Arguments.of(FilterPredicate.lt("key", LONG_ROWS - PARTIAL), 0L, LONG_ROWS - PARTIAL),
+                Arguments.of(FilterPredicate.lt("key", rows - partial), 0L, rows - partial),
                 // part of the first and of the last, fully matching ones between
-                Arguments.of(FilterPredicate.and(FilterPredicate.gtEq("key", PARTIAL),
-                        FilterPredicate.lt("key", LONG_ROWS - PARTIAL)), PARTIAL, LONG_ROWS - PARTIAL));
+                Arguments.of(FilterPredicate.and(FilterPredicate.gtEq("key", partial),
+                        FilterPredicate.lt("key", rows - partial)), partial, rows - partial));
     }
 
     @ParameterizedTest
+    @Tag("auto-batch-size")
     @MethodSource("partialRowGroupFilters")
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void columnReadersReadPastAFullyMatchingRowGroupAfterAPartialOne(FilterPredicate filter, long from, long to)
             throws Exception {
+        assertColumnReadersRead(longFixture(), ColumnProjection.columns("value"), filter, from, to);
+    }
+
+    @ParameterizedTest
+    @MethodSource("partialWideRowGroupFilters")
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    void columnReadersReadWideRowsPastAFullyMatchingRowGroupAfterAPartialOne(FilterPredicate filter, long from,
+            long to) throws Exception {
+        assertColumnReadersRead(wideFixture(), ColumnProjection.columns("value", "wide"), filter, from, to);
+    }
+
+    private static void assertColumnReadersRead(Path file, ColumnProjection projection, FilterPredicate filter,
+            long from, long to) throws IOException {
         long next = from;
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(longFixture()));
-             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.columns("value"))
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+             ColumnReaders columns = reader.buildColumnReaders(projection)
                      .filter(filter)
                      .build()) {
             while (columns.nextBatch()) {
@@ -729,14 +760,28 @@ class FilterOnlyColumnSkipTest {
     }
 
     @ParameterizedTest
+    @Tag("auto-batch-size")
     @MethodSource("partialRowGroupFilters")
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void rowReaderReadsPastAFullyMatchingRowGroupAfterAPartialOne(FilterPredicate filter, long from, long to)
             throws Exception {
+        assertRowReaderReads(longFixture(), ColumnProjection.columns("value"), filter, from, to);
+    }
+
+    @ParameterizedTest
+    @MethodSource("partialWideRowGroupFilters")
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    void rowReaderReadsWideRowsPastAFullyMatchingRowGroupAfterAPartialOne(FilterPredicate filter, long from, long to)
+            throws Exception {
+        assertRowReaderReads(wideFixture(), ColumnProjection.columns("value", "wide"), filter, from, to);
+    }
+
+    private static void assertRowReaderReads(Path file, ColumnProjection projection, FilterPredicate filter,
+            long from, long to) throws IOException {
         long next = from;
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(longFixture()));
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
              RowReader rows = reader.buildRowReader()
-                     .projection(ColumnProjection.columns("value"))
+                     .projection(projection)
                      .filter(filter)
                      .build()) {
             while (rows.hasNext()) {
@@ -775,6 +820,38 @@ class FilterOnlyColumnSkipTest {
             longFixture = path;
         }
         return longFixture;
+    }
+
+    /// Writes, on first use, a file of `WIDE_ROW_GROUPS` row groups of `WIDE_ROWS_PER_GROUP` rows, with
+    /// the `key` and `value` of [#longFixture] and `wide`, a list of 2048 equal `INT64` values. The
+    /// look-ahead is a budget of decoded bytes, which `wide` spends within about half of the rows whatever the batch
+    /// size, so that few rows make a read longer than the look-ahead at a small batch capacity too. A
+    /// wide binary column would not do: its reads end every batch at the row group.
+    private static Path wideFixture() throws IOException {
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("key", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .primitive("value", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .list("wide", RepetitionType.REQUIRED,
+                        element -> element.primitive(PhysicalType.INT64, RepetitionType.REQUIRED))
+                .build();
+        Path path = dir.resolve("filter_only_wide.parquet");
+        if (Files.exists(path)) {
+            return path;
+        }
+        WriterConfig config = WriterConfig.builder().rowGroupTargetRows(WIDE_ROWS_PER_GROUP).build();
+        long[] wide = new long[2048];
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(path), schema, config)) {
+            for (int i = 0; i < WIDE_ROWS; i++) {
+                final long key = i;
+                writer.rowWriter().writeRow(row -> row.setLong("key", key).setLong("value", value(key))
+                        .setList("wide", list -> {
+                            for (long element : wide) {
+                                list.addLong(element);
+                            }
+                        }));
+            }
+        }
+        return path;
     }
 
     // ==================== Helpers ====================
