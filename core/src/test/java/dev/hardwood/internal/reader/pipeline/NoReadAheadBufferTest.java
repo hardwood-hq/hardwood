@@ -22,7 +22,6 @@ import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.thrift.RleExpansionFile;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.ParquetFileReader;
-import dev.hardwood.reader.RowReader;
 import dev.hardwood.schema.ColumnProjection;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,36 +36,19 @@ class NoReadAheadBufferTest {
         System.clearProperty(ReadAheadBuffer.READ_AHEAD_BYTES_PROPERTY);
     }
 
-    /// Dictionaries and pages above the retention size in every column, read with no read-ahead
-    /// buffer, from the pages' headers and from an offset index: the read returns every row, on a
-    /// pool and without one.
+    /// Dictionaries and pages above the retention size in every column, read through column readers
+    /// with no read-ahead buffer, from the pages' headers on a pool of one thread and from an offset
+    /// index on one of four: the read returns every row.
+    ///
+    /// `LargeDecodeTaskTest` covers row readers and contexts without a pool.
     @ParameterizedTest
-    @CsvSource({ "0, false", "1, false", "4, false", "0, true", "4, true" })
-    void readWithNoReadAheadBufferReadsEveryRow(int threads, boolean indexed) throws IOException {
-        System.setProperty(ReadAheadBuffer.READ_AHEAD_BYTES_PROPERTY, "0");
-        int pageValues = 5 * 1024 * 1024;
-        byte[] file = RleExpansionFile.buildWide(4, 3, 2 * DecodeBuffers.RETAINED_BYTES, pageValues, indexed);
-
-        try (HardwoodContext context = HardwoodContext.create(threads);
-                ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)), context);
-                RowReader rows = reader.buildRowReader().build()) {
-            long count = 0;
-            while (rows.hasNext()) {
-                rows.next();
-                count++;
-            }
-            assertThat(count).isEqualTo(3L * pageValues);
-        }
-    }
-
-    /// The file of [#readWithNoReadAheadBufferReadsEveryRow] read through column readers: the read
-    /// returns every row.
-    @ParameterizedTest
-    @CsvSource({ "0, false", "4, false", "0, true", "4, true" })
+    @CsvSource({ "1, false", "4, true" })
     void columnReadWithNoReadAheadBufferReadsEveryRow(int threads, boolean indexed) throws IOException {
         System.setProperty(ReadAheadBuffer.READ_AHEAD_BYTES_PROPERTY, "0");
-        int pageValues = 5 * 1024 * 1024;
-        byte[] file = RleExpansionFile.buildWide(4, 3, 2 * DecodeBuffers.RETAINED_BYTES, pageValues, indexed);
+        // enough rows for several batches, so that decodes past the consumer's next batch are held back too
+        int pageValues = 512 * 1024;
+        byte[] file = RleExpansionFile.buildWide(2, 2, DecodeBuffers.RETAINED_BYTES + Long.BYTES, pageValues, indexed,
+                DecodeBuffers.RETAINED_BYTES);
 
         try (HardwoodContext context = HardwoodContext.create(threads);
                 ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)), context);
@@ -75,7 +57,7 @@ class NoReadAheadBufferTest {
             while (columns.nextBatch()) {
                 count += columns.getRecordCount();
             }
-            assertThat(count).isEqualTo(3L * pageValues);
+            assertThat(count).isEqualTo(2L * pageValues);
         }
     }
 
