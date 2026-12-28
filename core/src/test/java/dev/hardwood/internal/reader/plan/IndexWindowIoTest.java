@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -33,6 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Uses page_index_windows.parquet: twelve row groups of 400 rows over twenty INT64 columns
 /// `c00`..`c19`, pages of 100 rows, a page index. `c00` counts 0..399 within every row group.
 /// At the default budget the twelve row groups are one window.
+@Isolated("sets system properties that every read takes its limits from")
 class IndexWindowIoTest {
 
     private static final Path FIXTURE = Path.of("src/test/resources/page_index_windows.parquet");
