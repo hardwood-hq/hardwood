@@ -29,9 +29,19 @@ Related documents:
 
 The checks reach `javac` through the compiler plugin's `annotationProcessorPaths` (see [The `qa` profile](#the-qa-profile)), and the Maven reactor does not read a processor path when it orders modules. In a parallel build nothing would then keep a module from compiling while the checks are still being built, and a build against a local repository without the checks artifact would fail to resolve them.
 
-Every module that compiles Java in the default reactor (`core`, `fuzz`, `s3`, `aws-auth`, `avro`, `cli`, `test-support`, `parquet-java-compat`, `integration-test`, `parquet-testing-runner`) therefore declares `hardwood-error-prone-checks` as a `test`-scoped dependency. No code imports it. The dependency is an edge the reactor orders on, and test scope keeps the build tool off the main compile classpath and out of the flattened POM. The parent POM cannot carry the dependency, because the checks module inherits from it and would then depend on itself. Modules outside the default reactor (`performance-testing/*`, `tools/predicate-audit`) depend on `hardwood-core` and are ordered after the checks through it; `tools/build-timeline` depends on no other Hardwood module and declares the dependency.
+Every module that compiles Java in the default reactor or under `-DsplitCoreTests` (`core`, `core-tests`, `fuzz`, `s3`, `aws-auth`, `avro`, `cli`, `test-support`, `parquet-java-compat`, `integration-test`, `parquet-testing-runner`) therefore declares `hardwood-error-prone-checks` as a `test`-scoped dependency. No code imports it. The dependency is an edge the reactor orders on, and test scope keeps the build tool off the main compile classpath and out of the flattened POM. The parent POM cannot carry the dependency, because the checks module inherits from it and would then depend on itself. Modules outside the default reactor (`performance-testing/*`, `tools/predicate-audit`) depend on `hardwood-core` and are ordered after the checks through it; `tools/build-timeline` depends on no other Hardwood module and declares the dependency.
 
 A new module that compiles Java and does not depend on another Hardwood module must declare the same dependency. Untested: only a cold local repository exposes a missing edge.
+
+### Splitting off core's tests
+
+Maven starts a module once the modules it depends on have finished, their tests included, so every module built on `core` waits for `core`'s tests. `-DsplitCoreTests` activates the profile `split-core-tests` in two POMs: the parent adds the module `core-tests` to the reactor, and `core` sets `maven.test.skip`. `core-tests` compiles the tests from `core/src/test` and runs them, in `core`'s directory, against `core`'s packaged JAR, next to the other modules. Without the property, `core` runs its tests itself and `core-tests` is not part of the reactor.
+
+`core-tests/pom.xml` repeats `core`'s test dependencies, and its optional compression libraries in test scope. The PR build runs the tests with the property and `main-build.yml` without it, so a dependency missing from either POM fails one of them.
+
+From the JAR the tests run on its Java 22 classes, the Vector API kernels and the libdeflate bindings, which the JVM does not find in `core`'s class directory. A test that measures allocation has to hold before C2 has compiled those kernels, which allocate until then.
+
+With the property, `-pl core` runs no tests, and the `zero-threads` profile, which belongs to `core`, has no effect.
 
 ## The `qa` profile
 
@@ -100,7 +110,7 @@ The job that owns a module is the one that verifies it under `qa` and runs its t
 
 | Job | Owns |
 |---|---|
-| `build-core` | `error-prone-checks`, the BOMs, `test-support`, `core` |
+| `build-core` | `error-prone-checks`, the BOMs, `test-support`, `core`, and in the PR build `core-tests` |
 | `build-modules` | `fuzz`, `avro`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`; compiles `predicate-audit`, `build-timeline` and `performance-testing` (see below) |
 | `javadoc-and-integration-tests` | `integration-test`; runs `javadoc:javadoc` over the reactor |
 | `native-build-check` | The native CLI binary and the `native`-tagged integration tests |

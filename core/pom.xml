@@ -246,6 +246,19 @@
   </build>
 
   <profiles>
+    <!-- The module core-tests runs the tests, see the profile of the same name in the parent POM. -->
+    <profile>
+      <id>split-core-tests</id>
+      <activation>
+        <property>
+          <name>splitCoreTests</name>
+          <value>true</value>
+        </property>
+      </activation>
+      <properties>
+        <maven.test.skip>true</maven.test.skip>
+      </properties>
+    </profile>
     <!--
       The core suite runs a second time on contexts of zero threads, through the internal
       `hardwood.internal.zeroThreads` property that makes every context created by `create` or the

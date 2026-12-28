@@ -116,6 +116,7 @@ Each read, a `ReadEngine`, is built from parts that each own their state, under 
 | Module | Purpose |
 |--------|---------|
 | `core` | The Parquet reader and writer library |
+| `core-tests` | Runs the tests of `core` in a module of their own (enable with `-DsplitCoreTests`) |
 | `fuzz` | Fuzz targets over files the reader did not write, for `core` |
 | `s3` | Reading from and writing to S3-compatible object storage |
 | `aws-auth` | Bridges the AWS SDK credential chain to Hardwood's credential types |

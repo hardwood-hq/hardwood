@@ -432,6 +432,20 @@
   </build>
 
   <profiles>
+    <!-- Runs core's tests in the module core-tests instead of in core, so that the modules that depend
+         on core do not wait for them. core has a profile of the same name, which skips the tests there. -->
+    <profile>
+      <id>split-core-tests</id>
+      <activation>
+        <property>
+          <name>splitCoreTests</name>
+          <value>true</value>
+        </property>
+      </activation>
+      <modules>
+        <module>core-tests</module>
+      </modules>
+    </profile>
     <profile>
       <id>qa</id>
       <activation>

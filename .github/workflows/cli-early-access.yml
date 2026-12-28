@@ -40,7 +40,7 @@ jobs:
           key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
 
       - name: 'Build and install modules'
-        run: ./mvnw -ntp -B clean install
+        run: ./mvnw -ntp -B clean install -DsplitCoreTests
 
       - name: 'Upload built artifacts'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 — https://github.com/actions/upload-artifact/releases/tag/v7.0.2
