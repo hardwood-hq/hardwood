@@ -652,6 +652,12 @@
       </properties>
     </profile>
     <profile>
+      <id>build-timeline</id>
+      <modules>
+        <module>tools/build-timeline</module>
+      </modules>
+    </profile>
+    <profile>
       <id>predicate-audit</id>
       <modules>
         <module>tools/predicate-audit</module>

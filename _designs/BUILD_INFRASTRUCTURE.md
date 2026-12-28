@@ -29,7 +29,7 @@ Related documents:
 
 The checks reach `javac` through the compiler plugin's `annotationProcessorPaths` (see [The `qa` profile](#the-qa-profile)), and the Maven reactor does not read a processor path when it orders modules. In a parallel build nothing would then keep a module from compiling while the checks are still being built, and a build against a local repository without the checks artifact would fail to resolve them.
 
-Every module that compiles Java in the default reactor (`core`, `s3`, `aws-auth`, `avro`, `cli`, `test-support`, `parquet-java-compat`, `integration-test`, `parquet-testing-runner`) therefore declares `hardwood-error-prone-checks` as a `test`-scoped dependency. No code imports it. The dependency is an edge the reactor orders on, and test scope keeps the build tool off the main compile classpath and out of the flattened POM. The parent POM cannot carry the dependency, because the checks module inherits from it and would then depend on itself. Modules outside the default reactor (`performance-testing/*`, `tools/predicate-audit`) depend on `hardwood-core` and are ordered after the checks through it.
+Every module that compiles Java in the default reactor (`core`, `s3`, `aws-auth`, `avro`, `cli`, `test-support`, `parquet-java-compat`, `integration-test`, `parquet-testing-runner`) therefore declares `hardwood-error-prone-checks` as a `test`-scoped dependency. No code imports it. The dependency is an edge the reactor orders on, and test scope keeps the build tool off the main compile classpath and out of the flattened POM. The parent POM cannot carry the dependency, because the checks module inherits from it and would then depend on itself. Modules outside the default reactor (`performance-testing/*`, `tools/predicate-audit`) depend on `hardwood-core` and are ordered after the checks through it; `tools/build-timeline` depends on no other Hardwood module and declares the dependency.
 
 A new module that compiles Java and does not depend on another Hardwood module must declare the same dependency. Untested: only a cold local repository exposes a missing edge.
 
@@ -101,14 +101,14 @@ The job that owns a module is the one that verifies it under `qa` and runs its t
 | Job | Owns |
 |---|---|
 | `build-core` | `error-prone-checks`, the BOMs, `test-support`, `core` |
-| `build-modules` | `avro`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`; compiles `predicate-audit` and `performance-testing` (see below) |
+| `build-modules` | `avro`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`; compiles `predicate-audit`, `build-timeline` and `performance-testing` (see below) |
 | `javadoc-and-integration-tests` | `integration-test`; runs `javadoc:javadoc` over the reactor |
 | `native-build-check` | The native CLI binary and the `native`-tagged integration tests |
 | `predicate-audit` (PR only) | The predicate audit, run only when a change can move its findings |
 
 Where a job uses `-am`, it bounds the dependency build to the job's own closure, so the job does not compile or resolve dependencies of modules it does not use. Because every compiling module has a test-scoped dependency on `hardwood-error-prone-checks` (see [Reactor ordering of the checks](#reactor-ordering-of-the-checks)), `-am` puts the checks module into every closure. An imported BOM is not followed by `-am`, and needs no place in the closure: Maven resolves it from the source tree.
 
-The performance-testing modules and `tools/predicate-audit` are in the reactor only under their profiles (`-Pperformance-test`, `-Ppredicate-audit`). `build-modules` compiles them (`test-compile` and `compile`) on every change, so an API change that breaks them fails the gate; the benchmarks and the audit themselves run elsewhere.
+The performance-testing modules, `tools/predicate-audit` and `tools/build-timeline` are in the reactor only under their profiles (`-Pperformance-test`, `-Ppredicate-audit`, `-Pbuild-timeline`). `build-modules` compiles them on every change, so a change that breaks them fails the gate; the benchmarks and the audit themselves run elsewhere.
 
 ### Why cached Hardwood artifacts are deleted
 

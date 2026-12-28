@@ -1,0 +1,122 @@
+<!doctype html>
+<!--
+
+     SPDX-License-Identifier: Apache-2.0
+
+     Copyright The original authors
+
+     Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
+
+-->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Build timeline</title>
+<style>
+:root{color-scheme:light;--plane:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;
+--compile:#257de0;--unit:#f47230;--it:#00b894;--other:#c2c2c2;--isolated:#6a4ce2;--locked:#f2a600;--crit:#191919;--wash:#f1f1f1}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--plane:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;
+--compile:#338ced;--unit:#e76624;--it:#00a888;--other:#5c5c5c;--isolated:#9887ef;--locked:#d28e05;--crit:#efefef;--wash:#242424}}
+*{box-sizing:border-box}body{margin:0;padding:24px;background:var(--plane);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:0 0 8px}p{margin:0 0 12px;color:var(--ink2);max-width:80ch}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:16px 0}
+select,button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:6px;padding:4px 10px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--surface)}
+.card{background:var(--surface);border:1px solid var(--grid);border-radius:10px;padding:16px;margin-bottom:16px}
+.tiles{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}.tile{flex:1 1 170px;margin:0}.tile b{display:block;font-size:26px;font-weight:600}.tile span{color:var(--ink2);font-size:13px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--ink2);font-size:13px;margin-bottom:10px}.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.scroll{overflow-x:auto}svg{display:block}svg text{fill:var(--ink2);font-size:12px;paint-order:stroke;stroke:var(--surface);stroke-width:3px}svg text.m{fill:var(--ink);font-size:13px}svg text.crit{font-weight:650}
+.hit{cursor:pointer}#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--surface);padding:8px 10px;border-radius:6px;font-size:13px;max-width:440px;display:none;z-index:9;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;font-size:13px}th{text-align:left;color:var(--ink2);font-weight:500}td,th{padding:5px 10px 5px 0;border-bottom:1px solid var(--grid)}td:nth-child(3){white-space:nowrap}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:16px}.cols .card{margin:0;overflow-x:auto}
+</style></head><body>
+<h1>Build timeline</h1>
+<p>Each row is a module, each block a Maven goal. Click a module to see its test classes. The black line marks the modules that set the length of the build: each started when the one before it ended.</p>
+<div class="bar"><label>Build <select id="run"></select></label>
+<span id="zoom" role="group" aria-label="Zoom"></span><button id="all">Expand all</button></div>
+<div class="tiles" id="tiles"></div>
+<div class="card"><div class="legend" id="legend"></div><div class="scroll" id="chart"></div></div>
+<div class="cols"><div class="card"><h2>Goals that set the length of the build</h2><div id="crit"></div></div>
+<div class="card"><h2>Slowest test classes</h2><div id="slow"></div></div>
+<div class="card"><h2>Test JVMs</h2><div id="jvms"></div></div></div>
+<div id="tip"></div>
+<script>
+const BUILDS = /*BUILDS*/null;
+const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
+let run = BUILDS[0], zoom = 1, open = new Set();
+const s = ms => (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + ' s', s1 = ms => (ms / 1000).toFixed(1);
+const catName = {compile: 'Compile', unit: 'Unit tests', it: 'Integration tests', other: 'Packaging, checks'};
+const modeName = {shared: 'Test class', isolated: 'Isolated test class', locked: 'Test class with a lock'};
+const modeColor = {shared: 'unit', isolated: 'isolated', locked: 'locked'};
+function el(p, n, a, t) { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; p.append(e); return e; }
+function tip(e, lines) {
+  e.addEventListener('pointermove', ev => { const t = $('tip'); t.replaceChildren(...lines().map((l, i) => { const d = document.createElement(i ? 'div' : 'b'); d.textContent = l; return d; }));
+    t.style.display = 'block'; const r = t.getBoundingClientRect(); t.style.left = Math.min(ev.clientX + 14, innerWidth - r.width - 8) + 'px'; t.style.top = (ev.clientY + r.height + 24 > innerHeight ? ev.clientY - r.height - 10 : ev.clientY + 16) + 'px'; });
+  e.addEventListener('pointerleave', () => $('tip').style.display = 'none');
+}
+function block(g, x0, x1, y, h, color, r) { return el(g, 'rect', {x: x0, y, width: Math.max(1, x1 - x0 - (x1 - x0 > 4 ? 1.5 : 0)), height: h, rx: Math.min(r, (x1 - x0) / 3), fill: 'var(--' + color + ')'}); }
+function draw() {
+  const L = 190, W = Math.max(500, $('chart').clientWidth - L - 16) * zoom, X = ms => L + ms / run.end * W, cpuH = 70;
+  const box = $('chart'); box.replaceChildren();
+  const svg = el(box, 'svg', {width: L + W + 16});
+  const grid = el(svg, 'g', {}), back = el(svg, 'g', {}), links = el(svg, 'g', {}), body = el(svg, 'g', {});
+  let y = 24;
+  if (run.cpu.length) {
+    const Y = v => y + cpuH - Math.min(1, v / run.cores) * cpuH;
+    el(body, 'text', {x: 0, y: y + 12, class: 'm'}, 'Busy cores');
+    el(body, 'text', {x: L - 8, y: y + 5, 'text-anchor': 'end'}, run.cores); el(body, 'text', {x: L - 8, y: y + cpuH, 'text-anchor': 'end'}, 0);
+    el(body, 'line', {x1: L, x2: L + W, y1: y, y2: y, stroke: 'var(--grid)'}); el(body, 'line', {x1: L, x2: L + W, y1: y + cpuH, y2: y + cpuH, stroke: 'var(--axis)'});
+    const pts = run.cpu.map(([t, v]) => X(t).toFixed(1) + ',' + Y(v).toFixed(1));
+    el(body, 'polygon', {points: X(run.cpu[0][0]) + ',' + (y + cpuH) + ' ' + pts.join(' ') + ' ' + X(run.cpu.at(-1)[0]) + ',' + (y + cpuH), fill: 'var(--compile)', opacity: .15});
+    el(body, 'polyline', {points: pts.join(' '), fill: 'none', stroke: 'var(--compile)', 'stroke-width': 2});
+    const hit = el(body, 'rect', {x: L, y, width: W, height: cpuH, fill: 'transparent'}); let at = 0;
+    hit.addEventListener('pointermove', ev => { at = (ev.clientX - hit.getBoundingClientRect().left) / W * run.end; });
+    tip(hit, () => { const c = run.cpu.reduce((a, b) => Math.abs(b[0] - at) < Math.abs(a[0] - at) ? b : a); return [c[1].toFixed(1) + ' of ' + run.cores + ' cores busy', 'at ' + s1(c[0]) + ' s']; });
+    y += cpuH + 22;
+  }
+  const pos = {};
+  for (const m of run.modules) {
+    const g = el(body, 'g', {}), lab = el(g, 'g', {class: 'hit', tabindex: m.jvms.length ? 0 : -1, role: 'button', 'aria-expanded': open.has(m.name)});
+    const toggle = () => { if (!m.jvms.length) return; open.has(m.name) ? open.delete(m.name) : open.add(m.name); draw(); };
+    lab.addEventListener('click', toggle); lab.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+    el(lab, 'rect', {x: 0, y: y - 3, width: L - 8, height: 28, fill: 'transparent'});
+    el(lab, 'text', {x: 0, y: y + 15}, m.jvms.length ? (open.has(m.name) ? '▾' : '▸') : '');
+    el(lab, 'text', {x: 14, y: y + 15, class: 'm' + (run.path.includes(m.name) ? ' crit' : '')}, m.name);
+    pos[m.name] = y;
+    for (const go of m.goals) { const b = block(g, X(go.start), X(go.end), y, 20, go.cat, 4); b.classList.add('hit'); b.addEventListener('click', toggle);
+      tip(b, () => [m.name + ' ' + go.name, catName[go.cat] + ', ' + s1(go.end - go.start) + ' s' + (go.ok ? '' : ', not completed'), 'from ' + s1(go.start) + ' s to ' + s1(go.end) + ' s']); }
+    el(g, 'text', {x: X(m.end) + 6 > L + W - 40 ? X(m.start) - 6 : X(m.end) + 6, y: y + 15, 'text-anchor': X(m.end) + 6 > L + W - 40 ? 'end' : 'start'}, s(m.end - m.start) + (m.ok ? '' : ' ✕ not completed'));
+    if (run.path.includes(m.name)) el(g, 'line', {x1: X(m.start), x2: X(m.end), y1: y + 23.5, y2: y + 23.5, stroke: 'var(--crit)', 'stroke-width': 2.5});
+    y += 30;
+    if (open.has(m.name)) for (const j of m.jvms) {
+      el(back, 'rect', {x: L, y: y - 2, width: W, height: j.lanes * 13 + 3, fill: 'var(--wash)'});
+      const go = m.goals.find(q => q.start <= j.start && q.end >= j.end && (q.cat === 'unit' || q.cat === 'it'));
+      const id = go ? go.name.replace(/.*\((.*)\)/, '$1').replace('default-', '') : 'tests'; el(g, 'text', {x: 26, y: y + 10}, id);
+      for (const c of j.classes) { const b = block(g, X(c.start), X(c.end), y + c.lane * 13, 11, modeColor[c.mode], 3);
+        tip(b, () => [c.name.replace(/.*\./, ''), modeName[c.mode] + ', ' + s1(c.end - c.start) + ' s' + (c.forked ? ', in a child JVM' : ''), ...(c.suite ? ['in ' + c.suite] : []), 'from ' + s1(c.start) + ' s to ' + s1(c.end) + ' s']); }
+      y += j.lanes * 13 + 8;
+    }
+  }
+  for (let i = 1; i < run.path.length; i++) { const a = run.modules.find(m => m.name === run.path[i - 1]), b = run.modules.find(m => m.name === run.path[i]), x = X(b.start) - 1;
+    el(links, 'line', {x1: x, x2: x, y1: pos[a.name] + 23.5, y2: pos[b.name] + 23.5, stroke: 'var(--crit)', 'stroke-width': 1.5}); }
+  const step = [1, 2, 5, 10, 20, 30, 60].find(q => q * 1000 / run.end * W > 55) * 1000;
+  for (let t = 0; t <= run.end; t += step) { el(grid, 'line', {x1: X(t), x2: X(t), y1: 18, y2: y, stroke: 'var(--grid)'}); el(grid, 'text', {x: X(t), y: 12, 'text-anchor': 'middle'}, t / 1000 + ' s'); }
+  svg.setAttribute('height', y + 4);
+}
+function table(id, heads, rows) { const t = document.createElement('table'); const tr = (cells, tag) => { const r = t.insertRow(); cells.forEach((c, i) => { const d = document.createElement(tag); d.textContent = c; if (typeof c === 'number' || heads[i].startsWith('#')) d.className = 'n'; r.append(d); }); };
+  tr(heads.map(h => h.replace('#', '')), 'th'); rows.forEach(r => tr(r, 'td')); $(id).replaceChildren(t); }
+function facts() {
+  const on = run.modules.filter(m => run.path.includes(m.name)), goals = on.flatMap(m => m.goals.map(g => [m.name, g.name, s1(g.end - g.start), g.end - g.start])).sort((a, b) => b[3] - a[3]);
+  const avg = run.cpu.length ? run.cpu.reduce((a, c) => a + c[1], 0) / run.cpu.length : null;
+  const tests = goals.filter(g => /^(surefire:test|failsafe:integration-test)/.test(g[1])).reduce((a, g) => a + g[3], 0);
+  $('tiles').replaceChildren(...[[s1(run.end) + ' s', 'length of the build'], [avg == null ? '–' : avg.toFixed(1) + ' of ' + run.cores, 'cores busy on average'],
+    [on.length + ' of ' + run.modules.length, 'modules set its length'], [Math.round(tests / run.end * 100) + ' %', 'of its length is tests of those modules']].map(([v, l]) => { const d = document.createElement('div'); d.className = 'card tile'; const b = document.createElement('b'), p = document.createElement('span'); b.textContent = v; p.textContent = l; d.append(b, p); return d; }));
+  table('crit', ['Module', 'Goal', '#Seconds', '#Share'], goals.slice(0, 10).map(g => [g[0], g[1], g[2], Math.round(g[3] / run.end * 100) + ' %']));
+  table('slow', ['Module', 'Class', 'Runs', '#Seconds'], run.modules.flatMap(m => m.jvms.flatMap(j => j.classes.map(c => [m.name, c.name.replace(/.*\./, '') + (c.suite ? ' (' + c.suite + ')' : ''), {shared: '', isolated: 'alone', locked: 'with a lock'}[c.mode], s1(c.end - c.start), c.end - c.start]))).sort((a, b) => b[4] - a[4]).slice(0, 12).map(r => r.slice(0, 4)));
+  table('jvms', ['Module', '#Classes', '#Seconds', '#Of it isolated', '#Classes at a time'], run.modules.flatMap(m => m.jvms.map(j => { const span = j.end - j.start, sum = j.classes.reduce((a, c) => a + c.end - c.start, 0), iso = j.classes.filter(c => c.mode === 'isolated').reduce((a, c) => a + c.end - c.start, 0); return [m.name, j.classes.length, s1(span), s1(iso), (sum / span).toFixed(1), span]; })).sort((a, b) => b[5] - a[5]).slice(0, 12).map(r => r.slice(0, 5)));
+}
+function show() { open = new Set(run.modules.filter(m => run.path.includes(m.name) && m.jvms.length).sort((a, b) => (b.end - b.start) - (a.end - a.start)).slice(0, 1).map(m => m.name)); facts(); draw(); }
+BUILDS.forEach((r, i) => $('run').add(new Option(r.label, i))); $('run').onchange = e => { run = BUILDS[e.target.value]; show(); };
+for (const z of [1, 2, 4, 8]) { const b = document.createElement('button'); b.textContent = z + '×'; b.setAttribute('aria-pressed', z === 1); b.onclick = () => { zoom = z; for (const q of $('zoom').children) q.setAttribute('aria-pressed', q === b); draw(); }; $('zoom').append(b, ' '); }
+$('all').onclick = () => { const w = run.modules.filter(m => m.jvms.length); open = open.size === w.length ? new Set() : new Set(w.map(m => m.name)); $('all').textContent = open.size ? 'Collapse all' : 'Expand all'; draw(); };
+$('legend').innerHTML = [['compile', 'Compile'], ['unit', 'Unit tests'], ['it', 'Integration tests'], ['other', 'Packaging, checks'], ['isolated', 'Isolated test class, runs alone'], ['locked', 'Test class with a lock']].map(([c, n]) => '<span><i style="background:var(--' + c + ')"></i>' + n + '</span>').join('');
+addEventListener('resize', draw); show();
+</script></body></html>

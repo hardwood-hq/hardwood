@@ -127,6 +127,7 @@ Each read, a `ReadEngine`, is built from parts that each own their state, under 
 | `bom`, `test-bom` | Bills of materials for Hardwood and its test dependencies |
 | `test-support` | Test helpers shared across modules |
 | `error-prone-checks` | The project's Error Prone checks |
+| `tools/build-timeline` | Records a build and draws when its modules, goals and test classes ran ([README](tools/build-timeline/README.md)) |
 | `tools/predicate-audit` | Audit of the predicate literal rule against an oracle, parquet-java and DuckDB (enable with `-Ppredicate-audit`) |
 
 ## Read Path Packages
