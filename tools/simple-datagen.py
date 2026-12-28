@@ -2884,25 +2884,6 @@ pq.write_table(flba_8_table, 'core/src/test/resources/compat_flba_8.parquet',
                use_dictionary=False, compression=None, data_page_version='1.0')
 print("Generated compat_flba_8.parquet (FIXED_LEN_BYTE_ARRAY(8))")
 
-# Same leaf path 'g.v' under a required vs an optional group. The leaf's own
-# repetition type is REQUIRED in both; only the ancestor differs, so the max
-# definition level differs.
-nested_req_schema = pa.schema([
-    ('g', pa.struct([pa.field('v', pa.int64(), False)]), False),
-])
-nested_req_table = pa.table({'g': [{'v': 1}, {'v': 2}]}, schema=nested_req_schema)
-pq.write_table(nested_req_table, 'core/src/test/resources/compat_nested_req_group.parquet',
-               use_dictionary=False, compression=None, data_page_version='1.0')
-print("Generated compat_nested_req_group.parquet (required group g)")
-
-nested_opt_schema = pa.schema([
-    ('g', pa.struct([pa.field('v', pa.int64(), False)]), True),
-])
-nested_opt_table = pa.table({'g': [{'v': 3}, None]}, schema=nested_opt_schema)
-pq.write_table(nested_opt_table, 'core/src/test/resources/compat_nested_opt_group.parquet',
-               use_dictionary=False, compression=None, data_page_version='1.0')
-print("Generated compat_nested_opt_group.parquet (optional group g)")
-
 # Same leaf path 'g.list.element' under a repeated vs a non-repeated ancestor.
 # Physical, logical and repetition types match, and so does the maximum
 # definition level (three optional/repeated ancestors either way); only the

@@ -20,6 +20,7 @@ import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
 import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.internal.schema.FixedWidthValidator;
 import dev.hardwood.internal.schema.ProjectedSchema;
+import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.internal.schema.UnreadableGroups;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.FieldPath;
@@ -31,6 +32,7 @@ import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.reader.SchemaIncompatibleException;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
+import dev.hardwood.schema.SchemaNode;
 
 /// The schema checks of a read: the reference schema's own statement of the columns the read
 /// touches ([#validateReferenceColumns]), each later file's columns against it
@@ -38,7 +40,8 @@ import dev.hardwood.schema.FileSchema;
 /// ([ChunkPathCheck]).
 public final class SchemaCompatibility {
 
-    private final FileSchema referenceSchema;
+    /// The nodes of the reference schema, by name and column.
+    private final SchemaPathResolver reference;
     /// Reference schema leaf ordinals this read touches: every projected column plus
     /// every column the filter tests — a predicate column need not be projected, but
     /// pruning still indexes into each file's metadata for it. Exactly the set that
@@ -50,8 +53,11 @@ public final class SchemaCompatibility {
     /// element is, so that a read of unrepeated columns does not walk the whole schema.
     private final int[] vectorLengths;
 
-    public SchemaCompatibility(FileSchema referenceSchema, ProjectedSchema projected, ResolvedPredicate filter) {
-        this.referenceSchema = referenceSchema;
+    /// @param projected the read's columns, projected from the reference schema
+    /// @param filter the read's resolved filter, `null` for none
+    public SchemaCompatibility(ProjectedSchema projected, ResolvedPredicate filter) {
+        this.reference = projected.paths();
+        FileSchema referenceSchema = reference.schema();
         this.touchedColumns = touchedColumns(projected, filter, referenceSchema.getColumnCount());
         this.vectorLengths = touchesRepeated(referenceSchema, touchedColumns)
                 ? FiniteVectors.declaredLengths(referenceSchema)
@@ -72,7 +78,7 @@ public final class SchemaCompatibility {
     /// path's ([#counterpartOfShared]).
     private boolean sharedInReference(ColumnSchema refColumn) {
         try {
-            referenceSchema.getColumn(refColumn.fieldPath());
+            reference.schema().getColumn(refColumn.fieldPath());
             return false;
         }
         catch (IllegalArgumentException e) {
@@ -98,7 +104,7 @@ public final class SchemaCompatibility {
     void validateReferenceColumns(String fileName, UnreadableGroups unreadableGroups) {
         for (int originalIndex = touchedColumns.nextSetBit(0); originalIndex >= 0;
                 originalIndex = touchedColumns.nextSetBit(originalIndex + 1)) {
-            FixedWidthValidator.validate(fileName, referenceSchema.getColumn(originalIndex));
+            FixedWidthValidator.validate(fileName, reference.schema().getColumn(originalIndex));
         }
         unreadableGroups.refuseTouched(fileName, touchedColumns);
     }
@@ -108,7 +114,7 @@ public final class SchemaCompatibility {
     /// chunk paths of each of `rowGroups` ([ChunkPathCheck#verify]).
     public static void validateFirstFile(InputFile file, FileSchema schema, UnreadableGroups unreadableGroups,
                                          ProjectedSchema projected, List<RowGroup> rowGroups, int start) {
-        SchemaCompatibility compatibility = new SchemaCompatibility(schema, projected, null);
+        SchemaCompatibility compatibility = new SchemaCompatibility(projected, null);
         compatibility.validateReferenceColumns(file.name(), unreadableGroups);
         ChunkPathCheck paths = compatibility.chunkPathCheck(schema,
                 FileColumnOrdinals.identity(schema.getColumnCount(), null, null));
@@ -145,17 +151,18 @@ public final class SchemaCompatibility {
     public int[] validateSchemaCompatibility(FileMetadataCache.PreparedFile file) {
         InputFile inputFile = file.inputFile();
         FileSchema fileSchema = file.schema();
-        int referenceColumnCount = referenceSchema.getColumnCount();
+        int referenceColumnCount = reference.schema().getColumnCount();
         int[] fileOrdinals = new int[referenceColumnCount];
         Arrays.fill(fileOrdinals, -1);
 
+        SchemaPathResolver filePaths = SchemaPathResolver.of(fileSchema);
         BitSet touchedInFile = new BitSet(fileSchema.getColumnCount());
         // A counterpart's repetition level matches its reference column's (#validateColumn), so
         // without a touched repeated column no counterpart is a vector's element either
         int[] fileVectorLengths = vectorLengths != null ? FiniteVectors.declaredLengths(fileSchema) : null;
         for (int originalIndex = touchedColumns.nextSetBit(0); originalIndex >= 0;
                 originalIndex = touchedColumns.nextSetBit(originalIndex + 1)) {
-            fileOrdinals[originalIndex] = validateColumn(inputFile, fileSchema, originalIndex);
+            fileOrdinals[originalIndex] = validateColumn(inputFile, filePaths, originalIndex);
             touchedInFile.set(fileOrdinals[originalIndex]);
             if (fileVectorLengths != null) {
                 requireVectorLength(inputFile, originalIndex, fileVectorLengths[fileOrdinals[originalIndex]]);
@@ -174,7 +181,7 @@ public final class SchemaCompatibility {
         if (refLength != fileLength) {
             throw new SchemaIncompatibleException(
                     ExceptionContext.filePrefix(inputFile.name())
-                            + "Column '" + referenceSchema.getColumn(originalIndex).fieldPath()
+                            + "Column '" + reference.schema().getColumn(originalIndex).fieldPath()
                             + "' has incompatible FINITE_VECTOR length"
                             + ": expected " + describeLength(refLength) + " but found " + describeLength(fileLength));
         }
@@ -193,7 +200,7 @@ public final class SchemaCompatibility {
         FieldPath path = refColumn.fieldPath();
         int rank = -1;
         int referenceCount = 0;
-        for (ColumnSchema column : referenceSchema.getColumns()) {
+        for (ColumnSchema column : reference.schema().getColumns()) {
             if (column.fieldPath().equals(path)) {
                 if (column.columnIndex() == refColumn.columnIndex()) {
                     rank = referenceCount;
@@ -218,12 +225,13 @@ public final class SchemaCompatibility {
         return matches.get(rank);
     }
 
-    /// Validates one reference column against its counterpart in `fileSchema`,
-    /// resolved by field path.
+    /// Validates one reference column against its counterpart in the file whose schema
+    /// `filePaths` indexes, resolved by field path.
     ///
-    /// @return the column's leaf ordinal in `fileSchema`
-    private int validateColumn(InputFile inputFile, FileSchema fileSchema, int originalIndex) {
-        ColumnSchema refColumn = referenceSchema.getColumn(originalIndex);
+    /// @return the column's leaf ordinal in the file
+    private int validateColumn(InputFile inputFile, SchemaPathResolver filePaths, int originalIndex) {
+        FileSchema fileSchema = filePaths.schema();
+        ColumnSchema refColumn = reference.schema().getColumn(originalIndex);
 
         // A path unique in the reference schema but shared in the file reaches the count check
         // through getColumn throwing for it
@@ -283,33 +291,37 @@ public final class SchemaCompatibility {
             }
         }
 
-        // The leaf's own repetition type matching does not imply its ancestors' do,
-        // and both levels are read from the per-file leaf when a page is decoded but
-        // from the reference leaf when records are assembled from it.
-        // The same leaf path under an optional rather than a required ancestor group
-        // misreads nulls; under a repeated rather than a non-repeated one it misreads
-        // record boundaries.
-        int refMaxDef = refColumn.maxDefinitionLevel();
-        int fileMaxDef = fileColumn.maxDefinitionLevel();
-        if (refMaxDef != fileMaxDef) {
-            throw new SchemaIncompatibleException(
-                    ExceptionContext.filePrefix(inputFile.name())
-                            + "Column '" + refColumn.fieldPath()
-                            + "' has incompatible maximum definition level"
-                            + ": expected " + refMaxDef + " but found " + fileMaxDef);
-        }
-
-        int refMaxRep = refColumn.maxRepetitionLevel();
-        int fileMaxRep = fileColumn.maxRepetitionLevel();
-        if (refMaxRep != fileMaxRep) {
-            throw new SchemaIncompatibleException(
-                    ExceptionContext.filePrefix(inputFile.name())
-                            + "Column '" + refColumn.fieldPath()
-                            + "' has incompatible maximum repetition level"
-                            + ": expected " + refMaxRep + " but found " + fileMaxRep);
-        }
-
+        validateGroups(inputFile, filePaths, refColumn, fileColumn);
         return fileColumn.columnIndex();
+    }
+
+    /// Refuses a file in which a group on the path of `refColumn` has another repetition type.
+    ///
+    /// Records are assembled from the definition and repetition levels of every file by the
+    /// reference schema, where each optional or repeated group on the path adds a level. The
+    /// column's maximum levels only count those groups: they are the same where `a` is optional and
+    /// `b` below it required as the other way round, and a null `b` then reads as a null `a`.
+    private void validateGroups(InputFile inputFile, SchemaPathResolver filePaths, ColumnSchema refColumn,
+                                ColumnSchema fileColumn) {
+        List<String> names = refColumn.fieldPath().elements();
+        int groupCount = names.size() - 1;
+        if (groupCount == 0) {
+            // Spares a file read for its top-level columns only the indexing of its schema's nodes
+            return;
+        }
+        List<SchemaNode> refNodes = reference.nodesOnPath(refColumn.columnIndex());
+        List<SchemaNode> fileNodes = filePaths.nodesOnPath(fileColumn.columnIndex());
+        for (int i = 0; i < groupCount; i++) {
+            RepetitionType refRep = refNodes.get(i).repetitionType();
+            RepetitionType fileRep = fileNodes.get(i).repetitionType();
+            if (refRep != fileRep) {
+                throw new SchemaIncompatibleException(
+                        ExceptionContext.filePrefix(inputFile.name())
+                                + "Column '" + refColumn.fieldPath() + "' has incompatible repetition type of its group '"
+                                + String.join(".", names.subList(0, i + 1)) + "'"
+                                + ": expected " + refRep + " but found " + fileRep);
+            }
+        }
     }
 
     /// Where each column this read touches sits in one file, and the path the chunk
