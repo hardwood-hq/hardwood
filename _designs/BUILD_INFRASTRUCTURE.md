@@ -56,7 +56,7 @@ The parent POM's `qa` profile carries every check that verifies the build rather
 | `license-maven-plugin` (`com.mycila`) `check` | `verify` | Fails on a file whose header does not match its template |
 | `formatter-maven-plugin` `format` | `none` | Declared with the configuration in `etc/eclipse-formatter-config.xml`; the build does not run it |
 
-`impsort` rewrites files in place; it does not fail the build on unsorted imports. It skips files whose hash is in `.impsort-cache/`, which lies outside `target/` so that a clean build does not sort every file again. The hashes do not cover the plugin's configuration or version, so a change of either calls for deleting the directory. The formatter is not bound to any phase, so no build step formats code.
+`impsort` rewrites files in place; it does not fail the build on unsorted imports. It skips files whose hash is in `.impsort-cache/<plugin version>/`, which lies outside `target/` so that a clean build does not sort every file again. A new version of the plugin starts with an empty cache. The hashes do not cover the plugin's configuration, so a change of it calls for deleting `.impsort-cache/`. The formatter is not bound to any phase, so no build step formats code.
 
 The license check runs once for the whole tree (`aggregate`) from the root, with two header sets: `etc/license.txt` (Apache-2.0, `SPDX` form) for code, build files, workflows and tools, and `etc/license-cc-by-sa.txt` for `docs/content/`. Its includes are explicit patterns rather than `**`: `*/src/**` covers any new module, and a new top-level directory needs its own include line. Scratch and vendored directories (`.claude/`, `_tmp/`, `.docker-venv/`, `docs/site/` and similar) are excluded in both sets.
 
@@ -257,7 +257,7 @@ Every test JVM runs with the parent POM's `test.argLine` (the Vector API module 
 
 Every plugin version is declared once, in the parent POM's `<pluginManagement>` (kept in alphabetical order). Module POMs and profiles reference plugins by `groupId` and `artifactId` only. One place per version means an upgrade touches one line and no two modules build with different versions of the same plugin. `requirePluginVersions` in the `qa` enforcer execution guarantees that every plugin has an explicit, non-snapshot version, but not where it is declared; the placement rule is not checked by the build.
 
-Build extensions cannot be managed through `<pluginManagement>`. Their versions come from a parent POM property instead (`os-maven-plugin.version`, used by `cli`'s `os-maven-plugin` extension).
+Build extensions cannot be managed through `<pluginManagement>`. Their versions come from a parent POM property instead (`os-maven-plugin.version`, used by `cli`'s `os-maven-plugin` extension). The managed version of `impsort-maven-plugin` is a property too (`impsort-maven-plugin.version`), since the path of the plugin's cache contains it.
 
 ## Boundaries
 
