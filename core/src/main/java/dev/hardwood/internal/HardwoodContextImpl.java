@@ -53,7 +53,7 @@ public class HardwoodContextImpl implements HardwoodContext {
 
     /// Told of every decode [#decode] runs, on the thread running it; for tests of where decode
     /// work runs. `null` for none.
-    public static volatile DecodeObserver decodeObserver;
+    public volatile DecodeObserver decodeObserver;
 
     /// Sees each decode [#decode] runs.
     public interface DecodeObserver {
@@ -65,7 +65,7 @@ public class HardwoodContextImpl implements HardwoodContext {
 
     /// Told of every computation [#compute] runs, on the thread running it; for tests of where
     /// metadata parsing runs. `null` for none.
-    public static volatile ComputeObserver computeObserver;
+    public volatile ComputeObserver computeObserver;
 
     /// Sees each computation [#compute] runs.
     public interface ComputeObserver {

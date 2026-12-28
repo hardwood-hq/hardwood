@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// for a column once per leaf testing it, and page planning for every decoded column's
 /// OffsetIndex, and they share one parse. Counted through [PageFilterEvaluator#parseObserver], on
 /// a context of zero threads, whose read parses on the thread driving it.
-@Isolated("observes the work of every read in the JVM")
+@ResourceLock("PageFilterEvaluator.parseObserver")
 class PageIndexParsedOnceTest {
 
     /// three row groups of 1000 rows, `id` 0 to 2999 and `value` 1000 to 3999, a page index per chunk

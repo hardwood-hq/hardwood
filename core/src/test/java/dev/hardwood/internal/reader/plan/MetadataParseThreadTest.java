@@ -11,10 +11,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
@@ -30,7 +28,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// ([HardwoodContextImpl#compute]), so that the pool's size bounds it, rather than on the read's
 /// virtual threads.
 @Tag("pool")
-@Isolated("observes the work of every read in the JVM")
 class MetadataParseThreadTest {
 
     /// Four row groups of 50 rows, with a page index.
@@ -46,17 +43,17 @@ class MetadataParseThreadTest {
 
     private final List<Computed> computed = new CopyOnWriteArrayList<>();
 
-    @AfterEach
-    void stopObserving() {
-        HardwoodContextImpl.computeObserver = null;
+    /// A context of two threads whose computations [#computed] lists.
+    private HardwoodContextImpl observedContext() {
+        HardwoodContextImpl context = HardwoodContextImpl.create(2);
+        context.computeObserver = (what, caller) -> computed.add(new Computed(what, caller, Thread.currentThread()));
+        return context;
     }
 
     @Test
     void footersPageIndexesAndFetchPlansAreParsedOnThePool() throws Exception {
-        HardwoodContextImpl.computeObserver = (what, caller) -> computed.add(
-                new Computed(what, caller, Thread.currentThread()));
         int rows = 0;
-        try (HardwoodContextImpl context = HardwoodContextImpl.create(2);
+        try (HardwoodContextImpl context = observedContext();
              ParquetFileReader reader = ParquetFileReader.openAll(
                      List.of(InputFile.of(FILE), InputFile.of(FILE)), context);
              RowReader rowReader = reader.buildRowReader().filter(FilterPredicate.lt("__row__", 10L)).build()) {
@@ -79,10 +76,8 @@ class MetadataParseThreadTest {
     /// statistics undecided, so each row group's dictionary is scanned for it.
     @Test
     void aDictionaryIsScannedForAFilterLiteralOnThePool() throws Exception {
-        HardwoodContextImpl.computeObserver = (what, caller) -> computed.add(
-                new Computed(what, caller, Thread.currentThread()));
         int rows = 0;
-        try (HardwoodContextImpl context = HardwoodContextImpl.create(2);
+        try (HardwoodContextImpl context = observedContext();
              ParquetFileReader reader = ParquetFileReader.open(InputFile.of(DICTIONARY_FILE), context);
              RowReader rowReader = reader.buildRowReader()
                      .filter(FilterPredicate.in("i64", -3_990_000_000_000L, 10_000_000_000L)).build()) {

@@ -11,7 +11,6 @@ import java.lang.management.ManagementFactory;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -20,6 +19,7 @@ import com.sun.management.ThreadMXBean;
 import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
+import dev.hardwood.forked.ForkedJvm;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ParquetFileReader;
@@ -45,7 +45,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// The second case covers what the writer holds before a row group is open at all. A schema's
 /// width is known at creation and its data is not, so the buffers a column starts with are the
 /// one part of the writer's footprint no target can bound after the fact.
-@Isolated("measures the memory of the whole JVM")
+///
+/// The tests run in a JVM of their own, whose heap holds nothing else that grows or is freed
+/// while they measure it.
+@ForkedJvm(jvmArgs = "-Xmx256m", timeoutSeconds = 60)
 class WriterRetentionTest {
 
     /// Columns in the wide-schema case. Wide enough that what the columns hold is several times
