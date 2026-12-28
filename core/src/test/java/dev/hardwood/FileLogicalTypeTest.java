@@ -367,7 +367,8 @@ class FileLogicalTypeTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void valuesHeldAcrossBatchesKeepTheirInlineBytes(boolean dictionary) throws IOException {
-        int rowCount = 300_000;
+        // A batch of these columns holds about 11,000 rows
+        int rowCount = 60_000;
         FileSchema schema = FileSchema.builder("schema")
                 .file("photo", RepetitionType.REQUIRED)
                 .struct("meta", RepetitionType.REQUIRED, meta -> meta.file("thumbnail", RepetitionType.REQUIRED))
@@ -378,7 +379,7 @@ class FileLogicalTypeTest {
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,
-                WriterConfig.builder().rowGroupTargetRows(70_000).build())) {
+                WriterConfig.builder().rowGroupTargetRows(25_000).build())) {
             for (int i = 0; i < rowCount; i++) {
                 int row = i;
                 writer.rowWriter().writeRow(r -> r
@@ -393,7 +394,7 @@ class FileLogicalTypeTest {
         List<PqFile> held = new ArrayList<>(rowCount * 5);
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()));
              RowReader rows = reader.rowReader()) {
-            assertThat(reader.getFileMetaData().rowGroups()).hasSize(5);
+            assertThat(reader.getFileMetaData().rowGroups()).hasSize(3);
             for (ColumnChunk column : reader.getFileMetaData().rowGroups().get(0).columns()) {
                 if (column.metaData().pathInSchema().leafName().equals("inline")) {
                     assertThat(column.metaData().encodings().contains(Encoding.RLE_DICTIONARY))
