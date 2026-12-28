@@ -120,7 +120,7 @@ A test whose outcome depends on the heap, such as a read of buffers that togethe
 
 ## Waiting in concurrent tests
 
-A test that needs a read to reach a state waits for that state, not for time to pass. A thread blocked in a read is recognized by its blocker (`LockSupport.getBlocker`), such as `ReadTasks` for a close that waits for the read's tasks. A read that can make no progress until the test acts is recognized by its pool, every thread of which waits for its next task (`ObservedPool`), and, where its files are read as remote, by its I/O, every task of which has finished or is held at the test's gate (`QuiescentExecutor`). A check that something does not happen, such as a bound on the reads in flight, runs once the read has settled that way. A test that measures a duration sleeps for the shortest interval its assertion tells apart. JFR events reach a `RecordingStream` in flushes about a second apart; `AbstractJfrRecorderTest.awaitDelivered` waits for one.
+A test that needs a read to reach a state waits for that state, not for time to pass. A thread blocked in a read is recognized by its blocker (`LockSupport.getBlocker`), such as `ReadTasks` for a close that waits for the read's tasks. A read that can make no progress until the test acts is recognized by its pool, every thread of which waits for its next task (`ObservedPool`), and, where its files are read as remote, by its I/O, every task of which has finished or is held at the test's gate (`QuiescentExecutor`). A check that something does not happen, such as a bound on the reads in flight, runs once the read has settled that way. A test that measures a duration sleeps for the shortest interval its assertion tells apart.
 
 ## Differential testing
 
