@@ -127,7 +127,7 @@ public final class PreparedRead {
         SchemaCompatibility.validateFirstFile(file, schema, firstFile.unreadableGroups(),
                 projection.decoded(), first, start);
         RowGroupPruning pruning = new RowGroupPruning(context, filter, metadataFiltering);
-        SchemaCompatibility compatibility = new SchemaCompatibility(schema, projection.decoded(), filter);
+        SchemaCompatibility compatibility = new SchemaCompatibility(projection.decoded(), filter);
         FileColumnOrdinals firstOrdinals = FileColumnOrdinals.identity(schema.getColumnCount(), filter,
                 firstFile.boundsReadability());
         RowGroupPruning.FilteredRowGroups firstKept = pruning.filterRowGroups(first, file, firstOrdinals, start);

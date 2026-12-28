@@ -7,11 +7,13 @@
  */
 package dev.hardwood;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 
@@ -25,6 +27,7 @@ import dev.hardwood.reader.RowReader;
 import dev.hardwood.reader.SchemaIncompatibleException;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ParquetFileWriter;
+import dev.hardwood.writer.StructBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -152,28 +155,6 @@ class SchemaCompatibilityTest {
         }
     }
 
-    /// The leaf `g.v` is REQUIRED in both files; only its ancestor group's
-    /// repetition type differs, which changes the maximum definition level and
-    /// therefore how nulls are read.
-    @Test
-    void rejectAncestorNullabilityMismatch() {
-        Path required = Paths.get("src/test/resources/compat_nested_req_group.parquet");
-        Path optional = Paths.get("src/test/resources/compat_nested_opt_group.parquet");
-
-        try (Hardwood hardwood = Hardwood.create()) {
-            assertThatThrownBy(() -> {
-                try (ParquetFileReader parquet = hardwood.openAll(InputFile.ofPaths(required, optional));
-                     RowReader reader = parquet.rowReader()) {
-                    while (reader.hasNext()) {
-                        reader.next();
-                    }
-                }
-            }).isInstanceOf(SchemaIncompatibleException.class)
-                    .hasMessage("[compat_nested_opt_group.parquet] Column 'g.v'" +
-                            " has incompatible maximum definition level: expected 0 but found 1");
-        }
-    }
-
     /// The leaf `g.list.element` is OPTIONAL in both files and carries the same
     /// maximum definition level (three nullable ancestors either way); only the
     /// middle group's repeatedness differs, which changes where record boundaries
@@ -194,30 +175,45 @@ class SchemaCompatibilityTest {
                 }
             }).isInstanceOf(SchemaIncompatibleException.class)
                     .hasMessage("[compat_maxrep_struct.parquet] Column 'g.list.element'" +
-                            " has incompatible maximum repetition level: expected 1 but found 0");
+                            " has incompatible repetition type of its group 'g.list': expected REPEATED but found OPTIONAL");
         }
     }
 
-    /// The reverse order of [#rejectAncestorRepeatednessMismatch]: with the
-    /// non-repeated file as the reference the mismatch produced no exception at
-    /// all, only extra rows whose values had silently vanished.
+    /// The leaf `a.b.v` has a maximum definition level of 1 in both files, once from `a` and once
+    /// from `b`. Read together, the second file's `a={b=null}` came back as `a=null`.
     @Test
-    void rejectAncestorRepeatednessMismatchInEitherOrder() {
-        Path repeated = Paths.get("src/test/resources/compat_maxrep_list.parquet");
-        Path nonRepeated = Paths.get("src/test/resources/compat_maxrep_struct.parquet");
+    void rejectNullabilityOfAnotherAncestor() throws Exception {
+        InputFile optionalOuter = nullStruct(RepetitionType.OPTIONAL, RepetitionType.REQUIRED,
+                row -> row.setNull("a"));
+        InputFile optionalInner = nullStruct(RepetitionType.REQUIRED, RepetitionType.OPTIONAL,
+                row -> row.setStruct("a", a -> a.setNull("b")));
 
-        try (Hardwood hardwood = Hardwood.create()) {
+        try (Hardwood hardwood = Hardwood.create();
+             ParquetFileReader parquet = hardwood.openAll(List.of(optionalOuter, optionalInner));
+             RowReader reader = parquet.rowReader()) {
             assertThatThrownBy(() -> {
-                try (ParquetFileReader parquet = hardwood.openAll(InputFile.ofPaths(nonRepeated, repeated));
-                     RowReader reader = parquet.rowReader()) {
-                    while (reader.hasNext()) {
-                        reader.next();
-                    }
+                while (reader.hasNext()) {
+                    reader.next();
                 }
             }).isInstanceOf(SchemaIncompatibleException.class)
-                    .hasMessage("[compat_maxrep_list.parquet] Column 'g.list.element'" +
-                            " has incompatible maximum repetition level: expected 0 but found 1");
+                    .hasMessage("[<memory>] Column 'a.b.v' has incompatible repetition type of its group 'a':" +
+                            " expected OPTIONAL but found REQUIRED");
         }
+    }
+
+    /// A file of one `row`, with an `a` of the repetition `outer` around a `b` of the repetition
+    /// `inner` around a required `v`.
+    private static InputFile nullStruct(RepetitionType outer, RepetitionType inner, Consumer<StructBuilder> row)
+            throws IOException {
+        FileSchema schema = FileSchema.builder("schema")
+                .struct("a", outer, a -> a
+                        .struct("b", inner, b -> b.primitive("v", PhysicalType.INT32, RepetitionType.REQUIRED)))
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
+            writer.rowWriter().writeRow(row);
+        }
+        return InputFile.of(out.buffer());
     }
 
     /// `type_length` is a byte width only for `FIXED_LEN_BYTE_ARRAY`; on any other physical

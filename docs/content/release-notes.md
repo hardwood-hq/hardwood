@@ -46,6 +46,7 @@ Highlights of this release:
 - A filtered column read that selects only groups without columns returns no rows instead of failing ([#2297](https://github.com/hardwood-hq/hardwood/issues/2297))
 - A list or map column with an empty data page between two pages of one record reads instead of failing with `first repetition level of page 2 must be 0` ([#2295](https://github.com/hardwood-hq/hardwood/issues/2295))
 - An `OutputFile` used without a `ParquetFileWriter` is discarded when a `write` fails; closing it could publish a truncated file or S3 object, and repeating the `write` could duplicate bytes ([#2273](https://github.com/hardwood-hq/hardwood/issues/2273))
+- A multi-file read fails with a `SchemaIncompatibleException` where a column's enclosing groups differ in which of them is optional or repeated, instead of returning wrong nulls and lists for the later file ([#2279](https://github.com/hardwood-hq/hardwood/issues/2279))
 
 ## 1.1
 
