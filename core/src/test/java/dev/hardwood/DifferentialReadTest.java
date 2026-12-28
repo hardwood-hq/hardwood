@@ -10,7 +10,6 @@ package dev.hardwood;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -205,7 +204,7 @@ class DifferentialReadTest {
 
     private static List<Long> oracle(Path file, Query query) throws Exception {
         List<Long> rows = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(query.sql(file))) {
             while (rs.next()) {

@@ -12,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.Array;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.Statement;
@@ -30,6 +29,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import dev.hardwood.DuckDb;
 import dev.hardwood.OutputFile;
 import dev.hardwood.Validity;
 import dev.hardwood.metadata.CompressionCodec;
@@ -71,7 +71,7 @@ class WriterDifferentialTest {
 
         List<Integer> actual = new ArrayList<>();
         long rowCount;
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement()) {
             String from = "read_parquet('" + file.toAbsolutePath() + "')";
             try (ResultSet rs = stmt.executeQuery("SELECT v FROM " + from + " ORDER BY r")) {
@@ -110,7 +110,7 @@ class WriterDifferentialTest {
             writer.columnWriter().writeBatch(batch -> batch.ints(0, v));
         }
 
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT count(*) AS n, sum(v) AS s, max(v) AS mx FROM read_parquet('"
@@ -143,7 +143,7 @@ class WriterDifferentialTest {
         }
 
         List<Integer> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -180,7 +180,7 @@ class WriterDifferentialTest {
             writer.columnWriter().writeBatch(batch -> batch.ints(0, r).ints(1, new int[n], nulls));
         }
 
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT count(*) AS n, count(v) AS present FROM read_parquet('"
@@ -220,7 +220,7 @@ class WriterDifferentialTest {
 
         List<Integer> streets = new ArrayList<>();
         List<Integer> zips = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT address.street AS street, address.zip AS zip FROM read_parquet('"
@@ -263,7 +263,7 @@ class WriterDifferentialTest {
         }
 
         List<List<Integer>> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT phones FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -308,7 +308,7 @@ class WriterDifferentialTest {
         }
 
         List<Integer> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -348,7 +348,7 @@ class WriterDifferentialTest {
         }
 
         List<Long> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -383,7 +383,7 @@ class WriterDifferentialTest {
             writer.columnWriter().writeBatch(batch -> batch.ints(0, v));
         }
 
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT count(*) AS n, sum(v) AS s, min(v) AS mn, max(v) AS mx FROM read_parquet('"
@@ -424,7 +424,7 @@ class WriterDifferentialTest {
         }
 
         List<List<Integer>> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -474,7 +474,7 @@ class WriterDifferentialTest {
         List<Boolean> nullFlags = new ArrayList<>();
         List<List<Integer>> keyLists = new ArrayList<>();
         List<List<Integer>> valueLists = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT props IS NULL AS is_null, map_keys(props) AS ks, map_values(props) AS vs "
@@ -514,7 +514,7 @@ class WriterDifferentialTest {
                     .ints("props.key_value.value", new int[] { 10, 20 }));
         }
 
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT typeof(props) AS t, map_extract(props, 'beta')[1] AS beta "
@@ -568,7 +568,7 @@ class WriterDifferentialTest {
         }
 
         List<Long> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -623,7 +623,7 @@ class WriterDifferentialTest {
         List<Integer> actualI32 = new ArrayList<>();
         List<Long> actualI64 = new ArrayList<>();
         List<Double> actualV = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT i32, i64, v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -675,7 +675,7 @@ class WriterDifferentialTest {
         }
 
         List<String> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -743,7 +743,7 @@ class WriterDifferentialTest {
             writer.columnWriter().writeBatch(batch -> batch.ints("r", r).ints("v", v, vNulls).ints("e", empty, allNull));
         }
 
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT count(*) AS n, count(v) AS present, sum(v) AS s, count(e) AS e,"
@@ -791,7 +791,7 @@ class WriterDifferentialTest {
             writer.columnWriter().writeBatch(batch -> batch.ints(0, r).ints(1, v));
         }
 
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT count(*) AS n, sum(v) AS s, max(v) AS mx FROM read_parquet('"
@@ -828,7 +828,7 @@ class WriterDifferentialTest {
             writer.columnWriter().writeBatch(batch -> batch.ints(0, v));
         }
 
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT count(*) AS n, sum(v) AS s, max(v) AS mx FROM read_parquet('"
@@ -856,7 +856,7 @@ class WriterDifferentialTest {
             writer.columnWriter().writeBatch(batch -> batch.ints(0, v));
         }
 
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT stats_min, stats_max, stats_min_value, stats_max_value,"
@@ -898,7 +898,7 @@ class WriterDifferentialTest {
                     .ints("phones.list.element", elements, elementNulls));
         }
 
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT stats_min_value, stats_max_value, stats_null_count"
@@ -933,7 +933,7 @@ class WriterDifferentialTest {
         }
 
         List<Integer> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath()
@@ -968,7 +968,7 @@ class WriterDifferentialTest {
         }
 
         List<Long> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -1002,7 +1002,7 @@ class WriterDifferentialTest {
         }
 
         List<Double> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -1042,7 +1042,7 @@ class WriterDifferentialTest {
         }
 
         List<Float> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -1082,7 +1082,7 @@ class WriterDifferentialTest {
         }
 
         List<Boolean> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT v FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -1118,7 +1118,7 @@ class WriterDifferentialTest {
         }
 
         List<String> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT hex(v) AS h FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -1151,7 +1151,7 @@ class WriterDifferentialTest {
         }
 
         List<String> actual = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT hex(v) AS h FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY r")) {
@@ -1202,7 +1202,7 @@ class WriterDifferentialTest {
                     .fixed(5, uuids));
         }
 
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
                 Statement stmt = conn.createStatement();
                 ResultSet rs = stmt.executeQuery("SELECT name, d, ts, amount, id FROM read_parquet('"
                         + file.toAbsolutePath() + "') ORDER BY r")) {

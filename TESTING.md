@@ -128,7 +128,7 @@ The differential tests read the same Parquet file through Hardwood and through D
 
 ### The oracle
 
-DuckDB, through the `duckdb_jdbc` driver (test scope in `core`, version managed in `test-bom`), runs in-process in the JUnit test; no external process or Python runs at test time. Each Hardwood query is written out a second time as SQL over `read_parquet('<file>')`. DuckDB's `WHERE`, `LIMIT` and `OFFSET` semantics match the logical model of the row reader described in [_designs/RECORD_FILTERING.md](_designs/RECORD_FILTERING.md), including three-valued logic for comparisons on nullable columns.
+DuckDB, through the `duckdb_jdbc` driver (test scope in `core`, version managed in `test-bom`), runs in-process in the JUnit test; no external process or Python runs at test time. The tests of a JVM share one in-memory database and connect to it through `DuckDb.connect()`. Each Hardwood query is written out a second time as SQL over `read_parquet('<file>')`. DuckDB's `WHERE`, `LIMIT` and `OFFSET` semantics match the logical model of the row reader described in [_designs/RECORD_FILTERING.md](_designs/RECORD_FILTERING.md), including three-valued logic for comparisons on nullable columns.
 
 A disagreement is investigated as a Hardwood defect first. Where it turns out to be a semantic question rather than a bug, the answer is pinned in a test.
 

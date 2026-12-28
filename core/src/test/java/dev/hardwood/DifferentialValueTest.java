@@ -11,7 +11,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.Blob;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -67,7 +66,7 @@ class DifferentialValueTest {
         String sql = "SELECT * FROM read_parquet('" + file.toAbsolutePath() + "') ORDER BY __row__";
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
              RowReader rows = reader.buildRowReader().build();
-             Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+             Connection conn = DuckDb.connect();
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
 

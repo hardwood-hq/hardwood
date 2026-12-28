@@ -10,7 +10,6 @@ package dev.hardwood;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -104,7 +103,7 @@ class DifferentialNullTest {
         String sql = "SELECT __row__ FROM read_parquet('" + FILE.toAbsolutePath() + "') WHERE "
                 + c.sql() + " ORDER BY __row__";
         List<Long> rows = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        try (Connection conn = DuckDb.connect();
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
             while (rs.next()) {
