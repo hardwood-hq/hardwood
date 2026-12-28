@@ -43,6 +43,7 @@ Highlights of this release:
 - An `intersects` filter across the antimeridian no longer drops row groups whose bounding box has a `NaN` bound ([#2280](https://github.com/hardwood-hq/hardwood/issues/2280))
 - A filter on a floating-point column no longer drops matching rows where a file records a negative null count ([#2321](https://github.com/hardwood-hq/hardwood/issues/2321))
 - A filter that matches only the statistics of an empty page no longer fails with `invalid interval` ([#2277](https://github.com/hardwood-hq/hardwood/issues/2277))
+- A filtered column read that selects only groups without columns returns no rows instead of failing ([#2297](https://github.com/hardwood-hq/hardwood/issues/2297))
 
 ## 1.1
 
