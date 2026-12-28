@@ -16,6 +16,12 @@ Each recording is kept under `tools/build-timeline/target/recordings/`. To compa
 python3 tools/build-timeline/render.py comparison.html before=<recording> after=<recording>
 ```
 
+`BUILD_TIMELINE_NAME` in the environment names the recording, which is otherwise named after the time.
+
+## In CI
+
+The PR and main builds record the jobs `build-core` and `build-modules`. Each run has two artifacts per job: the page, `timeline-<job>.html`, and the recording, `recording-<job>`, for a comparison with `render.py`. A build that fails or exceeds the time limit of its step is drawn too; a test class that hangs is one whose block reaches the end of the page. The runners differ in speed by up to a factor of two, so two runs compare by what ran when, not by their times.
+
 ## Reading the page
 
 - **Rows and blocks:** a row is a module, a block a Maven goal. A click on a module opens its test classes, one lane per class running at a time.

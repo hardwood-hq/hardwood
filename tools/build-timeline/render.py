@@ -62,21 +62,27 @@ def read_modules(recording):
     return {"begin": begin, "end": end, "cores": cores, "cpu": cpu, "modules": started}
 
 
-def read_test_jvm(file, begin):
-    """The module directory of a test JVM and its classes, each in the first lane that is free."""
-    directory, running, classes, last = None, {}, [], 0
+def end_of_goal(module, time):
+    """The end of the goal of the module that was running at the time."""
+    return next(g["end"] for g in module["goals"] if g["start"] <= time <= g["end"])
+
+
+def read_test_jvm(file, begin, by_directory):
+    """The module directory of a test JVM and its classes, each in the first lane that is free. A class
+    that never ended, as it hung or its JVM died, ends with the goal that ran it."""
+    directory, running, classes = None, {}, []
     with open(file, encoding="utf-8") as lines:
         for line in lines:
             time, event, name, directory, annotations, suite, key = line.rstrip("\n").split("\t")
-            last = int(time) - begin
+            time = int(time) - begin
             if event == "class-start":
                 mode = ("isolated" if "Isolated" in annotations
                         else "locked" if "ResourceLock" in annotations else "shared")
-                running[key] = {"name": name, "start": last, "mode": mode, "suite": suite,
+                running[key] = {"name": name, "start": time, "mode": mode, "suite": suite,
                                 "forked": "ForkedJvm" in annotations}
             elif key in running:
-                classes.append({**running.pop(key), "end": last})
-    classes += [{**c, "end": last} for c in running.values()]
+                classes.append({**running.pop(key), "end": time})
+    classes += [{**c, "end": end_of_goal(by_directory[directory], c["start"])} for c in running.values()]
     lanes = []
     for c in sorted(classes, key=lambda c: (c["start"], c["end"])):
         c["lane"] = next((i for i, busy_until in enumerate(lanes) if busy_until <= c["start"]), len(lanes))
@@ -102,7 +108,7 @@ def read(recording):
     build = read_modules(recording)
     by_directory = {m["dir"]: m for m in build["modules"]}
     for file in sorted(recording.glob("tests-*.tsv")):
-        directory, jvm = read_test_jvm(file, build["begin"])
+        directory, jvm = read_test_jvm(file, build["begin"], by_directory)
         by_directory[directory]["jvms"].append(jvm)
     for module in build["modules"]:
         module["jvms"].sort(key=lambda jvm: jvm["start"])

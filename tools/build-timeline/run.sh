@@ -11,7 +11,8 @@
 #
 #   tools/build-timeline/run.sh verify [maven args...]
 #
-# Prints the path of the page, and exits with the status of the build.
+# Prints the path of the page, and exits with the status of the build. The recording is named
+# after the time, or after BUILD_TIMELINE_NAME if that is set.
 set -euo pipefail
 
 if [[ $# -eq 0 ]]; then
@@ -26,9 +27,13 @@ echo "== Building the recorder"
 ./mvnw -q -Pbuild-timeline -pl tools/build-timeline -am package -Dquick
 jar="$tool_dir/target/build-timeline.jar"
 
-name="$(date +%Y%m%d-%H%M%S)"
+name="${BUILD_TIMELINE_NAME:-$(date +%Y%m%d-%H%M%S)}"
 recording="$tool_dir/target/recordings/$name"
-mkdir -p "$recording"
+mkdir -p "$(dirname "$recording")"
+if ! mkdir "$recording"; then
+    echo "Delete the recording of that name or choose another." >&2
+    exit 2
+fi
 
 echo "== Recording ./mvnw $*"
 status=0
@@ -40,6 +45,9 @@ if [[ ! -f "$recording/build.tsv" ]]; then
     rmdir "$recording"
     exit "$status"
 fi
-python3 "$tool_dir/render.py" "$recording.html" "$name=$recording"
-echo "Timeline: $recording.html"
+if python3 "$tool_dir/render.py" "$recording.html" "$name=$recording"; then
+    echo "Timeline: $recording.html"
+else
+    echo "The timeline could not be drawn." >&2
+fi
 exit "$status"
