@@ -29,8 +29,8 @@ env:
 #
 # The PR build restores the Maven caches these jobs save but saves none of its own,
 # so every job there has one here under the same job name, resolving at least the
-# dependencies it does. That is also why `build-modules` compiles `predicate-audit`
-# and `performance-testing` like its PR counterpart, and why the native CLI is built
+# dependencies it does. That is also why `build-modules` compiles `predicate-audit`,
+# `build-timeline` and `performance-testing` like its PR counterpart, and why the native CLI is built
 # here. The PR build's `predicate-audit` job, which runs the audit only for some
 # changes, restores the `build-modules` cache.
 
@@ -142,6 +142,10 @@ jobs:
       - name: 'Compile predicate-audit'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: ./mvnw -ntp -B -Ppredicate-audit compile -pl :hardwood-predicate-audit
+
+      - name: 'Compile build-timeline'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ./mvnw -ntp -B -Pbuild-timeline compile -pl :hardwood-build-timeline
 
       - name: 'Compile performance-testing'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}

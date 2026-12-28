@@ -171,6 +171,11 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: ./mvnw -ntp -B -Ppredicate-audit compile -pl :hardwood-predicate-audit
 
+      - name: 'Compile build-timeline'
+        # In the reactor only under `-Pbuild-timeline`, so nothing else in this workflow compiles it.
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ./mvnw -ntp -B -Pbuild-timeline compile -pl :hardwood-build-timeline
+
       - name: 'Compile performance-testing'
         # These modules are in the reactor only under `-Pperformance-test`, so nothing
         # else in this workflow compiles them and an API change can pass the gate and
