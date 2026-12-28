@@ -159,7 +159,7 @@ class ComputeLayersTest {
     @Test
     void aColumnReadOfAListWithoutARepeatedFieldFailsNamingTheFile() throws IOException {
         byte[] file = Files.readAllBytes(Path.of(
-                "src/test/resources/dev/hardwood/fuzz/FileFuzzTestInputs/read/list_whose_field_is_not_repeated"));
+                "../fuzz/src/test/resources/dev/hardwood/fuzz/FileFuzzTestInputs/read/list_whose_field_is_not_repeated"));
         try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)))) {
             assertThatThrownBy(() -> reader.columnReaders(ColumnProjection.columns("tags.list.element")).close())
                     .isInstanceOf(ParquetReadException.class)

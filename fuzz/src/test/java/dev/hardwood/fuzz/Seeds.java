@@ -52,7 +52,7 @@ final class Seeds {
     /// The longest run of a chunk's first pages a page seed holds.
     private static final int MAX_CHUNK_BYTES = 16 * 1024;
 
-    private static final Path RESOURCES = Path.of("src/test/resources");
+    private static final Path RESOURCES = Path.of("../core/src/test/resources");
 
     private static final List<Named<byte[]>> FILES = readFiles();
 
