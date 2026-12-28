@@ -24,8 +24,8 @@ import dev.hardwood.OutputFile;
 ///
 /// Bytes are streamed to a temporary sibling file and atomically renamed onto the
 /// target path on [#close()], so a failed or abandoned write never leaves a
-/// truncated file presented as a valid Parquet file at the target path. A `close()`
-/// that fails before the rename completes deletes the temporary file.
+/// truncated file presented as a valid Parquet file at the target path. A write
+/// that fails, or a `close()` that fails before the rename completes, deletes the temporary file.
 ///
 /// The temporary file belongs to this output alone: it is created exclusively, under the first
 /// free of the names `<name>.hardwood-tmp`, `<name>.2.hardwood-tmp` and so on. Outputs of one

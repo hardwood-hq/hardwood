@@ -55,31 +55,32 @@ Tests: `WriterLayoutTest`, `RowWriterEquivalenceTest`, `WriterNestedRoundTripTes
 | Method | Contract |
 |---|---|
 | `create()` | Acquires the destination's resources. Must be called before `write` or `position`; the writer calls it. |
-| `write(ByteBuffer)` | Appends the buffer's remaining bytes and consumes it (position advances to limit). |
+| `write(ByteBuffer)` | Appends the buffer's remaining bytes and consumes it (position advances to limit). A `write` that fails discards the file, then throws: how many of its bytes the destination took is unknown, so the file can be neither continued nor published. |
 | `position()` | The number of bytes written so far, which is the offset of the next `write`. |
 | `length()` | The length of the published file, which is the final `position()`; available once `close()` has published the file. A table-format sink reads it beside `ParquetFileWriter.getFileMetaData()` instead of asking the destination for the size. |
 | `close()` | Finalizes (publishes) the file. The file is valid at the destination only after this returns. A `close()` that fails before publishing releases its resources and discards what was written, then throws. |
 | `discard()` | Throws everything written away and releases resources without publishing; the destination is left as if nothing was written. |
 
-`close()` and `discard()` are the commit and the rollback of one output. The writer calls exactly one of them per output, so an implementation can hold its output out of sight until `close()` (a temporary file, an uncompleted multipart upload) and throw it away on `discard()`.
+`close()` and `discard()` are the commit and the rollback of one output. The writer calls exactly one of them per output (`discard()` does nothing where a failed `write` has discarded the output), so an implementation can hold its output out of sight until `close()` (a temporary file, an uncompleted multipart upload) and throw it away on `discard()`.
 
 An output is used for one file, through four states:
 
 | Call | `NEW` | `OPEN` | `CLOSED` | `DISCARDED` |
 |---|---|---|---|---|
 | `create()` | `OPEN` | throws | throws | throws |
-| `write`, `position` | throws | allowed | throws | throws |
+| `write` | throws | appends, or `DISCARDED` and throws | throws | throws |
+| `position` | throws | allowed | throws | throws |
 | `length` | throws | throws | allowed | throws |
 | `close()` | `DISCARDED` | publishes: `CLOSED`, or `DISCARDED` and throws | nothing | nothing |
 | `discard()` | `DISCARDED` | `DISCARDED` | nothing | nothing |
 
-The end states are final because an output handed to a second writer must not reopen: a local file would publish over the first. `close()` on a `DISCARDED` output does nothing because, when a failed `close()` discarded it, that failure was already thrown; and `close()` on a `NEW` output is what try-with-resources does when the writer fails validation before calling `create()`.
+The end states are final because an output handed to a second writer must not reopen: a local file would publish over the first. `close()` on a `DISCARDED` output does nothing because, when a failed `write` or `close()` discarded it, that failure was already thrown; and `close()` on a `NEW` output is what try-with-resources does when the writer fails validation before calling `create()`.
 
 `AbstractOutputFile` implements the table as a public skeletal implementation: its public methods are final and call protected hooks (`doCreate`, `doWrite`, `doClose`, `doDiscard`), of which only `doWrite` is abstract, and it counts `position()` itself and reports the final count from `length()`. All bundled outputs extend it; a user's `OutputFile` that implements the interface directly is expected to honour the table. `OutputFile` is stable, since `ParquetFileWriter.create` takes it, and may gain methods in a minor release, which `AbstractOutputFile` then implements; the implementer's contract of `AbstractOutputFile`, its constructor and protected hooks, is `@Experimental`, while its public methods, which stable outputs such as `S3OutputFile` and `InMemoryOutputFile` inherit, are not. A hook may not keep the buffer `doWrite` is handed past the call; the bundled outputs copy what they keep. Tests: `AbstractOutputFileTest`.
 
 | Backend | Where | Behaviour |
 |---|---|---|
-| Local file | `internal.writer.ChannelOutputFile`, from `OutputFile.of(Path)` | Streams to a temporary sibling (`<name>.hardwood-tmp`) through a coalescing buffer, and atomically renames it onto the target on `close()`; `discard()`, or a `close()` whose final flush or rename fails, deletes the sibling. The sibling belongs to one output: it is created exclusively, under the first free of the names `<name>.hardwood-tmp`, `<name>.2.hardwood-tmp` and so on, with `<name>` cut to 231 bytes, so that every name fits the usual limit of 255, and with the permissions any new file gets, since the rename publishes them. Outputs of one path, in one process or several, therefore cannot damage each other, and the last one closed determines the file. A process killed while writing leaves its sibling behind, and no later write removes it. A reader never observes a half-written file at the target path. |
+| Local file | `internal.writer.ChannelOutputFile`, from `OutputFile.of(Path)` | Streams to a temporary sibling (`<name>.hardwood-tmp`) through a coalescing buffer, and atomically renames it onto the target on `close()`; `discard()`, a failed `write`, or a `close()` whose final flush or rename fails, deletes the sibling. The sibling belongs to one output: it is created exclusively, under the first free of the names `<name>.hardwood-tmp`, `<name>.2.hardwood-tmp` and so on, with `<name>` cut to 231 bytes, so that every name fits the usual limit of 255, and with the permissions any new file gets, since the rename publishes them. Outputs of one path, in one process or several, therefore cannot damage each other, and the last one closed determines the file. A process killed while writing leaves its sibling behind, and no later write removes it. A reader never observes a half-written file at the target path. |
 | S3 object | `s3.S3OutputFile`, from `S3Source.outputFile(...)` | Sends the file as a multipart upload with up to four parts uploading while the writer fills the next, completed on `close()` and aborted on `discard()`; a file smaller than a part is one `PUT` on `close()`. Nothing is visible at the key before `close()`. See [S3_STORAGE.md](S3_STORAGE.md#s3outputfile). |
 | In memory | `InMemoryOutputFile`, from `OutputFile.inMemory()` | A growable heap buffer, the write-side counterpart to `ByteBufferInputFile`. It is public, final and constructed only by the factory; its `buffer()` method, after `close()`, returns a buffer spanning exactly the file, so it passes to `InputFile.of(ByteBuffer)` unchanged. A file is capped at the largest array the JVM allocates; a write past it throws `IOException`. |
 
@@ -95,7 +96,7 @@ The end states are final because an output handed to a second writer must not re
 - **Abort.** A failure raised outside the writer, such as by the caller's data source, is invisible to it; `abort()` discards the output for that case, and a later `close()` does nothing. `abort()` on a closed writer does nothing, so a published file stays published.
 - **Close.** `close()` publishes a writer that has not failed: it flushes the row layer's staged records, flushes the open row group, writes the footer, and calls `OutputFile.close()`. Once that returns, the writer keeps the `FileMetaData` it wrote and `getFileMetaData()` returns it; before then, and on a writer that failed, was aborted or failed to close, `getFileMetaData()` throws `IllegalStateException`. A failure while flushing or writing the footer discards the output and is rethrown. A second `close()` does nothing.
 - **Publish failure.** A failure inside `OutputFile.close()` is the backend's to clean up, by the `close()` contract above; the writer is already closed and does not also call `discard()`.
-- **Discard failure.** A discard that fails is thrown (from `close()` or `abort()`), or attached as suppressed to the exception that caused it, since it leaves the temporary file behind.
+- **Discard failure.** A discard that fails is thrown (from `close()` or `abort()`), or attached as suppressed to the exception that caused it, a failed `write` of the output included, since it leaves the temporary file behind.
 
 A call that the writer's state, or the state of the batch or builder it is made on, does not allow raises `IllegalStateException`.
 

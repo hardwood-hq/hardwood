@@ -26,13 +26,13 @@ import dev.hardwood.internal.Failures;
 /// | [#doCreate()] | `create()` | acquires the destination's resources |
 /// | [#doWrite(ByteBuffer)] | `write` | appends the bytes |
 /// | [#doClose()] | `close()` | publishes the file at the destination |
-/// | [#doDiscard()] | `discard()`, or `close()` when `doClose()` throws | releases the resources and throws away what was written |
+/// | [#doDiscard()] | `discard()`, or `write` and `close()` when they fail | releases the resources and throws away what was written |
 ///
 /// Each `do` method other than `doWrite` is called at most once per file. When `doCreate()`
 /// throws, the file ends discarded without a call to `doDiscard()`, so `doCreate()` must leave
-/// nothing held when it fails. When `doClose()` throws, the file ends discarded: `doDiscard()`
-/// runs, a failure of it is attached to the `doClose()` failure as suppressed, and the
-/// `doClose()` failure is rethrown. The file is discarded before `doDiscard()` runs and is not
+/// nothing held when it fails. When `doWrite` or `doClose()` throws, or `doWrite` leaves bytes
+/// unwritten, the file ends discarded: `doDiscard()` runs, a failure of it is attached to the
+/// first failure as suppressed, and the first failure is rethrown. The file is discarded before `doDiscard()` runs and is not
 /// discarded again, so `doDiscard()` must release what it can before it throws.
 ///
 /// **Extending this class is [Experimental]:** its constructor and protected methods may change
@@ -83,10 +83,16 @@ public abstract class AbstractOutputFile implements OutputFile {
     public final void write(ByteBuffer data) throws IOException {
         requireOpen();
         int length = data.remaining();
-        doWrite(data);
-        if (data.hasRemaining()) {
-            throw new IllegalStateException("Output for " + destination + " left " + data.remaining() + " of "
-                    + length + " bytes unwritten");
+        try {
+            doWrite(data);
+            if (data.hasRemaining()) {
+                throw new IllegalStateException("Output for " + destination + " left " + data.remaining() + " of "
+                        + length + " bytes unwritten");
+            }
+        }
+        catch (Throwable t) {
+            discardAfter(t);
+            throw t;
         }
         position += length;
     }
@@ -117,16 +123,21 @@ public abstract class AbstractOutputFile implements OutputFile {
             doClose();
         }
         catch (Throwable t) {
-            state = State.DISCARDED;
-            try {
-                doDiscard();
-            }
-            catch (Throwable discardFailure) {
-                Failures.addSuppressed(t, discardFailure);
-            }
+            discardAfter(t);
             throw t;
         }
         state = State.CLOSED;
+    }
+
+    /// Discards the file after `failure`, to which a failure to discard is attached.
+    private void discardAfter(Throwable failure) {
+        state = State.DISCARDED;
+        try {
+            doDiscard();
+        }
+        catch (Throwable discardFailure) {
+            Failures.addSuppressed(failure, discardFailure);
+        }
     }
 
     /// Discards an open file. Does nothing on a file that is published or discarded, and ends
@@ -162,12 +173,12 @@ public abstract class AbstractOutputFile implements OutputFile {
     }
 
     /// Appends the remaining bytes of `data`, consuming the buffer. Returning with bytes left in
-    /// `data` makes `write` throw `IllegalStateException`, since `position()` would no longer
+    /// `data` makes `write` throw `IllegalStateException` and discard the file, since `position()` would no longer
     /// match the file. The caller may reuse the buffer once this returns, so an implementation
     /// that keeps the bytes past the call copies them.
     ///
     /// @param data the bytes to append
-    /// @throws IOException if the write fails
+    /// @throws IOException if the write fails; the file then ends discarded
     @Experimental
     protected abstract void doWrite(ByteBuffer data) throws IOException;
 

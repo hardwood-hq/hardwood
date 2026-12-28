@@ -94,19 +94,33 @@ class AbstractOutputFileTest {
         }
     }
 
-    /// `position()` counts the bytes `doWrite` accepted, leaving out a write that failed.
     @Test
     void anOpenFileWritesAndCountsTheBytes() throws IOException {
         Recording out = open();
+        out.write(ByteBuffer.allocate(3));
+
+        assertThat(out.position()).isEqualTo(3);
+        assertThat(out.calls).containsExactly("create", "write");
+        assertRejected(out, "is open");
+    }
+
+    /// How much of a failed write was taken is unknown, so the file can be neither continued nor published.
+    @Test
+    void aFailedWriteDiscardsTheFile() throws IOException {
+        Recording out = open("discard");
         out.write(ByteBuffer.allocate(3));
         out.failing.add("write");
 
         assertThatThrownBy(() -> out.write(ByteBuffer.allocate(5)))
                 .isInstanceOf(IOException.class)
-                .hasMessage("write failed");
-        assertThat(out.position()).isEqualTo(3);
-        assertThat(out.calls).containsExactly("create", "write", "write");
-        assertRejected(out, "is open");
+                .hasMessage("write failed")
+                .satisfies(e -> assertThat(e.getSuppressed())
+                        .singleElement()
+                        .satisfies(s -> assertThat(s).hasMessage("discard failed")));
+        out.endAgain();
+
+        assertThat(out.calls).containsExactly("create", "write", "write", "discard");
+        assertRejected(out, "was discarded");
     }
 
     @Test
@@ -235,7 +249,9 @@ class AbstractOutputFileTest {
         assertThatThrownBy(() -> out.write(ByteBuffer.allocate(4)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Output for sink left 3 of 4 bytes unwritten");
-        assertThat(out.position()).isZero();
+        assertThatThrownBy(out::position)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Output for sink is not open; it was discarded");
     }
 
     /// An `Error`, such as an `OutOfMemoryError` allocating a buffer, ends the file as an
