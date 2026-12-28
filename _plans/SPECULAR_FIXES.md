@@ -181,9 +181,9 @@ The parsed statistics are also what `hardwood` commands print, so a dropped valu
 
 ### Mapped windows
 
-As #1939 proposes, with one of its open points settled by these bugs: every window is mapped in `open()` and the channel closed there. With no channel kept, an interrupt has nothing to close, and there is nothing for `open()` and `close()` to race on. The windows are published safely, since concurrent opens of one file are what triggers #2291.
+As #1939 proposes, with one of its open points settled by these bugs: the whole file is mapped in `open()`, in one piece (#2360), and the channel closed there. With no channel kept, an interrupt has nothing to close, and there is nothing for `open()` and `close()` to race on. The mapping is published safely, since concurrent opens of one file are what triggers #2291.
 
-A range that fits no window reopens the file by path and compares its identity. A file above 2 GB therefore records its attributes in every open; today a reader without a `MetadataSource` records none, and the comparison would be of a replaced file with itself.
+A range too long to slice reopens the file by path and compares its identity. A file above 2 GB therefore records its attributes in every open; today a reader without a `MetadataSource` records none, and the comparison would be of a replaced file with itself.
 
 **Removes** the kept channel and the mapping per range.
 
@@ -222,7 +222,7 @@ A range that fits no window reopens the file by path and compares its identity. 
 | Parse-time validation | footer and page index; the statistics rules also page header | none measurable; a page header gains a few comparisons |
 | Progress rule | scheduling pass | none measurable; it acts only where nothing is in flight |
 | Chunk outcome | column chunk | none measurable |
-| Mapped windows | range of a file above 2 GB | saves a `map` call per range; adds one per GB at open, and about twice the file's size in address space |
+| Mapped windows | range of a file above 2 GB | saves a `map` call per range; adds one at open, and the file's size in address space |
 | Writer size limit | append and page | a comparison; benchmarked, since it can run per value |
 | Writer tasks | chunk and page | regression possible; #1531's acceptance criteria apply |
 

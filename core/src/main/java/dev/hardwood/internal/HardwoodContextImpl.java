@@ -246,7 +246,7 @@ public class HardwoodContextImpl implements HardwoodContext {
     }
 
     /// The executor a read's fetches and footer reads run on, of files not in memory and of ranges
-    /// of a local file no single mapping holds, which spend their time waiting for I/O. Each task
+    /// of a local file it gives no slice of, which spend their time waiting for I/O. Each task
     /// gets a virtual thread of its own, so none holds a thread of the context's pool or of the
     /// JVM's common pool while it waits.
     public Executor ioExecutor() {

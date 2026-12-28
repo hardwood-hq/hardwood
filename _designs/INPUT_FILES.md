@@ -33,7 +33,7 @@ Nothing in core keys state on an `InputFile` across readers: the parsed-footer c
 
 **Thread safety.** Once opened, an `InputFile` must accept concurrent `readRange` and `length` calls from any thread. A read calls it from the thread that opens the reader (the first footer) and the thread that builds a fast-`tail` reader (its planning reads), from the context's pool (for a file whose bytes are in memory, the read's scans, decodes and plan jobs, and the parse of a later file's footer, which opens the file), from whichever thread holds the read's lock while it lists a range of a file in memory (a pool thread, or the consumer's own thread when its room listener or progress check applies results), or on a context of zero threads from the threads driving the read, and from virtual threads (every read of a file not in memory: the read's data and planning requests, and every later file's footer read, which opens the file) at the same time ([THREADING.md](THREADING.md#thread-inventory)). `open()` and `close()` need not be thread-safe: the reader calls `open()` once per file on one thread, and the thread start or future hand-off that carries the opened file to the reading threads publishes the fields `open()` wrote. The exception is one instance listed twice in an `openAll`, which is opened once per entry, by threads that can race. The built-in backends with state are therefore safe there: `MappedInputFile` publishes everything an open produced as one immutable value that holds nothing to close, and the first open to publish wins, so the content does not change under a read. `RangeBackedInputFile` synchronises `open`, `readRange` and `close`.
 
-**Interruption.** A backend may use an interruptible channel. `FileChannel` is one: interrupting a thread inside a channel operation, or entering one with the interrupt flag set, closes the channel for every user of that `InputFile`. The reader therefore never interrupts a thread that can be inside `readRange`: closing a read interrupts no thread ([THREADING.md](THREADING.md#invariants)), and the decodes a context's `shutdownNow()` interrupts read no file. The jobs that do read are stopped and awaited, never interrupted ([Closing](#ownership-and-lifecycle)). On a context of zero threads the consumer's thread reads files itself; its poll checks the interrupt flag before each item it runs and ends with an `InterruptedException` instead of reading with the flag set ([THREADING.md](THREADING.md#a-context-of-zero-threads)). Its close runs queued jobs with the flag set. `MappedInputFile` keeps no channel between calls, so interrupting a thread that uses a local file fails at most that thread's own open, or its own read of a range [no window holds](#local-files-memory-mapping), and no other reader's.
+**Interruption.** A backend may use an interruptible channel. `FileChannel` is one: interrupting a thread inside a channel operation, or entering one with the interrupt flag set, closes the channel for every user of that `InputFile`. The reader therefore never interrupts a thread that can be inside `readRange`: closing a read interrupts no thread ([THREADING.md](THREADING.md#invariants)), and the decodes a context's `shutdownNow()` interrupts read no file. The jobs that do read are stopped and awaited, never interrupted ([Closing](#ownership-and-lifecycle)). On a context of zero threads the consumer's thread reads files itself; its poll checks the interrupt flag before each item it runs and ends with an `InterruptedException` instead of reading with the flag set ([THREADING.md](THREADING.md#a-context-of-zero-threads)). Its close runs queued jobs with the flag set. `MappedInputFile` keeps no channel between calls, so interrupting a thread that uses a local file fails at most that thread's own open, or its own read of a range [the file gives no slice of](#local-files-memory-mapping), and no other reader's.
 
 Tests: `ByteBufferInputFileTest`, `MappedInputFileLargeFileTest`, `FileNameInExceptionTest`, `ColumnReadersTransportFailureTest`. That the reader interrupts no reading thread is untested.
 
@@ -79,31 +79,29 @@ Tests: `MultiFileRowReaderTest`, `FileMetadataCacheTest`, `ParentCloseTest`, `Pa
 
 `InputFile.of(Path)` returns a `MappedInputFile` (`dev.hardwood.internal.io`).
 
-On Java 22 and later, the multi-release JAR maps files larger than a single buffer with one read-only `MemorySegment` where the provider supports it. An automatic arena keeps the mapping alive while the file or any returned slice refers to it. A range of up to `Integer.MAX_VALUE - 8` bytes, the longest segment the JDK wraps as a `ByteBuffer`, is a slice of that mapping. A longer one is mapped on its own, under the same identity check as a range no window holds (below). Large files still record the identity at open, including when the caller deferred it.
+A file larger than a single buffer (`Integer.MAX_VALUE` bytes) is mapped as one read-only `MemorySegment` (`LargeFileMapping`); on a file system that maps no segments, `open()` fails with an `UnsupportedOperationException`. Java 21 holds that API as a preview, which compiled code can call only under `--enable-preview`, so the base class calls it through method handles; the Java 22 overlay calls it directly. An automatic arena keeps the mapping alive while the file or any returned slice refers to it. A range of up to `Integer.MAX_VALUE - 8` bytes, the longest segment the JDK wraps as a `ByteBuffer`, is a slice of that mapping. Large files still record the identity at open, including when the caller deferred it.
 
-On Java 21 and providers without segment mapping, the window strategy below applies. Files of at most `Integer.MAX_VALUE` bytes always use one `MappedByteBuffer`.
+Files of at most `Integer.MAX_VALUE` bytes always use one `MappedByteBuffer`.
 
 | | |
 |---|---|
-| `open()` | Maps every window read-only, then closes the channel |
-| `readRange` | A zero-copy slice of the window the range starts in: window `floor(offset / 1 GB)`, or the last where that is earlier |
+| `open()` | Maps the whole file read-only, then closes the channel |
+| `readRange` | A zero-copy slice of the mapping, or a mapping of its own for a range the file gives no slice of |
 | `close()` | Drops the mappings, which the GC releases once no slice of them is left; reads then fail until the next `open()`, which maps what the path holds by then |
 
-A range starts less than 1 GB into its window, or lies in the last, so every range of up to 1 GB is a slice of one window wherever it lies. The requests the reader plans are far shorter ([FETCH_PLANNING.md](FETCH_PLANNING.md#gap-policy)); only a single page or index structure can be longer.
+**A range the file gives no slice of**, longer than `Integer.MAX_VALUE - 8` bytes of a file mapped as a segment, is mapped on its own through a channel opened for it by path and closed after it. The requests the reader plans are far shorter ([FETCH_PLANNING.md](FETCH_PLANNING.md#gap-policy)); only a single page or index structure can be that long. The path can hold another file by then, so the read fails with a `ParquetReadException` unless the path's identity is the one recorded at `open()`, compared after the channel is open. An open of a file larger than a single buffer therefore always records the attributes. One that deferred them finds the size only once its channel is open, and opens the file a second time after the stat, since attributes read after the channel could be a replacement's. `sliceHeld` gives no slice of such a range, so in a read it is a fetch on a virtual thread, charged to R.
 
-**A range no window holds**, longer than 1 GB and crossing its window's end, is mapped on its own through a channel opened for it by path and closed after it. The path can hold another file by then, so the read fails with a `ParquetReadException` unless the path's identity is the one recorded at `open()`, compared after the channel is open. An open of a file with more than one window therefore always records the attributes. One that deferred them finds the size only once its channel is open, and opens the file a second time after the stat, since attributes read after the channel could be a replacement's. `sliceHeld` gives no slice of such a range, so in a read it is a fetch on a virtual thread, charged to R.
+**Invariant: no channel outlives the call that opened it.** An open file holds no descriptor, a slice makes no system call, and no thread can close a channel another one uses.
 
-**Invariant: no channel outlives the call that opened it.** An open file holds no descriptor, a read of a window makes no system call, and no thread can close a channel another one uses.
+`readRange` checks the range against the file size in a form that does not overflow when `offset + length` exceeds `Long.MAX_VALUE`. It names the file and the range.
 
-`readRange` checks the range against the file size in a form that does not overflow when `offset + length` exceeds `Long.MAX_VALUE`. It names the file and the range, and keeps the window arithmetic within the windows.
+`name()` is the path's file name, not the full path. Each mapping emits a `FileMappingEvent` with the file, offset and size: one at `open()`, and one per range mapped on its own.
 
-`name()` is the path's file name, not the full path. Each mapping emits a `FileMappingEvent` with the file, offset and size: one per window at `open()`, and one per range no window holds.
-
-Nothing unmaps explicitly. Mapped address space and, on Windows, the lock on the file persist after `close()` until the GC collects the buffers. The windows overlap, so a file larger than 2 GB takes about twice its size in address space (which `ulimit -v` counts) and one mapping per GB (of the 65530 Linux allows a process by default). Resident memory does not double: two windows over one page share the page cache.
+Nothing unmaps explicitly. Mapped address space and, on Windows, the lock on the file persist after `close()` until the GC collects the buffers. An open file takes its size in address space (which `ulimit -v` counts) and one mapping (of the 65530 Linux allows a process by default).
 
 **Cold page cache.** A mapped file counts as in memory: the thread that lists a range slices it in place, and scans and decodes read its pages directly on the context's pool. Where a page is not in the page cache, the first touch faults on the thread making it, a pool thread or, on a context of zero threads, the thread driving the read. The read gives the kernel no read-ahead hint and copies no range of a mapped file. A fault costs the kernel's work of loading the page, CPU time that lands on the faulting thread wherever the load happens, and the disk transfer, which the pool's other threads overlap with their decodes. The read's lock parses no page header of a mapped file, so a page's first touch stalls one thread, not the read ([VALUE_DECODE.md](VALUE_DECODE.md#page-headers)).
 
-Tests: `MappedInputFileLargeFileTest`, `MappedInputFileJava22IT`, `RangeFetchTest`, `JfrEventTest`, `LargeFileReadTest` (parquet-testing-runner; opt-in via `hardwood.largeFileTests`).
+Tests: `MappedInputFileLargeFileTest`, `MappedInputFileSingleMappingTest`, `MappedInputFileJava22IT`, `RangeFetchTest`, `JfrEventTest`, `LargeLocalFileTest` (integration-test, which CI also runs on Java 21), `LargeFileReadTest` (parquet-testing-runner; opt-in via `hardwood.largeFileTests`).
 
 ## In-memory input
 
@@ -123,7 +121,7 @@ Offsets and file lengths are `long` throughout the contract; a single read's len
 
 | Backend | Largest file | Failure beyond it |
 |---|---|---|
-| `MappedInputFile` | Unbounded | none |
+| `MappedInputFile` | Unbounded; 2 GB on a file system that maps no `MemorySegment` | `UnsupportedOperationException` from `open()` |
 | `ByteBufferInputFile` | 2 GB, intrinsic to `ByteBuffer` | cannot be constructed |
 | `RangeBackedInputFile` | 2 GB | `UnsupportedOperationException` from `open()` |
 

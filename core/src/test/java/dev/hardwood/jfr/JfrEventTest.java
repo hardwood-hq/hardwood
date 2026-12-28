@@ -8,6 +8,7 @@
 package dev.hardwood.jfr;
 
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -15,6 +16,7 @@ import java.time.Duration;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.reader.ParquetFileReader;
@@ -45,6 +47,29 @@ public class JfrEventTest extends AbstractJfrRecorderTest {
         assertThat(events("dev.hardwood.FileMapping").count())
                 .as("Should emit at least one FileMapping event")
                 .isGreaterThanOrEqualTo(1);
+    }
+
+    /// A local file larger than 2 GB is mapped once, over its whole size.
+    @Test
+    void mapsALargeFileInOneEvent(@TempDir Path tmpDir) throws Exception {
+        long size = 3L << 30;
+        Path path = tmpDir.resolve("large.bin");
+        try (RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw")) {
+            raf.setLength(size);
+        }
+
+        try (InputFile file = InputFile.of(path)) {
+            file.open();
+        }
+
+        awaitEvents();
+
+        List<RecordedEvent> mappings = events("dev.hardwood.FileMapping")
+                .filter(event -> "large.bin".equals(event.getString("file")))
+                .toList();
+        assertThat(mappings).hasSize(1);
+        assertThat(mappings.getFirst().getLong("offset")).isZero();
+        assertThat(mappings.getFirst().getLong("size")).isEqualTo(size);
     }
 
     @Test
