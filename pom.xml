@@ -68,6 +68,7 @@
     <auto-service.version>1.1.1</auto-service.version>
     <error-prone.version>2.53.0</error-prone.version>
     <hadoop.version>3.5.0</hadoop.version>
+    <impsort-maven-plugin.version>1.13.0</impsort-maven-plugin.version>
     <japicmp.newVersion>${project.version}</japicmp.newVersion>
     <java.version>21</java.version>
     <java.version.build>25</java.version.build>
@@ -139,15 +140,16 @@
         <plugin>
           <groupId>net.revelc.code</groupId>
           <artifactId>impsort-maven-plugin</artifactId>
-          <version>1.13.0</version>
+          <version>${impsort-maven-plugin.version}</version>
           <configuration>
             <groups>java.,javax.,org.,com.</groups>
             <removeUnused>true</removeUnused>
             <staticAfter>true</staticAfter>
             <!-- Hashes of the files already sorted, outside of target/ so that they survive a clean.
-                 Unchanged files are skipped even if the settings above change: delete the directory
-                 after changing them or the version of the plugin. -->
-            <cachedir>${maven.multiModuleProjectDirectory}/.impsort-cache/${project.artifactId}</cachedir>
+                 Each version of the plugin has its own, as another one may sort differently. Unchanged
+                 files are skipped even if the settings above change: delete .impsort-cache/ after
+                 changing them. -->
+            <cachedir>${maven.multiModuleProjectDirectory}/.impsort-cache/${impsort-maven-plugin.version}/${project.artifactId}</cachedir>
           </configuration>
         </plugin>
         <plugin>
