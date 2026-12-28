@@ -54,7 +54,7 @@ Every S3 test works in a `TestBucket` from `S3Proxy.get().bucketFor(...)`, serve
 | Environment | Server | Data dir |
 |-------------|--------|----------|
 | `HARDWOOD_S3PROXY_ENDPOINT` and `HARDWOOD_S3PROXY_DATA_DIR` set | `SharedS3Proxy`: the running server at that endpoint | the directory that server serves |
-| neither set | `ContainerS3Proxy`: one Testcontainers container per test JVM; with `-DforkCount=4` from `.mvn/maven.config`, up to four per module | `target/s3proxy/` of the module, bind-mounted read-write |
+| neither set | `ContainerS3Proxy`: one Testcontainers container per test JVM. The integration tests of `s3` and `cli` run in one JVM each, set by `forkCount` in the module's POM, so each module starts one container | `target/s3proxy/` of the module, bind-mounted read-write |
 
 The dev container (`docker-compose.yaml`) sets both variables: its `s3proxy` service serves `.s3proxy-data/` in the repository root, which the `claude` service sees under `/workspace`. The tests there start no containers, and the `claude` container has no access to a Docker daemon. The service's port is published on `localhost` (`8080`, or `S3PROXY_PORT`), so a build on the host can use the same server while the stack is up:
 
