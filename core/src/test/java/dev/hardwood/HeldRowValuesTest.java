@@ -16,6 +16,7 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -46,6 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// groups keeps reading its own row: on every kind of flyweight, over plain and dictionary-encoded
 /// pages, binary and fixed-width leaves, nulls at each level, fixed-size lists, and a struct holding
 /// both leaves read at the row and a list.
+@Isolated("sets system properties that every read takes its limits from")
 class HeldRowValuesTest {
 
     private static final int ROWS = 12_000;

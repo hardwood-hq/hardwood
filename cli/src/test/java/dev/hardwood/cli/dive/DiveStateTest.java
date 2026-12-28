@@ -13,6 +13,7 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.cli.TestResources;
@@ -43,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Layer-1 tests for screen handlers. Handlers are pure functions of `(event,
 /// model, stack)`; these tests drive them with synthesised key events against a
 /// real fixture and assert on the resulting [NavigationStack].
+@ResourceLock("static state of the dive screens")
 class DiveStateTest {
 
     private ParquetModel model;

@@ -26,6 +26,7 @@ import java.util.function.Predicate;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InMemoryFiles;
@@ -52,6 +53,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// a close that does not wait there closes the file with the read still held, or blocks
 /// behind it until the timeout.
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
+@Isolated("sets system properties that every read takes its limits from")
 class ParentCloseTest {
 
     /// Wide enough that a row reader's batch holds 1,536 rows, so a batch is a small

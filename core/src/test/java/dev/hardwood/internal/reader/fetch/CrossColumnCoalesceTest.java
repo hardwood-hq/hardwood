@@ -14,6 +14,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InMemoryFiles;
 import dev.hardwood.InMemoryOutputFile;
@@ -44,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// sections ([CoalescingPolicy#coalesce]). These tests assert the
 /// observable effect: the underlying `readRange` count drops compared to
 /// what a per-column-per-chunk fetch path would produce.
+@Isolated("sets system properties that every read takes its limits from")
 class CrossColumnCoalesceTest {
 
     /// 20-column flat schema, single row group, no OffsetIndex: the pages

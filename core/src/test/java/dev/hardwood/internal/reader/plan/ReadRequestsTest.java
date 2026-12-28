@@ -18,6 +18,7 @@ import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InMemoryFiles;
 import dev.hardwood.InMemoryOutputFile;
@@ -58,6 +59,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// The requests a read makes (FETCH_PLANNING.md, Requests): what a walk inserts, what
 /// planning rejects and how requests are named.
+@Isolated("sets system properties that every read takes its limits from")
 class ReadRequestsTest {
 
     private static final int ROW_GROUPS = 4;

@@ -15,6 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// Runs against system properties and profile files in a temp directory. The SDK falls back
 /// to environment variables for unset properties, so the tests are skipped when the test JVM
 /// has any `AWS_` variable.
+@Isolated("sets the system properties the AWS credentials and region come from")
 class CredentialSourcesTest {
 
     private static final String[] PROPERTIES = {

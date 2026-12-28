@@ -54,7 +54,7 @@ Every S3 test works in a `TestBucket` from `S3Proxy.get().bucketFor(...)`, serve
 | Environment | Server | Data dir |
 |-------------|--------|----------|
 | `HARDWOOD_S3PROXY_ENDPOINT` and `HARDWOOD_S3PROXY_DATA_DIR` set | `SharedS3Proxy`: the running server at that endpoint | the directory that server serves |
-| neither set | `ContainerS3Proxy`: one Testcontainers container per test JVM. The integration tests of `s3` and `cli` run in one JVM each, set by `forkCount` in the module's POM, so each module starts one container | `target/s3proxy/` of the module, bind-mounted read-write |
+| neither set | `ContainerS3Proxy`: one Testcontainers container per test JVM, so one for each module with S3 tests | `target/s3proxy/` of the module, bind-mounted read-write |
 
 The dev container (`docker-compose.yaml`) sets both variables: its `s3proxy` service serves `.s3proxy-data/` in the repository root, which the `claude` service sees under `/workspace`. The tests there start no containers, and the `claude` container has no access to a Docker daemon. The service's port is published on `localhost` (`8080`, or `S3PROXY_PORT`), so a build on the host can use the same server while the stack is up:
 
@@ -101,6 +101,18 @@ A test that asserts the shape of a batch, such as its record count or a value at
 A read's correctness depends on the order its jobs run in: which decode fills and completes a flat cell, which order a nested column's pages are measured in, and which job fills the cells a placement sealed ([READ_PIPELINE.md](_designs/READ_PIPELINE.md#decoded-columns)). The decode pool runs them in whatever order its threads take, which on a machine with few cores is close to submission order. `TaskOrderExecutor` (core tests) replaces the pool through `HardwoodContextImpl.create(ExecutorService, int, Set<Thread>)` and runs a read's jobs one at a time on a thread of its own, each time picking at random, from a seed, among those queued once as many are queued as the read may have in flight or the reading thread can submit no more before a job runs, so the jobs of a column run in any order, not only in page order. A test's failure names the seed; a seed reproduces its order most of the time, not always, since the order also depends on when the executor's wait for more jobs times out.
 
 `ShuffledTaskOrderTest` reads flat binary columns, in `PLAIN` and dictionary-encoded, and lists of strings, including the fixture whose pages begin inside a record, over 10 seeds at two batch capacities each, and checks every value against the values written or, for the fixture, against a read on a context's own pool. It runs in the default build. The races inside one job, which a cell's monitor and atomics settle, are reached only by chance, by reads on real threads; the atomic OR on a validity word that two segments share is untested.
+
+## Parallel test classes
+
+Each module's test classes run in one JVM, four at a time, unit and integration tests alike; the methods of a class run one after another. The parent POM passes the JUnit parameters (`test.junitParameters`), so an IDE runs the classes one at a time. `-Dtest.parallelism=<n>` sets how many run at once, `-Dtest.parallel=false` runs one at a time. The modules under `performance-testing` run one at a time. A class shares its JVM with others that run at the same moment:
+
+- A class that changes or observes state of the whole JVM carries `@Isolated` with the reason, and runs while no other class does: one that sets a system property other classes read, the default locale or the standard streams, records JFR events (inherited from `AbstractJfrRecorderTest`), captures or redirects log messages, lists the JVM's threads, or measures the heap or the allocation of all threads. A count of what the test's own thread allocates needs no isolation.
+- Classes that disturb only each other share a `@ResourceLock`, as the tests of the `dive` screens do, which keep static state.
+- A static field of a base class is shared by the subclasses that run at the same moment. `PredicateCorpus` closes its context when the last of them has finished.
+- `Cli.launch` captures what the launching thread, and the threads it starts, write to stdout and stderr, so command tests run at the same time.
+- A class that runs in a child JVM (`@ForkedJvm`) needs no isolation for what it changes there.
+
+The annotation goes on the class that changes or observes the state, not on the one that fails because of it.
 
 ## Tests in a JVM of their own
 

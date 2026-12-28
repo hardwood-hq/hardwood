@@ -68,8 +68,8 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 ///   page and answers from values alone
 /// - the `ColumnReader`, with and without metadata filtering
 ///
-/// One subclass per read path runs every cell of that path, so the cells spread over the test
-/// JVMs instead of running one after another in one.
+/// One subclass per read path runs every cell of that path, so that the paths run at the
+/// same time.
 abstract class PredicatePathAgreementTest extends PredicateCorpus {
 
     /// Matches no row — nothing sorts below the empty string, and `__row__` is never negative — and

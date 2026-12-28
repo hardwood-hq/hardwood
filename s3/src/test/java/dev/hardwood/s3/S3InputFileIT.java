@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.reader.fetch.TailedInputFile;
@@ -26,6 +27,7 @@ import dev.hardwood.reader.RowReader;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@Isolated("sets system properties that every read takes its limits from")
 class S3InputFileIT {
 
     private static final Path TEST_RESOURCES = Path.of("").toAbsolutePath()

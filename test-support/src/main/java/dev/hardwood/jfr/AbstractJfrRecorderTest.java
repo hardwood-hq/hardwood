@@ -15,6 +15,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import jdk.jfr.consumer.RecordedEvent;
 import jdk.jfr.consumer.RecordingStream;
@@ -78,6 +79,7 @@ import jdk.jfr.consumer.RecordingStream;
 /// because the stray events name the same file and column as the wanted ones.
 /// Assert that an event is present and that its fields are right; take counts from
 /// an application-level counter.
+@Isolated("records the events of the whole JVM")
 public abstract class AbstractJfrRecorderTest {
 
     /// How long [#awaitDelivered] waits for an event the stream flushes about once a second.

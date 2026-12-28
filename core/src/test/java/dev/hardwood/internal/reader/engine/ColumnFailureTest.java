@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -56,6 +57,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 /// its row: a read that takes its columns in lockstep, as every column and row read does, takes
 /// every batch before the failure and then meets it, placed at its file, row group, column and
 /// page (READ_PIPELINE.md, Error propagation).
+@Isolated("sets system properties that every read takes its limits from")
 class ColumnFailureTest {
 
     private static final int ROW_GROUPS = 6;

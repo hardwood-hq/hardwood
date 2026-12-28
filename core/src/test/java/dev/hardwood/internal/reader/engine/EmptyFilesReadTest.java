@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -40,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// A read of several files that are all empty, without a row group or with row groups of no rows,
 /// has no live work item: the readers start no column, and a column read and a row read return no
 /// row.
+@Isolated("sets system properties that every read takes its limits from")
 class EmptyFilesReadTest {
 
     private static final int FILES = 3;

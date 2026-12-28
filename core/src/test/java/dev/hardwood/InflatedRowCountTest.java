@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -47,6 +48,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// has placed them, and what the read holds before then grows with the rows the pages deliver,
 /// not with the count: a few kilobytes of footer buy no allocation in proportion to the rows they
 /// declare. With one, the OffsetIndex's last page spans the declared rows, more than a page holds.
+@Isolated("measures the memory of the whole JVM")
 class InflatedRowCountTest {
 
     private static final int ROWS = 100;

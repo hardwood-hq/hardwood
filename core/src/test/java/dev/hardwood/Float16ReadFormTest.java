@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -40,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Row and column reads hold a `FLOAT16` column widened to floats. Every accessor of either reads
 /// what the file stores, as a float or as its stored bytes, in every encoding the format defines over
 /// `FIXED_LEN_BYTE_ARRAY`, flat and in a list, `NaN` payloads and signed zeros included.
+@Isolated("sets system properties that every read takes its limits from")
 class Float16ReadFormTest {
 
     /// Half bit patterns: zeros of both signs, normal and subnormal values, the extremes, the

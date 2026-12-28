@@ -12,6 +12,7 @@ import java.nio.ByteBuffer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -29,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// A read under a read-ahead buffer of no bytes still reads every row: the work its consumer's
 /// next batch needs starts uncharged, one job at a time.
+@Isolated("sets system properties that every read takes its limits from")
 class NoReadAheadBufferTest {
 
     @AfterEach

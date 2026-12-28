@@ -19,11 +19,11 @@ import java.util.stream.Stream;
 
 /// Produces a fixture under `target/` exactly once, however many JVMs ask for it.
 ///
-/// Surefire runs this module's tests in several forks, which makes the obvious
-/// `if (!Files.exists(f)) { create(f); }` guard wrong twice over. The forks race to
-/// create the fixture, and `f` exists from the moment creation *starts*, so a fork
-/// that loses the race does not wait — it reads a half-written file, or lists a
-/// clone that is still being checked out.
+/// Several JVMs may test this module in one checkout, such as two builds or an IDE beside a
+/// build, called forks here, which makes the obvious `if (!Files.exists(f)) { create(f); }`
+/// guard wrong twice over. The forks race to create the fixture, and `f` exists from the
+/// moment creation *starts*, so a fork that loses the race does not wait — it reads a
+/// half-written file, or lists a clone that is still being checked out.
 ///
 /// Both follow from the fixture being visible before it is finished, so the producer
 /// writes to a private path that is renamed into place once it returns: the fixture

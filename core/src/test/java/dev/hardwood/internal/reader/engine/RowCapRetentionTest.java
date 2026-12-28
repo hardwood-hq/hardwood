@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InMemoryFiles;
 import dev.hardwood.InMemoryOutputFile;
@@ -39,6 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// before it closes: the pieces of a chunk past the cap, whose last reader is done before their
 /// fetch starts, are not fetched. A filter its statistics prove keeps the unit whole, so that its
 /// chunk is pieces up to its end.
+@Isolated("sets system properties that every read takes its limits from")
 class RowCapRetentionTest {
 
     private static final FileSchema SCHEMA = FileSchema.builder("capped")

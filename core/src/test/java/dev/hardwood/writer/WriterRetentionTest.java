@@ -11,6 +11,7 @@ import java.lang.management.ManagementFactory;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -44,6 +45,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// The second case covers what the writer holds before a row group is open at all. A schema's
 /// width is known at creation and its data is not, so the buffers a column starts with are the
 /// one part of the writer's footprint no target can bound after the fact.
+@Isolated("measures the memory of the whole JVM")
 class WriterRetentionTest {
 
     /// Columns in the wide-schema case. Wide enough that what the columns hold is several times

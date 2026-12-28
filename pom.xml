@@ -89,14 +89,28 @@
          of core's multi-release JAR, and native access lets libdeflate (FFM) and the JNI codec
          libraries load without a restricted-method warning, which a later JDK turns into a
          failure. The heap is capped because the reactor builds modules in parallel, each testing in
-         several JVMs, and at the default heap of a quarter of physical memory those JVMs together
-         can claim more than the machine has. A module needing more appends to this property; CI
+         a JVM of its own, and at the default heap of a quarter of physical memory those JVMs
+         together can claim more than the machine has. A module needing more appends to this property; CI
          overrides it to run the integration tests without the Vector API as well. -->
     <test.argLine>--enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector -Xmx1g</test.argLine>
     <!-- hardwood.internal.tailBytes: every test JVM reads a file's tail as the eight bytes of its
          trailer, the footer then in a request of its own. At the default size (256 KiB) the tail
          holds a fixture of a few KB whole, and a test of what a read requests of a file larger
          than its tail would see no request at all. Tests of the tail set its size. -->
+    <!-- Each module's test classes run in one JVM, test.parallelism of them at a time; the methods
+         of a class run one after another. A class that changes or observes state of the whole JVM is
+         annotated with @Isolated, see TESTING.md. The default executor of JUnit runs further tests
+         on the thread of a test that waits, hence the worker thread pool. -->
+    <test.parallel>true</test.parallel>
+    <test.parallelism>4</test.parallelism>
+    <test.junitParameters>
+      junit.jupiter.execution.parallel.enabled=${test.parallel}
+      junit.jupiter.execution.parallel.mode.default=same_thread
+      junit.jupiter.execution.parallel.mode.classes.default=concurrent
+      junit.jupiter.execution.parallel.config.strategy=fixed
+      junit.jupiter.execution.parallel.config.fixed.parallelism=${test.parallelism}
+      junit.jupiter.execution.parallel.config.executor-service=worker_thread_pool
+    </test.junitParameters>
   </properties>
 
   <build>
@@ -209,6 +223,9 @@
           <version>3.7.0</version>
           <configuration>
             <argLine>${test.argLine}</argLine>
+            <properties>
+              <configurationParameters>${test.junitParameters}</configurationParameters>
+            </properties>
             <systemPropertyVariables>
               <!-- See hardwood.internal.tailBytes below -->
               <hardwood.internal.tailBytes>8</hardwood.internal.tailBytes>
@@ -290,6 +307,9 @@
           <version>3.7.0</version>
           <configuration>
             <argLine>${test.argLine}</argLine>
+            <properties>
+              <configurationParameters>${test.junitParameters}</configurationParameters>
+            </properties>
             <systemPropertyVariables>
               <!-- See hardwood.internal.tailBytes below -->
               <hardwood.internal.tailBytes>8</hardwood.internal.tailBytes>

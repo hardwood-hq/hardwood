@@ -8,6 +8,7 @@
 package dev.hardwood.cli.dive.internal;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import dev.tamboui.style.Color;
 import dev.tamboui.style.Modifier;
@@ -19,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// [Theme#dim], [Theme#accent]) define the visual hierarchy; the
 /// concrete style/colour each returns is an implementation choice
 /// that this test guards.
+@ResourceLock("static state of the dive screens")
 class ThemeTest {
 
     @Test

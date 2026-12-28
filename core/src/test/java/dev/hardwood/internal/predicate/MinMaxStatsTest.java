@@ -13,6 +13,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.metadata.ColumnIndex;
 import dev.hardwood.metadata.FieldPath;
@@ -22,6 +23,7 @@ import dev.hardwood.reader.FilterPredicate.Operator;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@Isolated("captures the warnings of the whole JVM")
 class MinMaxStatsTest {
 
     /// The leaf every case here decides against, and the one the bounds are read in the order

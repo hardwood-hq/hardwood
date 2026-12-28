@@ -13,6 +13,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.reader.fetch.TailedInputFile;
@@ -25,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// A chunk's page index read through [ParquetFileReader#getRowGroupIndexes(int, int)] from an S3 object:
 /// one range request per structure, or none where the structure lies in the tail the reader's open
 /// took.
+@Isolated("sets system properties that every read takes its limits from")
 class S3PageIndexReadIT {
 
     private static final Path TEST_RESOURCES = Path.of("").toAbsolutePath()

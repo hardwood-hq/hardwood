@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
@@ -29,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// ([HardwoodContextImpl#compute]), so that the pool's size bounds it, rather than on the read's
 /// virtual threads.
 @Tag("pool")
+@Isolated("observes the work of every read in the JVM")
 class MetadataParseThreadTest {
 
     /// Four row groups of 50 rows, with a page index.

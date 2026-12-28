@@ -21,6 +21,7 @@ import java.util.TreeMap;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -28,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// Validates [Aws4Signer] against the official AWS SigV4 test vectors from
 /// [awslabs/aws-c-auth](https://github.com/awslabs/aws-c-auth).
+@Isolated("sets the default locale")
 class Aws4SignerTest {
 
     static Stream<Path> testCases() throws IOException {

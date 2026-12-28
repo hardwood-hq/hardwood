@@ -15,6 +15,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
@@ -49,6 +50,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// page, the fallback parquet-java's ColumnChunkMetaData.getStartingPos() makes.
 /// The offsets locate the page and size the opening read; the page header states its own length and
 /// is the authority on it. Offsets that cannot be read at all are rejected.
+@Isolated("sets system properties that every read takes its limits from")
 class RowGroupDictionaryFilterSourceTest {
 
     /// A page read ahead of its parse carries its parsed header, which sizes its parse, and decodes

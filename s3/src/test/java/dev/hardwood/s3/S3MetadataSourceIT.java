@@ -17,6 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.MetadataSource;
@@ -29,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// A footer supplied by a [MetadataSource] is checked against an S3 object without a request
 /// beyond the one that opens it. [S3InputFileIdentityTest] covers the `ETag` identity, which
 /// the s3proxy file-system backend does not send.
+@Isolated("sets system properties that every read takes its limits from")
 class S3MetadataSourceIT {
 
     private static final Path TEST_RESOURCES = Path.of("").toAbsolutePath()

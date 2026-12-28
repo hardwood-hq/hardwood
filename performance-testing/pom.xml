@@ -29,6 +29,8 @@
          it produces no published artifact. -->
     <maven.deploy.skip>true</maven.deploy.skip>
     <maven.javadoc.skip>true</maven.javadoc.skip>
+    <!-- What runs beside a measurement would be part of it -->
+    <test.parallel>false</test.parallel>
   </properties>
 
   <dependencyManagement>

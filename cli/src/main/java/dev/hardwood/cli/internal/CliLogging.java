@@ -30,24 +30,28 @@ public final class CliLogging {
     }
 
     /// Prints every record of level `WARNING` and above as one `LEVEL: message` line on stderr,
-    /// replacing the root logger's handlers. Each call leaves a single handler.
+    /// replacing the root logger's handlers. Each call leaves a single handler, and a handler an
+    /// earlier call installed stays in place.
     ///
     /// An explicit `java.util.logging.config.file` or `java.util.logging.config.class` takes
     /// precedence, and leaves the configuration untouched.
-    public static void configure() {
+    public static synchronized void configure() {
         if (System.getProperty("java.util.logging.config.file") != null
                 || System.getProperty("java.util.logging.config.class") != null) {
             return;
         }
         Logger root = Logger.getLogger("");
-        for (Handler handler : root.getHandlers()) {
-            root.removeHandler(handler);
+        Handler[] handlers = root.getHandlers();
+        if (handlers.length != 1 || !(handlers[0] instanceof StderrHandler)) {
+            for (Handler handler : handlers) {
+                root.removeHandler(handler);
+            }
+            Handler stderr = new StderrHandler();
+            // The handler's own threshold keeps stderr at WARNING when a log file session lowers
+            // Hardwood's logger to FINE.
+            stderr.setLevel(Level.WARNING);
+            root.addHandler(stderr);
         }
-        Handler stderr = new StderrHandler();
-        // The handler's own threshold keeps stderr at WARNING when a log file session lowers
-        // Hardwood's logger to FINE.
-        stderr.setLevel(Level.WARNING);
-        root.addHandler(stderr);
         root.setLevel(Level.WARNING);
     }
 
@@ -131,8 +135,8 @@ public final class CliLogging {
     }
 
     /// Writes to the `System.err` current at each record, where `ConsoleHandler` keeps the one
-    /// current when it was created: `Main` replaces the stream to force UTF-8, and the command
-    /// tests replace it per run to capture it.
+    /// current when it was created: `Main` replaces the stream to force UTF-8, and tests
+    /// replace it to capture it.
     private static final class StderrHandler extends Handler {
 
         StderrHandler() {

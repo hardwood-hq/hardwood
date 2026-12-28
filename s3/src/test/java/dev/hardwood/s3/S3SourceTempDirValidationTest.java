@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -21,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// Tests that [S3Source.Builder#build()] rejects a temp directory the
 /// [RangeBacking#SPARSE_TEMPFILE] backing could not use, instead of
 /// deferring the failure to the first [S3InputFile#open()].
+@Isolated("looks for the HTTP client threads of the whole JVM")
 class S3SourceTempDirValidationTest {
 
     @TempDir

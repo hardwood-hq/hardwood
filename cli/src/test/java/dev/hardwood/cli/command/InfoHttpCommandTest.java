@@ -23,6 +23,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// Runs the `info` contract against files served over HTTP by a local server that answers range
 /// requests from the core module's test resources.
+@Isolated("changes the logging of the whole JVM")
 class InfoHttpCommandTest implements InfoCommandContract {
 
     private static final Path TEST_RESOURCES = Path.of("").toAbsolutePath()

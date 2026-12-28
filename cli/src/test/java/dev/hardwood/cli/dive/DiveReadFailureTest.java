@@ -15,6 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.cli.TestResources;
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 /// Every dive screen that reads does so inside the render callback or the key
 /// handler, so an escaping exception leaves no event loop to press `Esc` in —
 /// the terminal is left showing a stack trace over whatever was on screen.
+@ResourceLock("static state of the dive screens")
 class DiveReadFailureTest {
 
     @TempDir

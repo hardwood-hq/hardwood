@@ -18,6 +18,7 @@ import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -54,6 +55,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// FETCH_PLANNING.md, Requests): the next unit's first request starts before any column
 /// reaches its row group, also where F leaves no room, and a consumer that stops reading stops the
 /// fetching once the read holds what the read-ahead cap and F allow.
+@Isolated("sets system properties that every read takes its limits from")
 class ReadAheadTest {
 
     @AfterEach

@@ -15,6 +15,7 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InMemoryFiles;
 import dev.hardwood.InMemoryOutputFile;
@@ -42,6 +43,7 @@ import static org.assertj.core.api.Assertions.tuple;
 /// A file's tail, which its footer entry reads in one request: the reads that fall inside it are
 /// sliced from it, so a file up to the tail's size costs one request (FETCH_PLANNING.md, The
 /// file's tail).
+@Isolated("sets system properties that every read takes its limits from")
 class FileTailTest {
 
     private static final int ROWS = 20_000;

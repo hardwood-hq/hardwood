@@ -19,10 +19,12 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.slf4j.LoggerFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Isolated("changes the logging of the whole JVM")
 class CliLoggingTest {
 
     private static final System.Logger LOG = System.getLogger("dev.hardwood.cli.internal.CliLoggingTest");

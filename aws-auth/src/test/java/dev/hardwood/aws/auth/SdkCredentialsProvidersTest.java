@@ -10,12 +10,14 @@ package dev.hardwood.aws.auth;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.s3.S3Credentials;
 import dev.hardwood.s3.S3CredentialsProvider;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Isolated("sets the system properties the AWS credentials and region come from")
 class SdkCredentialsProvidersTest {
 
     @BeforeEach

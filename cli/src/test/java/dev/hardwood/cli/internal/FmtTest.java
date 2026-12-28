@@ -10,9 +10,11 @@ package dev.hardwood.cli.internal;
 import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Isolated("sets the default locale")
 class FmtTest {
 
     @Test

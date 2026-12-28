@@ -15,6 +15,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.metadata.ColumnChunk;
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// composition, and the row-group [Statistics] shapes beyond the ones `UnitStatsTest` tables:
 /// missing, deprecated, inverted, and without bounds. What a leaf proves from a null count and a
 /// definition-level histogram is covered by `UnitStatsTest`.
+@Isolated("captures the warnings of the whole JVM")
 class RowGroupDecideTest {
 
     /// A position with nothing to point at: these cases assert decisions, not diagnostics.

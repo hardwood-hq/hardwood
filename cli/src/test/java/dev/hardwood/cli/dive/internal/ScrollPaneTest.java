@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import dev.tamboui.layout.Rect;
 import dev.tamboui.text.Line;
@@ -23,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// The navigation every document pane in dive shares. These pin the rules
 /// the panes are no longer each free to reinterpret.
+@ResourceLock("static state of the dive screens")
 class ScrollPaneTest {
 
     private static final int VIEWPORT = 10;

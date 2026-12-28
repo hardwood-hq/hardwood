@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.FetchReason;
@@ -37,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// page index. At the default budget the twelve row groups are one window; the tests that need
 /// several give the read a budget of one byte, which makes every row group a window of its
 /// own.
+@Isolated("sets system properties that every read takes its limits from")
 class IndexWindowLifecycleTest {
 
     private static final Path FIXTURE = Path.of("src/test/resources/page_index_windows.parquet");
