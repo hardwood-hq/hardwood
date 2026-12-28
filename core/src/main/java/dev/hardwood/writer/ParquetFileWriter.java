@@ -688,6 +688,7 @@ public final class ParquetFileWriter implements Closeable {
     /// If a write has thrown, the output is discarded instead, leaving nothing at the
     /// destination. A failure while finishing or publishing the file discards the output as
     /// well, and a failure to discard it is attached to the thrown exception as suppressed.
+    /// The same holds for a write that fails at the destination, which discards the output at once.
     /// Does nothing if the writer is already closed or aborted.
     ///
     /// @throws IOException if the file cannot be finished or published, or a discarded output

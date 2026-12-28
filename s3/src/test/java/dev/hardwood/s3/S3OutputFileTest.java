@@ -156,6 +156,22 @@ class S3OutputFileTest {
         assertThat(published).isEqualTo(bytes);
     }
 
+    /// try-with-resources closes the output after the failed write, which must not publish the part buffered by then.
+    @Test
+    void aFailedMultipartStartPublishesNothing() {
+        failOnce.put("POST /bucket/dir/file.parquet?uploads=", 403);
+
+        assertThatThrownBy(() -> {
+            try (S3OutputFile out = output()) {
+                out.create();
+                out.write(ByteBuffer.wrap(payload(PART_SIZE + 1)));
+            }
+        })
+                .isInstanceOf(IOException.class)
+                .hasMessage("Create multipart upload s3://bucket/dir/file.parquet failed: HTTP 403 AccessDenied: Access Denied");
+        assertThat(requests).containsExactly("POST /bucket/dir/file.parquet?uploads=");
+    }
+
     @Test
     void aFailedPartStopsTheWriterOnceTheUploadSlotsAreTaken() throws IOException {
         failOnce.put("PUT /bucket/dir/file.parquet?partNumber=1&uploadId=upload%2B%2F%3D1", 403);

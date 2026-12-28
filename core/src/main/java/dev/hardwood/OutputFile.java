@@ -31,7 +31,8 @@ import dev.hardwood.internal.writer.ChannelOutputFile;
 /// | Call | Uncreated | Open | Published | Discarded |
 /// |---|---|---|---|---|
 /// | `create()` | opens the file | throws | throws | throws |
-/// | `write`, `position` | throws | allowed | throws | throws |
+/// | `write` | throws | appends, or discards and throws | throws | throws |
+/// | `position` | throws | allowed | throws | throws |
 /// | `length` | throws | throws | the file's length | throws |
 /// | `close()` | discards | publishes, or discards and throws | nothing | nothing |
 /// | `discard()` | discards | discards | nothing | nothing |
@@ -54,7 +55,9 @@ public interface OutputFile extends Closeable {
 
     /// Appends the remaining bytes of `data` to the file.
     ///
-    /// The buffer is consumed (its position advances to its limit).
+    /// The buffer is consumed (its position advances to its limit). A write that fails discards
+    /// the file, so it cannot be retried. A failure to discard is attached to the thrown exception
+    /// as suppressed.
     ///
     /// @param data the bytes to append
     /// @throws IOException if the write fails
