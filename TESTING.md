@@ -194,7 +194,7 @@ The `parquet-testing-runner` module uses parquet-java as the reference instead o
 
 ## Fuzzing
 
-`dev.hardwood.fuzz` in `core` holds [Jazzer](https://github.com/CodeIntelligenceTesting/jazzer) fuzz targets over the reader's handling of files it did not write:
+The `fuzz` module holds [Jazzer](https://github.com/CodeIntelligenceTesting/jazzer) fuzz targets over the reader's handling of files it did not write:
 
 | Target | Input | Read |
 |--------|-------|------|
@@ -204,30 +204,26 @@ The `parquet-testing-runner` module uses parquet-java as the reference instead o
 | `PageFuzzTest#chunk` | the pages of a column chunk, after five bytes giving its column's physical type, levels and type length, and its codec (`ChunkInput`) | up to four pages, a dictionary page parsed (`DictionaryParser`) and data pages decoded (`PageDecoder`) with every value written out by the fills |
 | `DecompressorFuzzTest#decompress` | a selector byte (the codec, libdeflate's `GZIP` decompressor or not, a heap or a direct buffer, in the same bits in every JVM), a declared size of three bytes, and compressed bytes | decompressed by the selected decompressor, each codec's, from a heap or a direct buffer |
 
-libdeflate's `GZIP` decompressor is among the decompressor target's only where the target runs against the packaged jar: its classes are a Java 22 overlay of the jar, and a run from the compiled classes, as a `-Dtest` selection is, gets `LibdeflateLoader`'s stub, which reports it unavailable. Failsafe runs `core`'s tests against the jar, so the target fuzzes it there, on a machine with libdeflate installed:
-
-```bash
-JAZZER_FUZZ=1 ./mvnw verify -pl core -Dtest=None -Dsurefire.failIfNoSpecifiedTests=false \
-  -Dit.test=DecompressorFuzzTest -Dfailsafe.failIfNoSpecifiedTests=false -Djazzer.max_duration=10m \
-  "-Dtest.argLine=--enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector -Djdk.attach.allowAttachSelf=true -XX:+EnableDynamicAgentLoading"
-```
+libdeflate's `GZIP` decompressor is among the decompressor target's on a machine with libdeflate installed, and only where the target runs against `core`'s packaged jar: its classes are a Java 22 overlay of the jar, and compiled classes give `LibdeflateLoader`'s stub, which reports it unavailable. In a build of both modules `verify` packages `core` before the targets run, `test` does not.
 
 `FileFuzzTest` reaches a page's body only through mutations that keep the footer's offsets and the page header's sizes consistent with it, and mostly through a decompressor that rejects the mutated bytes; the page and decompressor targets reach the decoders and the codecs, several of them native, with every input.
 
 A read may return, or fail with `ParquetReadException` or `UnsupportedOperationException`. `FileFuzzTest` also accepts a `DateTimeException` from a value conversion, for a stored value outside its Java type ([LOGICAL_TYPES.md](_designs/LOGICAL_TYPES.md)), and the footer target the internal exception an encrypted footer raises by design. Any other throwable is a finding, `StackOverflowError` and `OutOfMemoryError` included, and so is a decompressor writing past the declared size into the guard bytes that follow it in its destination, or moving its compressed buffer's position or limit. A read restates any runtime exception raised inside it as a `ParquetReadException` (`ExceptionContext.asReadFailure`). None of the targets accepts that restatement: the parser, page and decompressor targets call those directly and accept only the types listed, and `FileFuzzTest`, which sees only what the public API raises, treats a `ParquetReadException` that `asReadFailure` made of another exception, told by the frame that created it, as a finding and rethrows the exception it was made of. A `ParquetReadException` a reader raises around a library's exception on purpose, as a decompressor does, passes.
 
-`Seeds` builds the seeds: every core test fixture of at most 64 KiB; files crafted to break a bound, namely a data page header understating its page under each codec, a data page declaring 2^31 - 1 values, and a schema and a skipped Thrift value each nested one level past its bound; and the footers, page headers, page indexes and bloom filters cut from those files; for the page target, the first pages of each file's first row group's column chunks with their column's shape, and for the decompressor target, those pages' bodies with the size their headers declare, and samples each codec's compressor writes. A finding is checked in, named after its shape, under `core/src/test/resources/dev/hardwood/fuzz/<target class>Inputs/<method>/`, together with the fix it needs.
+`Seeds` builds the seeds: every core test fixture of at most 64 KiB; files crafted to break a bound, namely a data page header understating its page under each codec, a data page declaring 2^31 - 1 values, and a schema and a skipped Thrift value each nested one level past its bound; and the footers, page headers, page indexes and bloom filters cut from those files; for the page target, the first pages of each file's first row group's column chunks with their column's shape, and for the decompressor target, those pages' bodies with the size their headers declare, and samples each codec's compressor writes. A finding is checked in, named after its shape, under `fuzz/src/test/resources/dev/hardwood/fuzz/<target class>Inputs/<method>/`, together with the fix it needs.
 
-Every build replays the seeds and the checked-in findings once, in a few seconds, in the `fuzz-regression` Surefire execution of `core`, whose targets share one JVM, so that Jazzer scans the class path and instruments its classes once. Jazzer attaches an agent to the JVM it runs in, which hooks every class that JVM loads, so the default execution excludes `*FuzzTest`; `core` allows the self-attach in every execution, so that a `-Dtest` selection, which runs in the default one, reaches the targets too.
+Every build replays the seeds and the checked-in findings once, in a few seconds. The targets are a module of their own because Jazzer attaches an agent to the JVM it runs in, which hooks every class that JVM loads; there they run beside other modules' tests. The helpers of `core`'s tests that `Seeds` and the targets use are compiled into the module from `core`'s sources, listed in `fuzz/pom.xml`.
 
 Fuzzing mode mutates the seeds of the one target a `-Dtest` selection names, guided by coverage, until `jazzer.max_duration` has passed:
 
 ```bash
-JAZZER_FUZZ=1 ./mvnw test -pl core -Dtest='FileFuzzTest' -Djazzer.max_duration=10m -Djazzer.keep_going=100
-JAZZER_FUZZ=1 ./mvnw test -pl core -Dtest='MetadataFuzzTest#footer' -Djazzer.max_duration=10m
+JAZZER_FUZZ=1 ./mvnw verify -pl fuzz -am -Dtest='FileFuzzTest' -Dsurefire.failIfNoSpecifiedTests=false \
+  -Djazzer.max_duration=10m -Djazzer.keep_going=100
+JAZZER_FUZZ=1 ./mvnw verify -pl fuzz -am -Dtest='MetadataFuzzTest#footer' -Dsurefire.failIfNoSpecifiedTests=false \
+  -Djazzer.max_duration=10m
 ```
 
-`jazzer.keep_going` continues past a finding, up to that many distinct ones; without it a run stops at the first. Jazzer writes each finding's input to the target's directory under `src/test/resources`, where the next regression run replays it, and the inputs that reach new coverage to `core/.cifuzz-corpus/`, which git ignores and the next run of the target starts from. No workflow runs fuzzing mode.
+`jazzer.keep_going` continues past a finding, up to that many distinct ones; without it a run stops at the first. Jazzer writes each finding's input to the target's directory under `src/test/resources`, where the next regression run replays it, and the inputs that reach new coverage to `fuzz/.cifuzz-corpus/`, which git ignores and the next run of the target starts from. No workflow runs fuzzing mode.
 
 ## Manual S3 testing
 
