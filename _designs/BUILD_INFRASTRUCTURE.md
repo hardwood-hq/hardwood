@@ -120,6 +120,8 @@ Where a job uses `-am`, it bounds the dependency build to the job's own closure,
 
 The performance-testing modules, `tools/predicate-audit` and `tools/build-timeline` are in the reactor only under their profiles (`-Pperformance-test`, `-Ppredicate-audit`, `-Pbuild-timeline`). `build-modules` compiles them on every change, so a change that breaks them fails the gate; the benchmarks and the audit themselves run elsewhere.
 
+`build-core` and `build-modules` run their build through `tools/build-timeline/run.sh` and upload its timeline, also when the build fails or its step times out ([README](../tools/build-timeline/README.md#in-ci)). The release workflows do not, so that the recorder takes no part in a build that is published.
+
 ### Why cached Hardwood artifacts are deleted
 
 The cache restores the local repository of an earlier run, including the `dev.hardwood` artifacts it installed. A module that a job's closure fails to build would otherwise resolve to that stale JAR, and the job would compile against an earlier run's code without error. Deleting `dev/hardwood` after the restore turns a gap in the closure into a resolution failure, and leaves the cache serving third-party dependencies only.

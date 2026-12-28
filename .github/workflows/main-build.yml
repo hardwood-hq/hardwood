@@ -78,7 +78,35 @@ jobs:
         run: rm -rf ~/.m2/repository/dev/hardwood
 
       - name: 'Build and install BOMs, test-support and core'
-        run: ./mvnw -B -fae clean install -pl :hardwood-error-prone-checks,:hardwood-bom,:hardwood-test-bom,:hardwood-test-support,:hardwood-core
+        # The limit is below that of the job, so that the timeline of a build that hangs is drawn.
+        timeout-minutes: 8
+        env:
+          BUILD_TIMELINE_NAME: timeline-build-core
+        run: tools/build-timeline/run.sh -B -fae clean install -pl :hardwood-error-prone-checks,:hardwood-bom,:hardwood-test-bom,:hardwood-test-support,:hardwood-core
+
+      - name: 'Draw the timeline'
+        # Again, as `run.sh` does not get to it in a build that exceeded its time limit
+        id: timeline
+        if: ${{ !cancelled() && hashFiles('tools/build-timeline/target/recordings/timeline-build-core/build.tsv') != '' }}
+        continue-on-error: true
+        working-directory: tools/build-timeline/target/recordings
+        run: python3 ../../render.py timeline-build-core.html build-core=timeline-build-core
+
+      - name: 'Upload the timeline'
+        if: ${{ !cancelled() && steps.timeline.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 — https://github.com/actions/upload-artifact/releases/tag/v7.0.2
+        with:
+          path: tools/build-timeline/target/recordings/timeline-build-core.html
+          archive: false
+
+      - name: 'Upload the recording of the timeline'
+        if: ${{ !cancelled() && steps.timeline.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 — https://github.com/actions/upload-artifact/releases/tag/v7.0.2
+        with:
+          name: recording-build-core
+          path: tools/build-timeline/target/recordings/timeline-build-core/
 
   build-modules:
     runs-on: ubuntu-24.04
@@ -137,7 +165,35 @@ jobs:
 
       - name: 'Build and install fuzz, avro, parquet-testing-runner, s3, aws-auth, cli and parquet-java-compat'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: ./mvnw -B -fae clean install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat
+        # The limit is below that of the job, so that the timeline of a build that hangs is drawn.
+        timeout-minutes: 12
+        env:
+          BUILD_TIMELINE_NAME: timeline-build-modules
+        run: tools/build-timeline/run.sh -B -fae clean install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat
+
+      - name: 'Draw the timeline'
+        # Again, as `run.sh` does not get to it in a build that exceeded its time limit
+        id: timeline
+        if: ${{ !cancelled() && hashFiles('tools/build-timeline/target/recordings/timeline-build-modules/build.tsv') != '' }}
+        continue-on-error: true
+        working-directory: tools/build-timeline/target/recordings
+        run: python3 ../../render.py timeline-build-modules.html build-modules=timeline-build-modules
+
+      - name: 'Upload the timeline'
+        if: ${{ !cancelled() && steps.timeline.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 — https://github.com/actions/upload-artifact/releases/tag/v7.0.2
+        with:
+          path: tools/build-timeline/target/recordings/timeline-build-modules.html
+          archive: false
+
+      - name: 'Upload the recording of the timeline'
+        if: ${{ !cancelled() && steps.timeline.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 — https://github.com/actions/upload-artifact/releases/tag/v7.0.2
+        with:
+          name: recording-build-modules
+          path: tools/build-timeline/target/recordings/timeline-build-modules/
 
       - name: 'Compile predicate-audit'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
