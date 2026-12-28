@@ -12,9 +12,9 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.channels.FileChannel;
 
-import dev.hardwood.jfr.FileMappingEvent;
-
-/// A single mapping for a file too large for a ByteBuffer, where the runtime and provider support it.
+/// Maps a file too large for a ByteBuffer in one piece.
+///
+/// Calls directly what the base class, for Java 21, calls through method handles.
 final class LargeFileMapping {
 
     /// The longest segment [MemorySegment#asByteBuffer()] wraps; it throws on a longer one.
@@ -23,21 +23,11 @@ final class LargeFileMapping {
     private LargeFileMapping() {
     }
 
-    static MappedInputFile.Mapping map(FileChannel channel, long size, String name) throws IOException {
-        FileMappingEvent event = new FileMappingEvent();
-        event.begin();
-        MemorySegment segment;
-        try {
-            segment = channel.map(FileChannel.MapMode.READ_ONLY, 0, size, Arena.ofAuto());
-        }
-        catch (UnsupportedOperationException e) {
-            // A provider can support the ByteBuffer overload alone.
-            return null;
-        }
-        event.file = name;
-        event.offset = 0;
-        event.size = size;
-        event.commit();
+    /// Maps the file's `size` bytes.
+    ///
+    /// @throws UnsupportedOperationException if the channel's provider maps no segments
+    static MappedInputFile.Mapping map(FileChannel channel, long size) throws IOException {
+        MemorySegment segment = channel.map(FileChannel.MapMode.READ_ONLY, 0, size, Arena.ofAuto());
         return (offset, length) -> length <= MAX_SLICE_LENGTH
                 ? segment.asSlice(offset, length).asByteBuffer()
                 : null;

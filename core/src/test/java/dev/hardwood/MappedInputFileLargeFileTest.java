@@ -25,12 +25,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import dev.hardwood.internal.io.MappedInputFile;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ParquetFileReader;
-import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ParquetFileWriter;
 
@@ -38,8 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/// Tests that [InputFile#of(Path)] reads files larger than 2 GB, which it maps in windows of
-/// 2 GB that start every 1 GB, and keeps no channel to such a file.
+/// Tests that [InputFile#of(Path)] reads files larger than 2 GB and keeps no channel to such a file.
 ///
 /// The temp file exceeds [Integer#MAX_VALUE] but is sparse: only the pages holding
 /// the sentinel bytes are materialized, so on a sparse-capable filesystem (Linux
@@ -92,58 +89,6 @@ class MappedInputFileLargeFileTest {
                     .hasMessage("[large.bin] readRange(2147487760, 16) out of bounds (2147487760 bytes)");
             assertThatThrownBy(() -> inputFile.readRange(fileSize - 4, 16))
                     .isInstanceOf(IndexOutOfBoundsException.class);
-        }
-    }
-
-    /// Every range of up to 1 GB is a slice of a window wherever it lies, from the first window's end
-    /// to the last window, which the end of the file cuts short.
-    @Test
-    void slicesARangeWhereverItLiesInTheWindows(@TempDir Path tmpDir) throws Exception {
-        long fileSize = 3L * ONE_GB + 4096;
-        long[] offsets = { ONE_GB - 8, Integer.MAX_VALUE - MARKER.length, 3L * ONE_GB - 8,
-                fileSize - MARKER.length };
-        Path path = sparseFile(tmpDir.resolve("large.bin"), fileSize, offsets);
-
-        try (MappedInputFile file = new MappedInputFile(path)) {
-            file.open();
-
-            for (long offset : offsets) {
-                assertThat(file.sliceHeld(offset, MARKER.length)).isEqualTo(ByteBuffer.wrap(MARKER));
-            }
-            // 1 GB from the last byte before a window's start: the longest range every window holds
-            ByteBuffer longest = file.sliceHeld(ONE_GB - 1, ONE_GB);
-            assertThat(longest.remaining()).isEqualTo(ONE_GB);
-            assertThat(longest.get(0)).isEqualTo(MARKER[7]);
-        }
-    }
-
-    /// A range over 1 GB that crosses its window's end is read from the file again, as long as the
-    /// path still holds the file that was opened.
-    @Test
-    void readsARangeNoWindowHoldsUnlessTheFileWasReplaced(@TempDir Path tmpDir) throws Exception {
-        long offset = ONE_GB - 1;
-        int length = ONE_GB + MARKER.length;
-        Path path = sparseFile(tmpDir.resolve("large.bin"), 3L * ONE_GB, offset + length - MARKER.length);
-        Path replacement = sparseFile(tmpDir.resolve("replacement.bin"), 3L * ONE_GB);
-
-        try (MappedInputFile file = new MappedInputFile(path)) {
-            // as a reader without a MetadataSource opens it
-            file.openDeferringIdentity();
-
-            ByteBuffer range = file.readRange(offset, length);
-            assertThat(range.remaining()).isEqualTo(length);
-            assertThat(range.slice(length - MARKER.length, MARKER.length)).isEqualTo(ByteBuffer.wrap(MARKER));
-
-            Files.move(replacement, path, StandardCopyOption.REPLACE_EXISTING);
-            assertThatThrownBy(() -> file.readRange(offset, length))
-                    .isInstanceOf(ParquetReadException.class)
-                    .hasMessage("[large.bin] readRange(1073741823, 1073741840) failed: the file changed since it was opened");
-            assertThat(read(file, offset + length - MARKER.length, MARKER.length)).isEqualTo(MARKER);
-
-            Files.delete(path);
-            assertThatThrownBy(() -> file.readRange(offset, length))
-                    .isInstanceOf(NoSuchFileException.class)
-                    .hasMessage(path + ": File not found");
         }
     }
 

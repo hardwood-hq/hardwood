@@ -8,6 +8,9 @@
 package dev.hardwood.cli.command;
 
 import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,6 +19,7 @@ import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import dev.hardwood.cli.internal.CheckBlockedCertificates;
 import dev.hardwood.cli.internal.Version;
@@ -125,6 +129,29 @@ class NativeBinarySmokeIT {
         assertThat(result.exitCode()).isEqualTo(1);
         assertThat(result.stderr()).isEqualTo("Error reading file: [lzo_codec.parquet: row group 0, column 'name',"
                 + " page 0] LZO compression is not supported");
+    }
+
+    /// A local file larger than 2 GB is mapped through `java.lang.foreign`, which nothing else in the
+    /// binary uses.
+    @Test
+    void readsALocalFileLargerThanTwoGigabytes(@TempDir Path tmpDir) throws IOException, InterruptedException {
+        byte[] bytes = Files.readAllBytes(Path.of(plainFile));
+        int footerLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(bytes.length - 8) + 8;
+        int dataLength = bytes.length - footerLength;
+        Path large = tmpDir.resolve("large.parquet");
+        // A hole between the data and the footer moves the footer past 2 GB
+        try (RandomAccessFile file = new RandomAccessFile(large.toFile(), "rw")) {
+            file.write(bytes, 0, dataLength);
+            file.seek(3L << 30);
+            file.write(bytes, dataLength, footerLength);
+        }
+
+        NativeResult result = exec(nativeBinary, "print", "-f", large.toString());
+
+        assertThat(result.exitCode())
+                .withFailMessage("print failed: stdout=%s stderr=%s", result.stdout(), result.stderr())
+                .isZero();
+        assertThat(result.stdout()).isEqualTo(exec(nativeBinary, "print", "-f", plainFile).stdout());
     }
 
     @Test

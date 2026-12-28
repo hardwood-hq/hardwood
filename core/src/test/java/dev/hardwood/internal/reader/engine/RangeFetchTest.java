@@ -28,7 +28,7 @@ class RangeFetchTest {
     private static final long OFFSET = (long) Integer.MAX_VALUE + 4096;
 
     /// A range of a local file larger than 2 GB is a slice of its mapping, with no fetch job to wait
-    /// for; one no mapping covers is left to its fetch, neither arrived nor failed.
+    /// for; one the file gives no slice of is left to its fetch, neither arrived nor failed.
     @Test
     void aRangeOfALocalFileArrivesInPlaceWhereAMappingCoversIt(@TempDir Path tmpDir) throws Exception {
         try (InputFile file = InputFile.of(largeFile(tmpDir))) {

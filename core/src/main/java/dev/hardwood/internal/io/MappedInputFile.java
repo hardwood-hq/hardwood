@@ -26,21 +26,16 @@ import dev.hardwood.reader.ParquetReadException;
 
 /// [InputFile] backed by a memory-mapped file.
 ///
-/// [#open()] maps every byte of the file and closes the channel it mapped them through. A
-/// file larger than a single buffer gets one mapping where [LargeFileMapping] supports it.
-/// Otherwise a [MappedByteBuffer] has `int` offsets, so a file is mapped in windows of at most
-/// [Integer#MAX_VALUE] bytes that start every [#STRIDE] bytes; one of up to that size has a single
-/// window. A range of up to 1 GB lies within one window wherever it starts, and is a slice of it.
+/// [#open()] maps the whole file in one piece and closes the channel it mapped it through. A
+/// [MappedByteBuffer] has `int` offsets, so a file larger than [Integer#MAX_VALUE] bytes is mapped as a
+/// `MemorySegment` ([LargeFileMapping]). A range is a slice of the mapping.
 ///
-/// A longer range that crosses its window's end, or that is too long to slice from the single mapping,
-/// is mapped on its own, through a channel opened for it alone ([#mapReopened]).
+/// A range too long to slice from a segment is mapped on its own, through a channel opened for it alone
+/// ([#mapReopened]).
 ///
 /// No channel is shared between reads. `FileChannel` is an `InterruptibleChannel`: a thread
 /// interrupted inside a channel operation closes the channel for all its users.
 public class MappedInputFile implements InputFile, HeldBytes {
-
-    /// The distance between the starts of two windows.
-    private static final long STRIDE = 1L << 30;
 
     private final Path path;
     private final String name;
@@ -60,7 +55,7 @@ public class MappedInputFile implements InputFile, HeldBytes {
 
     /// Opens the file without reading its attributes, for a reader whose context has no
     /// [dev.hardwood.MetadataSource] and so never asks for the identity. A later
-    /// [#identity()] call reads them then. Those of a file mapped in several windows are read all
+    /// [#identity()] call reads them then. Those of a file larger than a single buffer are read all
     /// the same, for [#mapReopened] to compare.
     public void openDeferringIdentity() throws IOException {
         open(false);
@@ -97,30 +92,28 @@ public class MappedInputFile implements InputFile, HeldBytes {
         ByteBuffer slice(long offset, int length);
     }
 
+    /// Maps the file's `size` bytes and emits a [FileMappingEvent].
     private Mapping mapFile(FileChannel channel, long size) throws IOException {
-        if (size > Integer.MAX_VALUE) {
-            Mapping mapping = LargeFileMapping.map(channel, size, name);
-            if (mapping != null) {
-                return mapping;
-            }
+        if (size <= Integer.MAX_VALUE) {
+            MappedByteBuffer bytes = map(channel, 0, size);
+            return (offset, length) -> bytes.slice(Math.toIntExact(offset), length);
         }
-        MappedByteBuffer[] windows = new MappedByteBuffer[windowCount(size)];
-        for (int i = 0; i < windows.length; i++) {
-            long start = i * STRIDE;
-            windows[i] = map(channel, start, Math.min(Integer.MAX_VALUE, size - start));
-        }
-        return (offset, length) -> {
-            int window = Math.toIntExact(Math.min(offset / STRIDE, windows.length - 1));
-            MappedByteBuffer bytes = windows[window];
-            int start = Math.toIntExact(offset - window * STRIDE);
-            return length <= bytes.capacity() - start ? bytes.slice(start, length) : null;
-        };
+        FileMappingEvent event = new FileMappingEvent();
+        event.begin();
+        Mapping mapping = mapSegment(channel, size, name);
+        commit(event, 0, size);
+        return mapping;
     }
 
-    /// The windows up to the first that reaches the end of a file of `size` bytes.
-    private static int windowCount(long size) {
-        long pastFirst = Math.max(0, size - Integer.MAX_VALUE);
-        return Math.toIntExact(1 + Math.ceilDiv(pastFirst, STRIDE));
+    /// @throws UnsupportedOperationException if the file system maps no segments
+    static Mapping mapSegment(FileChannel channel, long size, String name) throws IOException {
+        try {
+            return LargeFileMapping.map(channel, size);
+        }
+        catch (UnsupportedOperationException e) {
+            throw new UnsupportedOperationException(ExceptionContext.filePrefix(name)
+                    + "A file larger than 2 GB can be read only from a file system that maps it as a MemorySegment", e);
+        }
     }
 
     @Override
@@ -130,9 +123,8 @@ public class MappedInputFile implements InputFile, HeldBytes {
         return slice != null ? slice : mapReopened(file, offset, length);
     }
 
-    /// A slice of the mapping that holds the range; `null` for a range longer than 1 GB that crosses
-    /// its window's end, or one too long to slice from a single mapping, which [#readRange] maps on
-    /// its own.
+    /// A slice of the mapping; `null` for a range too long to slice from a segment, which [#readRange]
+    /// maps on its own.
     @Override
     public ByteBuffer sliceHeld(long offset, int length) {
         return slice(opened(), offset, length);
@@ -253,19 +245,24 @@ public class MappedInputFile implements InputFile, HeldBytes {
 
         MappedByteBuffer region = ch.map(FileChannel.MapMode.READ_ONLY, offset, length);
 
+        commit(event, offset, length);
+        return region;
+    }
+
+    private void commit(FileMappingEvent event, long offset, long length) {
         event.file = name;
         event.offset = offset;
         event.size = length;
         event.commit();
-        return region;
     }
 
     /// What an open mapped, published as one.
     ///
-    /// @param mapping the single mapping or overlapping windows
+    /// @param mapping the mapping of the whole file
     /// @param size the file's size in bytes
-    /// @param attributes the file's attributes, from which [#identity()] is spelled; `null` for a file of
-    ///        one window opened by [#openDeferringIdentity()], until [#identity()] is called
+    /// @param attributes the file's attributes, from which [#identity()] is spelled; `null` for a file
+    ///        of up to [Integer#MAX_VALUE] bytes opened by [#openDeferringIdentity()], until
+    ///        [#identity()] is called
     private record Mapped(Mapping mapping, long size, BasicFileAttributes attributes) {
     }
 }
