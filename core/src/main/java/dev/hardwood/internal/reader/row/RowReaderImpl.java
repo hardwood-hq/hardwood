@@ -926,8 +926,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
         if (previous != null) {
             detachHeld(previous);
         }
-        if (payloadCount == 0 || !cursor.advance()) {
-            // A projection of groups without a column reads as no rows, as one without a field does
+        if (!cursor.advance()) {
             exhausted = true;
             return false;
         }

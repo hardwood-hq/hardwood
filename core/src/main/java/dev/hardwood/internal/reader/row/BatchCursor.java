@@ -288,7 +288,7 @@ public final class BatchCursor implements Closeable {
     /// passed over and the cursor advances again, so a batch the cursor holds always returns a
     /// record.
     ///
-    /// @return `false` once the input is exhausted
+    /// @return `false` once the input is exhausted, and always where the reader exposes no column
     /// @throws IllegalStateException if the cursor is closed, or the column cursors did not
     ///         advance in lockstep
     public boolean advance() throws IOException {
@@ -298,8 +298,10 @@ public final class BatchCursor implements Closeable {
         batch.select(0, null, 0, 0);
         int recordCount = 0;
         while (recordCount == 0) {
-            if (cursors.length == 0 || limitLeft == 0) {
-                // at the limit, the read's later batches are not taken, and its close stops it
+            if (payloadCount == 0 || limitLeft == 0) {
+                // A projection of groups without a column reads no rows, even where a filter's
+                // columns are decoded. At the limit, the read's later batches are not taken, and
+                // its close stops it.
                 return false;
             }
             if (inPlace) {

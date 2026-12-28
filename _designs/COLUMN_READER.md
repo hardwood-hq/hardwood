@@ -156,7 +156,7 @@ Tests: `ProjectionOrderTest`.
 
 `BatchCursor.advance()` advances the column cursors to their next column batches through `ColumnCursor.advance`: every payload column once, then every filter-only column unless the first column's column batch is proven by statistics (see [RECORD_FILTERING.md](RECORD_FILTERING.md#filter-only-column-skip)). The polled column cursors must agree: every one produced a column batch, all with the same record count. A column exhausted early or a differing record count throws `IllegalStateException`. When the first column reaches the end, every other column is drained, and one that still produces a column batch throws `IllegalStateException`. An advance that failed fails every later one, as the row reader's does ([ROW_READER.md](ROW_READER.md#loading-a-batch)). With a filter, it then computes the selection and compacts each payload column batch to the matching records. A batch the selection keeps no record of is passed over: `advance()` polls the column cursors again, so a batch it hands the readers holds at least one record.
 
-A read with no row group left, because statistics, Bloom filters or dictionaries drop every one, such as a point lookup of an absent key, ends every column at once, and the cursor's first `advance()` returns `false`.
+A read with no row group left, because statistics, Bloom filters or dictionaries drop every one, such as a point lookup of an absent key, ends every column at once, and the cursor's first `advance()` returns `false`. So does that of a read whose projection reaches no column, such as one of groups without children, also where the read decodes filter-only columns (`NoColumnsFileReadTest`).
 
 Tests: `EmptyFilesReadTest`, `EmptyOffsetIndexTest`.
 
