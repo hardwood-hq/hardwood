@@ -44,6 +44,7 @@ Highlights of this release:
 - A filter on a floating-point column no longer drops matching rows where a file records a negative null count ([#2321](https://github.com/hardwood-hq/hardwood/issues/2321))
 - A filter that matches only the statistics of an empty page no longer fails with `invalid interval` ([#2277](https://github.com/hardwood-hq/hardwood/issues/2277))
 - A filtered column read that selects only groups without columns returns no rows instead of failing ([#2297](https://github.com/hardwood-hq/hardwood/issues/2297))
+- A list or map column with an empty data page between two pages of one record reads instead of failing with `first repetition level of page 2 must be 0` ([#2295](https://github.com/hardwood-hq/hardwood/issues/2295))
 
 ## 1.1
 

@@ -222,6 +222,54 @@ class ColumnPlacerTest {
                         + "the last page read before it, but was 1");
     }
 
+    /// An empty page between two pages of one record leaves that record open for the second.
+    @Test
+    void leadingValuesContinueTheLastRecordPastAnEmptyPage() {
+        BatchPlan plan = new BatchPlan(4, false, false, 0);
+        BatchPlan.RowGroupParts rowGroup = plan.plan(0, 0, FILE_A, false, 2, 0);
+        RecordingSink sink = new RecordingSink();
+        ColumnPlacer<TestCell> placer = new ColumnPlacer<>(sink, 4, "c");
+
+        placer.place(nestedPage(rowGroup), decodedPage(0, 1));
+        placer.place(nestedPage(rowGroup), decodedPage());
+        placer.place(nestedPage(rowGroup), decodedPage(1, 0));
+        placer.end();
+
+        assertThat(sink.segments).containsExactly(
+                "cell 0: records [0, 1) values [0, 2)",
+                "cell 0: records [0, 0) values [0, 1)",
+                "cell 0: records [0, 1) values [1, 2)");
+        assertThat(sink.sealed).containsExactly("cell 0: 2 records, 4 values");
+    }
+
+    /// An empty page after a skipped one does not hide the skip.
+    @Test
+    void leadingValuesAfterASkippedAndAnEmptyPageFail() {
+        BatchPlan plan = new BatchPlan(4, false, false, 0);
+        BatchPlan.RowGroupParts rowGroup = plan.plan(0, 0, FILE_A, false, 3, 0);
+        ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 4, "c");
+        placer.place(nestedPage(rowGroup, 0), decodedPage(0, 1, 0));
+        placer.place(nestedPage(rowGroup, 2), decodedPage());
+
+        assertThatThrownBy(() -> placer.place(nestedPage(rowGroup, 3), decodedPage(1, 0)))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Invalid column chunk: first repetition level of page 3 must be 0 after page 0, "
+                        + "the last page read before it, but was 1");
+    }
+
+    /// An empty first page holds no record for the next page to continue.
+    @Test
+    void aChunkBeginningInsideARecordAfterAnEmptyPageFails() {
+        BatchPlan plan = new BatchPlan(2, false, false, 0);
+        BatchPlan.RowGroupParts rowGroup = plan.plan(0, 0, FILE_A, false, 1, 0);
+        ColumnPlacer<TestCell> placer = new ColumnPlacer<>(new RecordingSink(), 2, "c");
+        placer.place(nestedPage(rowGroup), decodedPage());
+
+        assertThatThrownBy(() -> placer.place(nestedPage(rowGroup), decodedPage(1, 0)))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Invalid column chunk: first repetition level must be 0 but was 1");
+    }
+
     /// The batch the row cap ends waits for its last record, which continues on the next page.
     @Test
     void theRowCapWaitsForTheLastRecordToComplete() {

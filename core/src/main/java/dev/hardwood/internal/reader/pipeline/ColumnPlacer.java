@@ -80,8 +80,9 @@ public final class ColumnPlacer<C> {
     /// Whether the last page placed in the current column chunk keeps its last record, which the
     /// next page's leading values continue.
     private boolean lastRecordKept;
-    /// The chunk ordinal of the last page with values placed in the current column chunk, `-1`
-    /// before the first.
+    /// The chunk ordinal of the page whose last record the next page may continue: the last page
+    /// with values placed in the current column chunk, or the last of the empty pages directly
+    /// after it; `-1` before the first page with values.
     private int lastPageIndex = -1;
     /// The cell of the batch holding the last record placed, `null` when that batch is sealed.
     private C openCell;
@@ -267,6 +268,11 @@ public final class ColumnPlacer<C> {
     /// complete plan part is sealed at the next record start.
     private boolean placeRecordsWithRepetition(PageTask page, PageDecoder.DecodedPage decoded) {
         if (decoded.size() == 0) {
+            // An empty page leaves the last record open for the page after it. One after a skipped
+            // page or at the chunk's start leaves no record to continue.
+            if (lastPageIndex >= 0 && page.pageIndex == lastPageIndex + 1) {
+                lastPageIndex = page.pageIndex;
+            }
             return true;
         }
         if (decoded.leadingValues() > 0) {
