@@ -912,11 +912,14 @@
       </plugin>
 
       <!-- native.image.path tells the `native`-tagged ITs where to find the
-           compiled binary. -->
+           compiled binary. The tests run in one JVM instead of the four of
+           `.mvn/maven.config`: each test JVM starts an s3proxy container of its own, which
+           takes longer than most of these tests. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
         <configuration>
+          <forkCount>1</forkCount>
           <argLine>${cli.test.argLine}</argLine>
           <systemPropertyVariables>
             <native.image.path>${project.build.directory}/hardwood-cli${executable-suffix}</native.image.path>

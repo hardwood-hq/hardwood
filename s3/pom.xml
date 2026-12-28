@@ -122,6 +122,16 @@
           </archive>
         </configuration>
       </plugin>
+
+      <!-- One JVM instead of the four of `.mvn/maven.config`: each test JVM starts an s3proxy
+           container of its own, which takes longer than most of these tests. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <configuration>
+          <forkCount>1</forkCount>
+        </configuration>
+      </plugin>
     </plugins>
   </build>
 
