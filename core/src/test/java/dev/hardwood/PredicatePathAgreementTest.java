@@ -915,7 +915,7 @@ abstract class PredicatePathAgreementTest extends PredicateCorpus {
         String excludedBy = EXCLUDED.get(testCase.id());
 
         if (testCase.expect() instanceof Rejected rejected) {
-            Throwable thrown = catchThrowable(() -> read(layout, testCase.predicate()));
+            Throwable thrown = catchThrowable(() -> read(layout, testCase.predicate(), projection(testCase)));
             if (excludedBy == null) {
                 assertThat(thrown).as("%s / %s / %s", layout, testCase, path())
                         .isInstanceOf(IllegalArgumentException.class)
@@ -934,7 +934,7 @@ abstract class PredicatePathAgreementTest extends PredicateCorpus {
         }
 
         List<Long> expected = expectedRows(layout, testCase);
-        List<Long> actual = read(layout, testCase.predicate());
+        List<Long> actual = read(layout, testCase.predicate(), projection(testCase));
 
         if (excludedBy == null) {
             assertThat(actual).as("%s / %s / %s", layout, testCase, path()).isEqualTo(expected);
@@ -966,7 +966,7 @@ abstract class PredicatePathAgreementTest extends PredicateCorpus {
             }
         }
 
-        assertThat(read(layout, filter)).as("%s / %s", layout, path()).isEqualTo(expected);
+        assertThat(read(layout, filter, ColumnProjection.all())).as("%s / %s", layout, path()).isEqualTo(expected);
     }
 
     static Stream<Layout> flatLayouts() {
@@ -975,7 +975,18 @@ abstract class PredicatePathAgreementTest extends PredicateCorpus {
 
     // ==================== Reading ====================
 
-    private List<Long> read(Layout layout, FilterPredicate predicate) throws IOException {
+    /// The columns a `RowReader` cell reads: the row number and the column filtered, since decoding
+    /// the 30 columns of the flat corpus would take most of the cell's time. A case on a struct or
+    /// below one reads every column, so that the filter is answered with the struct's other leaves
+    /// and the list beside it in the read.
+    private static ColumnProjection projection(Case testCase) {
+        boolean topLevelLeaf = !testCase.column().contains(".") && !testCase.column().equals("s");
+        return topLevelLeaf ? ColumnProjection.columns("__row__", testCase.column()) : ColumnProjection.all();
+    }
+
+    /// The row numbers `predicate` answers. The `ColumnReader` reads `__row__` alone; `projection`
+    /// is the `RowReader`'s.
+    private List<Long> read(Layout layout, FilterPredicate predicate, ColumnProjection projection) throws IOException {
         FilterPredicate filter = forceRecordPath ? FilterPredicate.or(predicate, NEVER) : predicate;
         ReaderConfig config = metadataFiltering ? ReaderConfig.defaults() : METADATA_FILTERING_OFF;
         List<Long> rows = new ArrayList<>();
@@ -995,7 +1006,7 @@ abstract class PredicatePathAgreementTest extends PredicateCorpus {
                 }
             }
             else {
-                try (RowReader reader1 = reader.buildRowReader().filter(filter).build()) {
+                try (RowReader reader1 = reader.buildRowReader().projection(projection).filter(filter).build()) {
                     while (reader1.hasNext()) {
                         reader1.next();
                         rows.add(reader1.getLong("__row__"));
