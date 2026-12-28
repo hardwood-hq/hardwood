@@ -144,6 +144,10 @@
             <groups>java.,javax.,org.,com.</groups>
             <removeUnused>true</removeUnused>
             <staticAfter>true</staticAfter>
+            <!-- Hashes of the files already sorted, outside of target/ so that they survive a clean.
+                 Unchanged files are skipped even if the settings above change: delete the directory
+                 after changing them or the version of the plugin. -->
+            <cachedir>${maven.multiModuleProjectDirectory}/.impsort-cache/${project.artifactId}</cachedir>
           </configuration>
         </plugin>
         <plugin>
