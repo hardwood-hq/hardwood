@@ -46,7 +46,7 @@ The parent POM's `qa` profile carries every check that verifies the build rather
 | `license-maven-plugin` (`com.mycila`) `check` | `verify` | Fails on a file whose header does not match its template |
 | `formatter-maven-plugin` `format` | `none` | Declared with the configuration in `etc/eclipse-formatter-config.xml`; the build does not run it |
 
-`impsort` rewrites files in place; it does not fail the build on unsorted imports. The formatter is not bound to any phase, so no build step formats code.
+`impsort` rewrites files in place; it does not fail the build on unsorted imports. It skips files whose hash is in `.impsort-cache/`, which lies outside `target/` so that a clean build does not sort every file again. The hashes do not cover the plugin's configuration or version, so a change of either calls for deleting the directory. The formatter is not bound to any phase, so no build step formats code.
 
 The license check runs once for the whole tree (`aggregate`) from the root, with two header sets: `etc/license.txt` (Apache-2.0, `SPDX` form) for code, build files, workflows and tools, and `etc/license-cc-by-sa.txt` for `docs/content/`. Its includes are explicit patterns rather than `**`: `*/src/**` covers any new module, and a new top-level directory needs its own include line. Scratch and vendored directories (`.claude/`, `_tmp/`, `.docker-venv/`, `docs/site/` and similar) are excluded in both sets.
 
