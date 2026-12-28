@@ -125,9 +125,9 @@ class WriterEncodingPolicyTest {
     void roundTripsAcrossRowGroups(ColumnEncoding encoding, PhysicalType type) throws Exception {
         // Several row groups, so each chunk starts the encoding afresh and a policy applies to
         // every one of them rather than only the first.
-        // BOOLEAN is the narrowest type — one bit per buffered value — so the row count is what
-        // it takes for that column to cross the target, and every wider type crosses it sooner.
-        int rows = 40_000;
+        // BOOLEAN is the narrowest type, one bit per buffered value, and takes this many rows to
+        // cross the target; every wider type crosses it many times within ROWS.
+        int rows = type == PhysicalType.BOOLEAN ? 40_000 : ROWS;
         WriterConfig config = WriterConfig.builder()
                 .defaultEncoding(encoding)
                 .pageTargetBytes(512)

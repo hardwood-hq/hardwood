@@ -44,7 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// across every physical type, the null shapes a flat column can take, and the cardinalities that
 /// keep, abandon at a probe, or keep through the probes a chunk's dictionary. Each case is also held
 /// to the outcome its cardinality is for; with nine tenths of the values null no verdict runs, and
-/// every cardinality is decided at flush.
+/// the dictionary is decided at flush.
 class FlatAppendTest {
 
     private static final int RECORDS_PER_BATCH = 20_000;
@@ -87,7 +87,7 @@ class FlatAppendTest {
                 // ratio would append the same batches.
                 double[] nullRatios = shape == Shape.REQUIRED ? new double[]{ 0.0 } : new double[]{ 0.0, 0.1, 0.9 };
                 for (double nullRatio : nullRatios) {
-                    for (Cardinality cardinality : Cardinality.values()) {
+                    for (Cardinality cardinality : cardinalities(type, nullRatio)) {
                         cases.add(Arguments.of(type, shape, nullRatio, cardinality, ColumnEncoding.AUTO));
                     }
                 }
@@ -95,6 +95,18 @@ class FlatAppendTest {
             }
         }
         return cases.stream();
+    }
+
+    /// The cardinalities that take different paths: one for `BOOLEAN`, which is never
+    /// dictionary-encoded, and with nine tenths of the values null, where no verdict runs, the two
+    /// that keep and give up the dictionary at flush.
+    private static Cardinality[] cardinalities(PhysicalType type, double nullRatio) {
+        if (type == PhysicalType.BOOLEAN) {
+            return new Cardinality[]{ Cardinality.FEW };
+        }
+        return nullRatio > 0.1
+                ? new Cardinality[]{ Cardinality.FEW, Cardinality.ALL_DISTINCT }
+                : Cardinality.values();
     }
 
     @ParameterizedTest(name = "{0} {1} nulls={2} {3} {4}")
@@ -117,8 +129,8 @@ class FlatAppendTest {
         for (int rowGroup = 0; rowGroup < 2; rowGroup++) {
             for (int batch = 0; batch < BATCHES; batch++) {
                 int firstRecord = (rowGroup * BATCHES + batch) * RECORDS_PER_BATCH;
-                bind(shredder, schema, type, shape, nullRatio, cardinality, firstRecord, random);
                 ColumnSource source = sourceFor(type, cardinality, firstRecord);
+                bind(shredder, schema, source, shape, nullRatio, random);
                 assertThat(shredder.isFlat(0)).isTrue();
                 for (int from = 0; from < RECORDS_PER_BATCH; ) {
                     int count = Math.min(RECORDS_PER_BATCH - from, 1 + random.nextInt(5000));
@@ -144,7 +156,13 @@ class FlatAppendTest {
             ColumnChunkBuffer.Flushed flatChunk = flat.encodeTo(ChunkSink.to(flatOut), schema.getColumn(0), null);
             ColumnChunkBuffer.Flushed shreddedChunk = shredded.encodeTo(ChunkSink.to(shreddedOut), schema.getColumn(0), null);
             assertThat(bytes(flatOut)).isEqualTo(bytes(shreddedOut));
-            assertThat(flatChunk).usingRecursiveComparison().isEqualTo(shreddedChunk);
+            // Primitive arrays as a whole: the comparison otherwise visits a Bloom filter or a
+            // histogram an element at a time.
+            assertThat(flatChunk).usingRecursiveComparison()
+                    .withEqualsForType(Arrays::equals, byte[].class)
+                    .withEqualsForType(Arrays::equals, long[].class)
+                    .withEqualsForType(Arrays::equals, boolean[].class)
+                    .isEqualTo(shreddedChunk);
             flat.reset();
             shredded.reset();
         }
@@ -198,10 +216,10 @@ class FlatAppendTest {
 
     private static final int FIXED_LENGTH = 6;
 
-    /// Binds `shredder` to one batch whose leaf and structs are each null at about `nullRatio`
-    /// of the records.
-    private static void bind(RecordShredder shredder, FileSchema schema, PhysicalType type, Shape shape,
-                             double nullRatio, Cardinality cardinality, int firstRecord, Random random) {
+    /// Binds `shredder` to one batch of `source`'s values whose leaf and structs are each null at
+    /// about `nullRatio` of the records.
+    private static void bind(RecordShredder shredder, FileSchema schema, ColumnSource source, Shape shape,
+                             double nullRatio, Random random) {
         Validity[] leafValidities = { schema.getColumn(0).maxDefinitionLevel() > structDepth(shape)
                 ? nulls(nullRatio, random)
                 : null };
@@ -212,7 +230,7 @@ class FlatAppendTest {
         if (structDepth(shape) == 2) {
             structValidities.put("a.b", nulls(nullRatio, random));
         }
-        shredder.bind(new ColumnSource[]{ sourceFor(type, cardinality, firstRecord) }, leafValidities,
+        shredder.bind(new ColumnSource[]{ source }, leafValidities,
                 structValidities, Map.of(), Map.of(), Set.of());
     }
 
