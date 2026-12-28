@@ -12,7 +12,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.Array;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.List;
@@ -85,7 +84,7 @@ class DifferentialFixedSizeListTest {
         try (HardwoodContext context = HardwoodContext.create();
              ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
              RowReader rows = reader.buildRowReader().build();
-             Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+             Connection conn = DuckDb.connect();
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
 
@@ -113,7 +112,7 @@ class DifferentialFixedSizeListTest {
         try (HardwoodContext context = HardwoodContext.create();
              ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file), context);
              RowReader rows = openRows(reader, where);
-             Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+             Connection conn = DuckDb.connect();
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
 
