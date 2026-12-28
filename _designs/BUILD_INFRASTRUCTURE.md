@@ -113,7 +113,7 @@ The job that owns a module is the one that verifies it under `qa` and runs its t
 | `build-core` | `error-prone-checks`, the BOMs, `test-support`, `core`, and in the PR build `core-tests` |
 | `build-modules` | `fuzz`, `avro`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`; compiles `predicate-audit`, `build-timeline` and `performance-testing` (see below) |
 | `javadoc-and-integration-tests` | `integration-test`; runs `javadoc:javadoc` over the reactor |
-| `native-build-check` | The native CLI binary and the `native`-tagged integration tests |
+| `native-build-check` | The native CLI binary and the `native`-tagged integration tests; in the PR build only when a change can affect them |
 | `predicate-audit` (PR only) | The predicate audit, run only when a change can move its findings |
 
 Where a job uses `-am`, it bounds the dependency build to the job's own closure, so the job does not compile or resolve dependencies of modules it does not use. Because every compiling module has a test-scoped dependency on `hardwood-error-prone-checks` (see [Reactor ordering of the checks](#reactor-ordering-of-the-checks)), `-am` puts the checks module into every closure. An imported BOM is not followed by `-am`, and needs no place in the closure: Maven resolves it from the source tree.
