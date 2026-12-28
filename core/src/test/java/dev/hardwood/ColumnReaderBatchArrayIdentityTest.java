@@ -38,6 +38,7 @@ import dev.hardwood.reader.LayerKind;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ColumnEncoding;
 import dev.hardwood.writer.ParquetFileWriter;
 import dev.hardwood.writer.WriterConfig;
 
@@ -316,6 +317,9 @@ class ColumnReaderBatchArrayIdentityTest {
 
     /// A filtered read fills the arrays of the batches no reader sees again: a column's arrays, for
     /// a filter that keeps few records, take a fraction of the column's size.
+    ///
+    /// The values are plain: bit-unpacking dictionary ids through the Vector API allocates until it is
+    /// compiled, far more than the arrays do.
     @Test
     void aFilteredReadAllocatesLessThanItDecodes() throws Exception {
         int rows = 400_000;
@@ -325,7 +329,7 @@ class ColumnReaderBatchArrayIdentityTest {
                 .build();
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,
-                WriterConfig.builder().rowGroupTargetRows(50_000).build())) {
+                WriterConfig.builder().rowGroupTargetRows(50_000).defaultEncoding(ColumnEncoding.PLAIN).build())) {
             for (int i = 0; i < rows; i++) {
                 long value = i % 100;
                 writer.rowWriter().writeRow(row -> row.setLong("a", value).setLong("b", value));

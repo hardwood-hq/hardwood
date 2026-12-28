@@ -102,7 +102,9 @@ jobs:
         run: rm -rf ~/.m2/repository/dev/hardwood
 
       - name: 'Build and install BOMs, test-support and core'
-        run: ./mvnw -B -fae clean install -pl :hardwood-error-prone-checks,:hardwood-bom,:hardwood-test-bom,:hardwood-test-support,:hardwood-core
+        # `-DsplitCoreTests` runs core's tests in the module core-tests. It saves this job no time,
+        # but keeps that way of running them working; `main-build.yml` runs them in core.
+        run: ./mvnw -B -fae clean install -DsplitCoreTests -pl :hardwood-error-prone-checks,:hardwood-bom,:hardwood-test-bom,:hardwood-test-support,:hardwood-core,:hardwood-core-tests
 
   build-modules:
     runs-on: ubuntu-24.04

@@ -15,6 +15,8 @@ The split is carried by the standard Maven naming convention: `*Test` for Surefi
 | `./mvnw -Dnative verify` (in `cli`) | run | run, including those tagged `native` |
 | `./mvnw verify -DskipTests`, or `-Dquick` | skipped | skipped |
 
+`./mvnw verify -DsplitCoreTests` runs the same tests in less time: `core`'s run in a module of their own, `core-tests`, next to the modules that otherwise wait for them ([BUILD_INFRASTRUCTURE.md](_designs/BUILD_INFRASTRUCTURE.md#splitting-off-cores-tests)). To run `core`'s tests alone, leave the property out: `./mvnw verify -pl core -am`.
+
 ### What counts as an integration test
 
 Three prerequisites put a test in the `integration-test` phase:
