@@ -14,6 +14,7 @@ import java.util.List;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -43,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// logical type only) and `MAP` (`foo_map`; `foo_map_ct` the converted type only), with rows
 /// `[{a:1,b:x},{a:2,b:y}]`, `[]` and `[{a:3,b:null}]`, and `s.bar` annotated `LIST` below an
 /// optional struct, with rows `{bar:[{a:4}]}`, `null` and `{bar:[]}`.
+@Isolated("captures the warnings of the whole JVM")
 class AnnotatedBareRepeatedGroupTest {
 
     private static final Path ANNOTATED = Path.of("src/test/resources/annotated_repeated_group_test.parquet");

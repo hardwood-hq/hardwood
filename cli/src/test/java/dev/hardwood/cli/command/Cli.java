@@ -8,6 +8,8 @@
 package dev.hardwood.cli.command;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 
@@ -18,6 +20,14 @@ import dev.hardwood.cli.TestResources;
 /// point the binary uses — including its exit-code mapping — with stdout and
 /// stderr captured into strings.
 final class Cli {
+
+    private static final PerLaunchStream STDOUT = new PerLaunchStream(System.out);
+    private static final PerLaunchStream STDERR = new PerLaunchStream(System.err);
+
+    static {
+        System.setOut(new PrintStream(STDOUT, true, StandardCharsets.UTF_8));
+        System.setErr(new PrintStream(STDERR, true, StandardCharsets.UTF_8));
+    }
 
     private Cli() {
     }
@@ -30,18 +40,16 @@ final class Cli {
     static Result launch(String... args) {
         ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
         ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
-        PrintStream origOut = System.out;
-        PrintStream origErr = System.err;
 
         int exitCode;
         try {
-            System.setOut(new PrintStream(outBuf, true, StandardCharsets.UTF_8));
-            System.setErr(new PrintStream(errBuf, true, StandardCharsets.UTF_8));
+            STDOUT.captured.set(outBuf);
+            STDERR.captured.set(errBuf);
             exitCode = Main.run(args);
         }
         finally {
-            System.setOut(origOut);
-            System.setErr(origErr);
+            STDOUT.captured.remove();
+            STDERR.captured.remove();
         }
 
         return new Result(exitCode,
@@ -61,6 +69,39 @@ final class Cli {
             }
         }
         return s.substring(0, end);
+    }
+
+    /// Writes to the buffer of the launch the writing thread belongs to, and to the stream it
+    /// replaces outside of one, so that commands launched at the same time by several test classes
+    /// each capture their own output. A thread started during a launch belongs to it.
+    private static final class PerLaunchStream extends OutputStream {
+
+        private final InheritableThreadLocal<OutputStream> captured = new InheritableThreadLocal<>();
+        private final OutputStream original;
+
+        PerLaunchStream(OutputStream original) {
+            this.original = original;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            target().write(b);
+        }
+
+        @Override
+        public void write(byte[] bytes, int offset, int length) throws IOException {
+            target().write(bytes, offset, length);
+        }
+
+        @Override
+        public void flush() throws IOException {
+            target().flush();
+        }
+
+        private OutputStream target() {
+            OutputStream buffer = captured.get();
+            return buffer != null ? buffer : original;
+        }
     }
 
     record Result(int exitCode, String output, String errorOutput) {

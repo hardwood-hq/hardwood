@@ -11,6 +11,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.internal.predicate.CapturedWarnings;
@@ -37,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 ///
 /// A legacy `converted_type` that promotes to an annotation its column cannot carry is dropped under
 /// the same rule; `FileSchemaConvertedTypeTest` covers that promotion.
+@Isolated("captures the warnings of the whole JVM")
 class DroppedAnnotationTest {
 
     private static final String ROOT = "root";

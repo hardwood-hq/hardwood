@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.thrift.RleExpansionFile;
@@ -22,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// A data page's declared value count is held to the longest array its decode allocates and to its
 /// chunk before the decode sizes anything from it, on files whose every layer agrees with the
 /// pages.
+@Isolated("sets system properties that every read takes its limits from")
 class DeclaredValueCountTest {
 
     private static final String MAX_WORKING_SET_BYTES_PROPERTY = "hardwood.internal.maxWorkingSetBytes";

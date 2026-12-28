@@ -29,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -64,6 +65,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// The fixture is three files of three row groups of 1000 rows: `id` runs on across the files,
 /// `bucket` is `id % 4`, dictionary-encoded, and `v` is a list of two `int32` per row, `id` and
 /// `-id`.
+@Isolated("observes the work of every read in the JVM")
 class ZeroThreadContextTest {
 
     private static final int FILES = 3;

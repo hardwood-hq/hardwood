@@ -23,6 +23,7 @@ import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InMemoryFiles;
@@ -67,6 +68,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// produced by this writer, so each reaches the reader only on a file written elsewhere. An `INT96`
 /// is the one type whose bounds are never read at all, which is not reported as a discard. A chunk
 /// can also mix one bound of a readable order with bounds of the deprecated one.
+@Isolated("captures the warnings of the whole JVM")
 class UnreadableSortOrderTest {
 
     @TempDir

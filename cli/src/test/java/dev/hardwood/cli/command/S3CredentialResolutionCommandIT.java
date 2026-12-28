@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// one, and checks how the CLI resolves credentials and region. s3proxy's filesystem backend
 /// serves an object to unsigned requests when its file is readable by others, and denies them
 /// otherwise, so reading `private.parquet` succeeds only with a signed request.
+@Isolated("sets the system properties the AWS credentials and region come from")
 class S3CredentialResolutionCommandIT {
 
     private static final Path TEST_RESOURCES = Path.of("").toAbsolutePath()

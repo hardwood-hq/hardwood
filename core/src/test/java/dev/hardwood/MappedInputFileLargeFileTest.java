@@ -254,9 +254,14 @@ class MappedInputFileLargeFileTest {
         int count = 0;
         try (DirectoryStream<Path> links = Files.newDirectoryStream(descriptors)) {
             for (Path link : links) {
-                // the directory's own descriptor is gone by the time its link is read
-                if (Files.isSymbolicLink(link) && Files.readSymbolicLink(link).equals(target)) {
-                    count++;
+                try {
+                    if (Files.readSymbolicLink(link).equals(target)) {
+                        count++;
+                    }
+                }
+                catch (NoSuchFileException e) {
+                    // Closed since it was listed: the directory's own, or one of a test class
+                    // running at the same time
                 }
             }
         }

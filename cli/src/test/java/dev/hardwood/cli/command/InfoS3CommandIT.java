@@ -13,9 +13,11 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Isolated("changes the logging of the whole JVM")
 class InfoS3CommandIT extends AbstractS3CommandIT implements InfoCommandContract {
 
     @Override

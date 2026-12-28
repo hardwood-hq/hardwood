@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
@@ -37,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// 1 MiB of zeros, more than the read's working-set limit lets it decode. Its data page lies in
 /// the same range and has arrived when the dictionary fails. The file is read through a wrapper,
 /// so that its ranges are fetched and charged to R rather than sliced from the bytes it holds.
+@Isolated("sets system properties that every read takes its limits from")
 class PageFailureRetentionTest {
 
     private static final String MAX_WORKING_SET_BYTES_PROPERTY = "hardwood.internal.maxWorkingSetBytes";

@@ -14,6 +14,7 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.cli.TestResources;
@@ -33,6 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// annotation does not admit: an `INT(8)` of 300, a `UINT(8)` of 4294967295 and a `TIME(MILLIS)`
 /// of a full day. Each such cell shows a marker styled as an error; the rest of the row and the
 /// next row show as usual.
+@ResourceLock("static state of the dive screens")
 class DiveUndecodableValueTest {
 
     private static final Rect AREA = new Rect(0, 0, 160, 20);

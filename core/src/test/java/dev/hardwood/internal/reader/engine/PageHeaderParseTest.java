@@ -14,6 +14,7 @@ import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -55,6 +56,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// A page's header wherever its bytes come from (VALUE_DECODE.md, Page headers): a header that
 /// does not parse fails the read at its page, as its decode reports it, and a header that crosses
 /// the start of the file's tail is read across it.
+@Isolated("sets system properties that every read takes its limits from")
 class PageHeaderParseTest {
 
     private static final int ROWS = 100_000;

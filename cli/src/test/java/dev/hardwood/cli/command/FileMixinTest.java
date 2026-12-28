@@ -17,12 +17,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /// How an `s3://` command reports settings it cannot use, before it sends any request.
 /// [S3SettingsTest] covers the resolution itself.
+@Isolated("sets the system properties the AWS credentials and region come from")
 class FileMixinTest {
 
     private static final String[] PROPERTIES = {

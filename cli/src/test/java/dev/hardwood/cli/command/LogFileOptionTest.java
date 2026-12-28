@@ -15,6 +15,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -22,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// `--log-file` on the non-interactive commands: the file receives the command's records, and
 /// stdout, stderr and the exit code stay what they are without it.
+@Isolated("changes the logging of the whole JVM")
 class LogFileOptionTest {
 
     private static final String FIXTURE = Cli.file("/annotated_repeated_group_test.parquet");

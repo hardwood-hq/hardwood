@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -41,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// Reading the `FINITE_VECTOR` logical type (parquet-format GH-430): a `LIST` group of a declared
 /// length, whose every non-null vector the reader checks against that length.
+@Isolated("sets system properties that every read takes its limits from")
 class FiniteVectorLogicalTypeTest {
 
     private static final Path RESOURCES = Path.of("src/test/resources");

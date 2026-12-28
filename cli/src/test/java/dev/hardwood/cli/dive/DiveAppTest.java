@@ -13,6 +13,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -37,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// per-screen handlers are covered by [DiveStateTest]; these target the
 /// global gates (`?`, `o`, `q`/Ctrl-C, input-mode suppression) that the
 /// runtime loop applies before delegating to a screen.
+@ResourceLock("static state of the dive screens")
 class DiveAppTest {
 
     private ParquetModel model;

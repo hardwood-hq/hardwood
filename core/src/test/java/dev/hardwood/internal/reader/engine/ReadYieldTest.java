@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -53,6 +54,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// whose bytes are not in memory runs on a virtual thread, and the walk that stopped on it resumes
 /// where it stopped once it has arrived. A read that fails is read once more, and its second
 /// failure fails the read, naming the file, offset and length.
+@Isolated("sets system properties that every read takes its limits from")
 class ReadYieldTest {
 
     /// Four row groups of 50 rows, with a page index.

@@ -28,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InMemoryFiles;
 import dev.hardwood.InMemoryOutputFile;
@@ -64,6 +65,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// first data fetched ahead in one request, a run of files statistics prune is opened ahead rather than one
 /// file after another, what is fetched beyond the next file stays within the context's read-ahead
 /// buffer, and a footer that fails ahead fails the read only at its file.
+@Isolated("sets system properties that every read takes its limits from")
 class FilesAheadTest {
 
     private static final int ROWS = 4_000;

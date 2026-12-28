@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// The `k` sweep spans both encoding regimes: `k = 1` (rep stream is a single
 /// RLE run of zeros), `k = 4` (fully bit-packed, multiple pages), `k = 8`
 /// (threshold), and `k = 768` (RLE interior).
+@Isolated("sets system properties that every read takes its limits from")
 class FixedSizeListFastPathReadTest {
 
     private static final String COLUMN = "vec.list.element";

@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -48,6 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// holds 1,024 values in 4 bytes. Each column holds its dictionary's entries (1,048,576 bytes) and
 /// its page's batches (8,192 bytes); the read holds the largest task buffers once, the
 /// dictionary page's decompressed bytes (1,048,576 bytes).
+@Isolated("sets system properties that every read takes its limits from")
 class WorkingSetLimitTest {
 
     private static final String MAX_WORKING_SET_BYTES_PROPERTY = "hardwood.internal.maxWorkingSetBytes";

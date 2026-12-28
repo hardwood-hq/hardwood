@@ -24,9 +24,11 @@ import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Isolated("sets the system properties naming the platform and the user's directories")
 class NativeLibraryLoaderTest {
 
     private static final byte[] LIB_BYTES = "test library content".getBytes(StandardCharsets.UTF_8);

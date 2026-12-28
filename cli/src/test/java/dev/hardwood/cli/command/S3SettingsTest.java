@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -34,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// [ProfileFile#defaultProfileFile] as in a command, with system properties and environment
 /// variables supplied by a map. The nested `ThroughTheProcess` tests check the wiring to this
 /// process's real system properties and environment in a child JVM.
+@Isolated("sets the system properties the AWS credentials and region come from")
 class S3SettingsTest {
 
     /// The SDK settings naming the profile files, pointed at the temporary directory.

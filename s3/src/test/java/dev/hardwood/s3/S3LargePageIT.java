@@ -16,6 +16,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.OutputFile;
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// A page whose stored bytes alone exceed the read's working-set limit fails an S3 read before any
 /// of its bytes are requested. Fetching it first would allocate a direct buffer for each of its
 /// ranges, which can exhaust direct memory before the working set is charged.
+@Isolated("sets system properties that every read takes its limits from")
 class S3LargePageIT {
 
     private static final String MAX_WORKING_SET_BYTES_PROPERTY = "hardwood.internal.maxWorkingSetBytes";

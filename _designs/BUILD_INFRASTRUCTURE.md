@@ -17,7 +17,7 @@ Related documents:
 | `pom.xml` (parent) | `<pluginManagement>` for every plugin, the `qa` and `quick` profiles, the `capture-git-info` execution, the JAR manifest configuration |
 | `error-prone-checks/` (`hardwood-error-prone-checks`) | The project-local Error Prone checks; build-only, never deployed |
 | `.mvn/jvm.config` | `jdk.compiler` exports and opens that Error Prone needs inside the Maven JVM |
-| `.mvn/maven.config` | Reactor parallelism (`-T`), the number of test JVMs per module (`-DforkCount`) and strict checksum validation (`--strict-checksums`) |
+| `.mvn/maven.config` | Reactor parallelism (`-T`) and strict checksum validation (`--strict-checksums`) |
 | `.mvn/wrapper/maven-wrapper.properties` | The Maven distribution the wrapper runs and its SHA-256 |
 | `etc/` | License header templates and the Eclipse formatter configuration |
 | `.github/workflows/` | CI; `pr-build.yml` gates pull requests, `main-build.yml` builds `main` and seeds the caches the PR build reads |
@@ -237,7 +237,9 @@ The `rebuild` job of `release.yml` checks every release before it is published: 
 
 The javadoc JARs are not reproducible across hosts and are left out of the comparison, the plugin's default. UMLDoclet renders the class diagrams with PlantUML, which lays out text with the build host's font metrics, so the SVGs differ between hosts with different fonts, while the HTML is identical. No `.buildinfo` file is published: `maven-artifact-plugin` deprecates it as an internal format, and `artifact:compare` takes the reference files themselves.
 
-## Test JVM arguments
+## Test JVMs
+
+A module runs its test classes in one JVM per Surefire or Failsafe execution, several at a time, through the JUnit parameters in the parent POM's `test.junitParameters` ([TESTING.md](../TESTING.md#parallel-test-classes)). A module that has to run them one at a time sets `test.parallel` to `false`, as `performance-testing` does.
 
 Every test JVM runs with the parent POM's `test.argLine` (the Vector API module and native access). A module that needs more appends to the property; one that sets its own `argLine` silently loses both flags. A configured `argLine` also wins over `-DargLine`, so a run that needs other flags, such as the PR build's scalar integration-test run, overrides `-Dtest.argLine`.
 

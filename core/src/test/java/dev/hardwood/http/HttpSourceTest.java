@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -49,6 +50,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// Checks that [HttpSource] reads files over HTTP with range requests, follows redirects at open,
 /// and keeps its headers to the origin of each file's URL, against local endpoints.
+@Isolated("sets system properties that every read takes its limits from")
 class HttpSourceTest {
 
     private static final int ROWS = 200_000;

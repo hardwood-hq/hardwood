@@ -21,6 +21,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -57,6 +58,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Layer-2 visual tests — render screens to an in-memory buffer and assert
 /// on the captured cells. Catches title / row / marker bugs that the
 /// handler-only tests in [DiveStateTest] don't see.
+@ResourceLock("static state of the dive screens")
 class DiveRenderTest {
 
     private static final Rect AREA = new Rect(0, 0, 120, 40);

@@ -13,12 +13,14 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Smoke test for the `hardwood dive` subcommand: verifies that it wires up end
 /// to end by rendering one frame into a memory buffer and exiting 0. Does not
 /// exercise interactive keyboard input — that's layer-1 state tests.
+@Isolated("changes the logging of the whole JVM")
 class DiveCommandTest {
 
     private static final String BARE_GROUPS_WARNING = "Ignoring 6 annotation(s) on repeated groups outside"

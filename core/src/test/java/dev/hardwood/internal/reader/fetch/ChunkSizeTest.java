@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnMetaData;
@@ -27,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// The first part of a column chunk without an OffsetIndex a read fetches
 /// ([CoalescingPolicy#computeChunkSize]), the whole column when it is small enough, and the length
 /// of a chunk this reader can address ([CoalescingPolicy#chunkLength]).
+@Isolated("sets system properties that every read takes its limits from")
 class ChunkSizeTest {
 
     private static final int ONE_MIB = 1024 * 1024;

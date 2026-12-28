@@ -10,6 +10,7 @@ package dev.hardwood.cli.dive.internal;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
@@ -19,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// The navigation every list pane in dive shares. These pin the rules the
 /// screens are no longer each free to reinterpret.
+@ResourceLock("static state of the dive screens")
 class CursorPaneTest {
 
     private static final int COUNT = 100;

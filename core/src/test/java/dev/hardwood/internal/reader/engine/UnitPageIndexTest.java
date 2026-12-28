@@ -17,6 +17,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.predicate.PageFilterEvaluator;
@@ -37,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// [UnitPageIndex] resolves a unit's page index from the bytes its window holds, each structure of
 /// each chunk once, and hands page filtering a pair only where the window holds both and they
 /// agree.
+@Isolated("observes the work of every read in the JVM")
 class UnitPageIndexTest {
 
     /// three row groups of 1000 rows, `id` 0 to 2999 and `value` 1000 to 3999, a page index per chunk

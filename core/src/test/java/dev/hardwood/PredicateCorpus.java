@@ -21,12 +21,12 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 
@@ -42,8 +42,8 @@ import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 
 /// The predicate corpus: the layouts `tools/simple-datagen.py` writes under
-/// `src/test/resources/predicate`, the values each holds, and one `HardwoodContext` per test
-/// class to read them through.
+/// `src/test/resources/predicate`, the values each holds, and the `HardwoodContext`
+/// to read them through, which the test classes running at the same time share.
 ///
 /// **Layouts.** `predicate_single`, `predicate_multi`, `predicate_dict` and `predicate_bloom` hold
 /// the same 400 rows in one row group, in four, dictionary-encoded, and in four with a Bloom filter
@@ -64,38 +64,49 @@ import dev.hardwood.schema.FileSchema;
 /// sides of the epoch and bounds recorded in the order of the values. Its `pages` layout holds one
 /// value per page under a page index, so the page index decides the predicates too.
 ///
-/// **Values.** Every column is read once per class, unfiltered, and kept: [PredicateCorpusTest]
-/// holds those values to what the generator wrote, each corpus having a `<corpus>.values.tsv.gz`
+/// **Values.** Every column is read once, unfiltered, and kept while a test class uses the corpus:
+/// [PredicateCorpusTest] holds those values to what the generator wrote, each corpus having a `<corpus>.values.tsv.gz`
 /// beside its files with every row's logical and physical value, and [PredicatePathAgreementTest]
 /// applies its oracle to them.
 abstract class PredicateCorpus {
 
     private static final Path RES = Paths.get("src/test/resources/predicate");
 
-    static HardwoodContext context;
+    static volatile HardwoodContext context;
+
+    /// The test classes using the corpus at the moment; the last one to finish closes the context.
+    private static int users;
 
     /// Values of one column of one file, read unfiltered: the logical value an accessor returns
     /// and the physical one, indexed by row.
-    private static final Map<String, List<Object[]>> VALUES = new HashMap<>();
+    private static final Map<String, List<Object[]>> VALUES = new ConcurrentHashMap<>();
 
     /// The values `tools/simple-datagen.py` wrote to each corpus, read once.
-    private static final Map<String, Map<String, List<String[]>>> WRITTEN = new HashMap<>();
+    private static final Map<String, Map<String, List<String[]>>> WRITTEN = new ConcurrentHashMap<>();
 
     /// The schema of each layout, read once: every case of every path asks it for the column it
     /// filters.
-    private static final Map<String, FileSchema> SCHEMAS = new HashMap<>();
+    private static final Map<String, FileSchema> SCHEMAS = new ConcurrentHashMap<>();
 
     @BeforeAll
     static void openContext() {
-        context = HardwoodContext.create();
+        synchronized (PredicateCorpus.class) {
+            if (users++ == 0) {
+                context = HardwoodContext.create();
+            }
+        }
     }
 
     @AfterAll
     static void closeContext() {
-        context.close();
-        VALUES.clear();
-        WRITTEN.clear();
-        SCHEMAS.clear();
+        synchronized (PredicateCorpus.class) {
+            if (--users == 0) {
+                context.close();
+                VALUES.clear();
+                WRITTEN.clear();
+                SCHEMAS.clear();
+            }
+        }
     }
 
     // ==================== Layouts ====================

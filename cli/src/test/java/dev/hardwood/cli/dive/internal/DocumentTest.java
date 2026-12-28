@@ -10,6 +10,7 @@ package dev.hardwood.cli.dive.internal;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import dev.tamboui.text.Line;
 import dev.tamboui.text.Span;
@@ -21,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// A pane whose rows are not uniform: the cursor moves over the rows, the
 /// window over the lines, and the two are not the same count.
+@ResourceLock("static state of the dive screens")
 class DocumentTest {
 
     /// Three sections of two facts each: a heading and a blank before every

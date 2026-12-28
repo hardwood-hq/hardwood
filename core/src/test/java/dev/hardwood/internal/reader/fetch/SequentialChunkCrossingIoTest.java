@@ -12,6 +12,7 @@ import java.util.Comparator;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -30,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Pages are about 512 bytes. With 4 KiB pieces, many pages and 1 KiB header peeks cross from
 /// one piece into the next. With 300-byte pieces, a page is longer than a piece and a peek spans
 /// several, so a read before the page read moves more than one piece past the page's start.
+@Isolated("sets system properties that every read takes its limits from")
 class SequentialChunkCrossingIoTest {
 
     private static final Path FLAT_FILE = Path.of("src/test/resources/misaligned_pages_no_index.parquet");

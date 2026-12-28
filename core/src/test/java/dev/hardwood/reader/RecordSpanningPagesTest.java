@@ -12,6 +12,7 @@ import java.nio.ByteBuffer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
@@ -24,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// A record whose values span many pages counts every page its batch holds against the read's
 /// working set, not its largest page alone.
+@Isolated("sets system properties that every read takes its limits from")
 class RecordSpanningPagesTest {
 
     private static final int PAGE_VALUES = 64 * 1024;
