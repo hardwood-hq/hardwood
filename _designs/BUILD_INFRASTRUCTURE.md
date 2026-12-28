@@ -103,7 +103,7 @@ Each job:
 
 1. Restores `~/.m2/wrapper/dists` (the Maven distribution) and `~/.m2/repository` from the Actions cache.
 2. Deletes `~/.m2/repository/dev/hardwood`.
-3. Builds its dependency closure with `-Dquick install -pl <its modules> -am`. `build-core`, whose modules have no Hardwood dependencies outside its own list, skips this step and names `hardwood-error-prone-checks` in its `-pl` list instead. `javadoc-and-integration-tests` installs every module except `integration-test` (`-pl '!:hardwood-integration-test'`, no `-am`), because `javadoc:javadoc` runs over the whole reactor.
+3. Builds its dependency closure with `-Dquick -Dmaven.test.skip=true install -pl <its modules> -am`. `-Dquick` alone skips running the tests but still compiles them. `build-core`, whose modules have no Hardwood dependencies outside its own list, skips this step and names `hardwood-error-prone-checks` in its `-pl` list instead. `javadoc-and-integration-tests` installs every module except `integration-test` (`-pl '!:hardwood-integration-test'`, no `-am`), because `javadoc:javadoc` runs over the whole reactor.
 4. Builds and verifies its own modules without `-Dquick`: `clean install -fae`, `clean verify` for the integration tests, and `-Dnative verify -Dgroups=native` in `native-build-check`, which runs only the `native`-tagged ITs against the binary it builds.
 
 The job that owns a module is the one that verifies it under `qa` and runs its tests; every other job only compiles it under `-Dquick`. `build-core` owns `core` and the modules its build needs; `build-modules` owns every other module built on `core`, apart from `integration-test`.

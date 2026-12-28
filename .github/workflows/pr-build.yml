@@ -32,8 +32,9 @@ concurrency:
 # check, import sorting, the enforcer and build-plan checks), which takes the
 # dependencies of a job down to seconds. The jars are the same either way: `-Dquick`
 # changes what is verified, not what is compiled, and every check it skips still runs
-# in the job that owns the module. No job therefore needs another, and the build's
-# wall clock is its slowest single job rather than the sum of a chain.
+# in the job that owns the module. `-Dmaven.test.skip=true` goes with it, as `-Dquick`
+# alone still compiles the tests it does not run. No job therefore needs another, and
+# the build's wall clock is its slowest single job rather than the sum of a chain.
 #
 # That slowest job is the native CLI build. The other modules are grouped into as few
 # jobs as fit beside it, because each job pays for checkout, JDK setup, the cache
@@ -159,7 +160,7 @@ jobs:
 
       - name: 'Build the dependencies'
         id: deps
-        run: ./mvnw -ntp -B -Dquick install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat -am
+        run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat -am
 
       - name: 'Build and install fuzz, avro, parquet-testing-runner, s3, aws-auth, cli and parquet-java-compat'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
@@ -282,7 +283,7 @@ jobs:
         # The whole reactor, because `javadoc:javadoc` runs over all of it, except the
         # integration tests, which each run below compiles with the JDK it runs on.
         id: deps
-        run: ./mvnw -ntp -B -Dquick install -pl '!:hardwood-integration-test'
+        run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl '!:hardwood-integration-test'
 
       - name: 'Generate Javadoc'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
@@ -365,7 +366,7 @@ jobs:
         run: rm -rf ~/.m2/repository/dev/hardwood
 
       - name: 'Build the dependencies'
-        run: ./mvnw -ntp -B -Dquick install -pl :hardwood-cli -am
+        run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl :hardwood-cli -am
 
       - name: 'Build Native Image'
         # -DskipSurefire=true skips the JVM unit test suite, which the `build-modules` job

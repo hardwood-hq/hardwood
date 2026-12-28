@@ -19,12 +19,12 @@ env:
   # Kept in sync with S3Proxy.IMAGE; see cli/s3/parquet-java-compat tests.
   S3PROXY_IMAGE: ghcr.io/hardwood-hq/s3proxy:sha-6597ca59cd5c5fa8ee313e13d349d507cc6090c3
 
-# Every job builds the modules it depends on itself, under `-Dquick`, rather than
-# waiting for the job that owns them to finish and publish them as an artifact, and
-# `-am` bounds each of those builds to that job's own closure. `pr-build.yml` carries
-# the same scheme and the reasoning behind it; this workflow follows it so that a job
-# added to one does not get written against the other's shape. The one thing the two
-# do not share is a `concurrency:` group: a push to `main` that supersedes a running
+# Every job builds the modules it depends on itself, under `-Dquick` and without their
+# tests, rather than waiting for the job that owns them to finish and publish them as an
+# artifact, and `-am` bounds each of those builds to that job's own closure.
+# `pr-build.yml` carries the same scheme and the reasoning behind it; this workflow
+# follows it so that a job added to one does not get written against the other's shape.
+# The one thing the two do not share is a `concurrency:` group: a push to `main` that supersedes a running
 # build must still be verified, so nothing here is cancelled.
 #
 # The PR build restores the Maven caches these jobs save but saves none of its own,
@@ -133,7 +133,7 @@ jobs:
 
       - name: 'Build the dependencies'
         id: deps
-        run: ./mvnw -ntp -B -Dquick install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat -am
+        run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat -am
 
       - name: 'Build and install fuzz, avro, parquet-testing-runner, s3, aws-auth, cli and parquet-java-compat'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
@@ -201,7 +201,7 @@ jobs:
         # The whole reactor, because `javadoc:javadoc` runs over all of it, except the
         # integration tests, which the run below compiles with the JDK it runs on.
         id: deps
-        run: ./mvnw -ntp -B -Dquick install -pl '!:hardwood-integration-test'
+        run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl '!:hardwood-integration-test'
 
       - name: 'Generate Javadoc'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
@@ -287,7 +287,7 @@ jobs:
         run: rm -rf ~/.m2/repository/dev/hardwood
 
       - name: 'Build the dependencies'
-        run: ./mvnw -ntp -B -Dquick install -pl :hardwood-cli -am
+        run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl :hardwood-cli -am
 
       - name: 'Build Native Image'
         # -DskipSurefire=true skips the JVM unit test suite, which the `build-modules` job
