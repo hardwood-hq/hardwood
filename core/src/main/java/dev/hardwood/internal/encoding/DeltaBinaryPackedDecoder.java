@@ -453,6 +453,10 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
     /// passes apart is what lets the unpacking go through the extractors of whole groups; keeping the
     /// batch short is what keeps the scratch between them small, whatever the block size.
     ///
+    /// The running value passes between batches through [#lastValue], written once per batch, rather
+    /// than in a local: a local would be live across the call that unpacks a batch, and C2 on x86 then
+    /// writes it to the stack in every iteration of the sum.
+    ///
     /// A batch starts [#BATCH] values after the one before, a whole number of groups of eight, so
     /// on a byte. `pos` advances once, by the bytes the run occupies in full.
     private void decodeInBatches(int bitWidth, int runValues, long minDelta, long[] dest, int destOffset,
@@ -461,7 +465,6 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
         if (residuals == null) {
             residuals = new int[BATCH];
         }
-        long value = lastValue;
         for (int done = 0; done < count; done += BATCH) {
             int batch = Math.min(BATCH, count - done);
             int from = pos + done / GROUP * bitWidth;
@@ -471,9 +474,8 @@ public class DeltaBinaryPackedDecoder implements ValueDecoder {
                     BATCH / GROUP) < BATCH / GROUP) {
                 extractResiduals(bitWidth, from, residuals, 0, batch);
             }
-            value = prefixSum(residuals, batch, dest, destOffset + done, minDelta, value);
+            lastValue = prefixSum(residuals, batch, dest, destOffset + done, minDelta, lastValue);
         }
-        lastValue = value;
         pos += bytes;
     }
 
