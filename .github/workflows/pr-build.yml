@@ -36,12 +36,12 @@ concurrency:
 # alone still compiles the tests it does not run. No job therefore needs another, and
 # the build's wall clock is its slowest single job rather than the sum of a chain.
 #
-# That slowest job is the native CLI build. The other modules are grouped into as few
-# jobs as fit beside it, because each job pays for checkout, JDK setup, the cache
-# restore and its dependency build again, and each occupies one of the runners that
-# concurrent pull requests compete for. `build-core` owns core and the modules its
-# build needs; `build-modules` owns every module built on core apart from the
-# integration tests. Within a job, a step that does not depend on the one before it
+# That slowest job is the native CLI build, which runs only for changes that can affect
+# the binary. The other modules are grouped into as few jobs as fit beside it, because
+# each job pays for checkout, JDK setup, the cache restore and its dependency build
+# again, and each occupies one of the runners that concurrent pull requests compete for.
+# `build-core` owns core and the modules its build needs; `build-modules` owns every
+# module built on core apart from the integration tests. Within a job, a step that does not depend on the one before it
 # runs even when that one fails, and each reactor build runs with `-fae`, so one red
 # module does not hide the state of another.
 #
@@ -320,15 +320,34 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 — https://github.com/actions/checkout/releases/tag/v7.0.1
         with:
           submodules: 'true'
+          # The merge commit of the pull request and its parents, for the check below
+          fetch-depth: 2
           persist-credentials: false
 
+      - name: 'Check whether the change can affect the native binary'
+        # Building the binary sets the length of this workflow, so it is built only when its
+        # sources, those of the tests that run it, the POMs, the build's own inputs or this
+        # workflow change. `main-build.yml` builds it for every push. The first parent of the
+        # merge commit is the base branch, so the diff is what the pull request changes. Without
+        # --no-renames it would leave out the path a file is moved away from.
+        id: changes
+        run: |
+          changed="$(git diff --no-renames --name-only HEAD^1 HEAD)"
+          if grep -qE '^((core|s3|aws-auth)/(src/main/|pom\.xml$)|core/src/test/resources/|(cli|test-support|error-prone-checks|bom|test-bom|\.mvn)/|pom\.xml$|mvnw$|tools/block-certificates\.sh$|\.github/workflows/pr-build\.yml$)' <<< "$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: 'Pre-pull s3proxy image in background'
+        if: steps.changes.outputs.run == 'true'
         run: |
           nohup docker pull "$S3PROXY_IMAGE" > /tmp/s3proxy-pull.log 2>&1 &
           disown
           echo "Background pull of $S3PROXY_IMAGE started"
 
       - name: 'Set up Graal'
+        if: steps.changes.outputs.run == 'true'
         uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37  # v1.6.11 — https://github.com/graalvm/setup-graalvm/releases/tag/v1.6.11
         with:
           version: '25i-latest'
@@ -336,10 +355,12 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 'Block distrusted certificates in Graal'
+        if: steps.changes.outputs.run == 'true'
         shell: bash
         run: tools/block-certificates.sh "$JAVA_HOME"
 
       - name: 'Restore Maven distribution'
+        if: steps.changes.outputs.run == 'true'
         # The distribution `./mvnw` unpacks depends only on the wrapper properties, so it is
         # cached apart from the repository, whose key rotates with every POM change.
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0 — https://github.com/actions/cache/releases/tag/v6.1.0
@@ -348,6 +369,7 @@ jobs:
           key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
 
       - name: 'Restore Maven dependencies'
+        if: steps.changes.outputs.run == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0 — https://github.com/actions/cache/releases/tag/v6.1.0
         with:
           path: ~/.m2/repository
@@ -359,6 +381,7 @@ jobs:
             maven-${{ runner.os }}-
 
       - name: 'Drop any cached Hardwood artifacts'
+        if: steps.changes.outputs.run == 'true'
         # Every job builds its own dependency closure, so a Hardwood jar restored from
         # the cache can only stand in for one the closure failed to build, turning a
         # missing dependency into a silent compile against an earlier run's code.
@@ -366,9 +389,11 @@ jobs:
         run: rm -rf ~/.m2/repository/dev/hardwood
 
       - name: 'Build the dependencies'
+        if: steps.changes.outputs.run == 'true'
         run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl :hardwood-cli -am
 
       - name: 'Build Native Image'
+        if: steps.changes.outputs.run == 'true'
         # -DskipSurefire=true skips the JVM unit test suite, which the `build-modules` job
         # runs. -Dnative clears the `native` tag exclusion so the ITs that spawn the
         # binary run at all; -Dgroups=native then holds failsafe to those, since the
@@ -401,7 +426,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if git diff --name-only "$BASE_SHA"...HEAD \
+          if git diff --no-renames --name-only "$BASE_SHA"...HEAD \
               | grep -qE '^(core/src/main/|tools/predicate-audit/|tools/parquet_annotators\.py$|requirements\.txt$|pom\.xml$|core/pom\.xml$|test-bom/pom\.xml$|\.github/workflows/pr-build\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
