@@ -113,6 +113,35 @@ class ReadFailurePositionTest {
                                                             + "0] PageHeader has unknown page type: -1408");
     }
 
+    /// Once an advance has failed there is no current batch: a reader of a group and a single
+    /// reader refuse their accessors, as at the end of the read, rather than serve the last batch.
+    @Test
+    void columnReadersHoldNoBatchAfterAFailure() throws Exception {
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(withCorruptRowGroup2()));
+             ColumnReaders group = reader.buildColumnReaders(ColumnProjection.columns("id")).batchSize(100).build();
+             ColumnReader single = reader.buildColumnReader("id").batchSize(100).build()) {
+            assertThat(group.nextBatch()).isTrue();
+            assertThatThrownBy(() -> {
+                while (group.nextBatch()) {
+                    // read to the corrupt page
+                }
+            }).isInstanceOf(ParquetReadException.class);
+            assertThatThrownBy(group.getColumnReader(0)::getLongs)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("[<memory>] No batch available. Call ColumnReaders.nextBatch() first.");
+
+            assertThat(single.nextBatch()).isTrue();
+            assertThatThrownBy(() -> {
+                while (single.nextBatch()) {
+                    // read to the corrupt page
+                }
+            }).isInstanceOf(ParquetReadException.class);
+            assertThatThrownBy(single::getLongs)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("[<memory>] No batch available. Call nextBatch() first.");
+        }
+    }
+
     /// One column failing while the others read on: `value` has no fault, so its batch holds
     /// row group 2 while `id` stops before it. The failure is what the read reports, not the
     /// batches the two columns got that far with.

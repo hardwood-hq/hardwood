@@ -901,36 +901,34 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     // ==================== Batch Loading ====================
 
-    /// Advances the cursor to its next batch and points the accessors at its column batches: the
-    /// payload columns' arrays, and the struct state over them. The cursor hands the previous
-    /// batch's column batches back to their exchanges first, so a held struct's leaves are taken
-    /// off them before.
+    /// Advances the cursor to its next batch, which this reader takes up ([#takeUp]).
     ///
     /// @return `false` at the end of the read
     /// @throws java.io.InterruptedIOException if the thread is interrupted while it waits for a batch
     /// @throws IllegalStateException if the read is closed, or the columns' batches do not follow
     ///         one batch plan
     private boolean loadNextBatch() throws IOException {
-        // A failed advance leaves no selection to walk, so a retried hasNext() reaches the cursor,
-        // which raises the failure again, rather than walk a bitmap the cursor has recycled.
-        plainLimit = 0;
-        pendingRowIndex = -1;
-        selectionWords = null;
-        selectionTo = 0;
-        // the row the accessors read belongs to the batch going back to its exchanges
-        rowIndex = -1;
-        if (exhausted) {
-            return false;
-        }
-        ColumnBatches previous = cursor.batch();
-        if (previous != null) {
-            detachHeld(previous);
-        }
+        dropBatch();
         if (!cursor.advance()) {
             exhausted = true;
             return false;
         }
-        ColumnBatches batch = cursor.batch();
+        try {
+            takeUp(cursor.batch());
+        }
+        catch (RuntimeException | Error e) {
+            cursor.fail(e);
+            throw e;
+        }
+        return true;
+    }
+
+    /// Points the accessors at the column batches of `batch`: the payload columns' arrays, and the
+    /// struct state over them.
+    ///
+    /// @throws dev.hardwood.reader.ParquetReadException if two columns disagree on the structure of a list or map both
+    ///         lie below
+    private void takeUp(ColumnBatches batch) {
         currentFileName = batch.fileName();
         for (int i = 0; i < payloadCount; i++) {
             int field = fieldOfColumn[i];
@@ -974,7 +972,21 @@ public final class RowReaderImpl implements FileAwareRowReader {
             pendingRowIndex = first;
             pendingRunEnd = selectionWords == null ? selectionTo : BitmapWords.runEnd(selectionWords, first, selectionTo);
         }
-        return true;
+    }
+
+    /// Leaves no current row and no selection to walk, so that a `hasNext()` after a failed advance
+    /// reaches the cursor, which raises the failure again. The cursor then hands the batch's column
+    /// batches back to their exchanges, so a held struct's leaves are taken off them here.
+    private void dropBatch() {
+        plainLimit = 0;
+        pendingRowIndex = -1;
+        selectionWords = null;
+        selectionTo = 0;
+        rowIndex = -1;
+        ColumnBatches previous = cursor.batch();
+        if (previous != null) {
+            detachHeld(previous);
+        }
     }
 
     /// Takes the arrays a held value reads off `batch`'s column batches, ahead of their holders

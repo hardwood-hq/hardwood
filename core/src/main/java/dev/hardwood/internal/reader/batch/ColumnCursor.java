@@ -34,8 +34,6 @@ public final class ColumnCursor {
     /// [#recycleOriginal] hands it back to the exchange; `null` otherwise.
     private FlatColumnBatch awaitingRecycle;
     private boolean exhausted;
-    /// The failure of an advance this cursor led, which every later advance raises again.
-    private Throwable failure;
 
     private ColumnCursor(BatchExchange exchange, boolean nested) {
         this.exchange = exchange;
@@ -72,40 +70,29 @@ public final class ColumnCursor {
     /// no further column batch, neither may any other.
     ///
     /// An advance that fails partway leaves the cursors it advanced a column batch ahead of the
-    /// others, so every later advance raises its failure again rather than pair their column
-    /// batches with an earlier batch's; an interrupt as an [IllegalStateException], since the
-    /// thread is no longer interrupted.
+    /// others, so the caller must not advance them again.
     ///
     /// @return the records of the batch, `-1` once the lead has no further column batch
     /// @throws IOException if a column's read failed, or [InterruptedIOException] if the thread
     ///         was interrupted while it waited for a batch
-    /// @throws IllegalStateException if the read is closed, an earlier call failed, or a
-    ///         cursor's column batches do not follow the lead's
+    /// @throws IllegalStateException if the read is closed, or a cursor's column batches do not
+    ///         follow the lead's
     public static int advance(ColumnCursor[] cursors, int payloadCount) throws IOException {
         if (payloadCount < 1 || payloadCount > cursors.length) {
             throw new IllegalArgumentException("A batch of " + cursors.length + " columns cannot lead with "
                     + payloadCount + " payload columns");
         }
         ColumnCursor lead = cursors[0];
-        if (lead.failure != null) {
-            lead.raiseFailure();
+        if (!lead.advance()) {
+            requireEnded(cursors);
+            return -1;
         }
-        try {
-            if (!lead.advance()) {
-                requireEnded(cursors);
-                return -1;
-            }
-            int records = lead.batch.recordCount;
-            advance(cursors, 1, payloadCount, records);
-            if (!lead.batch.filterAlwaysMatches) {
-                advance(cursors, payloadCount, cursors.length, records);
-            }
-            return records;
+        int records = lead.batch.recordCount;
+        advance(cursors, 1, payloadCount, records);
+        if (!lead.batch.filterAlwaysMatches) {
+            advance(cursors, payloadCount, cursors.length, records);
         }
-        catch (IOException | RuntimeException | Error e) {
-            lead.failure = e;
-            throw e;
-        }
+        return records;
     }
 
     /// Advances cursors `[from, to)` of `cursors` to column batches of the lead's `records`.
@@ -136,17 +123,6 @@ public final class ColumnCursor {
                 throw new IllegalStateException(cursors[i].prefix() + "Column '" + cursors[i].name()
                         + "' has a column batch after column '" + cursors[0].name() + "' ended");
             }
-        }
-    }
-
-    /// Raises the failure of an earlier advance this cursor led.
-    private void raiseFailure() throws IOException {
-        switch (failure) {
-            case InterruptedIOException e -> throw new IllegalStateException("The read failed earlier and cannot go on", e);
-            case IOException e -> throw e;
-            case RuntimeException e -> throw e;
-            case Error e -> throw e;
-            default -> throw new IllegalStateException("Unexpected failure", failure);
         }
     }
 

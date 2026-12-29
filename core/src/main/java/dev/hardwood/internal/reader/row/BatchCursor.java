@@ -9,6 +9,7 @@ package dev.hardwood.internal.reader.row;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
@@ -55,8 +56,8 @@ import dev.hardwood.schema.FileSchema;
 /// recycling exchanges at the next batch.
 ///
 /// One party advances a cursor: a row reader, a [dev.hardwood.reader.ColumnReaders] group, or
-/// the single [dev.hardwood.reader.ColumnReader] that is its only view. The views take up each
-/// batch after it.
+/// the single [dev.hardwood.reader.ColumnReader] that is its only view. It takes up each batch
+/// after the advance. A row reader can fail to, and reports that failure ([#fail]).
 public final class BatchCursor implements Closeable {
 
     private final ColumnCursor[] cursors;
@@ -87,6 +88,8 @@ public final class BatchCursor implements Closeable {
     /// The current batch, served by one instance.
     private final ColumnBatches batch;
     private boolean hasBatch;
+    /// The failure that ended the read, which every later advance raises again.
+    private Throwable failure;
     /// Claimed by the thread that closes the cursor; a closer on another thread, such as the
     /// parent's, waits until that close has completed.
     private final CloseClaim closeClaim = new CloseClaim();
@@ -264,8 +267,8 @@ public final class BatchCursor implements Closeable {
         }
     }
 
-    /// The current batch, `null` before the first [#advance()] and after one that found none.
-    /// Valid until the next [#advance()].
+    /// The current batch, `null` before the first [#advance()] and after one that found none or
+    /// failed. Valid until the next [#advance()].
     public ColumnBatches batch() {
         return hasBatch ? batch : null;
     }
@@ -277,8 +280,51 @@ public final class BatchCursor implements Closeable {
         return fileName;
     }
 
-    /// Advances to the next batch: the column cursors to their next column batches
-    /// ([ColumnCursor#advance(ColumnCursor\[\], int)]), then the records the batch returns:
+    /// Advances to the next batch, which ends the current one: a reader drops what it holds of it
+    /// before the call.
+    ///
+    /// A failed advance can leave the columns apart, so every later one raises its failure again; an
+    /// interrupt as an [IllegalStateException], since the thread is no longer interrupted.
+    ///
+    /// @return `false` once the input is exhausted, and always where the reader exposes no column
+    /// @throws IllegalStateException if the cursor is closed, an earlier advance was interrupted, or
+    ///         the column cursors did not advance in lockstep
+    public boolean advance() throws IOException {
+        hasBatch = false;
+        requireOpen();
+        if (failure != null) {
+            raiseFailure();
+        }
+        try {
+            hasBatch = advanceToRecords();
+            return hasBatch;
+        }
+        catch (IOException | RuntimeException | Error e) {
+            fail(e);
+            throw e;
+        }
+    }
+
+    /// Ends the read with `e`, met in an advance or by the reader taking up the batch: there is no
+    /// current batch, and every later advance raises `e` again rather than pass that batch over.
+    void fail(Throwable e) {
+        failure = e;
+        hasBatch = false;
+    }
+
+    /// Raises the failure that ended the read.
+    private void raiseFailure() throws IOException {
+        switch (failure) {
+            case InterruptedIOException e -> throw new IllegalStateException("The read failed earlier and cannot go on", e);
+            case IOException e -> throw e;
+            case RuntimeException e -> throw e;
+            case Error e -> throw e;
+            default -> throw new IllegalStateException("Unexpected failure", failure);
+        }
+    }
+
+    /// Advances the column cursors to their next column batches
+    /// ([ColumnCursor#advance(ColumnCursor\[\], int)]), then selects the records the batch returns:
     /// those the filter matches, less those the cursor's drop and limit leave out ([#trim]). A
     /// cursor that does not serve its selection in place compacts the payload column batches to
     /// it, and one that does first hands the previous batch's column batches back to their
@@ -289,11 +335,7 @@ public final class BatchCursor implements Closeable {
     /// record.
     ///
     /// @return `false` once the input is exhausted, and always where the reader exposes no column
-    /// @throws IllegalStateException if the cursor is closed, or the column cursors did not
-    ///         advance in lockstep
-    public boolean advance() throws IOException {
-        requireOpen();
-        hasBatch = false;
+    private boolean advanceToRecords() throws IOException {
         // the selection engine reads the column batches before the batch has a selection
         batch.select(0, null, 0, 0);
         int recordCount = 0;
@@ -318,7 +360,6 @@ public final class BatchCursor implements Closeable {
                 recycleUnseen(recordCount);
             }
         }
-        hasBatch = true;
         fileName = batch.fileName();
         return true;
     }

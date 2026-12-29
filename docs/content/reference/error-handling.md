@@ -11,7 +11,17 @@
 -->
 # Error Handling
 
-Retrying a failed read may succeed after an `IOException`, or with a larger maximum heap after a `ParquetReadException` that names the memory the read needs, and will not after any other exception.
+Reading again with a new reader may succeed after an `IOException`, or with a larger maximum heap after a `ParquetReadException` that names the memory the read needs, and will not after any other exception.
+
+A `RowReader` whose `hasNext()` has thrown, or a `ColumnReader` or `ColumnReaders` whose `nextBatch()` has, cannot go on:
+
+- Every later `hasNext()` or `nextBatch()` throws the same exception again. After an `InterruptedIOException`, it throws an `IllegalStateException` with that exception as its cause.
+- There is no current row or batch, so `next()` and the accessors of values throw.
+- `close()` releases the reader's resources, as after a complete read.
+
+After an `OutOfMemoryError`, none of this is promised.
+
+An accessor that throws, such as `getInt` on a null value, leaves the reader as it was: the other fields and the rows after it read normally.
 
 ## The read failed
 

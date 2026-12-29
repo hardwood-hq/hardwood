@@ -95,12 +95,12 @@ public class ColumnReader implements Closeable {
     private int recordCount;
 
     // Real-items-only view, computed lazily and cached per batch: of a nested batch, or of the
-    // struct layers above a flat leaf. Invalidated when a batch is adopted.
+    // struct layers above a flat leaf. Cleared when the batch is dropped.
     private NestedLevelComputer.RealView currentRealView;
     private boolean realViewComputed;
 
     // Cached real-items-only typed leaf arrays for nested batches. Allocated
-    // on first access and invalidated when a batch is adopted.
+    // on first access and cleared when the batch is dropped.
     private Object cachedRealValues;
     private BinaryValues cachedBinaryValues;
     private boolean dictionaryResolved;
@@ -150,6 +150,10 @@ public class ColumnReader implements Closeable {
     /// current batch and does not advance on its own: this method throws
     /// [IllegalStateException] for it.
     ///
+    /// Once a call on a reader built on its own has thrown, that reader cannot go on: no batch is
+    /// available, and every later call throws the same exception again, or an
+    /// [IllegalStateException] after an [java.io.InterruptedIOException].
+    ///
     /// @return true if a batch is available, false if exhausted
     /// @throws IOException if the bytes could not be read
     /// @throws java.io.InterruptedIOException if the calling thread is interrupted while it waits
@@ -161,40 +165,27 @@ public class ColumnReader implements Closeable {
     ///         them. In a multi-file read this covers a later file that is not Parquet at
     ///         all, or whose schema cannot be reconciled with the first file's
     /// @throws IllegalStateException if this reader was closed, on this thread or on another
-    ///         while it read, an earlier call failed and left the read unable to go on, or the
-    ///         reader was obtained from a [ColumnReaders]
+    ///         while it read, an earlier call was interrupted, or the reader was obtained from a
+    ///         [ColumnReaders]
     public boolean nextBatch() throws IOException {
         if (groupMember) {
             throw new IllegalStateException(prefix() + "ColumnReader '" + column.fieldPath()
                     + "' belongs to a ColumnReaders group: advance the group with ColumnReaders.nextBatch()");
         }
-        cursor.advance();
-        return adoptCurrentBatch();
-    }
-
-    /// Takes up the cursor's current batch: points this view at its payload column's column
-    /// batch, or at none once the cursor is exhausted, and drops the per-batch caches of the
-    /// previous batch.
-    ///
-    /// @return whether the cursor holds a batch
-    boolean adoptCurrentBatch() {
-        invalidatePerBatchCaches();
-        ColumnBatches batch = cursor.batch();
-        if (batch == null) {
-            currentFlatBatch = null;
-            currentNestedBatch = null;
+        dropBatch();
+        if (!cursor.advance()) {
             return false;
         }
-        currentFlatBatch = batch.flatBatch(payloadIndex);
-        currentNestedBatch = batch.nestedBatch(payloadIndex);
-        recordCount = batch.columnBatch(payloadIndex).recordCount;
+        takeUpBatch();
         return true;
     }
 
-    /// Clears the lazily-computed, per-batch derived state (nested real view and
-    /// the materialised binary/string views) so the accessors recompute against
-    /// the batch now current.
-    private void invalidatePerBatchCaches() {
+    /// Leaves this view without a batch, and clears the lazily-computed, per-batch derived state
+    /// (nested real view and the materialised binary/string views), so the accessors recompute it
+    /// against the batch taken up next.
+    void dropBatch() {
+        currentFlatBatch = null;
+        currentNestedBatch = null;
         realViewComputed = false;
         currentRealView = null;
         cachedRealValues = null;
@@ -205,6 +196,14 @@ public class ColumnReader implements Closeable {
         cachedBinaries = null;
         cachedStrings = null;
         cachedFloat16Bytes = null;
+    }
+
+    /// Points this view at its payload column's column batch of the cursor's current batch.
+    void takeUpBatch() {
+        ColumnBatches batch = cursor.batch();
+        currentFlatBatch = batch.flatBatch(payloadIndex);
+        currentNestedBatch = batch.nestedBatch(payloadIndex);
+        recordCount = batch.columnBatch(payloadIndex).recordCount;
     }
 
     /// Number of top-level records in the current batch.
