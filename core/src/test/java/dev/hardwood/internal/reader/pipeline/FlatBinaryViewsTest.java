@@ -18,10 +18,10 @@ import org.junit.jupiter.api.Timeout;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
-import dev.hardwood.internal.predicate.ColumnBatchMatcher;
-import dev.hardwood.internal.predicate.DictionaryBinaryBatchMatcher;
 import dev.hardwood.internal.predicate.ResolvedPredicate.BinaryPredicate.Comparison;
-import dev.hardwood.internal.predicate.matcher.binaries.BinaryEqBatchMatcher;
+import dev.hardwood.internal.predicate.matcher.BinaryEqBatchMatcher;
+import dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher;
+import dev.hardwood.internal.predicate.matcher.DictionaryBinaryBatchMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;

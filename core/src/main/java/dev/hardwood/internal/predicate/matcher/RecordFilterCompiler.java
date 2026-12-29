@@ -10,11 +10,7 @@ package dev.hardwood.internal.predicate.matcher;
 import java.util.List;
 import java.util.function.IntUnaryOperator;
 
-import dev.hardwood.internal.predicate.BinaryBatchMatcher;
-import dev.hardwood.internal.predicate.GroupNullness;
-import dev.hardwood.internal.predicate.InPlaceBinaryAccessor;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
-import dev.hardwood.internal.predicate.RowMatcher;
 import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.reader.FilterPredicate.Operator;
 import dev.hardwood.row.StructAccessor;
