@@ -223,7 +223,7 @@ class NestedColumnTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create()) {
             InputFile inputFile = InputFile.of(file);
             inputFile.open();
-            BatchExchange exchange = BatchExchange.detachingNested(column.name(), batchSize);
+            BatchExchange exchange = BatchExchange.nested(column.name());
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context,
                     ignored -> ReadProjection.of(decoded), null, maxRows);
             try (ReadEngine engine = prepared.start(List.of(layers), true, batchSize, batchSize,

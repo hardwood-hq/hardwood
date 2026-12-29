@@ -886,7 +886,7 @@ public class ParquetFileReader implements Closeable {
         NestedLevelComputer.Layers[] layers = this.layers.get();
         BatchCursor cursor = trackedChild(read, BatchCursor.open(read, BatchCursor.Reader.COLUMNS,
                 fixedListFastPathEnabled, schema, layers, projection, BatchCursor.layersOfColumnRead(schema, decoded),
-                resolved, resolveBatchSize(batchSize, decoded, read.sizingGroups()),
+                null, resolved, resolveBatchSize(batchSize, decoded, read.sizingGroups()),
                 readAheadBudgetRows(decoded, read.sizingGroups()),
                 read.leadingRows() + bounds.offset(), bounds.consumerLimit()));
         return new ColumnRead(cursor, projection.payload(), layers);

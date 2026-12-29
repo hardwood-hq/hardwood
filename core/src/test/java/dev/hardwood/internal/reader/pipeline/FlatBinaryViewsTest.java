@@ -101,12 +101,12 @@ class FlatBinaryViewsTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
             InputFile inputFile = InputFile.of(FILE);
             inputFile.open();
-            BatchExchange exchange = BatchExchange.detaching(
+            BatchExchange exchange = BatchExchange.unpooled(
                     schema.getColumn(0).name(), () -> {
                         FlatColumnBatch b = new FlatColumnBatch();
                         b.matches = new long[1];
                         return b;
-                    }, batch -> ((FlatColumnBatch) batch).capacity, 10);
+                    });
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             flat.add(null);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context, ColumnProjection.all(), null, 0);

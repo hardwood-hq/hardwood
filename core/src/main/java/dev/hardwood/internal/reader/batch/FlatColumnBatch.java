@@ -40,9 +40,13 @@ public final class FlatColumnBatch extends DecodedColumnBatch {
     /// without layer thresholds. Words past the batch's rows are unspecified.
     public long[][] layerValidity;
     /// The rows [#values] was allocated for, at least [#recordCount]. A batch ended early,
-    /// at a file or by a row cap, can hold far fewer rows than its arrays have room for, and
-    /// a detaching exchange limits its ready queue by this so that the limit bounds memory.
+    /// at a file or by a row cap, can hold far fewer rows than its arrays have room for.
     public int capacity;
+    /// Whether a binary batch keeps the full chunks of its fill for the next fill of the holder
+    /// ([BinaryBatchValues#keepChunks]). A row read's batches do, but a leaf's below a struct, whose
+    /// values the reader takes off the holder for its held values to read, and a column read's,
+    /// whose values the reader hands out.
+    public boolean keepsChunks;
     /// Per-batch matches mask, populated by
     /// [dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher] on the task that completes the
     /// batch when batch-matcher filtering is enabled. `null` means "no fragment for this

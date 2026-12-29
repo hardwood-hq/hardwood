@@ -48,7 +48,7 @@ public final class PlainBytes {
             }
             if (out.keepsChunks() && length <= BinaryBatchValues.CHUNK_BYTES
                     && remaining >= BinaryBatchValues.CHUNK_BYTES / 2) {
-                // A recycled holder's chunks are full, so that its next fill can reuse them
+                // A batch that keeps its chunks takes full ones, so that its holder's next fill can reuse them
                 id = out.takeChunk();
                 chunk = out.chunk(id);
             }

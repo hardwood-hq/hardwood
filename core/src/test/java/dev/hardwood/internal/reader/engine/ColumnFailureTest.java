@@ -330,8 +330,8 @@ class ColumnFailureTest {
                 String name = schema.getColumn(column).name();
                 boolean repeated = schema.getColumn(column).maxRepetitionLevel() > 0;
                 exchanges.add(repeated
-                        ? BatchExchange.detachingNested(name, BATCH_SIZE)
-                        : BatchExchange.detachingFlat(name, BATCH_SIZE));
+                        ? BatchExchange.nested(name)
+                        : BatchExchange.flat(name, BATCH_SIZE));
                 layers.add(repeated ? allLayers[column] : null);
             }
             ReadEngine engine = prepared.start(layers, false, BATCH_SIZE,

@@ -57,7 +57,7 @@ class ReadRetentionTest {
             List<BatchExchange> exchanges = new ArrayList<>();
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             for (int column = 0; column < COLUMNS; column++) {
-                exchanges.add(BatchExchange.detachingFlat(first.schema().getColumn(column).name(), BATCH_SIZE));
+                exchanges.add(BatchExchange.flat(first.schema().getColumn(column).name(), BATCH_SIZE));
                 flat.add(null);
             }
             try (ReadEngine engine = prepared.start(flat, false, BATCH_SIZE,

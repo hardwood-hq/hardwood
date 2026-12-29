@@ -203,11 +203,15 @@ public final class ColumnCursor {
         }
     }
 
-    /// Hands the current column batch back to its exchange, for a later cell to reuse. A detaching
-    /// exchange takes back only a flat column batch no reader has seen.
+    /// Hands the current flat column batch back to its exchange, for a later cell to reuse, and lets
+    /// go of a nested one, whose arrays no later fill reuses. The caller hands back only a batch whose
+    /// arrays no reader still refers to: a row read every batch it moves past, a column read the flat
+    /// batches it hands to nobody.
     public void recycle() {
         if (batch != null) {
-            exchange.recycle(batch);
+            if (!nested) {
+                exchange.recycle(batch);
+            }
             batch = null;
         }
     }

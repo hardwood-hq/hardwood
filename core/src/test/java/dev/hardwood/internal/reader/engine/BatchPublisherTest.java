@@ -30,7 +30,7 @@ class BatchPublisherTest {
     private final BatchPublisher publisher = new BatchPublisher(
             new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
             }, 1, 1000)), new ReadFailure(),
-            List.of(BatchExchange.detachingFlat("c", BATCH_ROWS)), BATCH_ROWS, 50);
+            List.of(BatchExchange.flat("c", BATCH_ROWS)), BATCH_ROWS, 50);
 
     /// The last batch the plan has added may go on into the units not yet batched, such as
     /// those Bloom filters drop as they are planned: the planning of the next is within need, and
@@ -49,7 +49,7 @@ class BatchPublisherTest {
     @Test
     void lookAheadReachesTheCapPastTheFirstUnpublishedRow() {
         BatchPublisher wide = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
-        }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.detachingFlat("c", BATCH_ROWS)), BATCH_ROWS, 500);
+        }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.flat("c", BATCH_ROWS)), BATCH_ROWS, 500);
         wide.add(new BatchPlan(BATCH_ROWS, false, false, 0).plan(0, 0, "a", false, 20, 1000), new BitSet());
 
         JobScheduler.Position at = wide.position(1020, pastBatched(1020));
@@ -63,7 +63,7 @@ class BatchPublisherTest {
     @Test
     void lookAheadCountsTheRowsEachUnitKeeps() {
         BatchPublisher wide = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
-        }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.detachingFlat("c", BATCH_ROWS)), BATCH_ROWS, 500);
+        }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.flat("c", BATCH_ROWS)), BATCH_ROWS, 500);
         BatchPlan plan = new BatchPlan(BATCH_ROWS, false, false, 0);
         // two units of 1,000 rows, numbered from their bases, each keeping 20 of them
         wide.add(plan.plan(0, 0, "a", false, 20, 1000), new BitSet());
@@ -80,7 +80,7 @@ class BatchPublisherTest {
     @Test
     void lookAheadEndsInTheBatchedUnitWhoseKeptRowsReachTheCap() {
         BatchPublisher three = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
-        }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.detachingFlat("c", BATCH_ROWS)), BATCH_ROWS, 50);
+        }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.flat("c", BATCH_ROWS)), BATCH_ROWS, 50);
         // each unit closes its batch, so that the consumer's next batch is the first unit's and
         // need lies short of the look-ahead's end
         BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false, 0);
@@ -109,7 +109,7 @@ class BatchPublisherTest {
     /// batch is made: its own batches start after the continued one, at the plan's rows.
     @Test
     void aContinuingRowGroupStartsItsBatchesAfterTheOneItContinues() throws Exception {
-        BatchExchange exchange = BatchExchange.detachingFlat("c", BATCH_ROWS);
+        BatchExchange exchange = BatchExchange.flat("c", BATCH_ROWS);
         BatchPublisher one = publisher(List.of(exchange));
         BatchPlan plan = new BatchPlan(BATCH_ROWS, false, false, 0);
         // 20 rows open the first batch; 80 of the next row group's 150 close it, 70 start the next
@@ -134,9 +134,18 @@ class BatchPublisherTest {
     /// has made and published them; then both finish.
     @Test
     void aColumnSkippingARowGroupWaitsForTheColumnsReadingIt() throws Exception {
-        BatchExchange payload = BatchExchange.detachingFlat("p", BATCH_ROWS);
-        BatchExchange filterOnly = BatchExchange.detachingFlat("f", BATCH_ROWS);
+        BatchExchange payload = BatchExchange.flat("p", BATCH_ROWS);
+        BatchExchange filterOnly = BatchExchange.flat("f", BATCH_ROWS);
         BatchPublisher two = publisher(List.of(payload, filterOnly));
+        // the consumer's takes publish what waited, as the engine's room listener does
+        payload.setRoomListener(() -> {
+            two.publishable(0);
+            two.publish(5 * BATCH_ROWS, true);
+        });
+        filterOnly.setRoomListener(() -> {
+            two.publishable(1);
+            two.publish(5 * BATCH_ROWS, true);
+        });
         BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false, 0);
         BitSet skipped = new BitSet();
         skipped.set(1);
@@ -173,8 +182,8 @@ class BatchPublisherTest {
     /// there, not at the end of the plan (#1814).
     @Test
     void needFollowsTheColumnFurthestBehind() throws Exception {
-        BatchExchange payload = BatchExchange.detachingFlat("p", BATCH_ROWS);
-        BatchExchange filterOnly = BatchExchange.detachingFlat("f", BATCH_ROWS);
+        BatchExchange payload = BatchExchange.flat("p", BATCH_ROWS);
+        BatchExchange filterOnly = BatchExchange.flat("f", BATCH_ROWS);
         BatchPublisher two = publisher(List.of(payload, filterOnly));
         BitSet skipped = new BitSet();
         skipped.set(1);
@@ -199,7 +208,7 @@ class BatchPublisherTest {
     /// first, which takes work again.
     @Test
     void theNextBatchIsIncompleteUntilItWaitsForRoomAlone() throws Exception {
-        BatchExchange exchange = BatchExchange.recycling("c", FlatColumnBatch::new);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         ReadFailure failure = new ReadFailure();
         BatchPublisher one = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
         }, 1, 1000)), failure, List.of(exchange), BATCH_ROWS, 50);
