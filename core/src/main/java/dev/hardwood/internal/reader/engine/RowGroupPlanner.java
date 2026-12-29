@@ -407,10 +407,11 @@ final class RowGroupPlanner {
     }
 
     /// `u`'s pruning or plan failed with `t`: it returns what its state held, and the read fails
-    /// at its first row.
+    /// at its first row, with the row group as the failure's context where it has none of its own.
     private void fail(UnitListing u, Throwable t) {
         set(new Unit.Failed(u));
-        readFailure.failAt(u.base(), t);
+        readFailure.failAt(u.base(), t instanceof Exception e
+                ? columns.withContext(e, u.file().name(), u.rowGroup()) : t);
     }
 
     /// Whether the read's row limit leaves rows to list.
@@ -479,15 +480,7 @@ final class RowGroupPlanner {
         List<RangeFetch> index = a.listed().window().index();
         // the page filtering events, filled by the job
         List<Event> events = new ArrayList<>();
-        scheduler.add(new JobScheduler.Job<>(u.base(), 0, planKind(u), null, buffers -> {
-            try {
-                return pages.plan(a, index, events);
-            }
-            catch (Exception e) {
-                // the row group's, at no column and no page
-                throw columns.withContext(e, u.file().name(), u.rowGroup());
-            }
-        }, plan -> {
+        scheduler.add(new JobScheduler.Job<>(u.base(), 0, planKind(u), null, buffers -> pages.plan(a, index, events), plan -> {
             List<Event> all = new ArrayList<>(a.events());
             all.addAll(events);
             set(new Unit.Planned(u, plan, List.copyOf(all)));

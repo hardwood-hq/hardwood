@@ -58,7 +58,7 @@ public final class ChunkPages {
                     at, length - at, PageFormatProbe.Extent.CHUNK, PageFormatProbe.INITIAL_PEEK_SIZE, "").get();
             PageHeader header = parsed.header();
             int headerSize = parsed.length();
-            int pageSize = headerSize + header.compressedPageSize();
+            int pageSize = Math.toIntExact(PageFormatProbe.pageEnd(parsed, position, length) - position);
             ByteBuffer page = bytes.slice(position, pageSize);
             if (header.type() == PageType.DICTIONARY_PAGE) {
                 dictionary = DictionaryParser.parsePage(header, page.slice(headerSize, header.compressedPageSize()),

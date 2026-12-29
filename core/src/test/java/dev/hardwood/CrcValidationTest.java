@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.reader.ColumnReader;
+import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetReadException;
 
@@ -100,6 +101,36 @@ class CrcValidationTest {
 
     @Test
     void testCorruptedDictionaryPageDetected() throws Exception {
+        ByteBuffer corrupted = fileWithCorruptedDictionaryPage();
+
+        assertThatThrownBy(() -> {
+            try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(corrupted))) {
+                try (ColumnReader colReader = reader.columnReader("category")) {
+                    colReader.nextBatch();
+                }
+            }
+        }).isInstanceOf(ParquetReadException.class)
+          .hasMessage("[<memory>: row group 0, column 'category', dictionary page] CRC mismatch: expected "
+                   + "609e7e3 but computed 2b0b086e");
+    }
+
+    /// Dictionary pruning decodes the page while the row group is planned, before any page of it
+    /// is read.
+    @Test
+    void corruptedDictionaryPageFailsAFilteredReadNamingItsRowGroup() throws Exception {
+        ByteBuffer corrupted = fileWithCorruptedDictionaryPage();
+
+        assertThatThrownBy(() -> {
+            try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(corrupted));
+                    ColumnReader colReader = reader.buildColumnReader("category")
+                            .filter(FilterPredicate.eq("category", "AB")).build()) {
+                colReader.nextBatch();
+            }
+        }).isInstanceOf(ParquetReadException.class)
+          .hasMessage("[<memory>: row group 0] CRC mismatch: expected 609e7e3 but computed 2b0b086e");
+    }
+
+    private static ByteBuffer fileWithCorruptedDictionaryPage() throws Exception {
         Path source = Paths.get("src/test/resources/dictionary_with_crc.parquet");
         byte[] bytes = Files.readAllBytes(source);
 
@@ -115,16 +146,7 @@ class CrcValidationTest {
         // Flip a byte to corrupt the dictionary page
         bytes[(int) corruptOffset] ^= 0xFF;
 
-        ByteBuffer corrupted = ByteBuffer.wrap(bytes);
-        assertThatThrownBy(() -> {
-            try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(corrupted))) {
-                try (ColumnReader colReader = reader.columnReader("category")) {
-                    colReader.nextBatch();
-                }
-            }
-        }).isInstanceOf(ParquetReadException.class)
-          .hasMessage("[<memory>: row group 0, column 'category', dictionary page] CRC mismatch: expected "
-                   + "609e7e3 but computed 2b0b086e");
+        return ByteBuffer.wrap(bytes);
     }
 
     @Test
