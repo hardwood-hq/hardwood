@@ -12,7 +12,7 @@ gpg --keyserver keyserver.ubuntu.com --send-keys <FINGERPRINT>
 gpg --export <FINGERPRINT> | curl -T - https://keys.openpgp.org
 ```
 
-**Environment** `release` (Settings → Environments), with the deployment rule "tags matching `v*`" and these secrets:
+**Environment** `release` (Settings → Environments), with the deployment rule "tags matching `v*`", the maintainers who approve releases as required reviewers, **Allow administrators to bypass configured protection rules** off, and the secrets below. Leave **Prevent self-review** off while a single maintainer releases, who could otherwise not approve their own release.
 
 | Secret | Value |
 |--------|-------|
@@ -21,7 +21,9 @@ gpg --export <FINGERPRINT> | curl -T - https://keys.openpgp.org
 | `GPG_PASSPHRASE` | the key's passphrase |
 | `CENTRAL_USERNAME`, `CENTRAL_TOKEN` | a Central Portal user token |
 
-**Tag ruleset** for `v*`: restrict creations, updates and deletions, with those who may release as bypass actors. The environment hands the secrets to any run on a `v*` tag, so this ruleset is what keeps them from anyone else.
+**Tag ruleset** for `v*`: restrict creations, updates and deletions, with those who may release as bypass actors. The environment hands the secrets to an approved run on a `v*` tag, so this ruleset and the approval are what keep them from anyone else.
+
+**Tokens** that can push to the repository, such as the dev container's, have no access to **Workflows**, **Deployments** and **Administration**. With these, a leaked token could change the release workflow, approve its run or lift the settings above.
 
 ## Preparing the release notes
 
@@ -34,11 +36,12 @@ Versions follow [Break Versioning](docs/content/reference/compatibility.md): a r
 | Step | Command |
 |---|---|
 | 1. Tag the release: makes the release commit on top of `origin/<BRANCH>` (default `main`), pushes its tag, which starts the `Release` workflow, and opens a pull request that brings the version into `main` and dates its release notes there (with `--next`, required after a `Final` from `main`: also the next snapshot version) | `tools/release/release.sh <VERSION> [--base <BRANCH>] [--next <NEXT>-SNAPSHOT]` |
-| 2. Follow the `Release` run; once it has passed, this prints the commands for the next steps and for running the smoke test locally | `tools/release/await.sh <VERSION> --latest <true\|false>` (`release.sh` prints it) |
-| 3. Publish the deployment, or drop it | https://central.sonatype.com/publishing/deployments |
-| 4. Release the CLI: GitHub release with the archives and the release notes, the milestone, the image | `gh workflow run release-cli.yml --ref v<VERSION> -f latest=<true\|false>` |
-| 5. Install the released CLI in the dev container: checks the Linux archives against `checksums_sha256.txt` and their attestations, sets the `Dockerfile`'s `HARDWOOD_CLI_*` build args to the version and the archives' SHA-256 sums, and pushes the commit to the pull request (latest release only, since only it opens one) | `tools/release/update-dev-container.sh <VERSION>` |
-| 6. Merge the pull request against `main` | |
+| 2. Approve the `stage` and `resolve` jobs on the page of the `Release` run when they ask for it, after checking that the tag and its commit are the ones just pushed; reject a run nobody started | https://github.com/hardwood-hq/hardwood/actions/workflows/release.yml |
+| 3. Follow the `Release` run; once it has passed, this prints the commands for the next steps and for running the smoke test locally | `tools/release/await.sh <VERSION> --latest <true\|false>` (`release.sh` prints it) |
+| 4. Publish the deployment, or drop it | https://central.sonatype.com/publishing/deployments |
+| 5. Release the CLI: GitHub release with the archives and the release notes, the milestone, the image | `gh workflow run release-cli.yml --ref v<VERSION> -f latest=<true\|false>` |
+| 6. Install the released CLI in the dev container: checks the Linux archives against `checksums_sha256.txt` and their attestations, sets the `Dockerfile`'s `HARDWOOD_CLI_*` build args to the version and the archives' SHA-256 sums, and pushes the commit to the pull request (latest release only, since only it opens one) | `tools/release/update-dev-container.sh <VERSION>` |
+| 7. Merge the pull request against `main` | |
 
 A failed job can be re-run, except `stage` once it has uploaded: drop that deployment first, since a re-run uploads again. Before the deployment is published nothing is public; to redo a release, drop the deployment, delete the tag (`git push origin :refs/tags/v<VERSION>`), close the pull request and delete its branch `release-<VERSION>`, fix the cause and start again. Once published, the libraries are final; `release-cli.yml` can be re-run, and a GitHub release or image tag it created can be deleted by hand.
 
