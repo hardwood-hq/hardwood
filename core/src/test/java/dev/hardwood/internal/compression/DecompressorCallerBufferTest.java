@@ -8,8 +8,10 @@
 package dev.hardwood.internal.compression;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Random;
 import java.util.stream.Stream;
 
@@ -93,7 +95,7 @@ class DecompressorCallerBufferTest {
         assertThat(decompressor.decompress(compressed, body.length, dest, TestDecodeBuffers.create())).isSameAs(dest).isEqualTo(body);
     }
 
-    /// `LZ4` is read in its raw block form and, failing that, in Hadoop's framing; Hardwood writes
+    /// `LZ4` is read in its raw block form and in Hadoop's framing; Hardwood writes
     /// neither, so both streams are built here. The Hadoop page holds several blocks, the shape its
     /// framing exists for.
     @Test
@@ -129,6 +131,39 @@ class DecompressorCallerBufferTest {
         assertDecompressesInto(CompressionCodec.LZ4, page, expected);
     }
 
+    /// Read as one raw block, the page of these values in Hadoop's framing decodes to the expected
+    /// size as well, but to other values.
+    @Test
+    void readsASmallLz4PageInHadoopsFramingAsSuch() {
+        int[] values = { 83, 84, 85, 85, 85, 85, 85, 86, 87, 87, 87, 88, 88, 88, 88, 89, 90, 91, 91, 91, 91, 91, 92, 92,
+                93, 93, 94, 94 };
+        ByteBuffer plain = ByteBuffer.allocate(values.length * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        plain.asIntBuffer().put(values);
+        byte[] body = plain.array();
+
+        assertDecompressesInto(CompressionCodec.LZ4, ByteBuffer.wrap(Lz4HadoopFrames.frame(body, body.length)), body);
+    }
+
+    /// One bit of the chunk size is flipped, and the page would still decode as a raw block of 120
+    /// bytes.
+    @Test
+    void refusesADamagedLz4HadoopPageThatPassesForARawBlock() {
+        byte[] page = HexFormat.of().parseHex("00000078010000429395000000960000009704005f9800000099040004179a0400139b"
+                + "0400939c0000009d0000009e0400539f000000a0040017a1040013a2040080a3000000a4000000");
+
+        assertThatThrownBy(() -> new DecompressorFactory(null).getDecompressor(CompressionCodec.LZ4)
+                .decompress(ByteBuffer.wrap(page), 120, new byte[120], TestDecodeBuffers.create()))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("LZ4 Hadoop chunk extends beyond the page");
+    }
+
+    @Test
+    void readsAnLz4HadoopBlockOfSeveralChunks() {
+        byte[] body = body();
+
+        assertDecompressesInto(CompressionCodec.LZ4, ByteBuffer.wrap(Lz4HadoopFrames.frameInChunks(body, 1_500)), body);
+    }
+
     static Stream<Arguments> streamsOfAnotherLength() {
         byte[] body = body();
         CompressorFactory compressors = new CompressorFactory();
@@ -153,16 +188,14 @@ class DecompressorCallerBufferTest {
                         "LZ4_RAW decompression size mismatch: expected 5000, got 4000"),
                 Arguments.of("LZ4 raw longer", CompressionCodec.LZ4, lz4Raw, 1_000,
                         "LZ4 decompression failed (tried both raw and Hadoop formats): raw: LZ4 raw block is malformed; Hadoop: "
-                                + "Invalid LZ4 Hadoop block sizes: uncompressed=-251685780, compressed=1818715243"),
+                                + "Invalid LZ4 Hadoop size: -251685780"),
                 Arguments.of("LZ4 raw shorter", CompressionCodec.LZ4, lz4Raw, 5_000,
                         "LZ4 decompression failed (tried both raw and Hadoop formats): raw: LZ4 raw block decompresses to 4000 bytes, not the expected 5000; Hadoop: "
-                                + "Invalid LZ4 Hadoop block sizes: uncompressed=-251685780, compressed=1818715243"),
+                                + "Invalid LZ4 Hadoop size: -251685780"),
                 Arguments.of("LZ4 Hadoop longer", CompressionCodec.LZ4, hadoop, 2_000,
-                        "LZ4 decompression failed (tried both raw and Hadoop formats): raw: LZ4 raw block is malformed; Hadoop: "
-                                + "LZ4 Hadoop block ends at byte 3000, past the expected 2000 bytes"),
+                        "LZ4 Hadoop block ends at byte 3000, past the expected 2000 bytes"),
                 Arguments.of("LZ4 Hadoop shorter", CompressionCodec.LZ4, hadoop, 5_000,
-                        "LZ4 decompression failed (tried both raw and Hadoop formats): raw: LZ4 raw block is malformed; Hadoop: "
-                                + "LZ4 Hadoop decompression size mismatch: expected 5000, got 4000"),
+                        "LZ4 Hadoop decompression size mismatch: expected 5000, got 4000"),
                 Arguments.of("BROTLI longer", CompressionCodec.BROTLI, brotli, 1_000,
                         "Brotli decompression produced more than the expected 1000 bytes"),
                 Arguments.of("BROTLI shorter", CompressionCodec.BROTLI, brotli, 5_000,

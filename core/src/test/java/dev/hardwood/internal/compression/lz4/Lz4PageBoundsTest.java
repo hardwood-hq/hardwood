@@ -73,7 +73,7 @@ class Lz4PageBoundsTest {
         String message = codec == CompressionCodec.LZ4
                 ? "LZ4 decompression failed (tried both raw and Hadoop formats): raw: LZ4 raw block is malformed; "
                         + "Hadoop: "
-                        + "Invalid LZ4 Hadoop block sizes: uncompressed=-251658364, compressed=1818388327"
+                        + "Invalid LZ4 Hadoop size: -251658364"
                 : "LZ4_RAW decompression failed: malformed block";
         assertThatThrownBy(() -> decompressor.decompress(truncated, body.length, new byte[body.length], TestDecodeBuffers.create()))
                 .isInstanceOf(ParquetReadException.class)

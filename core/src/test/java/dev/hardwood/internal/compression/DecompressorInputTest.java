@@ -45,7 +45,7 @@ class DecompressorInputTest {
         return body;
     }
 
-    /// `LZ4` reads raw LZ4 blocks first; the write side only produces them as `LZ4_RAW`.
+    /// `LZ4` reads raw LZ4 blocks too; the write side only produces them as `LZ4_RAW`.
     private static byte[] compress(CompressionCodec codec, byte[] body) {
         CompressionCodec writeCodec = codec == CompressionCodec.LZ4 ? CompressionCodec.LZ4_RAW : codec;
         return new CompressorFactory().getCompressor(writeCodec).compress(body, 0, body.length);
@@ -140,16 +140,11 @@ class DecompressorInputTest {
         byte[] small = Arrays.copyOf(body(), 1_000);
         DecodeBuffers buffers = TestDecodeBuffers.create();
         Decompressor brotli = new DecompressorFactory(null).getDecompressor(CompressionCodec.BROTLI);
-        Decompressor lz4 = new DecompressorFactory(null).getDecompressor(CompressionCodec.LZ4);
 
         for (byte[] body : new byte[][] { large, small }) {
             ByteBuffer brotliPage = buffer.wrap(compress(CompressionCodec.BROTLI, body));
             assertThat(brotli.decompress(brotliPage, body.length, new byte[body.length], buffers))
                     .as("Brotli %s, %d bytes", buffer, body.length).isEqualTo(body);
-
-            ByteBuffer lz4Page = buffer.wrap(Lz4HadoopFrames.frame(body, 1_500));
-            assertThat(lz4.decompress(lz4Page, body.length, new byte[body.length], buffers))
-                    .as("Hadoop LZ4 %s, %d bytes", buffer, body.length).isEqualTo(body);
         }
     }
 }

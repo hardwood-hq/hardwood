@@ -124,7 +124,7 @@ class DeclaredUncompressedSizeTest {
         assertThat((long[]) read).isEqualTo(new long[ZEROS]);
     }
 
-    /// `LZ4` pages are read as a raw `LZ4` block first.
+    /// An `LZ4` page can be a raw block, as an `LZ4_RAW` one is.
     @Test
     void readsAnLz4PageOfZeros() {
         byte[] values = EncodedValues.plainLongs(new long[ZEROS], 0, ZEROS);

@@ -15,7 +15,7 @@ import dev.hardwood.internal.DecodeBuffers;
 /// task's [DecodeBuffers] keep. A local file's pages are memory-mapped and a remote file's are
 /// direct, so such a codec copies every page; a new array per page would be a humongous one for
 /// a page above half of G1's smallest region.
-public final class HeapCopies {
+final class HeapCopies {
 
     private static final DecodeBuffers.Slot<byte[]> COMPRESSED_BYTES = DecodeBuffers.slot();
 
@@ -25,7 +25,7 @@ public final class HeapCopies {
     /// `compressed`'s remaining bytes at the start of a buffer of at least that length, valid until
     /// the next call with `buffers`, leaving `compressed`'s position where it was. A page above
     /// [DecodeBuffers#RETAINED_BYTES] gets a buffer of its own.
-    public static byte[] copy(ByteBuffer compressed, DecodeBuffers buffers) {
+    static byte[] copy(ByteBuffer compressed, DecodeBuffers buffers) {
         int length = compressed.remaining();
         byte[] bytes;
         if (length > DecodeBuffers.RETAINED_BYTES) {

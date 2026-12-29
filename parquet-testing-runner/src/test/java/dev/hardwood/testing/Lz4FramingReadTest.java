@@ -9,9 +9,21 @@ package dev.hardwood.testing;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 
+import org.apache.parquet.example.data.Group;
+import org.apache.parquet.example.data.simple.SimpleGroupFactory;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.example.ExampleParquetWriter;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
+import org.apache.parquet.io.api.Binary;
+import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.MessageTypeParser;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -59,5 +71,31 @@ class Lz4FramingReadTest {
         }
 
         assertThat(rows).containsExactlyElementsOf(EXPECTED);
+    }
+
+    /// Hadoop's codec splits a page of more than about 261 KB into several chunks of one block.
+    @Test
+    void readsALargeLz4PageOfParquetJava(@TempDir Path directory) throws IOException {
+        byte[] large = new byte[300_000];
+        new Random(1).nextBytes(large);
+        MessageType schema = MessageTypeParser.parseMessageType(
+                "message m { required binary bytes; }");
+        Path file = directory.resolve("lz4.parquet");
+        try (ParquetWriter<Group> writer = ExampleParquetWriter
+                .builder(new org.apache.hadoop.fs.Path(file.toUri()))
+                .withType(schema)
+                .withCompressionCodec(CompressionCodecName.LZ4)
+                .withDictionaryEncoding(false)
+                .build()) {
+            writer.write(new SimpleGroupFactory(schema).newGroup()
+                    .append("bytes", Binary.fromConstantByteArray(large)));
+        }
+
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+                RowReader row = reader.rowReader()) {
+            row.next();
+            assertThat(row.getBinary("bytes")).isEqualTo(large);
+            assertThat(row.hasNext()).isFalse();
+        }
     }
 }
