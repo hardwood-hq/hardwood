@@ -7,6 +7,7 @@
  */
 package dev.hardwood;
 
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -14,10 +15,19 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.internal.metadata.SchemaElements;
+import dev.hardwood.internal.thrift.FooterRewriter;
+import dev.hardwood.metadata.FileMetaData;
+import dev.hardwood.metadata.LogicalType;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.metadata.SchemaElement;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.schema.ColumnProjection;
+import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ParquetFileWriter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -67,9 +77,43 @@ class VariantNullPredicateTest {
         assertThat(ids(SHREDDED_IN_STRUCT, FilterPredicate.isNull("s.v.typed_value"))).containsExactly(2, 3, 4);
     }
 
+    /// The filter decodes one leaf of the Variants and none of the array they are shredded as.
+    @Test
+    void listOfVariantsShreddedAsArrays() throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
+                .list("vars", RepetitionType.OPTIONAL, element -> element.struct(RepetitionType.OPTIONAL, var -> var
+                        .primitive("metadata", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
+                        .primitive("value", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL)
+                        .list("typed_value", RepetitionType.OPTIONAL, x -> x.struct(RepetitionType.REQUIRED, level -> level
+                                .primitive("value", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL)
+                                .primitive("typed_value", PhysicalType.INT64, RepetitionType.OPTIONAL)))))
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
+            writer.rowWriter().writeRow(row -> row.setInt("id", 1).setList("vars", vars -> vars.addStruct(var -> var
+                    .setBinary("metadata", new byte[]{ 1, 0, 0 })
+                    .setList("typed_value", xs -> xs.addStruct(x -> x.setLong("typed_value", 10))))));
+            writer.rowWriter().writeRow(row -> row.setInt("id", 2));
+        }
+        byte[] file = FooterRewriter.rewrite(InMemoryFiles.toByteArray(out), metaData -> {
+            List<SchemaElement> elements = new ArrayList<>(metaData.schema());
+            // root, id, vars, list, element
+            elements.set(4, SchemaElements.group("element", RepetitionType.OPTIONAL, 3, LogicalType.variant(1)));
+            return new FileMetaData(metaData.version(), elements, metaData.numRows(), metaData.rowGroups(),
+                    metaData.keyValueMetadata(), metaData.createdBy(), metaData.columnOrders());
+        });
+
+        assertThat(ids(InputFile.of(ByteBuffer.wrap(file)), FilterPredicate.isNotNull("vars"))).containsExactly(1);
+    }
+
     private static List<Integer> ids(Path file, FilterPredicate filter) throws Exception {
+        return ids(InputFile.of(file), filter);
+    }
+
+    private static List<Integer> ids(InputFile file, FilterPredicate filter) throws Exception {
         List<Integer> ids = new ArrayList<>();
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(file));
+        try (ParquetFileReader reader = ParquetFileReader.open(file);
              RowReader rows = reader.buildRowReader()
                      .projection(ColumnProjection.columns("id"))
                      .filter(filter)
