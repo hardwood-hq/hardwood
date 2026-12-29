@@ -8,6 +8,7 @@
 package dev.hardwood.internal.compression;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.stream.Stream;
@@ -107,6 +108,25 @@ class DecompressorCallerBufferTest {
         byte[] dest = new byte[body.length];
         assertThat(new DecompressorFactory(null).getDecompressor(CompressionCodec.LZ4)
                 .decompress(ByteBuffer.wrap(hadoop), body.length, dest, TestDecodeBuffers.create())).isSameAs(dest).isEqualTo(body);
+    }
+
+    /// A block that is as long compressed as uncompressed is compressed all the same: Hadoop's framing
+    /// has no stored blocks.
+    @Test
+    void decompressesAnLz4HadoopBlockThatCompressionDidNotShorten() {
+        byte[] first = "abcdefghabcd0123456789AB".getBytes(StandardCharsets.US_ASCII);
+        byte[] second = body();
+        ByteBuffer page = ByteBuffer.allocate(8_192)
+                .putInt(first.length).putInt(24)
+                // 8 literals, then a match of 4 bytes, 8 bytes back
+                .put((byte) 0x80).put(first, 0, 8).put((byte) 8).put((byte) 0)
+                // The last 12 literals
+                .put((byte) 0xC0).put(first, 12, 12)
+                .put(Lz4HadoopFrames.frame(second, 1_500))
+                .flip();
+        byte[] expected = ByteBuffer.allocate(first.length + second.length).put(first).put(second).array();
+
+        assertDecompressesInto(CompressionCodec.LZ4, page, expected);
     }
 
     static Stream<Arguments> streamsOfAnotherLength() {
