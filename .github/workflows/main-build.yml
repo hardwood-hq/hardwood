@@ -51,6 +51,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Cache Maven distribution'
         # The distribution `./mvnw` unpacks depends only on the wrapper properties, so it is
@@ -133,6 +134,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Cache Maven distribution'
         # The distribution `./mvnw` unpacks depends only on the wrapper properties, so it is
@@ -227,6 +229,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Cache Maven distribution'
         # The distribution `./mvnw` unpacks depends only on the wrapper properties, so it is
@@ -284,6 +287,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Run integration tests'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
