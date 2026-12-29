@@ -29,7 +29,7 @@ public final class BinaryIdsDecoder implements BinaryDecoder {
     /// column, checked against `dictionary` as they are decoded.
     ///
     /// @throws ParquetReadException if `dictionary` holds no byte arrays, or the section's bit
-    ///         width is missing or above `32`
+    ///         width is refused ([DictionaryIndices#ofDictionaryPage])
     public static BinaryIdsDecoder of(PhysicalType type, int idCount, byte[] data, int offset, int limit,
                                       Dictionary dictionary) {
         if (!(dictionary instanceof Dictionary.ByteArrayDictionary binary)) {

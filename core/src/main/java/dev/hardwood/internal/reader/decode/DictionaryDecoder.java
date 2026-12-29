@@ -38,8 +38,8 @@ public final class DictionaryDecoder implements ValueDecoder {
     /// page of `type`, and of the values of `dictionary` they refer to. The ids are checked against
     /// the dictionary as they are decoded.
     ///
-    /// @throws ParquetReadException if `dictionary` is not of `type`, or the section's bit width is
-    ///         missing or above `32`
+    /// @throws ParquetReadException if `dictionary` is not of `type`, or the section's bit
+    ///         width is refused ([DictionaryIndices#ofDictionaryPage])
     public static DictionaryDecoder of(PhysicalType type, int nonNull, byte[] data, int offset, int limit,
                                        Dictionary dictionary) {
         Object values = switch (dictionary) {

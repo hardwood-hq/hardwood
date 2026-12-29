@@ -469,6 +469,23 @@ class PageValuesValidationTest {
                 .isDeepEqualTo(new byte[2][]);
     }
 
+    /// A page without an id may leave out the bit width of its ids; one with an id may not.
+    @Test
+    void readsAnAllNullDictionaryPageWithoutAnIndexBitWidth() {
+        Dictionary ints = new Dictionary.IntDictionary(new int[]{ 10, 20 });
+        Dictionary binary = TestDictionaries.byteArrays(new byte[][]{ { 'a' }, { 'b' } });
+        byte[] levels = DataPages.levelSection(1, 0, 0, 0);
+
+        assertThat((int[]) read(DataPages.optional(PhysicalType.INT32, null), Encoding.RLE_DICTIONARY, 3, levels,
+                ints)).containsExactly(0, 0, 0);
+        assertThat((byte[][]) read(DataPages.optional(PhysicalType.BYTE_ARRAY, null), Encoding.RLE_DICTIONARY, 3,
+                levels, binary)).isDeepEqualTo(new byte[3][]);
+        assertThatThrownBy(() -> read(DataPages.optional(PhysicalType.INT32, null), Encoding.RLE_DICTIONARY, 3,
+                DataPages.levelSection(1, 0, 1, 0), ints))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Unexpected EOF reading the dictionary index bit width");
+    }
+
     // ==================== Fixed-length columns ====================
 
     /// A read validates a fixed-length column's width before it starts; a decoder built for a

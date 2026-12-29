@@ -45,12 +45,17 @@ final class DictionaryIndices {
     }
 
     /// The `count` ids of a dictionary page's value section `[offset, limit)` of `data`: the bit
-    /// width in its first byte, the ids after it. The bit width is read and checked here.
+    /// width in its first byte, the ids after it. The bit width is read and checked here. The
+    /// section of a page without ids may be empty.
     ///
     /// @param entries the dictionary's entries
-    /// @throws ParquetReadException if the section has no bit width or one above `32`
+    /// @throws ParquetReadException if the section has a bit width above `32`, or none though the
+    ///         page has ids
     static DictionaryIndices ofDictionaryPage(byte[] data, int offset, int limit, int count, int entries) {
         if (offset >= limit) {
+            if (count == 0) {
+                return new DictionaryIndices(data, offset, limit, 0, count, entries);
+            }
             throw new ParquetReadException("Unexpected EOF reading the dictionary index bit width");
         }
         int bitWidth = data[offset] & 0xFF;

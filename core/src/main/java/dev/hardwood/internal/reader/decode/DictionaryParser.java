@@ -95,13 +95,15 @@ public final class DictionaryParser {
             return Parsed.of(null);
         }
         int headerSize = read.value().length();
-        int pageLength = headerSize + header.compressedPageSize();
-        if (pageLength > extent.availableBytes()) {
+        // the declared size may be any int, so the page's length is judged as a long
+        long declaredLength = (long) headerSize + header.compressedPageSize();
+        if (declaredLength > extent.availableBytes()) {
             throw new ParquetReadException(messagePrefix
                     + "Malformed Parquet metadata: the dictionary page header declares "
-                    + pageLength + " bytes but only " + extent.availableBytes()
+                    + declaredLength + " bytes but only " + extent.availableBytes()
                     + " bytes remain in the chunk");
         }
+        int pageLength = Math.toIntExact(declaredLength);
         if (pageLength > maxPageBytes) {
             return Parsed.of(null);
         }
