@@ -30,7 +30,8 @@ public final class OrBatchMatcher implements ColumnBatchMatcher {
     private final int slot;
 
     /// @param slot the batch scratch bitmap this composite uses, distinct from every other
-    ///        composite in the column's fragment ([BatchFilterCompiler] numbers them)
+    ///        composite in the column's fragment
+    ///        ([dev.hardwood.internal.predicate.matcher.BatchFilterCompiler] numbers them)
     public OrBatchMatcher(ColumnBatchMatcher first, ColumnBatchMatcher second, int slot) {
         this.first = first;
         this.second = second;
@@ -48,11 +49,11 @@ public final class OrBatchMatcher implements ColumnBatchMatcher {
         }
     }
 
-    ColumnBatchMatcher first() {
+    public ColumnBatchMatcher first() {
         return first;
     }
 
-    ColumnBatchMatcher second() {
+    public ColumnBatchMatcher second() {
         return second;
     }
 }

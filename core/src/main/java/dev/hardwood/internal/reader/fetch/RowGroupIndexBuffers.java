@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.internal.reader.plan;
+package dev.hardwood.internal.reader.fetch;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -14,7 +14,6 @@ import java.util.List;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.io.ReadRanges;
-import dev.hardwood.internal.reader.fetch.CoalescedRequests;
 import dev.hardwood.internal.reader.step.ByteSource;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.RowGroup;
@@ -105,7 +104,7 @@ public class RowGroupIndexBuffers {
     /// Adds the slices a row group needs to the builders of the two structures.
     ///
     /// @throws IndexOutOfBoundsException if a column ordinal lies outside the row group
-    static void addRanges(RowGroup rowGroup, BitSet offsetIndexColumns, BitSet columnIndexColumns,
+    public static void addRanges(RowGroup rowGroup, BitSet offsetIndexColumns, BitSet columnIndexColumns,
             CoalescedRequests.Builder offsetIndexes, CoalescedRequests.Builder columnIndexes) {
         List<ColumnChunk> chunks = rowGroup.columns();
         for (int c = offsetIndexColumns.nextSetBit(0); c >= 0; c = offsetIndexColumns.nextSetBit(c + 1)) {

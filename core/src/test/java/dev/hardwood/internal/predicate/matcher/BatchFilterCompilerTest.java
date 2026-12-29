@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.internal.predicate;
+package dev.hardwood.internal.predicate.matcher;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +21,18 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.metadata.SchemaElements;
+import dev.hardwood.internal.predicate.AndBatchMatcher;
+import dev.hardwood.internal.predicate.BinaryBatchMatcher;
+import dev.hardwood.internal.predicate.BooleanBatchMatcher;
+import dev.hardwood.internal.predicate.ColumnBatchMatcher;
+import dev.hardwood.internal.predicate.CompiledBatchFilter;
+import dev.hardwood.internal.predicate.DictionaryBinaryBatchMatcher;
+import dev.hardwood.internal.predicate.DoubleBatchMatcher;
+import dev.hardwood.internal.predicate.IntBatchMatcher;
+import dev.hardwood.internal.predicate.LongBatchMatcher;
+import dev.hardwood.internal.predicate.MergePlan;
+import dev.hardwood.internal.predicate.OrBatchMatcher;
+import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.ResolvedPredicate.BinaryPredicate.Comparison;
 import dev.hardwood.internal.predicate.matcher.ints.IntInBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.longs.LongGtBatchMatcher;

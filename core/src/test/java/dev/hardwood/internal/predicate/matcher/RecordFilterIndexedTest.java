@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.internal.predicate;
+package dev.hardwood.internal.predicate.matcher;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -22,6 +22,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.internal.metadata.SchemaElements;
+import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.internal.schema.SchemaPathResolver;
 import dev.hardwood.metadata.PhysicalType;

@@ -10,7 +10,7 @@ package dev.hardwood.writer;
 import java.io.IOException;
 import java.util.function.Consumer;
 
-import dev.hardwood.internal.writer.RejectedRecordException;
+import dev.hardwood.internal.conversion.RejectedRecordException;
 import dev.hardwood.internal.writer.RowGroupBuffer;
 import dev.hardwood.internal.writer.RowPlan;
 import dev.hardwood.schema.FileSchema;

@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.internal.reader.plan;
+package dev.hardwood.internal.reader.fetch;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;

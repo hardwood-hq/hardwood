@@ -14,8 +14,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-import dev.hardwood.internal.predicate.BatchFilterCompiler;
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
+import dev.hardwood.internal.predicate.matcher.BatchFilterCompiler;
 import dev.hardwood.internal.reader.row.RowReaderImpl;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.reader.FilterPredicate;

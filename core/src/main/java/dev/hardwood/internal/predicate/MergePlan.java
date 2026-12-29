@@ -7,11 +7,12 @@
  */
 package dev.hardwood.internal.predicate;
 
+
 /// Plan describing how to merge per-column
 /// [FlatColumnBatch#matches][dev.hardwood.internal.reader.batch.FlatColumnBatch#matches]
 /// bitmaps into a single per-batch combined survivor mask.
 ///
-/// Produced by [BatchFilterCompiler] alongside the per-column
+/// Produced by [dev.hardwood.internal.predicate.matcher.BatchFilterCompiler] alongside the per-column
 /// [ColumnBatchMatcher] array. A [Column] node references the projected index
 /// of a column whose batches carry a `matches` array; [And] and [Or] combine
 /// children word-wise.

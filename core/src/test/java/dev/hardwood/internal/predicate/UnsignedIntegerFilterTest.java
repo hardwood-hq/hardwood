@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
+import dev.hardwood.internal.predicate.matcher.BatchFilterCompiler;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.metadata.ColumnIndex;
 import dev.hardwood.metadata.LogicalType;
