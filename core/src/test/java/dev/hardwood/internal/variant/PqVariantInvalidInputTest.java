@@ -241,6 +241,18 @@ class PqVariantInvalidInputTest {
     }
 
     @Test
+    void emptyValueIsAReadFailureForObjectAndArrayAccessors() {
+        PqVariant empty = new PqVariantImpl(EMPTY_METADATA, new byte[0]);
+
+        assertThatThrownBy(empty::asObject)
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Variant value buffer truncated: need 1 bytes at offset 0, buffer length 0");
+        assertThatThrownBy(empty::asArray)
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Variant value buffer truncated: need 1 bytes at offset 0, buffer length 0");
+    }
+
+    @Test
     void truncatedFixedWidthAccessorIsAReadFailure() {
         PqVariant value = new PqVariantImpl(EMPTY_METADATA, new byte[]{0x18, 0x01, 0x02});
 

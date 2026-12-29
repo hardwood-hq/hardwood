@@ -84,10 +84,8 @@ public record ShredLevel(int valueCol, Typed typed) {
         DECIMAL4,
         /// `INT64` `DECIMAL`.
         DECIMAL8,
-        /// `BYTE_ARRAY` `DECIMAL`.
-        DECIMAL_BYTE_ARRAY,
-        /// `FIXED_LEN_BYTE_ARRAY` `DECIMAL`, encoded at the width its precision selects.
-        DECIMAL_FIXED_LEN_BYTE_ARRAY,
+        /// `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` `DECIMAL`.
+        DECIMAL16,
         DATE,
         /// `INT64` `TIME(MICROS)`, not adjusted to UTC.
         TIME_MICROS,
@@ -97,6 +95,10 @@ public record ShredLevel(int valueCol, Typed typed) {
         /// `BYTE_ARRAY` `STRING`.
         STRING,
         UUID;
+
+        /// The most digits a Variant decimal has. It bounds the scale as well, which a Variant
+        /// decimal stores in one byte and which never exceeds the precision.
+        private static final int MAX_DECIMAL_PRECISION = 38;
 
         /// Resolve the carrier of a `typed_value` column.
         ///
@@ -150,7 +152,7 @@ public record ShredLevel(int valueCol, Typed typed) {
             return switch (logicalType) {
                 case null -> BINARY;
                 case LogicalType.StringType s -> STRING;
-                case LogicalType.DecimalType d -> DECIMAL_BYTE_ARRAY;
+                case LogicalType.DecimalType d when d.precision() <= MAX_DECIMAL_PRECISION -> DECIMAL16;
                 default -> null;
             };
         }
@@ -160,7 +162,7 @@ public record ShredLevel(int valueCol, Typed typed) {
         private static Carrier ofFixedLenByteArray(LogicalType logicalType) {
             return switch (logicalType) {
                 case LogicalType.UuidType u -> UUID;
-                case LogicalType.DecimalType d -> DECIMAL_FIXED_LEN_BYTE_ARRAY;
+                case LogicalType.DecimalType d when d.precision() <= MAX_DECIMAL_PRECISION -> DECIMAL16;
                 case null, default -> null;
             };
         }
