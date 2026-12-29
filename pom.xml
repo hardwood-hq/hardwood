@@ -74,7 +74,6 @@
     <java.version.build>25</java.version.build>
     <maven.compiler.parameters>true</maven.compiler.parameters>
     <maven.compiler.release>${java.version}</maven.compiler.release>
-    <os-maven-plugin.version>1.7.1</os-maven-plugin.version>
     <!-- Failsafe 3.6 no longer reads skipTests; -DskipTests and -Dquick skip the
          integration tests through skipITs, which -DskipITs still sets on its own. -->
     <skipTests>false</skipTests>

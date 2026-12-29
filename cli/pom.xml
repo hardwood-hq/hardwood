@@ -725,9 +725,10 @@
         </plugins>
       </build>
     </profile>
-    <!-- OS/arch detection profiles for native library staging.
+    <!-- OS/arch detection profiles for native library staging and the protoc binary.
          Each profile maps the codec-specific directory names to the unified
-         native/{os}-{arch}/ resource layout used by NativeLibraryLoader. -->
+         native/{os}-{arch}/ resource layout used by NativeLibraryLoader, and names its
+         part of the classifier of the protoc binary that SchemaCommandTest runs. -->
     <profile>
       <id>os-linux</id>
       <activation>
@@ -741,6 +742,7 @@
         <snappy.os.dir>Linux</snappy.os.dir>
         <lz4.os.dir>linux</lz4.os.dir>
         <brotli.platform>linux-${dist.arch}</brotli.platform>
+        <protoc.os>linux</protoc.os>
       </properties>
     </profile>
     <profile>
@@ -756,6 +758,7 @@
         <snappy.os.dir>Mac</snappy.os.dir>
         <lz4.os.dir>darwin</lz4.os.dir>
         <brotli.platform>osx-${dist.arch}</brotli.platform>
+        <protoc.os>osx</protoc.os>
       </properties>
     </profile>
     <profile>
@@ -772,6 +775,7 @@
         <snappy.os.dir>Windows</snappy.os.dir>
         <lz4.os.dir>windows</lz4.os.dir>
         <brotli.platform>windows-${dist.arch}</brotli.platform>
+        <protoc.os>windows</protoc.os>
       </properties>
     </profile>
     <profile>
@@ -784,6 +788,7 @@
         <zstd.arch.dir>aarch64</zstd.arch.dir>
         <snappy.arch.dir>aarch64</snappy.arch.dir>
         <lz4.arch.dir>aarch64</lz4.arch.dir>
+        <protoc.arch>aarch_64</protoc.arch>
       </properties>
     </profile>
     <profile>
@@ -796,6 +801,7 @@
         <zstd.arch.dir>amd64</zstd.arch.dir>
         <snappy.arch.dir>x86_64</snappy.arch.dir>
         <lz4.arch.dir>amd64</lz4.arch.dir>
+        <protoc.arch>x86_64</protoc.arch>
       </properties>
     </profile>
     <profile>
@@ -808,19 +814,12 @@
         <zstd.arch.dir>x86_64</zstd.arch.dir>
         <snappy.arch.dir>x86_64</snappy.arch.dir>
         <lz4.arch.dir>x86_64</lz4.arch.dir>
+        <protoc.arch>x86_64</protoc.arch>
       </properties>
     </profile>
   </profiles>
 
   <build>
-    <!-- Supplies ${os.detected.classifier}, which selects the protoc binary below. -->
-    <extensions>
-      <extension>
-        <groupId>kr.motd.maven</groupId>
-        <artifactId>os-maven-plugin</artifactId>
-        <version>${os-maven-plugin.version}</version>
-      </extension>
-    </extensions>
     <plugins>
       <!-- Copy test Parquet files from core into this module's test-classes so they
            are accessible on the classpath during tests -->
@@ -873,10 +872,10 @@
                   <groupId>com.google.protobuf</groupId>
                   <artifactId>protoc</artifactId>
                   <version>${protoc.version}</version>
-                  <classifier>${os.detected.classifier}</classifier>
+                  <classifier>${protoc.os}-${protoc.arch}</classifier>
                   <type>exe</type>
                   <outputDirectory>${project.build.directory}/protoc</outputDirectory>
-                  <destFileName>protoc-${os.detected.classifier}.exe</destFileName>
+                  <destFileName>protoc-${protoc.os}-${protoc.arch}.exe</destFileName>
                 </artifactItem>
               </artifactItems>
             </configuration>
@@ -906,7 +905,7 @@
           <skipTests>${skipSurefire}</skipTests>
           <argLine>${cli.test.argLine}</argLine>
           <systemPropertyVariables>
-            <protoc.path>${project.build.directory}/protoc/protoc-${os.detected.classifier}.exe</protoc.path>
+            <protoc.path>${project.build.directory}/protoc/protoc-${protoc.os}-${protoc.arch}.exe</protoc.path>
           </systemPropertyVariables>
         </configuration>
       </plugin>

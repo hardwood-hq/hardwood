@@ -259,7 +259,7 @@ Every test JVM runs with the parent POM's `test.argLine` (the Vector API module 
 
 Every plugin version is declared once, in the parent POM's `<pluginManagement>` (kept in alphabetical order). Module POMs and profiles reference plugins by `groupId` and `artifactId` only. One place per version means an upgrade touches one line and no two modules build with different versions of the same plugin. `requirePluginVersions` in the `qa` enforcer execution guarantees that every plugin has an explicit, non-snapshot version, but not where it is declared; the placement rule is not checked by the build.
 
-Build extensions cannot be managed through `<pluginManagement>`. Their versions come from a parent POM property instead (`os-maven-plugin.version`, used by `cli`'s `os-maven-plugin` extension). The managed version of `impsort-maven-plugin` is a property too (`impsort-maven-plugin.version`), since the path of the plugin's cache contains it.
+The managed version of `impsort-maven-plugin` is a property (`impsort-maven-plugin.version`), since the path of the plugin's cache contains it.
 
 ## Boundaries
 
