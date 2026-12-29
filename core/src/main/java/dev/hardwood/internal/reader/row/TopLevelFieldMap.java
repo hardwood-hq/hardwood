@@ -142,8 +142,10 @@ final class TopLevelFieldMap {
         }
     }
 
-    /// A column whose structure at `layer` must agree with that of the column a descriptor reads
-    /// the layer from, `witness`: both lie below the list or map `group` contributes the layer.
+    /// A column whose structure at `layer` must agree with that of `witness`: both lie below the
+    /// list or map that contributes the layer.
+    ///
+    /// @param group the field a failure names: the list or map, or the Variant that holds it
     record SiblingCheck(int witness, int sibling, int layer, String group) {
     }
 
@@ -163,9 +165,9 @@ final class TopLevelFieldMap {
         this.witnesses = witnesses;
     }
 
-    /// For every list and map, each projected column below it other than the one its descriptor
-    /// reads the list's or map's layer from: a flyweight reads a group's structure from one column
-    /// and its leaves from others, so a batch in which the two disagree is malformed.
+    /// For every list and map, those inside a shredded Variant included, one column below it with
+    /// each other one: a flyweight reads a group's structure from one column and its leaves from
+    /// others, so a batch in which the two disagree is malformed.
     SiblingCheck[] siblingChecks() {
         return siblingChecks;
     }
@@ -214,7 +216,7 @@ final class TopLevelFieldMap {
         List<SiblingCheck> checks = new ArrayList<>();
         boolean[] witnesses = new boolean[projectedSchema.getProjectedColumnCount()];
         for (FieldDesc desc : byIndex) {
-            collectSiblingChecks(desc, projectedSchema, checks);
+            collectSiblingChecks(desc, layers, projectedSchema, checks);
             markWitnesses(desc, projectedSchema, witnesses);
         }
         return new TopLevelFieldMap(new InternedNameMap(names), byIndex, byOriginalIndex,
@@ -270,15 +272,15 @@ final class TopLevelFieldMap {
         return witnesses[column];
     }
 
-    private static void collectSiblingChecks(FieldDesc desc, ProjectedSchema projectedSchema,
-                                             List<SiblingCheck> checks) {
+    private static void collectSiblingChecks(FieldDesc desc, NestedLevelComputer.Layers[] layers,
+                                             ProjectedSchema projectedSchema, List<SiblingCheck> checks) {
         switch (desc) {
             case FieldDesc.ListOf list -> {
                 for (int c = list.firstLeafProjCol() + 1; c < list.firstLeafProjCol() + list.leafColCount(); c++) {
                     checks.add(new SiblingCheck(list.firstLeafProjCol(), c, list.layer(), list.field().name()));
                 }
                 if (list.elementDesc() != null) {
-                    collectSiblingChecks(list.elementDesc(), projectedSchema, checks);
+                    collectSiblingChecks(list.elementDesc(), layers, projectedSchema, checks);
                 }
             }
             case FieldDesc.MapOf map -> {
@@ -292,22 +294,44 @@ final class TopLevelFieldMap {
                     }
                 }
                 if (map.keyDesc() != null) {
-                    collectSiblingChecks(map.keyDesc(), projectedSchema, checks);
+                    collectSiblingChecks(map.keyDesc(), layers, projectedSchema, checks);
                 }
                 if (map.valueDesc() != null) {
-                    collectSiblingChecks(map.valueDesc(), projectedSchema, checks);
+                    collectSiblingChecks(map.valueDesc(), layers, projectedSchema, checks);
                 }
             }
             case FieldDesc.Struct struct -> {
                 for (FieldDesc child : struct.children()) {
                     if (child != null) {
-                        collectSiblingChecks(child, projectedSchema, checks);
+                        collectSiblingChecks(child, layers, projectedSchema, checks);
                     }
                 }
             }
             case FieldDesc.Primitive primitive -> {
             }
-            case FieldDesc.Variant variant -> {
+            case FieldDesc.Variant variant ->
+                    collectShreddedSiblingChecks(variant.schema(), variant.name(), layers, projectedSchema, checks);
+        }
+    }
+
+    /// The checks of the lists below `group`, a group of the shredded Variant `variant`, which no
+    /// descriptor describes. Which column the reassembler reads a list's structure from does not
+    /// matter: each is compared with the first, so all of them agree.
+    private static void collectShreddedSiblingChecks(SchemaNode.GroupNode group, String variant,
+                                                     NestedLevelComputer.Layers[] layers,
+                                                     ProjectedSchema projectedSchema, List<SiblingCheck> checks) {
+        if (group.isList()) {
+            int[] range = new int[] { Integer.MAX_VALUE, -1 };
+            collectLeafRange(group, projectedSchema, range);
+            // none where the projection leaves the list out, as that of a predicate on the Variant may
+            for (int c = range[1]; c > range[0]; c--) {
+                int layer = layerOf(range[0], LayerKind.REPEATED, group.maxDefinitionLevel(), layers, projectedSchema);
+                checks.add(new SiblingCheck(range[0], c, layer, variant));
+            }
+        }
+        for (SchemaNode child : group.children()) {
+            if (child instanceof SchemaNode.GroupNode childGroup) {
+                collectShreddedSiblingChecks(childGroup, variant, layers, projectedSchema, checks);
             }
         }
     }

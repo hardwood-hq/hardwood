@@ -9,10 +9,21 @@ package dev.hardwood;
 
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.internal.metadata.SchemaElements;
+import dev.hardwood.internal.thrift.FooterRewriter;
+import dev.hardwood.metadata.ColumnChunk;
+import dev.hardwood.metadata.ColumnMetaData;
+import dev.hardwood.metadata.FileMetaData;
+import dev.hardwood.metadata.LogicalType;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.metadata.RowGroup;
+import dev.hardwood.metadata.SchemaElement;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.reader.RowReader;
@@ -31,35 +42,104 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// three values in each column, which `x` splits two and one, and `y` one and two. In
 /// `map_siblings_disagree.parquet`, `m: map<string, int>` holds three entries in two rows, which
 /// its keys split two and one, and its values one and two.
+///
+/// The file of a shredded Variant is written as lists of the levels the Variant's columns have, and its
+/// footer then rewritten to name them the columns of a Variant `var`.
 class MalformedSiblingColumnsTest {
 
     @Test
     void columnsThatDisagreeOnTheirListAreRefused() throws Exception {
-        try (ParquetFileReader file = ParquetFileReader.open(
-                InputFile.of(Path.of("src/test/resources/list_siblings_disagree.parquet")))) {
-            assertThatThrownBy(() -> {
-                try (RowReader rows = file.rowReader()) {
-                    rows.hasNext();
-                }
-            })
-                    .isExactlyInstanceOf(ParquetReadException.class)
-                    .hasMessage("[list_siblings_disagree.parquet] Columns 'pairs.list.element.x' and"
-                            + " 'pairs.list.element.y' disagree on the structure of 'pairs'");
-        }
+        assertRefused(InputFile.of(Path.of("src/test/resources/list_siblings_disagree.parquet")),
+                "[list_siblings_disagree.parquet] Columns 'pairs.list.element.x' and"
+                        + " 'pairs.list.element.y' disagree on the structure of 'pairs'");
     }
 
     @Test
     void columnsThatDisagreeOnTheirMapAreRefused() throws Exception {
-        try (ParquetFileReader file = ParquetFileReader.open(
-                InputFile.of(Path.of("src/test/resources/map_siblings_disagree.parquet")))) {
+        assertRefused(InputFile.of(Path.of("src/test/resources/map_siblings_disagree.parquet")),
+                "[map_siblings_disagree.parquet] Columns 'm.key_value.key' and"
+                        + " 'm.key_value.value' disagree on the structure of 'm'");
+    }
+
+    /// `var` holds an array of objects, whose one field `xs` is an array: the columns below it agree
+    /// on the outer array's elements and split the inner one's differently.
+    @Test
+    void columnsThatDisagreeOnAShreddedArrayAreRefused() throws Exception {
+        FileSchema written = FileSchema.builder("schema")
+                .primitive("metadata", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
+                .primitive("value", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL)
+                .list("objects", RepetitionType.OPTIONAL, element -> element.struct(RepetitionType.REQUIRED,
+                        object -> object
+                                .list("values", RepetitionType.OPTIONAL,
+                                        x -> x.primitive(PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL))
+                                .list("typed_values", RepetitionType.OPTIONAL,
+                                        x -> x.primitive(PhysicalType.INT64, RepetitionType.OPTIONAL))))
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, written)) {
+            writer.rowWriter().writeRow(row -> row.setBinary("metadata", EMPTY_METADATA)
+                    .setList("objects", objects -> objects
+                            .addStruct(object -> object
+                                    .setList("values", values -> values.addNull().addNull())
+                                    .setList("typed_values", values -> values.addLongs(10)))
+                            .addStruct(object -> object
+                                    .setList("values", values -> values.addNull())
+                                    .setList("typed_values", values -> values.addLongs(20, 30)))));
+        }
+        List<SchemaElement> variant = List.of(
+                SchemaElements.root("schema", 1),
+                SchemaElements.group("var", RepetitionType.REQUIRED, 3, LogicalType.variant(1)),
+                SchemaElements.primitive("metadata", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED),
+                SchemaElements.primitive("value", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL),
+                SchemaElements.group("typed_value", RepetitionType.OPTIONAL, 1, LogicalType.list()),
+                SchemaElements.group("list", RepetitionType.REPEATED, 1),
+                SchemaElements.group("element", RepetitionType.REQUIRED, 1),
+                SchemaElements.group("typed_value", RepetitionType.REQUIRED, 1),
+                SchemaElements.group("xs", RepetitionType.REQUIRED, 1),
+                SchemaElements.group("typed_value", RepetitionType.OPTIONAL, 1, LogicalType.list()),
+                SchemaElements.group("list", RepetitionType.REPEATED, 1),
+                SchemaElements.group("element", RepetitionType.REQUIRED, 2),
+                SchemaElements.primitive("value", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL),
+                SchemaElements.primitive("typed_value", PhysicalType.INT64, RepetitionType.OPTIONAL));
+
+        assertRefused(withSchema(out, variant),
+                "[<memory>] Columns 'var.typed_value.list.element.typed_value.xs.typed_value.list.element.value' and"
+                        + " 'var.typed_value.list.element.typed_value.xs.typed_value.list.element.typed_value'"
+                        + " disagree on the structure of 'var'");
+    }
+
+    /// Variant metadata of version 1 whose dictionary is empty.
+    private static final byte[] EMPTY_METADATA = { 0x01, 0x00, 0x00 };
+
+    /// The file `out` holds, its columns named those of `elements`.
+    private static InputFile withSchema(InMemoryOutputFile out, List<SchemaElement> elements) throws Exception {
+        FileSchema schema = FileSchema.fromSchemaElements(elements);
+        return InputFile.of(ByteBuffer.wrap(FooterRewriter.rewrite(InMemoryFiles.toByteArray(out), metaData -> {
+            RowGroup rowGroup = metaData.rowGroups().getFirst();
+            List<ColumnChunk> chunks = new ArrayList<>();
+            for (ColumnChunk chunk : rowGroup.columns()) {
+                ColumnMetaData column = chunk.metaData();
+                chunks.add(new ColumnChunk(new ColumnMetaData(column.type(), column.encodings(),
+                        schema.getColumn(chunks.size()).fieldPath(), column.codec(), column.numValues(),
+                        column.totalUncompressedSize(), column.totalCompressedSize(), column.keyValueMetadata(),
+                        column.dataPageOffset(), column.dictionaryPageOffset(), null, null, null, null,
+                        column.encodingStats(), null), null, null, null, null, chunk.filePath()));
+            }
+            return new FileMetaData(metaData.version(), elements, metaData.numRows(),
+                    List.of(new RowGroup(chunks, rowGroup.totalByteSize(), rowGroup.numRows())),
+                    metaData.keyValueMetadata(), metaData.createdBy(), metaData.columnOrders());
+        })));
+    }
+
+    private static void assertRefused(InputFile input, String message) throws Exception {
+        try (ParquetFileReader file = ParquetFileReader.open(input)) {
             assertThatThrownBy(() -> {
                 try (RowReader rows = file.rowReader()) {
                     rows.hasNext();
                 }
             })
                     .isExactlyInstanceOf(ParquetReadException.class)
-                    .hasMessage("[map_siblings_disagree.parquet] Columns 'm.key_value.key' and"
-                            + " 'm.key_value.value' disagree on the structure of 'm'");
+                    .hasMessage(message);
         }
     }
 
