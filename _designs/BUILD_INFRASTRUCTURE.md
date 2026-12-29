@@ -260,6 +260,8 @@ Every plugin version is declared once, in the parent POM's `<pluginManagement>` 
 
 The managed version of `impsort-maven-plugin` is a property (`impsort-maven-plugin.version`), since the path of the plugin's cache contains it.
 
+The build loads no Maven extension, except for the timeline recorder that `tools/build-timeline/run.sh` adds to a build it runs, which no release does: there is no `.mvn/extensions.xml`, and no POM declares a build extension or a plugin with `<extensions>true</extensions>`. An extension runs in every build that includes its project, whichever goals are called, where a plugin runs only when one of its goals does. The build does not check this rule.
+
 ## Boundaries
 
 - The JARs, sources JARs and POMs on Maven Central are reproducible; the javadoc JARs are not, since their class diagrams depend on the build host's fonts, and neither are the native CLI archives (#320), since `native-image` output differs between two builds of the same sources.
