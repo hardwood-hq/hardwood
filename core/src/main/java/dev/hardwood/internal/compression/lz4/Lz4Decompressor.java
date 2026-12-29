@@ -102,24 +102,15 @@ public class Lz4Decompressor implements Decompressor {
                 throw new ParquetReadException("LZ4 compressed block extends beyond buffer");
             }
 
-            if (blockCompressedSize == blockUncompressedSize) {
-                // Data stored uncompressed (compression didn't help)
-                System.arraycopy(compressed, srcOffset, uncompressed, destOffset, blockUncompressedSize);
-                destOffset += blockUncompressedSize;
-            }
-            else {
-                // Decompress this block
-                int decompressedLen = safeDecompressor.decompress(
-                        compressed, srcOffset, blockCompressedSize,
-                        uncompressed, destOffset, blockUncompressedSize);
+            int decompressedLen = safeDecompressor.decompress(
+                    compressed, srcOffset, blockCompressedSize,
+                    uncompressed, destOffset, blockUncompressedSize);
 
-                if (decompressedLen != blockUncompressedSize) {
-                    throw new ParquetReadException("LZ4 block size mismatch: expected " +
-                            blockUncompressedSize + ", got " + decompressedLen);
-                }
-                destOffset += decompressedLen;
+            if (decompressedLen != blockUncompressedSize) {
+                throw new ParquetReadException("LZ4 block size mismatch: expected " +
+                        blockUncompressedSize + ", got " + decompressedLen);
             }
-
+            destOffset += decompressedLen;
             srcOffset += blockCompressedSize;
         }
 

@@ -20,8 +20,7 @@ import dev.hardwood.reader.ParquetReadException;
 ///   writes more per byte; the length preamble and the literals write less.
 /// - `LZ4_RAW`, `LZ4`: each extension byte of a sequence's match length adds at most 255 bytes,
 ///   and the sequence's token and offset, three bytes, write at most 19 more; literals write a
-///   byte per byte. The Hadoop framing of `LZ4` adds block headers and stored blocks, which write
-///   less.
+///   byte per byte. The Hadoop framing of `LZ4` adds block headers, which write nothing.
 /// - `GZIP`: a deflate symbol takes at least one bit and a length-distance pair at least two, for
 ///   at most 258 bytes, so 1032 per byte; the gzip header and trailer write nothing.
 /// - `ZSTD`: a block is a three-byte header and at least one byte of content and writes at most
