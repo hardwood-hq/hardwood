@@ -66,10 +66,10 @@ The license check runs once for the whole tree (`aggregate`) from the root, with
 | Local `./mvnw verify` | Yes |
 | PR and main CI: the step that builds a job's own modules | Yes |
 | PR and main CI: the dependency step of each job | No (`-Dquick`) |
-| Release (`build` and `rebuild` jobs of `release.yml`) | No: they build with `-Dquick` |
-| Native CLI packaging (`cli-early-access.yml`, `release-cli.yml`) | Yes |
+| Release (`build` and `rebuild` jobs of `release.yml`, native CLI packaging of `release-cli.yml`) | No: they build with `-Dquick` |
+| Early-access native CLI packaging (`cli-early-access.yml`) | Yes |
 
-Each module is verified under `qa` by exactly one CI job, the one that owns it (see [CI dependency closure](#ci-dependency-closure)). A release builds the tagged commit without `qa`; that commit's checks ran in CI when it reached `main`.
+Each module is verified under `qa` by exactly one CI job, the one that owns it (see [CI dependency closure](#ci-dependency-closure)). A release builds the tagged commit without `qa`. `tools/release/release.sh` makes that commit on top of the one it releases from and pushes only the tag, so CI has checked its parent, not the commit itself; the branch of a fix release gets no CI, and is built and tested by hand ([RELEASING.md](../RELEASING.md)).
 
 ## Error Prone checks
 

@@ -95,7 +95,7 @@ jobs:
       - name: 'Build Native Image'
         shell: bash
         run: |
-          "$MVNW" -ntp -B -Dnative install -pl :hardwood-error-prone-checks,:hardwood-cli -am -DskipTests "-Ddist.qualifier=${RELEASE_VERSION}"
+          "$MVNW" -ntp -B -Dquick -Dnative install -pl :hardwood-error-prone-checks,:hardwood-cli -am "-Ddist.qualifier=${RELEASE_VERSION}"
         env:
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
 
