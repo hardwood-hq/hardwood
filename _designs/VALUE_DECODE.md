@@ -138,7 +138,7 @@ ALP decodes a value as `encoded * 10^factor * 10^-exponent`: two multiplications
 
 `ReferencePageDecoder` (core test sources) decodes a page whole into its levels and one value per entry, the reference the readers are checked against; the encoder tests round-trip through it.
 
-Tests: `PageDecoderEncodingTest`, `PageDecoderPlainSizeTest`, `PageValuesValidationTest`, `PageValuesNullSlotsTest`, `PageBodyBoundTest`, `ByteArrayDictionaryInternTest`, `ReadFailurePositionTest`, `PageReaderOracleTest`, `EncodingRoundTripTest`, `DeltaBinaryPackedDecoderHeaderTest`, `DeltaBinaryPackedDecoderWidthSweepTest`, `DeltaBinaryPackedDecoderCursorTest`, `DeltaBinaryPackedTest`, `DeltaByteArrayTest`, `DeltaByteArrayFlbaTest`, `AlpDecoderTest`, `AlpReadTest` (parquet-testing-runner).
+Tests: `PageDecoderEncodingTest`, `PageDecoderPlainSizeTest`, `PageValuesValidationTest`, `PageValuesNullSlotsTest`, `PageBodyBoundTest`, `ByteArrayDictionaryInternTest`, `ReadFailurePositionTest`, `PageReaderOracleTest`, `EncodingRoundTripTest`, `DeltaBinaryPackedDecoderHeaderTest`, `DeltaBinaryPackedDecoderWidthSweepTest`, `DeltaBinaryPackedDecoderCursorTest`, `DeltaBinaryPackedTest`, `DeltaByteArrayTest`, `DeltaByteArrayFlbaTest`, `DeltaByteArrayReconstructionTest`, `AlpDecoderTest`, `AlpReadTest` (parquet-testing-runner).
 
 ## Dictionary and string reuse
 
