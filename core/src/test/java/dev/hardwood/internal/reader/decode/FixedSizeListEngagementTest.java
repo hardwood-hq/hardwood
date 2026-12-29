@@ -7,6 +7,7 @@
  */
 package dev.hardwood.internal.reader.decode;
 
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -22,10 +23,15 @@ import dev.hardwood.internal.TestDecodeBuffers;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.metadata.ColumnChunk;
+import dev.hardwood.metadata.CompressionCodec;
+import dev.hardwood.metadata.Encoding;
+import dev.hardwood.metadata.FieldPath;
 import dev.hardwood.metadata.LogicalType;
+import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ColumnEncoding;
@@ -33,6 +39,7 @@ import dev.hardwood.writer.ParquetFileWriter;
 import dev.hardwood.writer.WriterConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// Decode-level engagement checks for the fixed-size-list fast path. The fast
 /// path is transparent at the public API (levels are synthesized on demand), so
@@ -130,6 +137,22 @@ class FixedSizeListEngagementTest {
             context.close();
         }
         assertThat(decodedPages).isGreaterThan(1);
+    }
+
+    /// Repetition levels of two empty runs of `0` hold no level, and so start neither of the page's
+    /// two rows; its definition levels are those of lists of one width, which read without decoding
+    /// the repetition levels.
+    @Test
+    void rejectsARunOfNoRepetitionLevels() {
+        ColumnSchema list = new ColumnSchema(FieldPath.of("c", "list", "element"), PhysicalType.INT64,
+                RepetitionType.REQUIRED, null, 0, 2, 1, null, null);
+        ByteBuffer page = DataPages.pageV2(Encoding.PLAIN, 2, 2, new byte[4], new byte[]{ 4, 2 }, new byte[16],
+                CompressionCodec.UNCOMPRESSED, false);
+
+        assertThatThrownBy(() -> DataPages.read(DataPages.decoder(list, CompressionCodec.UNCOMPRESSED), list, page,
+                null))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Invalid RLE/Bit-Packing run: a run of 0 values");
     }
 
     /// A `FLOAT16` element engages the fast path where the read holds it as floats, as a row read

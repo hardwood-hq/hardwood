@@ -279,7 +279,7 @@ public final class FixedSizeListDetector {
             int groups = groupCount(header);
             // A run of more groups than the values left is not a fixed-width list's; bounding it
             // here also keeps the value index within an `int`
-            if (groups <= 0 || groups > end - pos || groups > (numValues - idx + 7) / 8) {
+            if (groups < 0 || groups > end - pos || groups > (numValues - idx + 7) / 8) {
                 return FixedSizeListShape.NOT_APPLICABLE;
             }
             int payloadPos = pos;
@@ -673,19 +673,20 @@ public final class FixedSizeListDetector {
         return a;
     }
 
-    /// The 8-value groups of a bit-packed run's header, or `-1` where the run holds more than
-    /// `Integer.MAX_VALUE` values, which the decode refuses: narrowed, the count would wrap to a
-    /// negative or a smaller one and pass the bounds the caller checks it against.
+    /// The 8-value groups of a bit-packed run's header, or `-1` for a run the decode refuses
+    /// ([RleBitPackingHybridDecoder]): one of no values, or one of more than
+    /// `Integer.MAX_VALUE`, whose count would wrap to a negative or a smaller one if narrowed and
+    /// pass the bounds the caller checks it against.
     private static int groupCount(long header) {
         long groups = header >>> 1;
-        return groups > Integer.MAX_VALUE / 8 ? -1 : (int) groups;
+        return groups == 0 || groups > Integer.MAX_VALUE / 8 ? -1 : (int) groups;
     }
 
-    /// The repeat count of an RLE run's header, or `-1` past `Integer.MAX_VALUE`, as for
+    /// The repeat count of an RLE run's header, or `-1` for a run the decode refuses, as for
     /// [#groupCount].
     private static int repeatCount(long header) {
         long count = header >>> 1;
-        return count > Integer.MAX_VALUE ? -1 : (int) count;
+        return count == 0 || count > Integer.MAX_VALUE ? -1 : (int) count;
     }
 
     private static long readLongLE(byte[] data, int off) {

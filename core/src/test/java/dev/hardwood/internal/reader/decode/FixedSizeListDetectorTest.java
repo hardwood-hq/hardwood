@@ -283,6 +283,19 @@ class FixedSizeListDetectorTest {
         assertThat(detect(rep, 8, 2)).isEqualTo(FixedSizeListShape.NOT_APPLICABLE);
     }
 
+    /// A run of no values between others, which the decode refuses: a bit-packed one reached by the
+    /// run-by-run walk, and an RLE one that repeats with each row of a large `k`.
+    @Test
+    void rejectsARunOfNoValuesPastTheFirst() {
+        byte[] boundary = rle(0, 1);
+        byte[] emptyBitPacked = { 0x01 };
+        assertThat(detect(concat(boundary, emptyBitPacked, rle(1, 3)), 4, 1))
+                .isEqualTo(FixedSizeListShape.NOT_APPLICABLE);
+
+        byte[] row = concat(largeVector(16), rle(1, 0));
+        assertThat(detect(concat(row, row), 32, 2)).isEqualTo(FixedSizeListShape.NOT_APPLICABLE);
+    }
+
     // --- Helpers ------------------------------------------------------------
 
     /// Runs the detector with an all-present definition stream sized to
