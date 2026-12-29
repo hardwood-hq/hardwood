@@ -15,6 +15,7 @@ import java.time.LocalTime;
 import java.util.UUID;
 
 import dev.hardwood.internal.conversion.PhysicalValueConverter;
+import dev.hardwood.internal.conversion.RejectedRecordException;
 import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.internal.schema.TextColumns;
 import dev.hardwood.internal.schema.ValueForm;

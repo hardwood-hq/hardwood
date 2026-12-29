@@ -14,8 +14,8 @@ import java.util.List;
 
 import dev.hardwood.internal.predicate.PageFilterEvaluator;
 import dev.hardwood.internal.predicate.PageFilterEvaluator.IndexPair;
+import dev.hardwood.internal.reader.fetch.RowGroupIndexBuffers;
 import dev.hardwood.internal.reader.plan.NeededPage;
-import dev.hardwood.internal.reader.plan.RowGroupIndexBuffers;
 import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.internal.reader.select.RowRanges;
 import dev.hardwood.metadata.ColumnChunk;

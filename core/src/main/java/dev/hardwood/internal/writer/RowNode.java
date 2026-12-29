@@ -7,6 +7,7 @@
  */
 package dev.hardwood.internal.writer;
 
+import dev.hardwood.internal.conversion.RejectedRecordException;
 import dev.hardwood.row.PqVariant;
 import dev.hardwood.writer.ColumnBatch;
 

@@ -23,6 +23,7 @@ import java.util.UUID;
 import java.util.function.IntPredicate;
 
 import dev.hardwood.internal.predicate.GroupNullness;
+import dev.hardwood.internal.predicate.InPlaceBinaryAccessor;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
@@ -300,7 +301,7 @@ public final class PredicateView implements InPlaceBinaryAccessor, GroupNullness
     }
 
     /// The view index of a file leaf column for indexed access, or `-1` when the matcher must
-    /// reach it by name. Passed to [dev.hardwood.internal.predicate.RecordFilterCompiler] as its
+    /// reach it by name. Passed to [dev.hardwood.internal.predicate.matcher.RecordFilterCompiler] as its
     /// `topLevelFieldIndex` callback.
     public int indexOf(int columnIndex) {
         return indexByColumn[columnIndex];

@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.internal.writer;
+package dev.hardwood.internal.conversion;
 
 /// A rejection of the record itself: a value the column cannot hold, or a `REQUIRED` field
 /// left unset or set null. [dev.hardwood.writer.RowWriter#tryWriteRow] returns this as

@@ -29,6 +29,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.internal.metadata.SchemaElements;
 import dev.hardwood.internal.predicate.ResolvedPredicate.BinaryPredicate.Comparison;
+import dev.hardwood.internal.predicate.matcher.BatchFilterCompiler;
+import dev.hardwood.internal.predicate.matcher.RecordFilterCompiler;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BinaryBatchValuesFixtures;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;

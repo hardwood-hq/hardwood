@@ -37,7 +37,7 @@ import dev.hardwood.schema.SchemaNode;
 /// or [BinaryBatchValues]) and the value's index in it, so a reader addresses the
 /// array however its layout requires and hands over only the result. The `*At` methods
 /// carry no guard: the caller has established that the accessor fits the column, through
-/// [LogicalAccessorKind] or [TimestampAccessorKind]. The overloads taking a unit or a scale
+/// [LogicalAccessorKind]. The overloads taking a unit or a scale
 /// serve a caller decoding a whole column of elements, which reads it off the annotation
 /// once for the whole view; the overloads taking the annotation read it per value.
 ///
@@ -112,7 +112,7 @@ public final class LeafDecoder {
 
     /// The [Instant] a UTC-adjusted `TIMESTAMP` leaf holds, or the one a legacy `INT96`
     /// leaf holds by convention. The caller has already established through
-    /// [TimestampAccessorKind] that the leaf is the UTC-adjusted kind.
+    /// [LogicalAccessorKind] that the leaf is the UTC-adjusted kind.
     static Instant readTimestamp(HeldBatch batch, int projCol, int idx, SchemaNode.PrimitiveNode leaf) {
         return timestampAt(batch.values[projCol], idx, leaf.type(), leaf.logicalType());
     }

@@ -54,7 +54,7 @@ Tests: `ReadProjectionTest`, `RequiredStructPredicateTest`.
 
 ## Per-row matcher
 
-`RecordFilterCompiler` (`internal.predicate`) compiles a `ResolvedPredicate` once per reader into a `RowMatcher`, a single-method `test(StructAccessor)`. Field paths, leaf names, operators and literals are resolved at compile time; the per-row work is value reads and comparisons. It is the fallback for every shape the batch compiler refuses.
+`RecordFilterCompiler` (`internal.predicate.matcher`) compiles a `ResolvedPredicate` once per reader into a `RowMatcher`, a single-method `test(StructAccessor)`. Field paths, leaf names, operators and literals are resolved at compile time; the per-row work is value reads and comparisons. It is the fallback for every shape the batch compiler refuses.
 
 **One lambda per `(type, operator)`.** Each leaf factory switches on the operator at compile time and returns a distinct lambda class per pair. Comparison semantics per type (NaN and signed-zero ordering through `Float.compare`/`Double.compare`, unsigned orders, the binary `Comparison`) are those of [PREDICATE_MODEL.md](PREDICATE_MODEL.md). A boolean leaf takes `EQ`/`NOT_EQ` only; any ordered operator reaching it raises `IllegalStateException`, since the resolver answers those as an equality or a constant.
 

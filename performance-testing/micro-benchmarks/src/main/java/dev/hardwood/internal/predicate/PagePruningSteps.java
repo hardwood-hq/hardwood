@@ -7,7 +7,7 @@
  */
 package dev.hardwood.internal.predicate;
 
-import dev.hardwood.internal.reader.plan.ColumnIndexBuffers;
+import dev.hardwood.internal.reader.fetch.ColumnIndexBuffers;
 import dev.hardwood.metadata.ColumnIndex;
 import dev.hardwood.metadata.OffsetIndex;
 import dev.hardwood.metadata.RowGroup;

@@ -19,6 +19,7 @@ import dev.hardwood.internal.predicate.RowGroupBloomFilterSource;
 import dev.hardwood.internal.reader.fetch.CoalescedRequests;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.fetch.FileRange;
+import dev.hardwood.internal.reader.fetch.RowGroupIndexBuffers;
 import dev.hardwood.internal.reader.memory.InternalProperty;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnMetaData;

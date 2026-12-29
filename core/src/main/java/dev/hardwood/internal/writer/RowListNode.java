@@ -17,6 +17,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import dev.hardwood.Validity;
+import dev.hardwood.internal.conversion.RejectedRecordException;
 import dev.hardwood.internal.schema.FiniteVectors;
 import dev.hardwood.row.PqFile;
 import dev.hardwood.row.PqInterval;

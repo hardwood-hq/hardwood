@@ -21,7 +21,7 @@ import dev.hardwood.reader.FilterPredicate;
 ///
 /// All logical-type conversions, column name resolution, and physical type validation
 /// have already been performed. Evaluators ([RowGroupFilterEvaluator],
-/// [PageFilterEvaluator]) and the record-level [RecordFilterCompiler] work
+/// [PageFilterEvaluator]) and the record-level [dev.hardwood.internal.predicate.matcher.RecordFilterCompiler] work
 /// exclusively with this type.
 public sealed interface ResolvedPredicate {
 

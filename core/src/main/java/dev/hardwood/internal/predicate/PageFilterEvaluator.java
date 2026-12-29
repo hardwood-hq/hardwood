@@ -11,8 +11,8 @@ import java.nio.ByteBuffer;
 import java.util.List;
 
 import dev.hardwood.internal.ExceptionContext;
-import dev.hardwood.internal.reader.plan.ColumnIndexBuffers;
-import dev.hardwood.internal.reader.plan.RowGroupIndexBuffers;
+import dev.hardwood.internal.reader.fetch.ColumnIndexBuffers;
+import dev.hardwood.internal.reader.fetch.RowGroupIndexBuffers;
 import dev.hardwood.internal.reader.select.RowRanges;
 import dev.hardwood.internal.thrift.ColumnIndexReader;
 import dev.hardwood.internal.thrift.OffsetIndexReader;

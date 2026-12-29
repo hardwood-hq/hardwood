@@ -7,9 +7,11 @@
  */
 package dev.hardwood.internal.predicate;
 
+
 /// The nullness, in the current record, of the groups above an accessor's leaves that it holds
 /// without those groups, so that a matcher tests such a group for null from the validity of its
-/// layer rather than by walking to it. [RecordFilterCompiler] takes it beside the accessor's leaf
+/// layer rather than by walking to it.
+/// [dev.hardwood.internal.predicate.matcher.RecordFilterCompiler] takes it beside the accessor's leaf
 /// index.
 public interface GroupNullness {
 

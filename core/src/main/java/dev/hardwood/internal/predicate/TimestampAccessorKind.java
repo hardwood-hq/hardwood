@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.internal.reader.row;
+package dev.hardwood.internal.predicate;
 
 /// How a rejection names the two kinds of the TIMESTAMP logical type (#568).
 ///
@@ -13,9 +13,9 @@ package dev.hardwood.internal.reader.row;
 /// picks between two distinct semantic kinds (UTC-adjusted instant vs.
 /// wall-clock local timestamp). The row-level accessors are split along the
 /// same line: `getTimestamp` requires UTC-adjusted, `getLocalTimestamp`
-/// requires local, as [LogicalAccessorKind#objectReads] decides. The filter
-/// resolver names the kinds in this wording.
-public final class TimestampAccessorKind {
+/// requires local, as [dev.hardwood.internal.reader.row.LogicalAccessorKind#objectReads]
+/// decides. The filter resolver names the kinds in this wording.
+final class TimestampAccessorKind {
 
     private TimestampAccessorKind() {
     }

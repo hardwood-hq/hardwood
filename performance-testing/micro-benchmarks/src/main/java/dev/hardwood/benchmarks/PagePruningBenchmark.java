@@ -34,7 +34,7 @@ import dev.hardwood.internal.predicate.LogContext;
 import dev.hardwood.internal.predicate.PageFilterEvaluator;
 import dev.hardwood.internal.predicate.PagePruningSteps;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
-import dev.hardwood.internal.reader.plan.RowGroupIndexBuffers;
+import dev.hardwood.internal.reader.fetch.RowGroupIndexBuffers;
 import dev.hardwood.metadata.ColumnIndex;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;

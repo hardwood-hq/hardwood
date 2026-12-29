@@ -5,7 +5,7 @@
  *
  *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
  */
-package dev.hardwood.internal.predicate;
+package dev.hardwood.internal.predicate.matcher;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -15,6 +15,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.IntUnaryOperator;
 
+import dev.hardwood.internal.predicate.AndBatchMatcher;
+import dev.hardwood.internal.predicate.BinaryBatchMatcher;
+import dev.hardwood.internal.predicate.ColumnBatchMatcher;
+import dev.hardwood.internal.predicate.CompiledBatchFilter;
+import dev.hardwood.internal.predicate.DictionaryBinaryBatchMatcher;
+import dev.hardwood.internal.predicate.MergePlan;
+import dev.hardwood.internal.predicate.OrBatchMatcher;
+import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.matcher.binaries.BinaryEqBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.binaries.BinaryGtBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.binaries.BinaryGtEqBatchMatcher;

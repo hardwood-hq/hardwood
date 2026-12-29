@@ -13,7 +13,7 @@ import dev.hardwood.row.StructAccessor;
 /// a single row in one virtual call.
 ///
 /// A `RowMatcher` is built once per [dev.hardwood.reader.RowReader] by
-/// [RecordFilterCompiler] and reused for every row. By holding all
+/// [dev.hardwood.internal.predicate.matcher.RecordFilterCompiler] and reused for every row. By holding all
 /// invariant state (column indices, leaf names, struct paths, literal
 /// operands, child arrays) in fields rather than recomputing per row, the
 /// compiler eliminates the type and operator switches a generic
