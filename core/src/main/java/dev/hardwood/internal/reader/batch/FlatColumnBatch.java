@@ -44,7 +44,7 @@ public final class FlatColumnBatch extends DecodedColumnBatch {
     /// a detaching exchange limits its ready queue by this so that the limit bounds memory.
     public int capacity;
     /// Per-batch matches mask, populated by
-    /// [dev.hardwood.internal.predicate.ColumnBatchMatcher] on the task that completes the
+    /// [dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher] on the task that completes the
     /// batch when batch-matcher filtering is enabled. `null` means "no fragment for this
     /// column" — [dev.hardwood.internal.reader.row.BatchMatchMerger] never reads those columns,
     /// since it visits exactly the ones its plan references. When non-null, sized to
@@ -72,8 +72,8 @@ public final class FlatColumnBatch extends DecodedColumnBatch {
     private long[][] matchScratch;
 
     /// Scratch bitmap `slot` of this batch, at least `words` long. A compound matcher of the
-    /// column's filter fragment ([dev.hardwood.internal.predicate.AndBatchMatcher],
-    /// [dev.hardwood.internal.predicate.OrBatchMatcher]) keeps its second child's mask here.
+    /// column's filter fragment ([dev.hardwood.internal.predicate.matcher.AndBatchMatcher],
+    /// [dev.hardwood.internal.predicate.matcher.OrBatchMatcher]) keeps its second child's mask here.
     /// The batch owns it, and one task completes a batch at a time, so the tasks completing a
     /// column's batches call the fragment at once without sharing a bitmap. Allocated on first
     /// use and kept while the batch object is recycled.

@@ -22,9 +22,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntPredicate;
 
-import dev.hardwood.internal.predicate.GroupNullness;
-import dev.hardwood.internal.predicate.InPlaceBinaryAccessor;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
+import dev.hardwood.internal.predicate.matcher.GroupNullness;
+import dev.hardwood.internal.predicate.matcher.InPlaceBinaryAccessor;
 import dev.hardwood.internal.reader.batch.BinaryValueTest;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
@@ -47,7 +47,7 @@ import dev.hardwood.schema.ColumnSchema;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
 
-/// The [StructAccessor] a compiled [dev.hardwood.internal.predicate.RowMatcher] is tested
+/// The [StructAccessor] a compiled [dev.hardwood.internal.predicate.matcher.RowMatcher] is tested
 /// against: a view over the current batches of the predicate's columns, positioned at one
 /// record, and over nothing else.
 ///

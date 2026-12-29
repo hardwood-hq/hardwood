@@ -9,11 +9,11 @@ package dev.hardwood.internal.reader.row;
 
 import java.util.function.IntPredicate;
 
-import dev.hardwood.internal.predicate.CompiledBatchFilter;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
-import dev.hardwood.internal.predicate.RowMatcher;
 import dev.hardwood.internal.predicate.matcher.BatchFilterCompiler;
+import dev.hardwood.internal.predicate.matcher.CompiledBatchFilter;
 import dev.hardwood.internal.predicate.matcher.RecordFilterCompiler;
+import dev.hardwood.internal.predicate.matcher.RowMatcher;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;

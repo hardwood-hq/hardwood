@@ -7,8 +7,8 @@
  */
 package dev.hardwood.internal.reader.row;
 
-import dev.hardwood.internal.predicate.MergePlan;
-import dev.hardwood.internal.predicate.MergePlanEvaluator;
+import dev.hardwood.internal.predicate.matcher.MergePlan;
+import dev.hardwood.internal.predicate.matcher.MergePlanEvaluator;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 
 /// Combines the per-column [FlatColumnBatch#matches] bitmaps a compiled

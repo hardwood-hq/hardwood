@@ -1,0 +1,35 @@
+/*
+ *  SPDX-License-Identifier: Apache-2.0
+ *
+ *  Copyright The original authors
+ *
+ *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
+ */
+package dev.hardwood.internal.predicate.matcher;
+
+import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+
+/// IS NULL: bit `i` is set iff row `i` is null. Bulk-inverts the validity
+/// bitmap (set bit = present) across the live range.
+final class IsNullBatchMatcher implements NullBatchMatcher {
+
+    @Override
+    public void test(FlatColumnBatch batch, long[] outWords) {
+        long[] validity = batch.validity;
+        int wordsForN = (batch.recordCount + 63) >>> 6;
+
+        if (validity == null) {
+            // Every row is present — no nulls.
+            for (int w = 0; w < wordsForN; w++) {
+                outWords[w] = 0L;
+            }
+            return;
+        }
+        for (int w = 0; w < wordsForN; w++) {
+            outWords[w] = ~validity[w];
+        }
+        // Bits past `n` in the last live word are intentionally left as-is —
+        // the consumer (BatchMatchMerger#merge) only touches the words covering
+        // `[0, n)`, so masking would be dead work.
+    }
+}
