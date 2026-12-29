@@ -813,14 +813,6 @@
   </profiles>
 
   <build>
-    <!-- Supplies ${os.detected.classifier}, which selects the protoc binary below. -->
-    <extensions>
-      <extension>
-        <groupId>kr.motd.maven</groupId>
-        <artifactId>os-maven-plugin</artifactId>
-        <version>${os-maven-plugin.version}</version>
-      </extension>
-    </extensions>
     <plugins>
       <!-- Copy test Parquet files from core into this module's test-classes so they
            are accessible on the classpath during tests -->
