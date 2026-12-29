@@ -70,8 +70,8 @@ public final class BinaryBatchValues {
     private int[] starts;
     private int[] ends;
 
-    /// Whether the batch is a recycled holder's, which keeps its full chunks for its next fill
-    /// ([#prepareForFill]), and whose fills take full chunks so that they can be reused.
+    /// Whether the batch keeps its full chunks for its holder's next fill ([#prepareForFill]), its
+    /// fills taking full chunks so that they can be reused.
     private boolean keepsChunks;
     /// Full chunks of the last fill, for the next one; `[0, spareCount)` in use.
     private byte[][] spare = new byte[0][];
@@ -358,7 +358,7 @@ public final class BinaryBatchValues {
         return bufferIds;
     }
 
-    /// Makes the batch keep its full chunks from one fill to the next: for a recycled holder,
+    /// Makes the batch keep its full chunks from one fill to the next: for a row read's holder,
     /// whose batches are read before the holder is refilled and never shared with another batch.
     public void keepChunks() {
         keepsChunks = true;

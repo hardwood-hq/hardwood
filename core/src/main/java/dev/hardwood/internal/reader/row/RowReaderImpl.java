@@ -233,8 +233,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
     // ==================== Factory ====================
 
     /// Creates a [RowReader] over a read the [ReadEngine] drives, set up as a column read is
-    /// ([BatchCursor#open]) but for the reader it serves: the read's columns publish into recycling
-    /// exchanges, each decoded as its own repetition asks, and run their filter fragments, and the
+    /// ([BatchCursor#open]) but for the reader it serves: the read's columns publish into exchanges
+    /// the reader hands every flat batch back to, each decoded as its own repetition asks, and run their filter fragments, and the
     /// reader is initialized. A filter is installed on whichever path can carry it — per batch by
     /// the batch matchers, per record otherwise — which is decided by the predicate's shape alone,
     /// never by what a file holds.
@@ -295,7 +295,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
             carriesLayers[i] = ColumnCursor.keepsDefinitionLevels(column) && flyweightFields.carriesLayers(i);
         }
         BatchCursor cursor = BatchCursor.open(read, BatchCursor.Reader.ROWS, fixedListFastPathEnabled, schema, layers,
-                projection, carriesLayers, filter, batchSize, budgetRows,
+                projection, carriesLayers, heldFlat, filter, batchSize, budgetRows,
                 drop, limit);
         // a build that fails once the read has started, its first batch's included, closes the read
         try {

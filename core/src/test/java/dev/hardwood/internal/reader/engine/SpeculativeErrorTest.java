@@ -46,7 +46,7 @@ class SpeculativeErrorTest {
     void anErrorReadAheadFailsTheReadAtOnce(int threads) throws Exception {
         LastRowGroupErrorFile file = new LastRowGroupErrorFile(InputFile.of(FILE));
         try (HardwoodContextImpl context = HardwoodContextImpl.create(threads)) {
-            BatchExchange exchange = BatchExchange.detachingFlat("__row__", 10);
+            BatchExchange exchange = BatchExchange.flat("__row__", 10);
             ReadEngine engine = start(ReadEngines.prepared(List.of(file), context, ROW, null, 0), exchange);
             engine.awaitQuiescent();
             assertThat(file.failed.getCount()).as("the last row group's request failed").isZero();
@@ -63,7 +63,7 @@ class SpeculativeErrorTest {
     void anErrorOfAFooterReadAheadFailsTheReadAtOnce(int threads) throws Exception {
         FooterErrorFile third = new FooterErrorFile(InputFile.of(FILE));
         try (HardwoodContextImpl context = HardwoodContextImpl.create(threads)) {
-            BatchExchange exchange = BatchExchange.detachingFlat("__row__", 10);
+            BatchExchange exchange = BatchExchange.flat("__row__", 10);
             ReadEngine engine = start(ReadEngines.prepared(
                     List.of(InputFile.of(FILE), InputFile.of(FILE), third), context, ROW, null, 0), exchange);
             engine.awaitQuiescent();

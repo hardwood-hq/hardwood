@@ -33,7 +33,7 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void stalledConsumerEmitsBatchWaitEventForItsColumn() throws Exception {
-        BatchExchange exchange = BatchExchange.detaching("price", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("price", FlatColumnBatch::new);
         AtomicReference<DecodedColumnBatch> polled = new AtomicReference<>();
         Thread consumer = Thread.ofPlatform().start(() -> {
             try {
@@ -69,7 +69,7 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void consumerServedWithoutWaitingEmitsNoEvent() throws Exception {
-        BatchExchange exchange = BatchExchange.detaching("price", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("price", FlatColumnBatch::new);
         FlatColumnBatch published = new FlatColumnBatch();
         exchange.tryPublish(published);
 
@@ -83,7 +83,7 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void drainedFinishedExchangeEmitsNoEvent() throws Exception {
-        BatchExchange exchange = BatchExchange.detaching("price", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("price", FlatColumnBatch::new);
         exchange.finish();
 
         assertThat(exchange.poll()).isNull();

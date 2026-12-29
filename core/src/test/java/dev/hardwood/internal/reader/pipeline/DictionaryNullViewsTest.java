@@ -177,11 +177,11 @@ class DictionaryNullViewsTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
             InputFile inputFile = InputFile.of(file);
             inputFile.open();
-            BatchExchange exchange = BatchExchange.detaching(schema.getColumn(0).name(), () -> {
+            BatchExchange exchange = BatchExchange.unpooled(schema.getColumn(0).name(), () -> {
                 FlatColumnBatch b = new FlatColumnBatch();
                 b.matches = new long[1];
                 return b;
-            }, batch -> ((FlatColumnBatch) batch).capacity, BATCH);
+            });
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             flat.add(null);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context, ColumnProjection.columns("s"),
@@ -207,7 +207,7 @@ class DictionaryNullViewsTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create()) {
             InputFile inputFile = InputFile.of(file);
             inputFile.open();
-            BatchExchange exchange = BatchExchange.detachingNested(column.name(), BATCH);
+            BatchExchange exchange = BatchExchange.nested(column.name());
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context,
                     ignored -> ReadProjection.of(decoded), null, 0);
             try (ReadEngine engine = prepared.start(List.of(layers), true, BATCH, BATCH, List.of(exchange), null)) {

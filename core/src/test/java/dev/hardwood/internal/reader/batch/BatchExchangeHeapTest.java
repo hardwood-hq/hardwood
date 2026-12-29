@@ -26,7 +26,7 @@ class BatchExchangeHeapTest {
     /// no room left for the end-of-stream sentinel.
     @Test
     void releasesAWaitingConsumerWhenTheFinishFindsNoRoomOnTheHeap() throws Exception {
-        BatchExchange exchange = BatchExchange.detachingFlat("c", 8);
+        BatchExchange exchange = BatchExchange.flat("c", 8);
 
         Outcome outcome = endWithTheHeapFull(exchange, exchange::finish);
 
@@ -39,7 +39,7 @@ class BatchExchangeHeapTest {
     /// no room on the heap raises nothing, and its consumer learns that the stream stopped.
     @Test
     void releasesAWaitingConsumerWhenTheStopFindsNoRoomOnTheHeap() throws Exception {
-        BatchExchange exchange = BatchExchange.detachingFlat("c", 8);
+        BatchExchange exchange = BatchExchange.flat("c", 8);
 
         Outcome outcome = endWithTheHeapFull(exchange, exchange::stop);
 

@@ -109,6 +109,9 @@ public final class FlatCell extends BatchCell<FlatColumnBatch> {
                     if (taken.values == null || taken.capacity < capacity) {
                         taken.values = form.allocate(capacity);
                         taken.capacity = capacity;
+                        if (taken.keepsChunks && taken.values instanceof BinaryBatchValues fresh) {
+                            fresh.keepChunks();
+                        }
                     }
                     if (taken.keepsDefinitionLevels
                             && (taken.definitionLevels == null || taken.definitionLevels.length < capacity)) {

@@ -113,7 +113,7 @@ public final class ReadEngine implements Closeable {
             filterOnly[c] = read.projection().isFilterOnly(c);
             String name = schemas[c].name();
             started.add(exchanges != null ? exchanges.get(c) : layers.get(c) != null
-                    ? BatchExchange.detachingNested(name, batchSize) : BatchExchange.detachingFlat(name, batchSize));
+                    ? BatchExchange.nested(name) : BatchExchange.flat(name, batchSize));
         }
         this.exchanges = List.copyOf(started);
         driver = new ReadDriver(context, readQueue, fetchAheadBytes(),

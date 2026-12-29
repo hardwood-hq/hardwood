@@ -39,9 +39,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// When close() arrives mid-file, each column's ready queue is at its limit, so its completed cells
 /// wait for the consumer to publish them, and the read decodes none of its pages past the
 /// read-ahead cap. The close has to end that read, and its wait for the jobs has to end as the
-/// last job finishes. The cases differ in where the read comes to rest: [ColumnReaders] uses the
-/// detaching `BatchExchange` mode, whose ready queue is limited in rows, and [RowReader] the
-/// recycling mode, whose ready queue is limited in batch holders; a flat column places its pages
+/// last job finishes. The cases differ in where the read comes to rest: [ColumnReaders] hands back
+/// only the batches no caller sees, and [RowReader] every batch it moves past; a flat column places its pages
 /// as they are planned, and a struct field's column places them once decoded and holds its pages
 /// not yet placed.
 class ReaderCloseMidReadTest {

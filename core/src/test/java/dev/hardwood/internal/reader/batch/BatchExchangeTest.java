@@ -16,6 +16,8 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import dev.hardwood.internal.reader.pipeline.FlatCell;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -31,12 +33,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// [dev.hardwood.ReaderEndOfStreamTest].
 class BatchExchangeTest {
 
-    /// Recycling mode bounds its ready queue in batches, so two published batches fill it and
-    /// `finish()` cannot offer its sentinel at all: the consumer reaches the end through the
-    /// `finished` flag.
+    /// Two batches fill the ready queue, and the sentinel still queues behind them.
     @Test
     void deliversEveryQueuedBatchBeforeTheEnd() throws Exception {
-        BatchExchange exchange = BatchExchange.recycling("c", FlatColumnBatch::new);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         DecodedColumnBatch first = exchange.newBatch();
         DecodedColumnBatch second = exchange.newBatch();
 
@@ -49,27 +49,12 @@ class BatchExchangeTest {
         assertThat(exchange.poll()).as("end of stream").isNull();
     }
 
-    /// The case above fills the queue to capacity, so `finish()` cannot offer its sentinel at
-    /// all and the consumer reaches the end through the `finished` flag. This is the other side:
-    /// room to spare, the sentinel queued behind the batch, and the batch still delivered first.
-    @Test
-    void queuesTheSentinelBehindABatchRatherThanAheadOfIt() throws Exception {
-        BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
-        DecodedColumnBatch only = new FlatColumnBatch();
-
-        assertThat(exchange.tryPublish(only)).isTrue();
-        exchange.finish();
-
-        assertThat(exchange.poll()).as("the batch").isSameAs(only);
-        assertThat(exchange.poll()).as("end of stream").isNull();
-    }
-
     /// A consumer that keeps asking past the end keeps being told the same thing. The sentinel
     /// is consumed by the poll that reports it, so every later poll has to reach the same
     /// conclusion from the stream's state instead.
     @Test
     void staysEndedOnceItHasEnded() throws Exception {
-        BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         exchange.finish();
 
         assertThat(exchange.poll()).as("first poll past the end").isNull();
@@ -77,51 +62,106 @@ class BatchExchangeTest {
         assertThat(exchange.poll()).as("third poll past the end").isNull();
     }
 
-    /// A column that publishes without waiting fills a returned holder when one is free, and a new
-    /// one from the factory otherwise.
+    /// A cell takes the holder returned last, then the one returned before it, and a new one from the
+    /// factory once none is left; the exchange allocates no holder before a cell asks for one.
     @Test
-    void handsOutAReturnedHolderBeforeANewOne() {
-        List<DecodedColumnBatch> created = new ArrayList<>();
-        BatchExchange exchange = BatchExchange.recycling("c", () -> {
-            DecodedColumnBatch batch = new FlatColumnBatch();
-            created.add(batch);
-            return batch;
-        });
-        DecodedColumnBatch returned = created.getFirst();
+    void handsOutTheHolderReturnedLastFirst() {
+        BatchExchange exchange = BatchExchange.flat("c", 8);
+        DecodedColumnBatch first = exchange.newBatch();
+        DecodedColumnBatch second = exchange.newBatch();
+        assertThat(second).isNotSameAs(first);
 
-        assertThat(exchange.newBatch()).isSameAs(returned);
-        assertThat(exchange.newBatch()).isSameAs(created.get(1));
-        assertThat(exchange.newBatch()).isSameAs(created.get(2));
-        DecodedColumnBatch fresh = exchange.newBatch();
+        exchange.recycle(first);
+        exchange.recycle(second);
 
-        assertThat(fresh).isSameAs(created.get(3));
-        exchange.recycle(returned);
-        assertThat(exchange.newBatch()).isSameAs(returned);
+        assertThat(exchange.newBatch()).isSameAs(second);
+        assertThat(exchange.newBatch()).isSameAs(first);
+        assertThat(exchange.newBatch()).isNotSameAs(first).isNotSameAs(second);
     }
 
-    /// An exchange recycling every holder keeps every holder returned, the ones read-ahead filled
-    /// past the initial three included, so that a read reuses them all.
+    /// A burst of short batches, as small row groups publish, leaves many small holders in the free
+    /// queue. Full batches that follow, one in flight at a time, grow only the holder they keep
+    /// taking; the others keep the rows they were allocated for.
     @Test
-    void keepsEveryReturnedHolder() {
-        BatchExchange exchange = BatchExchange.recyclingEveryHolder("c", FlatColumnBatch::new);
-        List<DecodedColumnBatch> filled = new ArrayList<>();
-        for (int i = 0; i < 10; i++) {
-            filled.add(exchange.newBatch());
+    void growsOnlyTheHoldersInUseAfterABurstOfShortBatches() throws Exception {
+        int capacity = 8192;
+        int shortRows = 128;
+        // many short holders in flight at once, as read-ahead over small row groups has
+        int burst = 128;
+        BatchExchange exchange = BatchExchange.flat("c", capacity);
+        List<FlatColumnBatch> inFlight = new ArrayList<>();
+        for (int i = 0; i < burst; i++) {
+            inFlight.add(fill(exchange, shortRows));
         }
-        for (DecodedColumnBatch batch : filled) {
+        for (FlatColumnBatch batch : inFlight) {
             exchange.recycle(batch);
         }
-
-        for (DecodedColumnBatch batch : filled) {
-            assertThat(exchange.newBatch()).isSameAs(batch);
+        for (int i = 0; i < 100; i++) {
+            assertThat(exchange.tryPublish(fill(exchange, capacity))).isTrue();
+            exchange.recycle(exchange.poll());
         }
+
+        List<Integer> kept = new ArrayList<>();
+        FlatColumnBatch taken;
+        while ((taken = (FlatColumnBatch) exchange.newBatch()).values != null) {
+            kept.add(taken.capacity);
+        }
+        assertThat(kept).hasSize(burst);
+        assertThat(kept.getFirst()).isEqualTo(capacity);
+        assertThat(kept.subList(1, burst)).containsOnly(shortRows);
     }
 
-    /// A flat batch returned to a detaching exchange is the next one a cell takes, without the bytes
-    /// of its last fill.
+    /// Fills a holder the exchange hands out with `rows` values, growing its arrays where they are
+    /// too small, as a flat cell does.
+    private static FlatColumnBatch fill(BatchExchange exchange, int rows) {
+        FlatColumnBatch batch = (FlatColumnBatch) exchange.newBatch();
+        if (batch.values == null || batch.capacity < rows) {
+            batch.values = new long[rows];
+            batch.capacity = rows;
+        }
+        batch.recordCount = rows;
+        return batch;
+    }
+
+    /// On an exchange whose binary batches keep their chunks, as a row read's do, a cell's fill takes
+    /// full chunks, and the next cell to fill the returned holder takes the same chunks rather than
+    /// new ones.
     @Test
-    void aDetachingExchangeHandsOutAReturnedFlatBatchWithoutItsBytes() {
-        BatchExchange exchange = BatchExchange.detachingFlat("c", 8);
+    void theNextFillOfAHolderThatKeepsItsChunksTakesTheSameChunks() {
+        BatchExchange exchange = BatchExchange.flat("c", 8, false, null, true);
+        FlatColumnBatch filled = new FlatCell("f.parquet", false, 8, 0).allocate(exchange, BatchValueForm.BINARY);
+        BinaryBatchValues values = (BinaryBatchValues) filled.values;
+        byte[] chunk = values.chunk(values.takeChunk());
+
+        exchange.recycle(filled);
+        FlatColumnBatch refilled = new FlatCell("f.parquet", false, 8, 8).allocate(exchange, BatchValueForm.BINARY);
+
+        assertThat(refilled).isSameAs(filled);
+        assertThat(refilled.values).isSameAs(values);
+        assertThat(values.chunk(values.takeChunk())).isSameAs(chunk);
+    }
+
+    /// On an exchange whose binary batches keep no chunks, as a column read's, the next cell to fill
+    /// a returned holder takes a new chunk.
+    @Test
+    void theNextFillOfAHolderThatKeepsNoChunksTakesANewChunk() {
+        BatchExchange exchange = BatchExchange.flat("c", 8);
+        FlatColumnBatch filled = new FlatCell("f.parquet", false, 8, 0).allocate(exchange, BatchValueForm.BINARY);
+        BinaryBatchValues values = (BinaryBatchValues) filled.values;
+        byte[] chunk = values.chunk(values.takeChunk());
+
+        exchange.recycle(filled);
+        FlatColumnBatch refilled = new FlatCell("f.parquet", false, 8, 8).allocate(exchange, BatchValueForm.BINARY);
+
+        assertThat(refilled).isSameAs(filled);
+        assertThat(values.chunk(values.takeChunk())).isNotSameAs(chunk);
+    }
+
+    /// A column read's flat batch returned to its exchange is the next one a cell takes, without the
+    /// bytes of its last fill.
+    @Test
+    void aColumnReadsReturnedFlatBatchIsHandedOutWithoutItsBytes() {
+        BatchExchange exchange = BatchExchange.flat("c", 8);
         FlatColumnBatch returned = (FlatColumnBatch) exchange.newBatch();
         BinaryBatchValues values = new BinaryBatchValues(8);
         values.addBuffer(new byte[16]);
@@ -134,11 +174,11 @@ class BatchExchangeTest {
         assertThat(exchange.newBatch()).isNotSameAs(returned);
     }
 
-    /// A recycling exchange's bounded ready queue refuses a batch without waiting when it is full,
-    /// and the consumer's next take runs the room listener, in recycling mode as in detaching mode.
+    /// The ready queue refuses a batch without waiting once it holds two, and the consumer's next
+    /// take runs the room listener.
     @Test
     void refusesAPublishToAFullQueueAndRunsTheRoomListenerOnTheNextTake() throws Exception {
-        BatchExchange exchange = BatchExchange.recycling("c", FlatColumnBatch::new);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         List<String> events = new ArrayList<>();
         exchange.setRoomListener(() -> events.add("room"));
         DecodedColumnBatch first = new FlatColumnBatch();
@@ -155,7 +195,7 @@ class BatchExchangeTest {
     /// that reason, which puts the sentinel in the queue ahead of the throw.
     @Test
     void raisesAnErrorThroughTheEndOfStreamPath() {
-        BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         exchange.signalError(new IllegalStateException("decode failed"));
 
         assertThat(exchange.isFinished()).as("an error ends the stream").isTrue();
@@ -169,7 +209,7 @@ class BatchExchangeTest {
     /// column both fail. The first one ended the stream, so it is the one the consumer sees.
     @Test
     void reportsTheFirstOfSeveralErrors() {
-        BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         IllegalStateException first = new IllegalStateException("page 3 is corrupt");
         OutOfMemoryError second = new OutOfMemoryError("Java heap space");
         exchange.signalError(first);
@@ -187,7 +227,7 @@ class BatchExchangeTest {
     /// The same throwable signalled twice is raised once, and is not suppressed onto itself.
     @Test
     void reportsARepeatedErrorOnce() {
-        BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         IllegalStateException error = new IllegalStateException("page 3 is corrupt");
         exchange.signalError(error);
         exchange.signalError(error);
@@ -204,7 +244,7 @@ class BatchExchangeTest {
     @RepeatedTest(20)
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void releasesAWaitingConsumerWhenTheReadStops() throws Exception {
-        BatchExchange exchange = BatchExchange.recycling("c", FlatColumnBatch::new);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         AtomicReference<Object> polled = new AtomicReference<>(new FlatColumnBatch());
         Thread consumer = Thread.ofPlatform().start(() -> {
             try {
@@ -228,7 +268,7 @@ class BatchExchangeTest {
     /// A read abandoned with a failure raises that failure ahead of a batch already queued.
     @Test
     void anAbandonedReadRaisesItsFailureAheadOfAQueuedBatch() {
-        BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         assertThat(exchange.tryPublish(new FlatColumnBatch())).isTrue();
         OutOfMemoryError failure = new OutOfMemoryError("decode");
 
@@ -241,7 +281,7 @@ class BatchExchangeTest {
     /// `OutOfMemoryError` is not hidden behind the failure before it.
     @Test
     void anAbandonAfterAFailureRaisesWhatTheReadWasAbandonedWith() {
-        BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         exchange.signalError(new IllegalStateException("decode failed"));
         OutOfMemoryError failure = new OutOfMemoryError("report");
 
@@ -255,7 +295,7 @@ class BatchExchangeTest {
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aConsumerWaitingWhenTheReadIsAbandonedRaisesItsFailure() throws Exception {
-        BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         AtomicReference<Throwable> raised = new AtomicReference<>();
         Thread consumer = Thread.ofPlatform().start(() -> {
             try {
@@ -281,7 +321,7 @@ class BatchExchangeTest {
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aWaitingConsumerRaisesTheFailureOfAReadItsCheckFindsStalled() {
-        BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         exchange.setProgressCheck(waiting -> {
             if (waiting.getAsBoolean()) {
                 exchange.abandon(new IllegalStateException("stalled"));
@@ -297,7 +337,7 @@ class BatchExchangeTest {
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aWaitingConsumerWhoseCheckFindsProgressWaitsOn() throws Exception {
-        BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
+        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
         int[] checks = { 0 };
         FlatColumnBatch published = new FlatColumnBatch();
         exchange.setProgressCheck(waiting -> {
