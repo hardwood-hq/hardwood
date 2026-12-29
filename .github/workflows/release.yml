@@ -62,6 +62,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       # The wrapper downloads Maven and checks it against the SHA-256 pinned in
       # .mvn/wrapper/maven-wrapper.properties; the download fails now and then, so it is
@@ -107,6 +108,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Download Maven'
         shell: bash
@@ -148,6 +150,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Download the staged artifacts'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 — https://github.com/actions/download-artifact/releases/tag/v8.0.2
@@ -199,6 +202,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       # The wrapper downloads Maven and checks it against the SHA-256 pinned in
       # .mvn/wrapper/maven-wrapper.properties; the download fails now and then, so it is
@@ -246,6 +250,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Download the resolved release'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 — https://github.com/actions/download-artifact/releases/tag/v8.0.2

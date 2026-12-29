@@ -76,6 +76,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Restore Maven distribution'
         # The distribution `./mvnw` unpacks depends only on the wrapper properties, so it is
@@ -162,6 +163,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Restore Maven distribution'
         # The distribution `./mvnw` unpacks depends only on the wrapper properties, so it is
@@ -274,6 +276,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Restore Maven distribution'
         # The distribution `./mvnw` unpacks depends only on the wrapper properties, so it is
@@ -363,6 +366,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Run integration tests (Java 21)'
         # Java 21 decompresses GZIP with the JDK's Inflater, so libdeflate being
@@ -499,6 +503,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          verify-signature: true
 
       - name: 'Restore Maven distribution'
         if: steps.changes.outputs.run == 'true'
