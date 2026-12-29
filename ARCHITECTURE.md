@@ -132,6 +132,8 @@ Each read, a `ReadEngine`, is built from parts that each own their state, under 
 | `tools/build-timeline` | Records a build and draws when its modules, goals and test classes ran ([README](tools/build-timeline/README.md)) |
 | `tools/predicate-audit` | Audit of the predicate literal rule against an oracle, parquet-java and DuckDB (enable with `-Ppredicate-audit`) |
 
+[tools/README.md](tools/README.md) lists all tools, including the scripts that are not modules.
+
 ## Read Path Packages
 
 The read path in `core` is split into packages by responsibility. Each package depends only on the packages above it in this table. `InternalPackageLayersTest` checks this order, and that of the other packages below `dev.hardwood.internal`. `HardwoodContextImpl` (`dev.hardwood.internal`) sits beside the table: every layer is handed it, and it refers to parts of several.
