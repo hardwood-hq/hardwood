@@ -6,6 +6,7 @@
 #
 #  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
 #
+
 """Renders the project's history as self-contained HTML pages with an inline SVG chart.
 
     python3 tools/project_charts.py issues issues.html   issues logged vs closed (needs an authenticated gh)
