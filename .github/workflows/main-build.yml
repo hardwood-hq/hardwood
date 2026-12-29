@@ -109,6 +109,12 @@ jobs:
           name: recording-build-core
           path: tools/build-timeline/target/recordings/timeline-build-core/
 
+      - name: 'Check the license headers of the whole tree'
+        # The check belongs to the root module. It is not built with the modules above: they
+        # are its children, so a wrong header would keep all of them from being built.
+        if: ${{ !cancelled() }}
+        run: ./mvnw -ntp -B -N verify
+
   build-modules:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
