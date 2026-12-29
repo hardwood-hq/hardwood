@@ -43,13 +43,11 @@ final class PagePlanner {
     private final ColumnContext columns;
     /// per decoded column, whether only the filter reads it
     private final boolean[] filterOnly;
-    private final RowGroupPruning pruning;
     private final int maxSpan = CoalescingPolicy.maxSpanBytes();
 
-    PagePlanner(ColumnContext columns, boolean[] filterOnly, RowGroupPruning pruning) {
+    PagePlanner(ColumnContext columns, boolean[] filterOnly) {
         this.columns = columns;
         this.filterOnly = filterOnly;
-        this.pruning = pruning;
     }
 
     /// Whether only the filter reads `column`.
@@ -83,7 +81,7 @@ final class PagePlanner {
     /// where a column with repetition without an OffsetIndex could not take a page mask.
     private RowRanges matching(Unit.AwaitingIndex p, UnitPageIndex indexes) {
         UnitListing u = p.listing();
-        if (!pruning.pageFiltering(u)) {
+        if (!RowGroupPruning.undecided(u)) {
             return RowRanges.ALL;
         }
         RowRanges matching = PageFilterEvaluator.computeMatchingRows(u.columnOrdinals().filter(), u.metaData(),
