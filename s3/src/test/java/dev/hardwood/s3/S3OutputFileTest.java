@@ -25,7 +25,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -300,6 +302,40 @@ class S3OutputFileTest {
             assertThat(Thread.interrupted()).isTrue();
         }
 
+        assertThat(aborted).isTrue();
+    }
+
+    /// The interrupt arrives while the discard waits for part 2, which is held back. It
+    /// cancels that upload, and does not keep the abort from being sent.
+    @Test
+    void anInterruptDuringADiscardStillAbortsTheUpload() throws Exception {
+        partTwoRelease = new CountDownLatch(1);
+        S3OutputFile out = output();
+        out.create();
+        out.write(ByteBuffer.wrap(payload(2 * PART_SIZE)));
+
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interruptedAfter = new AtomicBoolean();
+        Thread discarding = Thread.ofVirtual().start(() -> {
+            try {
+                out.discard();
+            }
+            catch (Throwable t) {
+                failure.set(t);
+            }
+            interruptedAfter.set(Thread.currentThread().isInterrupted());
+        });
+        while (discarding.getState() != Thread.State.WAITING && discarding.getState() != Thread.State.TIMED_WAITING) {
+            assertThat(discarding.isAlive()).isTrue();
+            Thread.sleep(1);
+        }
+        discarding.interrupt();
+        boolean ended = discarding.join(Duration.ofSeconds(5));
+        partTwoRelease.countDown();
+
+        assertThat(failure.get()).isNull();
+        assertThat(ended).isTrue();
+        assertThat(interruptedAfter).isTrue();
         assertThat(aborted).isTrue();
     }
 

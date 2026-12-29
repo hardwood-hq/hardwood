@@ -113,14 +113,17 @@ public final class S3OutputFile extends AbstractOutputFile {
     /// Waits for the part uploads in flight to end and aborts the multipart upload, if one was
     /// started.
     ///
-    /// The wait and the abort run with the thread's interrupt status cleared, and the status
-    /// restored afterwards, so that an interrupted writer still releases its parts.
+    /// An interrupt, before or during the wait, cancels the uploads. The abort runs with the
+    /// thread's interrupt status cleared, and the status restored afterwards, so that an
+    /// interrupted writer still releases its parts.
     @Override
     protected void doDiscard() throws IOException {
+        // S3 keeps a part whose upload completes after the abort, so the uploads end first.
+        finish();
+        // Cleared only now: the wait cancels the uploads on an interrupt and leaves the status set,
+        // with which the abort would fail before it is sent.
         boolean interrupted = Thread.interrupted();
         try {
-            // S3 keeps a part whose upload completes after the abort, so the uploads end first.
-            finish();
             if (uploadId != null) {
                 String abandoned = uploadId;
                 uploadId = null;
