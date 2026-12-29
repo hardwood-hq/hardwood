@@ -89,7 +89,7 @@ For the latest release and the latest early-access build (`gh release download <
 Read from the container:
 
 - Private vulnerability reporting enabled; `SECURITY.md` current.
-- Rulesets: `gh api repos/hardwood-hq/hardwood/rules/branches/main --jq '[.[].type]'`. Present today: `deletion`, `non_fast_forward`, `required_linear_history`, and the `v*` tag ruleset. OSPS Baseline (AC-03.01, QA-03.01) and Scorecard *Branch-Protection* also ask for a `pull_request` rule (0 approvals works for a single maintainer) and `required_status_checks` on the PR build; the release job pushes to `main` directly, so these need a bypass for it. Report their absence as a decision for the maintainer.
+- Rulesets: `gh api repos/hardwood-hq/hardwood/rules/branches/main --jq '[.[].type]'`. Expected: `deletion`, `non_fast_forward`, `required_linear_history` and `pull_request` (0 approvals, for a single maintainer), with no bypass actors (`gh api repos/hardwood-hq/hardwood/rulesets/11846903 --jq .bypass_actors`), and the `v*` tag ruleset. No release script or workflow pushes to `main`, so none needs a bypass.
 - `release` environment: `gh api repos/hardwood-hq/hardwood/environments/release --jq '{can_admins_bypass, rules: [.protection_rules[] | {type, reviewers: [.reviewers[]?.reviewer | .login // .slug]}]}'` shows `can_admins_bypass: false` and a `required_reviewers` rule that names only maintainers; `gh api repos/hardwood-hq/hardwood/environments/release/deployment-branch-policies` lists only the tag pattern `v*`.
 
 The user checks in the UI:
@@ -99,7 +99,7 @@ The user checks in the UI:
 - Actions: the allowed-actions policy requires SHA pinning; default workflow permissions read-only; "Allow GitHub Actions to create and approve pull requests" off.
 - Organisation: 2FA required; secret scanning with push protection on.
 - The dev container's token: no access to **Workflows**, **Deployments** and **Administration**, read-only access to **Actions**.
-- Secrets: each PAT (`DOCS_DISPATCH_TOKEN`, `SKILLS_DISPATCH_TOKEN`) fine-grained, scoped to its one target repository, with an expiry date (report it); the release secrets (GPG key, Central token) are environment secrets of the `release` environment, whose deployment rule admits only `v*` tags; a tag ruleset limits creating `v*` tags to maintainers (`gh api repos/hardwood-hq/hardwood/rulesets`); no repository-level `JRELEASER_*` secret remains (`gh secret list`); in `release.yml` only `stage` (signing key and Central token) and `resolve` (Central token only) reference them; `stage` runs no `./mvnw` and checks the JReleaser JAR against its pinned SHA-256, and `resolve` runs Maven only through `tools/release/smoke-test/resolve.sh`; report when that JReleaser version is behind the latest release (#1631).
+- Secrets: `DOCS_DISPATCH_TOKEN` and `SKILLS_DISPATCH_TOKEN` hold the same fine-grained PAT, scoped to the two target repositories (`hardwood-hq.github.io`, `hardwood-skills`), with an expiry date (report it; a renewal updates both secrets); the release secrets (GPG key, Central token) are environment secrets of the `release` environment, whose deployment rule admits only `v*` tags; a tag ruleset limits creating `v*` tags to maintainers (`gh api repos/hardwood-hq/hardwood/rulesets`); no repository-level `JRELEASER_*` secret remains (`gh secret list`); in `release.yml` only `stage` (signing key and Central token) and `resolve` (Central token only) reference them; `stage` runs no `./mvnw` and checks the JReleaser JAR against its pinned SHA-256, and `resolve` runs Maven only through `tools/release/smoke-test/resolve.sh`; report when that JReleaser version is behind the latest release (#1631).
 
 ### 8. Dev container
 
@@ -123,8 +123,9 @@ Recorded decisions that differ from the guidance above; report one only if its r
 - No SBOM is published.
 - `SECURITY.md` names no response time.
 - No second reviewer: a single maintainer.
+- `main` has no `required_status_checks` rule (OSPS Baseline QA-03.01, Scorecard *Branch-Protection*), so that documentation pull requests can be merged without waiting for CI.
 - The CLI attestations reach SLSA Build L2; L3 would need the attestation in a shared reusable workflow.
-- Immutable releases are off: `cli-early-access.yml` deletes and recreates the rolling `1.0-early-access` release.
+- Immutable releases are off: `cli-early-access.yml` deletes and recreates the rolling `1.0-early-access` release (#2397).
 
 ## Traps
 
