@@ -15,9 +15,9 @@ The checklist follows the OpenSSF Scorecard checks, GitHub's secure-use referenc
 
 | Readable with the container's token | Not readable (HTTP 403): the user checks in the UI |
 |---|---|
-| Private vulnerability reporting (`repos/{repo}/private-vulnerability-reporting`), rulesets (`repos/{repo}/rules/branches/main`, `repos/{repo}/rulesets`), GitHub advisories (`/advisories`), workflow runs and logs, releases | Dependabot alerts, code scanning, branch protection, Actions settings, immutable releases, organisation settings (2FA, secret scanning), repository secrets |
+| Private vulnerability reporting (`repos/{repo}/private-vulnerability-reporting`), rulesets (`repos/{repo}/rules/branches/main`, `repos/{repo}/rulesets`), GitHub advisories (`/advisories`), the `release` environment (`repos/{repo}/environments/release`), workflow runs and logs, releases | Dependabot alerts, code scanning, branch protection, Actions settings, immutable releases, organisation settings (2FA, secret scanning), repository secrets |
 
-The token also cannot push changes under `.github/workflows/` (no `workflow` scope): prepare the commit and give the user the push command.
+The token also cannot push changes under `.github/workflows/`: prepare the commit and give the user the push command. This is deliberate (see **Tokens** in `RELEASING.md`); if such a push succeeds, report it as a gap.
 
 ## Areas
 
@@ -86,6 +86,7 @@ Read from the container:
 
 - Private vulnerability reporting enabled; `SECURITY.md` current.
 - Rulesets: `gh api repos/hardwood-hq/hardwood/rules/branches/main --jq '[.[].type]'`. Present today: `deletion`, `non_fast_forward`, `required_linear_history`, and the `v*` tag ruleset. OSPS Baseline (AC-03.01, QA-03.01) and Scorecard *Branch-Protection* also ask for a `pull_request` rule (0 approvals works for a single maintainer) and `required_status_checks` on the PR build; the release job pushes to `main` directly, so these need a bypass for it. Report their absence as a decision for the maintainer.
+- `release` environment: `gh api repos/hardwood-hq/hardwood/environments/release --jq '{can_admins_bypass, rules: [.protection_rules[] | {type, reviewers: [.reviewers[]?.reviewer | .login // .slug]}]}'` shows `can_admins_bypass: false` and a `required_reviewers` rule that names only maintainers; `gh api repos/hardwood-hq/hardwood/environments/release/deployment-branch-policies` lists only the tag pattern `v*`.
 
 The user checks in the UI:
 
@@ -93,6 +94,7 @@ The user checks in the UI:
 - CodeQL default setup on.
 - Actions: the allowed-actions policy requires SHA pinning; default workflow permissions read-only; "Allow GitHub Actions to create and approve pull requests" off.
 - Organisation: 2FA required; secret scanning with push protection on.
+- The dev container's token: no access to **Workflows**, **Deployments** and **Administration**.
 - Secrets: each PAT (`DOCS_DISPATCH_TOKEN`, `SKILLS_DISPATCH_TOKEN`) fine-grained, scoped to its one target repository, with an expiry date (report it); the release secrets (GPG key, Central token) are environment secrets of the `release` environment, whose deployment rule admits only `v*` tags; a tag ruleset limits creating `v*` tags to maintainers (`gh api repos/hardwood-hq/hardwood/rulesets`); no repository-level `JRELEASER_*` secret remains (`gh secret list`); in `release.yml` only `stage` (signing key and Central token) and `resolve` (Central token only) reference them; `stage` runs no `./mvnw` and checks the JReleaser JAR against its pinned SHA-256, and `resolve` runs Maven only through `tools/release/smoke-test/resolve.sh`; report when that JReleaser version is behind the latest release (#1631).
 
 ### 8. Dev container
@@ -100,7 +102,7 @@ The user checks in the UI:
 The dev container runs agent sessions that hold a GitHub token.
 
 - Hand-pinned tools in the `Dockerfile` (`*_VERSION` build args) are current; Dependabot only updates its `FROM` line.
-- `HARDWOOD_CLI_VERSION` is the latest GitHub release (`gh release view -R hardwood-hq/hardwood --json tagName`); if it is behind and no open pull request against `main` carries the update, step 5 of `RELEASING.md` was skipped: run `tools/release/update-dev-container.sh <VERSION>` with `--branch` naming a branch that has an open pull request against `main`.
+- `HARDWOOD_CLI_VERSION` is the latest GitHub release (`gh release view -R hardwood-hq/hardwood --json tagName`); if it is behind and no open pull request against `main` carries the update, step 6 of `RELEASING.md` was skipped: run `tools/release/update-dev-container.sh <VERSION>` with `--branch` naming a branch that has an open pull request against `main`.
 - Every download is verified: a checksum per architecture (as for actionlint) or a package manager. Flag piped installers (`curl … | bash`) and downloads without a checksum.
 - It runs as root (no `USER`); the compose file grants no extra privileges, mounts no Docker socket and nothing from the host beyond the repository. Report a change to any of these.
 
