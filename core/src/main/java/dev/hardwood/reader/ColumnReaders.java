@@ -160,6 +160,10 @@ public class ColumnReaders implements Closeable {
     /// happen — the guard exists to detect future regressions in the decode pipeline,
     /// not to be triggered in production.
     ///
+    /// Once a call has thrown, the group cannot go on: no batch is available, and every later call
+    /// throws the same exception again, or an [IllegalStateException] after an
+    /// [java.io.InterruptedIOException].
+    ///
     /// @return true if a new aligned batch is available across all readers, false if exhausted
     /// @throws IOException if the bytes could not be read
     /// @throws java.io.InterruptedIOException if the calling thread is interrupted while it waits
@@ -172,13 +176,18 @@ public class ColumnReaders implements Closeable {
     ///         all, or whose schema cannot be reconciled with the first file's
     /// @throws IllegalStateException if the readers report mismatched record counts, the
     ///         group was closed, on this thread or on another while it read, or an earlier call
-    ///         failed and left the read unable to go on
+    ///         was interrupted
     public boolean nextBatch() throws IOException {
-        boolean advanced = cursor.advance();
         for (ColumnReader reader : readers) {
-            reader.adoptCurrentBatch();
+            reader.dropBatch();
         }
-        return advanced;
+        if (!cursor.advance()) {
+            return false;
+        }
+        for (ColumnReader reader : readers) {
+            reader.takeUpBatch();
+        }
+        return true;
     }
 
     /// Number of records in the group's current batch.

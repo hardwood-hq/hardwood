@@ -7,14 +7,19 @@
  */
 package dev.hardwood;
 
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.reader.RowReader;
+import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ParquetFileWriter;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// A row read takes a list's or map's structure from one of the columns below it and its
@@ -56,5 +61,40 @@ class MalformedSiblingColumnsTest {
                     .hasMessage("[map_siblings_disagree.parquet] Columns 'm.key_value.key' and"
                             + " 'm.key_value.value' disagree on the structure of 'm'");
         }
+    }
+
+    /// A `hasNext()` called again after the failure raises it again, rather than go on with the
+    /// rows of the next file.
+    @Test
+    void aRefusedBatchIsNotPassedOver() throws Exception {
+        InputFile refused = InputFile.of(Path.of("src/test/resources/list_siblings_disagree.parquet"));
+        InputFile valid = oneRowFile(refused);
+        try (ParquetFileReader files = ParquetFileReader.openAll(List.of(valid, refused, valid));
+             RowReader rows = files.rowReader()) {
+            assertThat(rows.hasNext()).isTrue();
+            rows.next();
+            for (int call = 0; call < 2; call++) {
+                assertThatThrownBy(rows::hasNext)
+                        .isExactlyInstanceOf(ParquetReadException.class)
+                        .hasMessage("[list_siblings_disagree.parquet] Columns 'pairs.list.element.x' and"
+                                + " 'pairs.list.element.y' disagree on the structure of 'pairs'");
+            }
+        }
+    }
+
+    /// A file of `like`'s schema whose one row holds one pair.
+    private static InputFile oneRowFile(InputFile like) throws Exception {
+        FileSchema schema;
+        try (ParquetFileReader file = ParquetFileReader.open(like)) {
+            schema = file.getFileSchema();
+        }
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
+            writer.rowWriter().writeRow(row -> row.setList("pairs", pairs -> pairs.addStruct(pair -> {
+                pair.setInt("x", 1);
+                pair.setInt("y", 2);
+            })));
+        }
+        return InputFile.of(ByteBuffer.wrap(InMemoryFiles.toByteArray(out)));
     }
 }

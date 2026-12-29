@@ -51,6 +51,7 @@ Highlights of this release:
 - A multi-file read fails with a `SchemaIncompatibleException` where a column's enclosing groups differ in which of them is optional or repeated, instead of returning wrong nulls and lists for the later file ([#2279](https://github.com/hardwood-hq/hardwood/issues/2279))
 - A shredded Variant decimal stored as `FIXED_LEN_BYTE_ARRAY` with more digits than its precision allows reads as stored, where it returned a wrong value ([#2276](https://github.com/hardwood-hq/hardwood/issues/2276))
 - A partially shredded Variant object whose unshredded fields are not stored in name order reads instead of failing, and a shredded Variant of more than 1 GiB no longer hangs the read ([#2276](https://github.com/hardwood-hq/hardwood/issues/2276))
+- Once `hasNext()` or `nextBatch()` has failed, calling it again always fails the same way, where a `RowReader` could skip the rows of an invalid file, and column readers have no batch, where they still returned the last one ([#2281](https://github.com/hardwood-hq/hardwood/issues/2281))
 
 ## 1.1
 

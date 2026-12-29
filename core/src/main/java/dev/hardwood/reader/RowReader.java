@@ -45,6 +45,10 @@ public interface RowReader extends StructAccessor, Closeable {
     /// Reaches the file when the current batch runs out, so it can fail the way
     /// any read can.
     ///
+    /// Once a call has thrown, the reader cannot go on: it has no current row, and every later call
+    /// throws the same exception again, or an [IllegalStateException] after an
+    /// [java.io.InterruptedIOException].
+    ///
     /// @return true if there are more rows available
     /// @throws IOException if the bytes could not be read
     /// @throws java.io.InterruptedIOException if the calling thread is interrupted while it waits
@@ -57,7 +61,7 @@ public interface RowReader extends StructAccessor, Closeable {
     ///         all, or whose schema cannot be reconciled with the first file's
     /// @throws IllegalStateException if the reader was closed by the time the call loads the
     ///         next batch, on this thread before it or on another while it waited, or an earlier
-    ///         call failed and left the read unable to go on
+    ///         call was interrupted
     boolean hasNext() throws IOException;
 
     /// Advance to the next row. Must be called before accessing row data.
