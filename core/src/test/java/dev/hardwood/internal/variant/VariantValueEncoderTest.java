@@ -11,6 +11,7 @@ import java.math.BigInteger;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.Arrays;
 import java.util.UUID;
 import java.util.function.ToIntFunction;
 
@@ -233,6 +234,16 @@ class VariantValueEncoderTest {
         assertThat(layout.numElements()).isEqualTo(2);
         assertThat(VariantValueDecoder.objectFieldId(bytes, layout, 0)).isEqualTo(0);
         assertThat(VariantValueDecoder.objectFieldId(bytes, layout, 1)).isEqualTo(1);
+    }
+
+    /// 2,100 elements of 1 MiB, all the same array, take more than an `int` counts.
+    @Test
+    void arraySizeCountsPast2GiB() {
+        byte[][] elements = new byte[2_100][];
+        Arrays.fill(elements, new byte[1 << 20]);
+
+        // Header, 4-byte count, 2,101 offsets of 4 bytes, payload
+        assertThat(VariantValueEncoder.arraySize(elements)).isEqualTo(1 + 4 + 2_101 * 4 + 2_100L * (1 << 20));
     }
 
     /// Emit via `writer` into a fresh 256-byte scratch, trim to the actual

@@ -31,6 +31,8 @@ Highlights of this release:
 - Reading from S3 or over HTTP fails when a server answers a range request with HTTP 206 but no valid `Content-Range` header, which HTTP requires ([#2315](https://github.com/hardwood-hq/hardwood/issues/2315))
 - `InputFile.identity()` of an S3 object or a file read over HTTP is empty when the server's `ETag` is not a quoted entity tag, such as `*` ([#2278](https://github.com/hardwood-hq/hardwood/issues/2278))
 - A local `InputFile` throws `IllegalStateException` when it is used after `close()` without being opened again, where one of up to 2 GB still served reads, and opening it again reads the file's current content ([#1939](https://github.com/hardwood-hq/hardwood/issues/1939))
+- A shredded Variant decimal stored as `FIXED_LEN_BYTE_ARRAY` has the type `DECIMAL16` whatever its precision, where one of up to 18 digits had `DECIMAL4` or `DECIMAL8` ([#2276](https://github.com/hardwood-hq/hardwood/issues/2276))
+- Reading a shredded Variant whose `typed_value` is a `DECIMAL` of more than 38 digits, which Variant does not allow, fails when the reader is built ([#2276](https://github.com/hardwood-hq/hardwood/issues/2276))
 
 **Bug fixes:**
 
@@ -47,6 +49,8 @@ Highlights of this release:
 - A list or map column with an empty data page between two pages of one record reads instead of failing with `first repetition level of page 2 must be 0` ([#2295](https://github.com/hardwood-hq/hardwood/issues/2295))
 - An `OutputFile` used without a `ParquetFileWriter` is discarded when a `write` fails; closing it could publish a truncated file or S3 object, and repeating the `write` could duplicate bytes ([#2273](https://github.com/hardwood-hq/hardwood/issues/2273))
 - A multi-file read fails with a `SchemaIncompatibleException` where a column's enclosing groups differ in which of them is optional or repeated, instead of returning wrong nulls and lists for the later file ([#2279](https://github.com/hardwood-hq/hardwood/issues/2279))
+- A shredded Variant decimal stored as `FIXED_LEN_BYTE_ARRAY` with more digits than its precision allows reads as stored, where it returned a wrong value ([#2276](https://github.com/hardwood-hq/hardwood/issues/2276))
+- A partially shredded Variant object whose unshredded fields are not stored in name order reads instead of failing, and a shredded Variant of more than 1 GiB no longer hangs the read ([#2276](https://github.com/hardwood-hq/hardwood/issues/2276))
 
 ## 1.1
 

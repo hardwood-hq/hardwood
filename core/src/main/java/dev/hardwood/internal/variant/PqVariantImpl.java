@@ -187,16 +187,18 @@ public final class PqVariantImpl implements PqVariant {
 
     @Override
     public PqVariantObject asObject() {
-        if (VariantBinary.basicType(valueBuf[valueOffset]) != VariantBinary.BASIC_TYPE_OBJECT) {
-            throw VariantErrors.expected(VariantType.OBJECT, type());
+        VariantType type = type();
+        if (type != VariantType.OBJECT) {
+            throw VariantErrors.expected(VariantType.OBJECT, type);
         }
         return new PqVariantObjectImpl(metadata, valueBuf, valueOffset, depth);
     }
 
     @Override
     public PqVariantArray asArray() {
-        if (VariantBinary.basicType(valueBuf[valueOffset]) != VariantBinary.BASIC_TYPE_ARRAY) {
-            throw VariantErrors.expected(VariantType.ARRAY, type());
+        VariantType type = type();
+        if (type != VariantType.ARRAY) {
+            throw VariantErrors.expected(VariantType.ARRAY, type);
         }
         return new PqVariantArrayImpl(metadata, valueBuf, valueOffset, depth);
     }

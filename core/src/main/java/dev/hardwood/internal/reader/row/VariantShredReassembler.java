@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.UUID;
 
 import dev.hardwood.internal.conversion.LogicalTypeConverter;
+import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.variant.ShredLevel;
 import dev.hardwood.internal.variant.ShredLevel.Typed;
@@ -123,9 +124,7 @@ public final class VariantShredReassembler {
             case DOUBLE -> pos = VariantValueEncoder.writeDouble(scratch, pos, ((double[]) arr)[idx]);
             case DECIMAL4 -> pos = VariantValueEncoder.writeDecimal4(scratch, pos, ((int[]) arr)[idx], scale(typed));
             case DECIMAL8 -> pos = VariantValueEncoder.writeDecimal8(scratch, pos, ((long[]) arr)[idx], scale(typed));
-            case DECIMAL_BYTE_ARRAY -> encodeDecimal16((BinaryBatchValues) arr, idx, scale(typed));
-            case DECIMAL_FIXED_LEN_BYTE_ARRAY -> encodeFixedLenDecimal((BinaryBatchValues) arr, idx,
-                    (LogicalType.DecimalType) typed.logicalType());
+            case DECIMAL16 -> encodeDecimal16((BinaryBatchValues) arr, idx, scale(typed));
             case DATE -> pos = VariantValueEncoder.writeDate(scratch, pos, ((int[]) arr)[idx]);
             case TIME_MICROS -> pos = VariantValueEncoder.writeTimeMicros(scratch, pos, ((long[]) arr)[idx]);
             case TIMESTAMP_MICROS -> pos = VariantValueEncoder.writeTimestampMicros(scratch, pos,
@@ -153,12 +152,12 @@ public final class VariantShredReassembler {
     }
 
     private void encodeBinary(byte[] raw) {
-        ensureCapacity(raw.length + 8);
+        ensureCapacity(raw.length + 8L);
         pos = VariantValueEncoder.writeBinary(scratch, pos, raw);
     }
 
     private void encodeString(byte[] raw) {
-        ensureCapacity(raw.length + 8);
+        ensureCapacity(raw.length + 8L);
         pos = VariantValueEncoder.writeString(scratch, pos, raw);
     }
 
@@ -175,29 +174,7 @@ public final class VariantShredReassembler {
                 : VariantValueEncoder.writeDecimal16(scratch, pos, buffer, start, length, scale);
     }
 
-    /// Value `idx`'s `FIXED_LEN_BYTE_ARRAY` `DECIMAL` payload in the narrowest Variant decimal its
-    /// precision allows, read where it sits. A 4- or 8-byte decimal takes the payload's low 32 or
-    /// 64 bits, which hold the whole value for a precision that fits them.
-    private void encodeFixedLenDecimal(BinaryBatchValues values, int idx, LogicalType.DecimalType d) {
-        int width = pickDecimalWidth(d.precision());
-        if (width == 16) {
-            encodeDecimal16(values, idx, d.scale());
-            return;
-        }
-        ensureCapacity(DECIMAL8_SIZE);
-        byte[] buffer = values.buffer(idx);
-        int start = values.start(idx);
-        int length = values.end(idx) - start;
-        long low = length > Long.BYTES
-                ? LogicalTypeConverter.unscaledLong(buffer, start + length - Long.BYTES, Long.BYTES)
-                : LogicalTypeConverter.unscaledLong(buffer, start, length);
-        pos = width == 4
-                ? VariantValueEncoder.writeDecimal4(scratch, pos, (int) low, d.scale())
-                : VariantValueEncoder.writeDecimal8(scratch, pos, low, d.scale());
-    }
-
-    /// The bytes a Variant decimal of 8 and of 16 bytes takes: header, scale and value.
-    private static final int DECIMAL8_SIZE = 2 + 8;
+    /// The bytes a Variant decimal of 16 bytes takes: header, scale and value.
     private static final int DECIMAL16_SIZE = 2 + 16;
 
     private void encodeUuid(byte[] raw) {
@@ -205,16 +182,6 @@ public final class VariantShredReassembler {
         long msb = bytesToLongBE(raw, 0);
         long lsb = bytesToLongBE(raw, 8);
         pos = VariantValueEncoder.writeUuid(scratch, pos, new UUID(msb, lsb));
-    }
-
-    private static int pickDecimalWidth(int precision) {
-        if (precision <= 9) {
-            return 4;
-        }
-        if (precision <= 18) {
-            return 8;
-        }
-        return 16;
     }
 
     // ==================== Object shredding ====================
@@ -278,47 +245,21 @@ public final class VariantShredReassembler {
 
     /// Decode the partial-unshredded object bytes in `raw`, appending each
     /// (name, valueBytes) pair into `names` / `values` starting at `count`.
-    /// The spec requires these names to be disjoint from the shredded set
-    /// (`names[0..count)`); a collision is a malformed file that would yield a
-    /// Variant object with duplicate field ids, so we reject it via
-    /// [#rejectFieldCollision] rather than append blindly. Field ids index into
-    /// the top-level metadata dictionary (same for all nesting depths within a
-    /// variant), resolved via `currentMetadata`. Returns the new count.
+    /// Field ids index into the top-level metadata dictionary (same for all
+    /// nesting depths within a variant), resolved via `currentMetadata`.
+    /// Returns the new count.
     private int mergeUnshreddedObject(byte[] raw, ObjectLayout layout, String[] names, byte[][] values, int count) {
-        int shreddedCount = count;
         int n = layout.numElements();
         for (int i = 0; i < n; i++) {
-            int fieldId = VariantValueDecoder.objectFieldId(raw, layout, i);
-            String fieldName = currentMetadata.getField(fieldId);
-            rejectFieldCollision(fieldName, names, shreddedCount);
             int valueStart = VariantValueDecoder.objectValueOffset(raw, layout, i);
-            // The object's offset array has `numElements + 1` entries, so
-            // offset[i+1] is always valid and points at the byte past element i.
-            int valueEnd = VariantValueDecoder.objectValueOffset(raw, layout, i + 1);
-            byte[] fieldBytes = new byte[valueEnd - valueStart];
-            System.arraycopy(raw, valueStart, fieldBytes, 0, fieldBytes.length);
-            names[count] = fieldName;
-            values[count] = fieldBytes;
+            // An object's values may be stored in any order, so the next field's offset does not
+            // say where this value ends
+            int valueLength = VariantValueDecoder.valueLength(raw, valueStart);
+            names[count] = currentMetadata.getField(VariantValueDecoder.objectFieldId(raw, layout, i));
+            values[count] = Arrays.copyOfRange(raw, valueStart, valueStart + valueLength);
             count++;
         }
         return count;
-    }
-
-    /// Enforce the shredding invariant that a partially-shredded object's
-    /// `typed_value` struct and unshredded `value` object carry disjoint field
-    /// names. `shreddedNames[0..shreddedCount)` holds the names already emitted
-    /// from the shredded struct; an unshredded field that repeats one of them
-    /// is a malformed file (the reassembled object would have duplicate field
-    /// ids), so fail early rather than produce a corrupt Variant. Objects are
-    /// typically tiny, so a linear scan is cheaper than allocating a set.
-    private static void rejectFieldCollision(String fieldName, String[] shreddedNames, int shreddedCount) {
-        for (int i = 0; i < shreddedCount; i++) {
-            if (fieldName.equals(shreddedNames[i])) {
-                throw new ParquetReadException(
-                        "Malformed shredded Variant: field '" + fieldName + "' appears in both the "
-                        + "shredded typed_value and the unshredded value object");
-            }
-        }
     }
 
     /// Emit the object framing with fields sorted alphabetically (spec
@@ -338,7 +279,7 @@ public final class VariantShredReassembler {
 
         int[] fieldIds = new int[n];
         int maxId = -1;
-        int totalBytes = 0;
+        long totalBytes = 0;
         byte[][] sortedValues = new byte[n][];
         for (int i = 0; i < n; i++) {
             int src = order[i];
@@ -358,13 +299,16 @@ public final class VariantShredReassembler {
         }
 
         // Estimate capacity: 1 header + up to 4 num + n*idSize + (n+1)*offSize + payload.
-        ensureCapacity(16 + n * 8 + totalBytes);
+        ensureCapacity(16 + n * 8L + totalBytes);
         pos = VariantValueEncoder.writeObject(scratch, pos, fieldIds, sortedValues, maxId);
     }
 
-    /// In-place insertion sort over `order[0..n)`, stable, using unsigned-lex
+    /// In-place insertion sort over `order[0..n)`, using unsigned-lex
     /// ordering of `names[order[i]]`. Small `n` (Variant objects rarely have
     /// many fields) — O(n²) is fine.
+    ///
+    /// @throws ParquetReadException if a name comes twice, from the shredded fields, the
+    ///         unshredded ones or both: a Variant object holds a name once
     private static void insertionSortByName(int[] order, String[] names, int n) {
         for (int i = 1; i < n; i++) {
             int cur = order[i];
@@ -372,7 +316,12 @@ public final class VariantShredReassembler {
             int j = i - 1;
             while (j >= 0) {
                 byte[] prev = names[order[j]].getBytes(StandardCharsets.UTF_8);
-                if (Arrays.compareUnsigned(prev, curBytes) <= 0) {
+                int comparison = Arrays.compareUnsigned(prev, curBytes);
+                if (comparison == 0) {
+                    throw new ParquetReadException("Malformed shredded Variant: field '" + names[cur]
+                            + "' appears more than once in an object");
+                }
+                if (comparison < 0) {
                     break;
                 }
                 order[j + 1] = order[j];
@@ -481,11 +430,12 @@ public final class VariantShredReassembler {
 
     private int writeRawValue(HeldBatch batch, int valueCol, int valueIdx) {
         byte[] raw = rawBytes(batch, valueCol, valueIdx);
-        ensureCapacity(raw.length);
-        pos = VariantValueEncoder.writeRaw(scratch, pos, raw, 0, raw.length);
-        return raw.length;
+        // Refuses a value cut short, which would otherwise be read on into the bytes written after it
+        int length = VariantValueDecoder.valueLength(raw, 0);
+        ensureCapacity(length);
+        pos = VariantValueEncoder.writeRaw(scratch, pos, raw, 0, length);
+        return length;
     }
-
 
     private static byte[] rawBytes(HeldBatch batch, int valueCol, int valueIdx) {
         return batch.getBinary(valueCol, valueIdx);
@@ -511,18 +461,23 @@ public final class VariantShredReassembler {
 
     // ==================== Capacity ====================
 
-    private void ensureCapacity(int extra) {
-        int needed = pos + extra;
-        if (needed <= scratch.length) {
-            return;
+    private void ensureCapacity(long extra) {
+        long needed = pos + extra;
+        if (needed > scratch.length) {
+            scratch = Arrays.copyOf(scratch, grownCapacity(scratch.length, needed));
         }
-        int newCap = scratch.length;
-        while (newCap < needed) {
-            newCap *= 2;
+    }
+
+    /// The capacity a buffer of `current` bytes grows to for `needed` bytes: at least double, up to
+    /// the largest array.
+    ///
+    /// @throws UnsupportedOperationException if no array holds `needed` bytes
+    static int grownCapacity(int current, long needed) {
+        if (needed > ByteArrayBuilder.MAX_CAPACITY) {
+            throw new UnsupportedOperationException("The value of a shredded Variant takes more than "
+                    + ByteArrayBuilder.MAX_CAPACITY + " bytes, the most an array holds");
         }
-        byte[] grown = new byte[newCap];
-        System.arraycopy(scratch, 0, grown, 0, pos);
-        scratch = grown;
+        return Math.toIntExact(Math.max(needed, Math.min(2L * current, ByteArrayBuilder.MAX_CAPACITY)));
     }
 
 }

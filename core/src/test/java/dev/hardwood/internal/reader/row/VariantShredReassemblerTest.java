@@ -46,36 +46,44 @@ class VariantShredReassemblerTest {
     /// dictionary_size 1, offsets [0, 3], strings "dup").
     private static final byte[] METADATA_DUP = { 0x01, 0x01, 0x00, 0x03, 'd', 'u', 'p' };
 
-    /// A shredded OBJECT may carry both a `typed_value` struct and a `value`
-    /// blob (partial shredding), but only when their field-name sets are
-    /// disjoint. A file where the same field appears on both sides is malformed
-    /// and must be rejected rather than silently reassembled into a Variant
-    /// object with duplicate field ids.
+    /// The field names of an object are unique, across the shredded fields and the unshredded
+    /// `value` and within either.
     @Test
-    void shreddedObjectFieldAlsoPresentInUnshreddedValueIsRejected() {
-        // Column layout (projected indices):
-        //   col 0 = top-level `value`        (BYTE_ARRAY)
-        //   col 1 = field "dup" typed_value  (INT64)
-        ShredLevel fieldDup = new ShredLevel(-1,
-                new Typed.Primitive(1, PhysicalType.INT64, null));
+    void fieldRepeatedInTheUnshreddedValueIsRejected() {
+        ShredLevel fieldA = new ShredLevel(-1, new Typed.Primitive(1, PhysicalType.INT64, null));
         ShredLevel root = new ShredLevel(0,
-                new Typed.Object(1, new String[] { "dup" }, new ShredLevel[] { fieldDup }));
+                new Typed.Object(1, new String[] { "a" }, new ShredLevel[] { fieldA }));
 
-        // The unshredded `value` is an object that ALSO carries field "dup" —
-        // colliding with the shredded struct.
-        byte[] innerValue = encode(buf -> VariantValueEncoder.writeInt8(buf, 0, 5));
+        byte[] ten = encode(buf -> VariantValueEncoder.writeInt8(buf, 0, 10));
+        byte[] twenty = encode(buf -> VariantValueEncoder.writeInt8(buf, 0, 20));
         byte[] unshreddedObject = encode(buf ->
-                VariantValueEncoder.writeObject(buf, 0, new int[] { 0 }, new byte[][] { innerValue }, 0));
-
+                VariantValueEncoder.writeObject(buf, 0, new int[] { 1, 1 }, new byte[][] { ten, twenty }, 1));
         HeldBatch batch = singleRowObjectBatch(unshreddedObject, 42L);
+
+        VariantShredReassembler reassembler = new VariantShredReassembler();
+        // The dictionary ["a", "b"]
+        reassembler.setCurrentMetadata(new VariantMetadata(new byte[] { 0x01, 0x02, 0x00, 0x01, 0x02, 'a', 'b' }));
+
+        assertThatThrownBy(() -> reassembler.reassemble(root, batch, 0))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Malformed shredded Variant: field 'b' appears more than once in an object");
+    }
+
+    /// A field whose `value` ends before its header says is refused, not completed with the bytes
+    /// of the field written after it.
+    @Test
+    void cutOffFieldValueIsAReadFailure() {
+        ShredLevel root = new ShredLevel(-1,
+                new Typed.Object(1, new String[] { "dup" }, new ShredLevel[] { new ShredLevel(0, null) }));
+        // An INT16 header with one of its two bytes
+        HeldBatch batch = heldBatch(binaryColumn(new byte[] { 0x10, 1 }, 3, layers(LayerKind.STRUCT, 1)));
 
         VariantShredReassembler reassembler = new VariantShredReassembler();
         reassembler.setCurrentMetadata(new VariantMetadata(METADATA_DUP));
 
         assertThatThrownBy(() -> reassembler.reassemble(root, batch, 0))
                 .isInstanceOf(ParquetReadException.class)
-                .hasMessage("Malformed shredded Variant: field 'dup' appears in both the shredded "
-                         + "typed_value and the unshredded value object");
+                .hasMessage("Variant primitive value (3) does not fit within its 2-byte buffer (needs 3 bytes)");
     }
 
     @Test
@@ -174,12 +182,10 @@ class VariantShredReassemblerTest {
                         encode(buf -> VariantValueEncoder.writeString(buf, 0, new byte[] { 'h', 'i' }))),
                 Arguments.of(PhysicalType.BYTE_ARRAY, LogicalType.decimal(20, 2), binary(new byte[] { 1 }),
                         encode(buf -> VariantValueEncoder.writeDecimal16(buf, 0, BigInteger.ONE, 2))),
+                // Ten digits, one more than the precision: the bytes hold it, and it is read as stored
                 Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.decimal(9, 2),
-                        binary(new byte[] { 0, 0, 0, 1 }),
-                        encode(buf -> VariantValueEncoder.writeDecimal4(buf, 0, 1, 2))),
-                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.decimal(18, 2),
-                        binary(new byte[] { 0, 0, 0, 0, 0, 0, 0, 1 }),
-                        encode(buf -> VariantValueEncoder.writeDecimal8(buf, 0, 1L, 2))),
+                        binary(new byte[] { 0, 0, 0, 1, 0, 0, 0, 42 }),
+                        encode(buf -> VariantValueEncoder.writeDecimal16(buf, 0, BigInteger.valueOf(4_294_967_338L), 2))),
                 Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.decimal(20, 2),
                         binary(new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 1 }),
                         encode(buf -> VariantValueEncoder.writeDecimal16(buf, 0, BigInteger.ONE, 2))),
@@ -189,17 +195,6 @@ class VariantShredReassemblerTest {
                         (byte) 0xFF, (byte) 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }),
                         encode(buf -> VariantValueEncoder.writeDecimal16(buf, 0,
                                 BigInteger.ONE.shiftLeft(127).negate(), 0))),
-                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.decimal(9, 2),
-                        binary(new byte[] { (byte) 0xFF, (byte) 0xFF, (byte) 0xFE, 0x0C }),
-                        encode(buf -> VariantValueEncoder.writeDecimal4(buf, 0, -500, 2))),
-                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.decimal(18, 2),
-                        binary(new byte[] { (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
-                                (byte) 0xFF, (byte) 0xFE, 0x0C, }),
-                        encode(buf -> VariantValueEncoder.writeDecimal8(buf, 0, -500L, 2))),
-                Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.decimal(10, 2),
-                        binary(new byte[] { (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
-                                (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFE, 0x0C }),
-                        encode(buf -> VariantValueEncoder.writeDecimal8(buf, 0, -500L, 2))),
                 Arguments.of(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.uuid(), binary(uuid),
                         encode(buf -> VariantValueEncoder.writeUuid(buf, 0, new UUID(0L, 1L)))));
     }
@@ -239,6 +234,18 @@ class VariantShredReassemblerTest {
         assertThatThrownBy(() -> reassembler.reassemble(root, batch, 0))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage(message);
+    }
+
+    /// The buffer doubles while an array can hold twice its size, and takes the largest array past
+    /// 1 GiB.
+    @Test
+    void bufferGrowsPast1GiBUpToTheLargestArray() {
+        assertThat(VariantShredReassembler.grownCapacity(256, 257)).isEqualTo(512);
+        assertThat(VariantShredReassembler.grownCapacity(256, 1 << 20)).isEqualTo(1 << 20);
+        assertThat(VariantShredReassembler.grownCapacity(1 << 30, (1L << 30) + 1)).isEqualTo(Integer.MAX_VALUE - 8);
+        assertThatThrownBy(() -> VariantShredReassembler.grownCapacity(1 << 30, Integer.MAX_VALUE - 7L))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessage("The value of a shredded Variant takes more than 2147483639 bytes, the most an array holds");
     }
 
     /// A shredded level whose `value` and `typed_value` are both null is Variant NULL, the

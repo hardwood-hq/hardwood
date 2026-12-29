@@ -182,13 +182,13 @@ public final class VariantValueEncoder {
 
     /// Returns the number of bytes [#writeArray] writes for `elements`: the
     /// header, the element count, the offset table and the payload.
-    public static int arraySize(byte[][] elements) {
+    public static long arraySize(byte[][] elements) {
         int n = elements.length;
-        int totalValueBytes = 0;
+        long totalValueBytes = 0;
         for (byte[] e : elements) {
             totalValueBytes += e.length;
         }
-        return 1 + (n > 0xFF ? 4 : 1) + (n + 1) * minUnsignedWidth(totalValueBytes) + totalValueBytes;
+        return 1 + (n > 0xFF ? 4 : 1) + (n + 1L) * minUnsignedWidth(totalValueBytes) + totalValueBytes;
     }
 
     /// Writes an ARRAY header (basic_type=3) plus num_elements + offset table,
@@ -280,7 +280,7 @@ public final class VariantValueEncoder {
     }
 
     /// Minimum byte width needed to hold an unsigned value 0..n (always >= 1).
-    static int minUnsignedWidth(int n) {
+    static int minUnsignedWidth(long n) {
         if (n <= 0xFF) {
             return 1;
         }

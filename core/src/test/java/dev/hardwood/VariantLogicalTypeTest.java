@@ -8,6 +8,7 @@
 package dev.hardwood;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -18,7 +19,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import dev.hardwood.internal.thrift.FooterRewriter;
+import dev.hardwood.metadata.FileMetaData;
 import dev.hardwood.metadata.LogicalType;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.metadata.SchemaElement;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.reader.RowReader;
@@ -28,6 +34,7 @@ import dev.hardwood.row.PqVariantObject;
 import dev.hardwood.row.VariantType;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
+import dev.hardwood.writer.ParquetFileWriter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -272,6 +279,60 @@ class VariantLogicalTypeTest {
 
             assertThat(rowReader.hasNext()).isFalse();
         }
+    }
+
+    /// The values of a Variant object may be stored in any order, so its field offsets need not
+    /// ascend. A partially shredded object holding such a `value` reads all of its fields.
+    @Test
+    void partiallyShreddedObjectReadsFieldsStoredOutOfNameOrder() throws IOException {
+        // The dictionary ["a", "b", "c"]
+        byte[] metadata = { 0x01, 0x03, 0x00, 0x01, 0x02, 0x03, 'a', 'b', 'c' };
+        // {"b": 10, "c": 20}, the value of "c" stored first: ids [1, 2], offsets [2, 0, 4]
+        byte[] value = { 0x02, 0x02, 0x01, 0x02, 0x02, 0x00, 0x04, 0x0C, 20, 0x0C, 10 };
+        FileSchema schema = FileSchema.builder("schema")
+                .struct("var", RepetitionType.REQUIRED, var -> var
+                        .primitive("metadata", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
+                        .primitive("value", PhysicalType.BYTE_ARRAY, RepetitionType.OPTIONAL)
+                        .struct("typed_value", RepetitionType.OPTIONAL, typed -> typed
+                                .struct("a", RepetitionType.REQUIRED, a -> a
+                                        .primitive("typed_value", PhysicalType.INT64, RepetitionType.OPTIONAL))))
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
+            writer.rowWriter().writeRow(row -> row.setStruct("var", var -> var
+                    .setBinary("metadata", metadata)
+                    .setBinary("value", value)
+                    .setStruct("typed_value", typed -> typed
+                            .setStruct("a", a -> a.setLong("typed_value", 42L)))));
+        }
+        ByteBuffer written = out.buffer();
+        byte[] file = new byte[written.remaining()];
+        written.get(file);
+
+        try (ParquetFileReader reader = ParquetFileReader.open(
+                InputFile.of(ByteBuffer.wrap(FooterRewriter.rewrite(file, VariantLogicalTypeTest::annotateVar))));
+                RowReader rows = reader.rowReader()) {
+            rows.next();
+            PqVariantObject object = rows.getVariant("var").asObject();
+            assertThat(object.getFieldCount()).isEqualTo(3);
+            assertThat(object.getLong("a")).isEqualTo(42L);
+            assertThat(object.getInt("b")).isEqualTo(10);
+            assertThat(object.getInt("c")).isEqualTo(20);
+        }
+    }
+
+    /// Annotates the group `var`, which the writer's builder cannot declare a Variant, as one.
+    private static FileMetaData annotateVar(FileMetaData metaData) {
+        List<SchemaElement> schema = new ArrayList<>();
+        for (SchemaElement element : metaData.schema()) {
+            schema.add(element.name().equals("var")
+                    ? new SchemaElement(element.name(), element.type(), element.typeLength(),
+                            element.repetitionType(), element.numChildren(), element.convertedType(),
+                            element.scale(), element.precision(), element.fieldId(), LogicalType.variant(1))
+                    : element);
+        }
+        return new FileMetaData(metaData.version(), schema, metaData.numRows(), metaData.rowGroups(),
+                metaData.keyValueMetadata(), metaData.createdBy(), metaData.columnOrders());
     }
 
     /// A top-level Variant no column of which repeats reads its nullness from its layer's
