@@ -7,7 +7,6 @@
  */
 package dev.hardwood.internal.reader.pipeline;
 
-import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.decode.PageDecoder;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.reader.ParquetReadException;
@@ -38,7 +37,7 @@ import dev.hardwood.reader.ParquetReadException;
 /// stops and reports the end of the read.
 ///
 /// The placer decides; its [Sink] fills, completes and publishes, none of which the placer waits
-/// for. Every method returns whether the column goes on: `false` once the read ended. The placer is
+/// for. Placing and passing return whether the column goes on: `false` once the read ended. The placer is
 /// not thread-safe: the column calls it under the column lock, one page at a time in page order.
 ///
 /// @param <C> the cell type
@@ -63,14 +62,9 @@ public final class ColumnPlacer<C> {
 
     private final Sink<C> sink;
     private final int batchCapacity;
-    /// The column's path, for failures.
-    private final String column;
 
     /// The parts of the row group being placed, `null` before the first page.
     private BatchPlan.RowGroupParts rowGroupParts;
-    /// The page entered last, whose row group and ordinal a failure is placed with; `null` before
-    /// the first.
-    private PageTask lastEntered;
     /// The part of [#rowGroupParts] the next records go to.
     private int part;
     /// Records the current plan part still takes.
@@ -89,11 +83,9 @@ public final class ColumnPlacer<C> {
     private boolean stopped;
 
     /// @param batchCapacity the read's batch capacity, which every row group's batches must have
-    /// @param column the column's path, which a failure the placer raises names
-    public ColumnPlacer(Sink<C> sink, int batchCapacity, String column) {
+    public ColumnPlacer(Sink<C> sink, int batchCapacity) {
         this.sink = sink;
         this.batchCapacity = batchCapacity;
-        this.column = column;
     }
 
     /// Places the next page of a column without repetition, whose kept records its metadata
@@ -126,26 +118,22 @@ public final class ColumnPlacer<C> {
         if (stopped) {
             return false;
         }
-        if (page.parts != rowGroupParts && !enterRowGroup(page.parts)) {
-            return false;
+        if (page.parts != rowGroupParts) {
+            enterRowGroup(page.parts);
         }
-        lastEntered = page;
         return true;
     }
 
-    /// Passes a row group the column is not read in, at its place in the column's page order: ends
-    /// the row group before it and seals a batch the plan closes before it, as entering it would,
-    /// and counts every record the plan takes from it as placed. Ends the read where the row cap
-    /// ends it in the row group.
+    /// Passes a row group the column is not read in, at its place in the column's page order: seals
+    /// a batch the plan closes before it, as entering it would, and counts every record the plan
+    /// takes from it as placed. Ends the read where the row cap ends it in the row group.
     ///
     /// @return whether the column goes on
     public boolean pass(BatchPlan.RowGroupParts parts) {
         if (stopped) {
             return false;
         }
-        if (!enterRowGroup(parts)) {
-            return false;
-        }
+        enterRowGroup(parts);
         part = Math.max(0, parts.partCount() - 1);
         partRowsLeft = 0;
         rowsPlaced = parts.plannedRows();
@@ -156,48 +144,49 @@ public final class ColumnPlacer<C> {
         return true;
     }
 
-    /// Ends the stream of pages: checks the last row group, and ends the read.
+    /// Ends the column's chunk of the row group of `parts`, once every page of it is placed, however
+    /// many those are: checks that the column placed every record the plan takes from the row
+    /// group, then seals a batch the plan closes at its end that is still open, which is a batch of
+    /// a column with repetition waiting for its last record to complete.
+    ///
+    /// @throws ParquetReadException if the column holds fewer rows than the plan takes from the row
+    ///         group, a file's fault
+    public void endChunk(BatchPlan.RowGroupParts parts) {
+        if (stopped) {
+            return;
+        }
+        if (parts != rowGroupParts) {
+            enterRowGroup(parts);
+        }
+        int last = parts.partCount() - 1;
+        if (part < last || partRowsLeft > 0) {
+            throw new ParquetReadException("Invalid column chunk: the column holds " + rowsPlaced + " of the "
+                    + parts.plannedRows() + " rows the read takes from its row group");
+        }
+        if (last >= 0 && parts.closes(last) && openCell != null) {
+            closePartBatch();
+        }
+    }
+
+    /// Ends the stream of pages, once every chunk has ended: ends the read.
     public void end() {
-        if (!stopped && finishRowGroup()) {
+        if (!stopped) {
             endRead();
         }
     }
 
-    /// Stops where the read failed between two work items. Every column that placed every record
-    /// the plan takes from its last row group ends its batch at the same row there, so the open
-    /// cell, if any, is sealed; a column short of the plan holds a batch no other column ends at
-    /// that row, and its open cell is returned unsealed, as [#abandonOpenCell] does. The
-    /// shortfall is attached to `failure` as a suppressed `ParquetReadException` naming the file,
-    /// row group and column, since a failure between work items can be one every column shares.
-    ///
-    /// @param failure the failure that ended the read
-    /// @return the open cell, unsealed, if the column is short of the plan; `null` otherwise
-    public C sealOpenCell(Throwable failure) {
+    /// Stops at a failure of the read, at or past the column's next record. An open cell holding
+    /// every record placed for its batch so far is sealed, since the batch may end at the failure;
+    /// one still short of records reaches past the failure and is never published, so it is let go of.
+    public void stop() {
         if (stopped) {
-            return null;
+            return;
         }
+        if (partRowsLeft == 0) {
+            sealOpen();
+        }
+        openCell = null;
         stopped = true;
-        if (!placedRowGroup()) {
-            failure.addSuppressed(ExceptionContext.addReadContext(rowGroupParts.fileName(), lastEntered.rowGroup,
-                    column, shortOfPlan()));
-            C cell = openCell;
-            openCell = null;
-            return cell;
-        }
-        sealOpen();
-        return null;
-    }
-
-    /// Whether the column placed every record the plan takes from its current row group.
-    private boolean placedRowGroup() {
-        BatchPlan.RowGroupParts parts = rowGroupParts;
-        return parts == null || part >= parts.partCount() - 1 && partRowsLeft == 0;
-    }
-
-    /// The column's rows fall short of its row group's `num_rows`: a file's fault.
-    private ParquetReadException shortOfPlan() {
-        return new ParquetReadException("Invalid column chunk: the column holds " + rowsPlaced + " of the "
-                + rowGroupParts.plannedRows() + " rows the read takes from its row group");
     }
 
     /// Stops without sealing the open cell, and returns it: the read failed inside a work item,
@@ -209,12 +198,6 @@ public final class ColumnPlacer<C> {
         openCell = null;
         stopped = true;
         return cell;
-    }
-
-    /// The page entered last, `null` before the first: the page a failure the column meets past
-    /// it, such as a shortfall at the read's end, is placed with.
-    public PageTask lastEntered() {
-        return lastEntered;
     }
 
     /// Whether the column places nothing more: the read ended in it, or its placement was stopped
@@ -329,13 +312,9 @@ public final class ColumnPlacer<C> {
         return cell;
     }
 
-    /// Moves to the next row group's parts: checks the column placed every record the plan takes
-    /// from the row group it leaves, seals a batch the plan closes at that row group's end or before
-    /// the new row group, and takes the new row group's parts.
-    private boolean enterRowGroup(BatchPlan.RowGroupParts parts) {
-        if (!finishRowGroup()) {
-            return false;
-        }
+    /// Moves to the next row group's parts, the chunk of the one before having ended ([#endChunk]):
+    /// seals a batch the plan closes before the new row group, and takes its parts.
+    private void enterRowGroup(BatchPlan.RowGroupParts parts) {
         if (parts.capacity() != batchCapacity) {
             throw new IllegalStateException("Batch plan mismatch: the plan's batch capacity is "
                     + parts.capacity() + ", the column's " + batchCapacity);
@@ -349,28 +328,6 @@ public final class ColumnPlacer<C> {
         int partCount = parts.partCount();
         part = 0;
         partRowsLeft = partCount > 0 ? parts.partRows(0) : 0;
-        return true;
-    }
-
-    /// Ends the current row group: fails unless the column placed every record the plan takes
-    /// from it, then seals a batch the plan closes at its end that is still open, which is a
-    /// batch of a column with repetition waiting for its last record to complete.
-    private boolean finishRowGroup() {
-        BatchPlan.RowGroupParts parts = rowGroupParts;
-        if (parts == null) {
-            return true;
-        }
-        int last = parts.partCount() - 1;
-        if (!placedRowGroup()) {
-            // placed at the last page of the row group it falls short in, not at the page that
-            // finds it, which may lie in the next
-            throw ExceptionContext.addReadContext(parts.fileName(), lastEntered.rowGroup, column,
-                    lastEntered.pageIndex, shortOfPlan());
-        }
-        if (last >= 0 && parts.closes(last) && openCell != null) {
-            return closePartBatch();
-        }
-        return true;
     }
 
     /// At a record start with the current plan part complete: seals its batch where the plan

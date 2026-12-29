@@ -132,15 +132,11 @@ It is a backstop. A read that depends on it proceeds one job at a time, so a cas
 
 ### Chunk outcome
 
-**Today.** `HeaderScanner` ends a chunk by failing it, by finishing it, or, after a refused page, by scanning on. `CellWriter` treats a failure inside a chunk as one between row groups (`sealOpenCell`), and drops a chunk that placed no page without telling `ColumnPlacer`.
+**End state.** A chunk ends only once every page of it is known and placed, and `ColumnPlacer.endChunk` then holds it to the plan, however many pages were placed. A chunk that fails, or of which a page is refused, does not end: its failure is recorded at its own row, and settling it stops the columns, whether the pages came from an OffsetIndex or a scan.
 
-**End state.** A chunk ends once, with one outcome: complete, short, refused, or failed at a row. `CellWriter` hands the outcome to `ColumnPlacer` for every chunk, with or without pages, and the placer decides what happens to the open cell.
+**Removes** `sealOpenCell` with the shortfall it adds to another failure, the `failed` state of `ChunkPlacement`, and the shortfall checks at the next row group and at the read's end.
 
-#2290's third bug, a corrupt page past the last row needed, stays a local fix in the same code.
-
-**Removes** the use of `sealOpenCell` for failures inside a chunk, and the `allAdded` and `failed` pair on `ChunkPlacement`.
-
-**Documents:** READ_PIPELINE.md (Failures).
+**Documents:** READ_PIPELINE.md (When a batch closes, Failures).
 
 ### Parse-time validation
 

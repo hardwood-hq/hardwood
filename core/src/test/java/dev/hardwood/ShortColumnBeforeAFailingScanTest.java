@@ -23,10 +23,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// A file found by fuzzing (#1630), of two row groups and no page index, whose list column
 /// `bss_i32` holds one record fewer than the first row group's rows, and whose chunk of it in the
-/// second row group has a page header that ends past the chunk. The scan of that chunk fails,
-/// which fails the read at the second row group's first row; its pages are all keyed there, so
-/// no job measures them. `bss_i32`, short of the first row group with nothing left to place before
-/// the failure, abandons its open cell rather than waiting for them. The string column
+/// second row group has a page header that ends past the chunk. Both fail the read; the missing
+/// record lies before the second row group, so it is what the read reports. The string column
 /// `bss_flba` ends every batch at its row group.
 class ShortColumnBeforeAFailingScanTest {
 
@@ -47,8 +45,8 @@ class ShortColumnBeforeAFailingScanTest {
             }
         })
                 .isInstanceOf(ParquetReadException.class)
-                .hasMessage("[fuzz_nested_column_short_before_a_failing_scan.parquet: row group 1, column "
-                        + "'bss_i32.list.element', page 15] Page header at offset 36685 does not fit in the 20 bytes "
-                        + "left in its column chunk — the file is likely corrupt");
+                .hasMessage("[fuzz_nested_column_short_before_a_failing_scan.parquet: row group 0, column "
+                        + "'bss_i32.list.element', page 12] Invalid column chunk: the column holds 149 of the 150 rows "
+                        + "the read takes from its row group");
     }
 }

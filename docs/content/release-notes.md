@@ -53,6 +53,8 @@ Highlights of this release:
 - A partially shredded Variant object whose unshredded fields are not stored in name order reads instead of failing, and a shredded Variant of more than 1 GiB no longer hangs the read ([#2276](https://github.com/hardwood-hq/hardwood/issues/2276))
 - Once `hasNext()` or `nextBatch()` has failed, calling it again always fails the same way, where a `RowReader` could skip the rows of an invalid file, and column readers have no batch, where they still returned the last one ([#2281](https://github.com/hardwood-hq/hardwood/issues/2281))
 - A filtered read of a file without a page index no longer returns nulls in place of a column's values where the statistics in a page header contradict those of the row group ([#2314](https://github.com/hardwood-hq/hardwood/issues/2314))
+- A failure inside a column chunk is no longer reported as, or along with, a chunk that holds too few rows, and a corrupt page past the last row a filter keeps no longer fails the read of a file without a page index ([#2290](https://github.com/hardwood-hq/hardwood/issues/2290))
+- A filtered or skipping read fails with a `ParquetReadException` instead of an internal error where a column chunk holds none of the rows it should ([#2316](https://github.com/hardwood-hq/hardwood/issues/2316))
 
 ## 1.1
 

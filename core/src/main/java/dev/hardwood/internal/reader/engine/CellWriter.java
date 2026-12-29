@@ -15,6 +15,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.function.Supplier;
 
 import dev.hardwood.internal.DecodeBuffers;
+import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.compression.DecompressorFactory;
 import dev.hardwood.internal.predicate.ColumnBatchMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
@@ -40,6 +41,7 @@ import dev.hardwood.internal.reader.pipeline.PageTask;
 import dev.hardwood.internal.reader.pipeline.SegmentFillException;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.Encoding;
+import dev.hardwood.reader.ParquetReadException;
 
 /// Writes each column's pages into the cells of a read's batch plan: places them, decodes and fills
 /// them, and completes each cell into the column's batch it took from its exchange. Pages are placed
@@ -49,9 +51,9 @@ import dev.hardwood.metadata.Encoding;
 /// or its seal, whichever comes last. A page decoded through levels can be placed once its job has
 /// decoded it; a cell it is placed into is filled on a job once sealed.
 ///
-/// At the read's end every column's last cell is sealed. At a failure between two units, every
-/// column's open cell is sealed, or abandoned where the column is short of the plan; at a failure
-/// inside a unit the open cell is left, as the batch holding the failure's row is never published.
+/// At the read's end every column's last cell is sealed. At a failure, a column that has placed
+/// every row before it stops ([#stopAt]). A chunk that fails, or of which a page is refused, does
+/// not end: the column places nothing past it, and the read's failure ends the column.
 /// Used under the read's lock, except [#decode] and [#nestedTask].
 final class CellWriter {
 
@@ -59,8 +61,8 @@ final class CellWriter {
     private static final int SCRATCH_POOL = 4;
 
     /// The placement of one column chunk: its pages not yet placed, in page order as they are
-    /// known, how many are placed, whether the chunk has ended, and a scan's failure past its
-    /// pages. A placed page is let go of, so that it lives until its decode, not until its chunk's
+    /// known, the last one placed, and whether the chunk has ended, which one that fails never
+    /// does. A placed page is let go of, so that it lives until its decode, not until its chunk's
     /// last page is placed. The chunk of a unit the column is not read in has no pages, and is
     /// passed to the column's placer in its place in unit order.
     static final class ChunkPlacement {
@@ -68,10 +70,9 @@ final class CellWriter {
         private final boolean skipped;
         private final ArrayDeque<TrackedPage> pages = new ArrayDeque<>();
         private PageDecoder decoder;
-        private int placed;
+        /// the ordinal of the page placed last, [ExceptionContext#UNKNOWN_PAGE] before the first
+        private int lastPlaced = ExceptionContext.UNKNOWN_PAGE;
         private boolean ended;
-        /// the scan's failure, past its pages: the column places nothing after them
-        private Throwable failure;
 
         ChunkPlacement(Unit.Batched unit, boolean skipped) {
             this.unit = unit;
@@ -100,8 +101,9 @@ final class CellWriter {
         /// Takes its next page, where that is ready to be placed; `null` otherwise.
         TrackedPage nextReady() {
             if (!pages.isEmpty() && pages.peekFirst().ready()) {
-                placed++;
-                return pages.pollFirst();
+                TrackedPage next = pages.pollFirst();
+                lastPlaced = next.page().pageIndex();
+                return next;
             }
             return null;
         }
@@ -114,17 +116,6 @@ final class CellWriter {
         /// Whether the chunk has ended and every page of it is placed.
         boolean done() {
             return ended && pages.isEmpty();
-        }
-
-        /// The chunk's scan failed with `failure` past its pages; the chunk ends there.
-        void failed(Throwable failure) {
-            this.failure = failure;
-            ended = true;
-        }
-
-        /// The scan's failure past its pages, `null` where none.
-        Throwable failure() {
-            return failure;
         }
     }
 
@@ -162,9 +153,8 @@ final class CellWriter {
         int n = columns.count();
         this.views = new BinaryBatchValues.ViewDemand[n];
         for (int c = 0; c < n; c++) {
-            String path = columns.schema(c).fieldPath().toString();
-            placers.add(columns.repeated(c) ? new ColumnPlacer<>(new NestedSink(c), batchCapacity, path)
-                    : new ColumnPlacer<>(new Sink(c), batchCapacity, path));
+            placers.add(columns.repeated(c) ? new ColumnPlacer<>(new NestedSink(c), batchCapacity)
+                    : new ColumnPlacer<>(new Sink(c), batchCapacity));
             placements.add(new ArrayDeque<>());
             scratch.add(new ArrayBlockingQueue<>(SCRATCH_POOL));
             views[c] = new BinaryBatchValues.ViewDemand();
@@ -240,11 +230,8 @@ final class CellWriter {
             if (!placement.done()) {
                 break;
             }
-            if (placement.failure() != null && !placementEnded(column)) {
-                stop(column, placement.failure());
-            }
-            if (placement.skipped && !placementEnded(column)) {
-                pass(column, placement.unit());
+            if (!placementEnded(column)) {
+                endChunk(column, placement);
             }
             q.pollFirst();
         }
@@ -273,33 +260,29 @@ final class CellWriter {
         }
     }
 
-    /// Passes `u`, a unit `column` is not read in, to the column's placer, which ends the batch
-    /// the column reads before it where the plan closes that batch there; a column short of the
-    /// plan in the row group before `u` fails ([#failShort]).
-    private void pass(int column, Unit.Batched u) {
-        try {
-            placers.get(column).pass(u.parts());
-        }
-        catch (RuntimeException e) {
-            failShort(column, e);
-        }
-    }
-
-    /// Fails `column`, which its placer found short of the plan as it ended a row group, with `e`:
-    /// at its open cell, which is abandoned, or where it has none at the row it falls short at, so
-    /// that the failure reaches the batch it holds no cell of.
-    private void failShort(int column, RuntimeException e) {
+    /// Ends `column`'s chunk `chunk`, every page of which is placed, in the column's placer, or
+    /// passes it there where the column is not read in its unit. A column holding fewer rows than
+    /// the plan takes from the unit fails at the first row it lacks.
+    private void endChunk(int column, ChunkPlacement chunk) {
         ColumnPlacer<? extends BatchCell<?>> placer = placers.get(column);
-        long shortAt = placer.nextSequence();
-        PageTask last = placer.lastEntered();
-        BatchCell<?> abandoned = placer.abandonOpenCell();
-        readFailure.failAt(abandoned != null ? publisher.of(column, abandoned).sequence() : shortAt, column,
-                last == null ? e : columns.withContext(column, e, last));
+        Unit.Batched u = chunk.unit();
+        if (chunk.skipped) {
+            placer.pass(u.parts());
+            return;
+        }
+        try {
+            placer.endChunk(u.parts());
+        }
+        catch (ParquetReadException e) {
+            placer.stop();
+            readFailure.failAt(placer.nextSequence(), column, columns.withContext(column, e,
+                    u.listing().file().name(), u.listing().rowGroup(), chunk.lastPlaced));
+        }
     }
 
     /// Ends every column's placement at the read's end, once each has placed every page it was
-    /// given, in column order; a column short of the plan fails ([#failShort]). Called once every
-    /// unit is batched; each column is looked at once until every one has placed its pages.
+    /// given, in column order. Called once every unit is batched; each column is looked at once
+    /// until every one has placed its pages.
     void end() {
         if (allPlacementEnded()) {
             return;
@@ -310,29 +293,22 @@ final class CellWriter {
             }
         }
         for (int c = 0; c < columns.count(); c++) {
-            if (!placementEnded(c)) {
-                try {
-                    placers.get(c).end();
-                }
-                catch (RuntimeException e) {
-                    failShort(c, e);
-                }
-            }
+            placers.get(c).end();
         }
     }
 
-    /// Seals the open cell of every column that has placed every record up to `failure`'s sequence
-    /// number, `failedAt`, and none past it: for a failure between two units, the batch open across
-    /// them is published. A column short of the plan, where every unit before the failure is
-    /// batched (`batchedToIt`), abandons its open cell, which moves the failure to it.
-    void sealAt(Throwable failure, long failedAt, boolean batchedToIt) {
+    /// Stops every column that has placed every record up to the read's failure at sequence number
+    /// `failedAt`, and none past it: the batch that ends there, as one open across two units does at
+    /// a failure between them, is sealed to be published. `batchedToIt` is whether every unit before
+    /// the failure is batched.
+    void stopAt(long failedAt, boolean batchedToIt) {
         for (int c = 0; c < columns.count(); c++) {
             long next = placers.get(c).nextSequence();
-            // a column below the failure with no page left before it stops there too: it is short of
-            // the plan, or has placed a row group whose filter drops its last rows
+            // a column below the failure with no page left before it stops there too: it has placed a
+            // row group whose filter drops its last rows
             if (!placementEnded(c)
                     && (next == failedAt || next < failedAt && batchedToIt && nothingBefore(c, failedAt))) {
-                stop(c, failure);
+                placers.get(c).stop();
             }
         }
     }
@@ -342,16 +318,8 @@ final class CellWriter {
     /// decodes.
     private boolean nothingBefore(int column, long failedAt) {
         ChunkPlacement next = placements.get(column).peekFirst();
-        return next == null || next.placed == 0 && next.unit().listing().base() >= failedAt;
-    }
-
-    /// Stops `column`'s placement at `failure`: its open cell is sealed where the plan lets it
-    /// close there, else abandoned, which moves the failure to it.
-    private void stop(int column, Throwable failure) {
-        BatchCell<?> abandoned = placers.get(column).sealOpenCell(failure);
-        if (abandoned != null) {
-            readFailure.failAt(publisher.of(column, abandoned).sequence(), column, failure);
-        }
+        return next == null
+                || next.lastPlaced == ExceptionContext.UNKNOWN_PAGE && next.unit().listing().base() >= failedAt;
     }
 
     /// Decodes a placed flat page, `page` where it is read from its bytes, and fills its segments,

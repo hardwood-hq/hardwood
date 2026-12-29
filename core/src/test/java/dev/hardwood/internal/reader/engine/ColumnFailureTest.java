@@ -222,6 +222,58 @@ class ColumnFailureTest {
         }
     }
 
+    /// Column `a` is corrupt at its page 5 (row 50) and column `b` at its page 4 (row 40), of one
+    /// batch and both found by a header scan: the read ends with `b`'s failure, the earlier one.
+    @ParameterizedTest(name = "threads: {0}")
+    @CsvSource({ "0", "4" })
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void theEarlierOfTwoFailuresInsideChunksEndsTheRead(int threads) throws Exception {
+        byte[] file = pagedFile(100);
+        corruptPageHeader(file, 0, 5);
+        corruptPageHeader(file, 1, 4);
+        Throwable failure = assertReadEndsAt(InputFile.of(withIndexes(file, false, false)), threads, null, 0, 32,
+                "[<memory>: row group 0, column 'b', page 4] PageHeader has unknown page type: -1408");
+        assertThat(failure.getSuppressed()).isEmpty();
+    }
+
+    /// A filter on column `a` keeps rows 0 to 49, and column `b`, found by a header scan, is corrupt at
+    /// row 50: the read needs no row of that page.
+    @ParameterizedTest(name = "threads: {0}")
+    @CsvSource({ "0", "4" })
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void aCorruptPagePastTheLastRowNeededDoesNotFailTheRead(int threads) throws Exception {
+        byte[] file = pagedFile(100);
+        corruptPageHeader(file, 1, 5);
+        try (Read read = Read.start(InputFile.of(withIndexes(file, true, false)), threads, FilterPredicate.lt("a", 50L), 0)) {
+            AtomicLong taken = new AtomicLong();
+            drainInLockstep(read.exchanges(), taken);
+            assertThat(taken).hasValue(50);
+        }
+    }
+
+    /// Column `a` declares 50 of its row group's 100 values, and the filter on column `b` keeps the
+    /// other 50 rows, so that `a` places no page: it is short of its row group all the same, the
+    /// last one or one before another.
+    @ParameterizedTest(name = "rows: {0}, threads: {1}")
+    @CsvSource({ "100, 0", "100, 4", "200, 0", "200, 4" })
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void aShortChunkWhosePagesAreFilteredOutEndsTheRead(int rows, int threads) throws Exception {
+        assertReadEndsAt(withShortFirstChunk(rows), threads, B_KEEPS_LAST_HALF_OF_FIRST_ROW_GROUP, 0,
+                "[<memory>: row group 0, column 'a'] Invalid column chunk: the column holds 0 of the 50 rows the read "
+                        + "takes from its row group");
+    }
+
+    /// As [#aShortChunkWhosePagesAreFilteredOutEndsTheRead], unfiltered: `a` places the 50 rows it has, and
+    /// nothing of the row group after it.
+    @ParameterizedTest(name = "threads: {0}")
+    @CsvSource({ "0", "4" })
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void aShortChunkBeforeAnotherRowGroupEndsTheReadAtTheRowItLacks(int threads) throws Exception {
+        assertReadEndsAt(withShortFirstChunk(200), threads, null, 32,
+                "[<memory>: row group 0, column 'a', page 4] Invalid column chunk: the column holds 50 of the 100 rows the "
+                        + "read takes from its row group");
+    }
+
     /// Reads `file` in lockstep, filtered by `filter` where it is not `null`: `rows` rows, then the
     /// failure, `message`.
     private static void assertReadEndsAt(ByteBuffer file, int threads, FilterPredicate filter, long rows,
@@ -402,6 +454,50 @@ class ColumnFailureTest {
         public void close() throws IOException {
             delegate.close();
         }
+    }
+
+    /// Corrupts the header of page `page` of `column`'s chunk in row group 0 of `file`, which has a page index.
+    private static void corruptPageHeader(byte[] file, int column, int page) throws Exception {
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)))) {
+            long offset = reader.getRowGroupIndexes(0, 0).getOffsetIndex(column).pageLocations().get(page).offset();
+            file[Math.toIntExact(offset) + 1] ^= (byte) 0xFF;
+        }
+    }
+
+    /// `file`, whose columns `a` and `b` keep their page index where `a` and `b` are set.
+    private static ByteBuffer withIndexes(byte[] file, boolean a, boolean b) throws Exception {
+        return ByteBuffer.wrap(FooterRewriter.rewrite(file, metaData -> withRowGroups(metaData,
+                metaData.rowGroups().stream()
+                        .map(rowGroup -> new RowGroup(List.of(indexed(rowGroup.columns().get(0), a),
+                                indexed(rowGroup.columns().get(1), b)), rowGroup.totalByteSize(), rowGroup.numRows()))
+                        .toList())));
+    }
+
+    /// `rows` rows in row groups of 100 and pages of 10, where only column `b` keeps its page index and
+    /// column `a` declares 50 values in row group 0.
+    private static ByteBuffer withShortFirstChunk(int rows) throws Exception {
+        return ByteBuffer.wrap(FooterRewriter.rewrite(withIndexes(pagedFile(rows), false, true).array(),
+                metaData -> {
+                    List<RowGroup> rowGroups = new ArrayList<>(metaData.rowGroups());
+                    RowGroup first = rowGroups.getFirst();
+                    rowGroups.set(0, new RowGroup(List.of(declaringValues(first.columns().get(0), 50), first.columns().get(1)),
+                            first.totalByteSize(), first.numRows()));
+                    return withRowGroups(metaData, rowGroups);
+                }));
+    }
+
+    private static FileMetaData withRowGroups(FileMetaData metaData, List<RowGroup> rowGroups) {
+        return new FileMetaData(metaData.version(), metaData.schema(), metaData.numRows(), rowGroups,
+                metaData.keyValueMetadata(), metaData.createdBy(), metaData.columnOrders());
+    }
+
+    /// `chunk`, without its page index, declaring `values` values.
+    private static ColumnChunk declaringValues(ColumnChunk chunk, long values) {
+        ColumnMetaData m = chunk.metaData();
+        return new ColumnChunk(new ColumnMetaData(m.type(), m.encodings(), m.pathInSchema(), m.codec(), values,
+                m.totalUncompressedSize(), m.totalCompressedSize(), m.keyValueMetadata(), m.dataPageOffset(),
+                m.dictionaryPageOffset(), m.statistics(), m.geospatialStatistics(), m.bloomFilterOffset(),
+                m.bloomFilterLength(), m.encodingStats(), m.sizeStatistics()), null, null, null, null, chunk.filePath());
     }
 
     /// `chunk`, without its page index unless `keepsIndex`.
