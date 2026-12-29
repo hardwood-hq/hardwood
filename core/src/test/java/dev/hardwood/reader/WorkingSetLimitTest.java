@@ -20,6 +20,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InMemoryOutputFile;
@@ -238,6 +239,33 @@ class WorkingSetLimitTest {
                 .hasMessage(message);
     }
 
+    /// A page refused past others of its chunk, with a row group after it, is the read's whole failure:
+    /// the rows the column does not reach are not blamed on the file, whether the page is planned or
+    /// found by a header scan.
+    @ParameterizedTest(name = "indexed: {0}")
+    @ValueSource(booleans = { true, false })
+    void pageRefusedInsideItsChunkIsTheOnlyFailure(boolean indexed) throws IOException {
+        byte[][] values = new byte[200][];
+        Arrays.fill(values, new byte[] { 'x' });
+        values[50] = new byte[10_000];
+        ByteBuffer written = writeValues(values, ColumnEncoding.PLAIN,
+                WriterConfig.builder().pageTargetRows(25).rowGroupTargetRows(100));
+        long stored;
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(written.duplicate()))) {
+            stored = reader.getRowGroupIndexes(0, 0).getOffsetIndex(0).pageLocations().get(2).compressedPageSize();
+        }
+        byte[] bytes = new byte[written.remaining()];
+        written.get(bytes);
+        ByteBuffer file = ByteBuffer.wrap(indexed ? bytes : FooterRewriter.withoutPageIndex(bytes));
+        System.setProperty(MAX_WORKING_SET_BYTES_PROPERTY, "4096");
+
+        assertThatThrownBy(() -> readAll(new ReadCountingFile(file, new AtomicLong())))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("[large.parquet: row group 0, column 'blob', page 2] Data page stores " + stored
+                        + " bytes, more than the read's working-set limit of 4096 (hardwood.internal.maxWorkingSetBytes)")
+                .hasNoSuppressedExceptions();
+    }
+
     /// A page a header scan finds is refused at its header, before the scan fetches its body, also
     /// where a row limit plans only the start of its chunk and the scan fetches the rest piece by
     /// piece. The chunk has no offset index; its page, or its dictionary page, holds an 8 MiB value.
@@ -420,10 +448,16 @@ class WorkingSetLimitTest {
 
     /// One required binary column `blob` holding `values`, uncompressed, in `encoding`.
     private static ByteBuffer writeValues(byte[][] values, ColumnEncoding encoding) throws IOException {
+        return writeValues(values, encoding, WriterConfig.builder());
+    }
+
+    /// As [#writeValues(byte[][], ColumnEncoding)], with the page and row group sizes of `sizes`.
+    private static ByteBuffer writeValues(byte[][] values, ColumnEncoding encoding, WriterConfig.Builder sizes)
+            throws IOException {
         FileSchema schema = FileSchema.builder("schema")
                 .primitive("blob", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
                 .build();
-        WriterConfig config = WriterConfig.builder()
+        WriterConfig config = sizes
                 .compression(Compression.uncompressed())
                 .defaultEncoding(encoding)
                 .build();

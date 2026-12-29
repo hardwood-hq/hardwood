@@ -481,23 +481,27 @@ final class HeaderScanner {
                 TrackedPage dictionaryPage = new TrackedPage(s.unit(), s.column(), sequence(s),
                         NeededPage.dictionary(f.offset(), f.length()), within(s, f), dictionary);
                 dictionaryPage.headerRead(f.parsed());
-                if (!tracker.refused(dictionaryPage)) {
-                    fetcher.pageIn(dictionaryPage.ranges(), dictionaryPage.sequence());
-                    tracker.addDictionaryPage(dictionaryPage);
+                if (tracker.refused(dictionaryPage)) {
+                    stop(s);
+                    return;
                 }
+                fetcher.pageIn(dictionaryPage.ranges(), dictionaryPage.sequence());
+                tracker.addDictionaryPage(dictionaryPage);
             }
             else if (type == PageType.DATA_PAGE || type == PageType.DATA_PAGE_V2) {
                 int values = DataPage.valuesOf(f.header());
                 // a page past the last row the column needs is passed, not placed, and its values
                 // still count toward the chunk's
-                if (!needsNoFurtherRow(s)) {
-                    placeScanned(s, f, values);
+                if (!needsNoFurtherRow(s) && !placeScanned(s, f, values)) {
+                    stop(s);
+                    return;
                 }
                 s.passedDataPage(values);
             }
         }
         fetcher.readersDone(s.advanceTo(step.position()));
-        if (step.failure() != null) {
+        // a page past the last row the column needs fails no read
+        if (step.failure() != null && !needsNoFurtherRow(s)) {
             failed(s, step.failure());
             return;
         }
@@ -506,14 +510,14 @@ final class HeaderScanner {
     }
 
     /// Hands on a data page the scan found, masked to the rows its unit reads, unless it reads
-    /// none of its rows.
-    private void placeScanned(Scan s, Found f, int values) {
+    /// none of its rows; returns whether the scan goes on, `false` where the page is refused.
+    private boolean placeScanned(Scan s, Found f, int values) {
         // the rows of a page without repetition are its values: the unit's rows mask them, and drop
         // a page they keep no row of
         long row = row(s);
         PageRowMask mask = columns.repeated(s.column()) ? PageRowMask.ALL : s.walk.mask(row, row + values);
         if (mask == null) {
-            return;
+            return true;
         }
         boolean nulls = PageDropPredicates.canDropPage(s.leaves(), f.header(), columns.schema(s.column()),
                 s.readability(), new LogContext(s.unit().listing().file().name(), s.unit().listing().rowGroup(),
@@ -533,12 +537,13 @@ final class HeaderScanner {
         }
         // a page of nulls reads none of its bytes
         if (!nulls && tracker.refused(tracked)) {
-            return;
+            return false;
         }
         // the ranges were ordered by where they lie in the chunk; the page they hold serves its own
         // row, which may be lower
         fetcher.pageIn(tracked.ranges(), tracked.sequence());
         tracker.add(s.placement(), tracked);
+        return true;
     }
 
     /// Whether the scan's column needs no further row of the chunk: the pages of a column without
@@ -568,7 +573,8 @@ final class HeaderScanner {
 
     /// The scan has passed every byte it holds and its chunk goes on: the next piece of it, at
     /// most S, is fetched at the scan's row, held by the scan alone. It starts where the scan is
-    /// where that lies past the ranges held, as after a page refused before its body was fetched.
+    /// where that lies past the ranges held, as after a page too large to be
+    /// held whose rows the read does not need.
     private void fetchRest(Scan s) {
         long from = s.ranges().isEmpty() ? s.position()
                 : Math.max(s.position(), s.ranges().getLast().range().end());
@@ -603,25 +609,23 @@ final class HeaderScanner {
     private void finish(Scan s) {
         PageTracker.reportPagesLocated(s.unit().listing().file().name(), s.unit().listing().rowGroup(), columns.schema(s.column()), s.pages(),
                 RowGroupScannedEvent.STRATEGY_SEQUENTIAL);
-        release(s);
-        tracker.place(s.column());
+        s.placement().allAdded();
+        stop(s);
     }
 
     /// A scan failed: the failure is placed at the first row it has not passed, and at the page it
-    /// was on.
+    /// was on. Its chunk does not end.
     private void failed(Scan s, Throwable t) {
-        s.idle();
         Throwable failure = t instanceof Exception e
                 ? columns.withContext(s.column(), e, s.unit().listing().file().name(), s.unit().listing().rowGroup(), s.pages()) : t;
         readFailure.failAt(sequence(s), s.column(), failure);
-        s.placement().failed(failure);
-        release(s);
-        tracker.place(s.column());
+        stop(s);
     }
 
-    /// Lets go of what the scan holds, and ends its chunk.
-    private void release(Scan s) {
-        s.placement().allAdded();
+    /// Stops the scan, letting go of the ranges it holds, and places the pages it found.
+    private void stop(Scan s) {
+        s.idle();
         fetcher.readersDone(s.stop());
+        tracker.place(s.column());
     }
 }

@@ -12,7 +12,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -38,9 +37,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// A failure between two work items, here the planning of the second row group, is met by every
 /// column at the same row: a column that holds every row of its row group the plan takes publishes
-/// its partial batch ahead of the failure, and a column short of the plan abandons it, with the
-/// shortfall attached to the failure as a suppressed `ParquetReadException` (READ_PIPELINE.md,
-/// Error propagation).
+/// its partial batch ahead of the failure, and a column short of the plan has failed before it, at
+/// the first row it lacks (READ_PIPELINE.md, Failures).
 class BetweenWorkItemsFailureTest {
 
     private static final String PLANNING_FAILURE = "[<memory>] Cannot read column 0 in row group 1: Column chunk "
@@ -60,17 +58,14 @@ class BetweenWorkItemsFailureTest {
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
-    void aColumnShortOfItsPlanAbandonsItsPartialBatch() throws Exception {
+    void aColumnShortOfItsRowGroupFailsBeforeTheNextRowGroup() throws Exception {
         List<Integer> published = new ArrayList<>();
 
         // The footer gives the first row group 120 rows, its chunk holds 100 values
         assertThatThrownBy(() -> read(file(120), published))
-                .isInstanceOf(UnsupportedOperationException.class)
-                .hasMessage(PLANNING_FAILURE)
-                .satisfies(e -> assertThat(e.getSuppressed()).singleElement(InstanceOfAssertFactories.THROWABLE)
-                        .isInstanceOf(ParquetReadException.class)
-                        .hasMessage("[<memory>: row group 0, column 'v'] Invalid column chunk: the column holds 100 "
-                                + "of the 120 rows the read takes from its row group"));
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("[<memory>: row group 0, column 'v', page 0] Invalid column chunk: the column holds 100 "
+                        + "of the 120 rows the read takes from its row group");
         assertThat(published).containsExactly(64);
     }
 

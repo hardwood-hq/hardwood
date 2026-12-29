@@ -271,17 +271,13 @@ final class PageTracker {
     /// Whether `tracked`, a page a header scan found or a planned chunk's dictionary page, is
     /// refused for storing more bytes than the read's working-set limit ([#tooLarge]), checked
     /// before its ranges take its sequence number and it is added: the read fails at the page,
-    /// which is never added and holds no range, and a refused dictionary page fails its chunk's
-    /// dictionary, which the chunk's data pages wait on.
+    /// which is never added and holds no range, and no later page of its chunk is read.
     boolean refused(TrackedPage tracked) {
         Exception tooLarge = tooLarge(tracked.unit(), tracked.column(), tracked.page());
         if (tooLarge == null) {
             return false;
         }
         readFailure.failAt(tracked.sequence(), tracked.column(), tooLarge);
-        if (!tracked.data()) {
-            tracked.dictionary().output().failed(tooLarge);
-        }
         return true;
     }
 

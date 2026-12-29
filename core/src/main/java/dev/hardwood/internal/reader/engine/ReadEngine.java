@@ -222,18 +222,18 @@ public final class ReadEngine implements Closeable {
         return footers.awaitsNext() ? at.awaitingFooter() : at;
     }
 
-    /// Settles the read's failure once no work at or before its row is left. The columns first seal
-    /// or abandon their open cells at it, which can move it to a lower row, or add fills of earlier
-    /// rows that can fail in turn and are waited for.
+    /// Settles the read's failure once no work at or before its row is left. The columns that reached
+    /// it first stop and seal the batches that end there, which can add fills of earlier rows that
+    /// can fail in turn and are waited for.
     private void settleFailure(long batchedTo) {
-        while (readFailure.failed() && !readFailure.settled()
-                && !driver.scheduler().pendingThrough(readFailure.sequence())) {
-            long failedAt = readFailure.sequence();
-            cells.sealAt(readFailure.cause(), failedAt, batchedTo >= failedAt);
-            if (readFailure.sequence() == failedAt && !driver.scheduler().pendingThrough(failedAt)) {
-                readFailure.settle();
-                publisher.allPublishable();
-            }
+        long failedAt = readFailure.sequence();
+        if (!readFailure.failed() || readFailure.settled() || driver.scheduler().pendingThrough(failedAt)) {
+            return;
+        }
+        cells.stopAt(failedAt, batchedTo >= failedAt);
+        if (!driver.scheduler().pendingThrough(failedAt)) {
+            readFailure.settle();
+            publisher.allPublishable();
         }
     }
 
