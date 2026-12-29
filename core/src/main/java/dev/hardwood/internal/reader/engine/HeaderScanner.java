@@ -23,6 +23,7 @@ import dev.hardwood.internal.reader.fetch.FileRange;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
 import dev.hardwood.internal.reader.plan.DictionaryPlan;
 import dev.hardwood.internal.reader.plan.NeededPage;
+import dev.hardwood.internal.reader.plan.RowGroupPruning;
 import dev.hardwood.internal.reader.select.PageRowMask;
 import dev.hardwood.internal.reader.select.RowRanges;
 import dev.hardwood.internal.reader.step.Parsed;
@@ -292,13 +293,14 @@ final class HeaderScanner {
                 : null;
         List<RangeFetch> overlapping = RangeFetch.overlapping(ranges, start, end);
         Scan s = new Scan(column, placement, overlapping, start, end, dictionary);
-        // inline page statistics are bounds like any other: a column whose bounds this file records
-        // in an order this reader cannot read drops no page; the leaves are in the reference file's
-        // ordinals, so the column's order travels with them
+        // a dropped page is read as nulls for the row filter to reject, so a row group whose rows
+        // are not filtered drops none. Inline page statistics are bounds like any other: a column
+        // whose bounds this file records in an order this reader cannot read drops none either. The
+        // leaves are in the reference file's ordinals, so the column's order travels with them
         FileColumnOrdinals ordinals = u.listing().columnOrdinals();
         int referenceOrdinal = columns.schema(column).columnIndex();
         int fileOrdinal = ordinals.fileOrdinal(referenceOrdinal);
-        if (ordinals.boundsReadability().readable(fileOrdinal)) {
+        if (RowGroupPruning.undecided(u.listing()) && ordinals.boundsReadability().readable(fileOrdinal)) {
             s.dropsBy(dropLeaves.getOrDefault(referenceOrdinal, List.of()),
                     BoundsReadability.ofOneColumn(ordinals.boundsReadability().int96TimestampOrder(fileOrdinal)));
         }

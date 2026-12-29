@@ -9,6 +9,9 @@ package dev.hardwood;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
@@ -16,9 +19,13 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.internal.thrift.PageHeaderReader;
+import dev.hardwood.internal.thrift.ThriftCompactReader;
+import dev.hardwood.metadata.Statistics;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.FilterPredicate;
@@ -1401,22 +1408,6 @@ class PredicatePushDownTest {
     }
 
     @Test
-    void inlineStatsSkipNoDropWhenEverythingMatches() throws Exception {
-        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(INLINE_STATS_FILE))) {
-            // Every page satisfies the filter — no skips, all rows read normally.
-            FilterPredicate filter = FilterPredicate.gtEq("value", 0L);
-            try (RowReader rows = reader.buildRowReader().filter(filter).build()) {
-                int totalRows = 0;
-                while (rows.hasNext()) {
-                    rows.next();
-                    totalRows++;
-                }
-                assertThat(totalRows).isEqualTo(10000);
-            }
-        }
-    }
-
-    @Test
     void inlineStatsSkipRespectsOrBranchConservatively() throws Exception {
         // Leaves under an OR are NOT AND-necessary, so pages must not be dropped
         // based on them. Expected rows: value < 500 (500 rows) + value > 10500 (499 rows) = 999.
@@ -1437,6 +1428,50 @@ class PredicatePushDownTest {
                 assertThat(totalRows).isEqualTo(999);
             }
         }
+    }
+
+    /// The first page of `value` claims bounds of `[1, 5]` in its header, while its values and the
+    /// row group's statistics lie in `[1000, 10999]`. The row group is proved to match in full, so
+    /// its rows are not filtered, and a page dropped by its header would be returned as nulls.
+    @Test
+    void inlineStatsDropNoPageOfARowGroupProvedToMatch() throws Exception {
+        byte[] file = withFirstPageBounds(Files.readAllBytes(INLINE_STATS_FILE), 1, 1L, 5L);
+
+        List<Long> values = new ArrayList<>();
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)));
+             RowReader rows = reader.buildRowReader().filter(FilterPredicate.gtEq("value", 1000L)).build()) {
+            while (rows.hasNext()) {
+                rows.next();
+                values.add(rows.isNull("value") ? null : rows.getLong("value"));
+            }
+        }
+
+        assertThat(values).containsExactlyElementsOf(LongStream.range(1000, 11000).boxed().toList());
+    }
+
+    /// `file` with the bounds in the first page header of `column`, an `INT64` column, overwritten
+    /// by `min` and `max`.
+    private static byte[] withFirstPageBounds(byte[] file, int column, long min, long max) throws IOException {
+        int start;
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(file)))) {
+            start = Math.toIntExact(
+                    reader.getFileMetaData().rowGroups().getFirst().columns().get(column).chunkStartOffset());
+        }
+        ThriftCompactReader header = new ThriftCompactReader(ByteBuffer.wrap(file, start, file.length - start).slice(), 0);
+        Statistics written = PageHeaderReader.read(header).dataPageHeader().statistics();
+        ByteBuffer patched = ByteBuffer.wrap(file.clone()).order(ByteOrder.LITTLE_ENDIAN);
+        long writtenMin = ByteBuffer.wrap(written.minValue()).order(ByteOrder.LITTLE_ENDIAN).getLong();
+        long writtenMax = ByteBuffer.wrap(written.maxValue()).order(ByteOrder.LITTLE_ENDIAN).getLong();
+        for (int i = start; i <= start + header.getBytesRead() - Long.BYTES; i++) {
+            long bound = patched.getLong(i);
+            if (bound == writtenMin) {
+                patched.putLong(i, min);
+            }
+            else if (bound == writtenMax) {
+                patched.putLong(i, max);
+            }
+        }
+        return patched.array();
     }
 
     // ==================== Multi-file ColumnReaders with Filter ====================

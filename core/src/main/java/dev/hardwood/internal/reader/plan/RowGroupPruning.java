@@ -39,8 +39,9 @@ import jdk.jfr.Event;
 
 /// The pruning of a read's row groups by metadata, in four stages: statistics pruning when a file
 /// is planned ([#filterRowGroups]), Bloom-filter pruning and dictionary pruning once the read
-/// reaches a row group ([#read], [#evaluate]), and page pruning, whether the read narrows a row
-/// group's rows by the ColumnIndex ([#pageFiltering]).
+/// reaches a row group ([#read], [#evaluate]), and page pruning, by the ColumnIndex or by the
+/// statistics in the page headers. The last three run only where the first left the row group
+/// undecided ([#undecided]).
 public final class RowGroupPruning {
 
     private final HardwoodContextImpl context;
@@ -58,21 +59,22 @@ public final class RowGroupPruning {
         return filterPredicate != null && metadataFilteringEnabled;
     }
 
-    /// Whether `unit`'s bloom filters and dictionaries may still drop it once the read reaches it:
-    /// under a filter, in a row group statistics left undecided. One they proved to match in full
-    /// is pruned by neither, since neither a bloom filter nor a dictionary can contradict them, and
-    /// a filter-only column is not read there at all.
-    public static boolean droppableOnArrival(UnitListing unit) {
+    /// Whether statistics pruning left `unit` undecided, so that its bloom filters, dictionaries and
+    /// page statistics may still drop it or pages of it: under a filter, with metadata filtering on.
+    /// A row group proved to match in full is pruned no further: every row of it is returned
+    /// without being filtered, so a page dropped there and read as nulls would reach the caller,
+    /// and a filter-only column is not read there at all.
+    public static boolean undecided(UnitListing unit) {
         return unit.leafDecisions() != null && !unit.alwaysMatches();
     }
 
     /// The columns whose dictionary `unit`'s dictionary pruning reads: those of fully
     /// dictionary-encoded chunks that evaluating its leaves left open by statistics may consult,
     /// as planning dictionary pruning finds them ([DictionaryPruningPlan]); none for a row group
-    /// [#droppableOnArrival] excludes.
+    /// not [#undecided].
     public static BitSet dictionaryColumns(UnitListing unit) throws IOException {
         BitSet columns = new BitSet();
-        if (!droppableOnArrival(unit)) {
+        if (!undecided(unit)) {
             return columns;
         }
         DictionaryPruningPlan plan = new DictionaryPruningPlan(unit.metaData());
@@ -192,18 +194,11 @@ public final class RowGroupPruning {
         public static final Arrival KEPT = new Arrival(false, null);
     }
 
-    /// Whether the read narrows `unit`'s rows by the ColumnIndex: under a filter with metadata
-    /// filtering on, in a row group statistics left undecided. In one they proved to match in full,
-    /// no page bound can rule a page out, since every value of it matches.
-    public boolean pageFiltering(UnitListing unit) {
-        return filterPredicate != null && metadataFilteringEnabled && !unit.alwaysMatches();
-    }
-
     /// The file ordinals of the columns whose ColumnIndex the read of `unit` needs: the filter
-    /// columns under page filtering, none otherwise.
-    public static BitSet columnIndexColumns(UnitListing unit, boolean pageFiltering) {
+    /// columns in a row group [#undecided], none otherwise.
+    public static BitSet columnIndexColumns(UnitListing unit) {
         BitSet columns = new BitSet();
-        if (pageFiltering) {
+        if (undecided(unit)) {
             ResolvedPredicate.collectColumnIndices(unit.columnOrdinals().filter(), columns);
         }
         return columns;

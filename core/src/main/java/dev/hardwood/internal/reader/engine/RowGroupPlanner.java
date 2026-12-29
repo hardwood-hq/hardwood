@@ -129,7 +129,7 @@ final class RowGroupPlanner {
         this.keptEstimate = new KeptRowsEstimate(batchPlan.capacity());
         this.filteredRead = filteredRead;
         this.landing = landing;
-        this.pages = new PagePlanner(columns, filterOnly, pruning);
+        this.pages = new PagePlanner(columns, filterOnly);
         this.pruning = pruning;
         this.scheduler = scheduler;
         this.publisher = publisher;
@@ -212,7 +212,7 @@ final class RowGroupPlanner {
         if (!u.storedInThisFile()) {
             return new IndexWindow.Member(rg, kept.fileRowGroupIndex(), new BitSet(), new BitSet(), new BitSet());
         }
-        BitSet columnIndexes = RowGroupPruning.columnIndexColumns(u, pruning.pageFiltering(u));
+        BitSet columnIndexes = RowGroupPruning.columnIndexColumns(u);
         BitSet offsetIndexes = (BitSet) columnIndexes.clone();
         for (int c = 0; c < columns.count(); c++) {
             if (!pages.filterOnly(c) || !kept.alwaysMatches()) {
@@ -313,7 +313,7 @@ final class RowGroupPlanner {
     /// Starts a unit just listed: one its Bloom filters and dictionaries may drop is pruned once
     /// they have arrived; one they cannot drop waits for its page index at once.
     private void start(Unit.Listed l) {
-        if (!RowGroupPruning.droppableOnArrival(l.listing())) {
+        if (!RowGroupPruning.undecided(l.listing())) {
             awaitIndex(new Unit.AwaitingIndex(l, null, List.of()));
             return;
         }
