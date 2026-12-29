@@ -421,6 +421,41 @@ public class PageDecoder {
     ///        then decompressed or copied into `scratch`'s own buffer
     /// @throws ParquetReadException if the page is malformed, or its encoding is not defined over
     ///         the column's type
+    /// The sections of a data page, for a decoder outside this reader, such as a device's: its
+    /// levels decoded and checked as [#decode] decodes them, and its value section, decompressed,
+    /// still in the page's value encoding.
+    ///
+    /// @param encoding the encoding of the page's values
+    /// @param numValues the values the page's header declares, nulls included
+    /// @param nonNull the values at the column's maximum definition level
+    /// @param definitionLevels one level per value, `null` for a column whose maximum is 0
+    /// @param values the value section, little-endian, from position 0 to its limit
+    public record PageSections(Encoding encoding, int numValues, int nonNull, int[] definitionLevels,
+                               ByteBuffer values) {
+    }
+
+    /// Reads a flat data page's levels and locates its value section, without decoding its values:
+    /// the page is checked, decompressed and its levels decoded as [#decode] does. The sections
+    /// outlive the call: they hold `scratch`'s buffers or the fetched page, so `scratch` serves one
+    /// page only.
+    ///
+    /// @throws ParquetReadException if the page is malformed, or its encoding is not defined over
+    ///         the column's type
+    /// @throws IllegalArgumentException if the column is nested
+    public PageSections sections(DataPage dataPage, Dictionary dictionary, LevelScratch scratch,
+                                 DecodeBuffers buffers) {
+        if (column.maxRepetitionLevel() > 0) {
+            throw new IllegalArgumentException("Column '" + column.name() + "' is nested: its pages have repetition levels");
+        }
+        ParsedPage page = read(dataPage, dictionary, scratch, true, buffers);
+        page.commit(column);
+        ByteBuffer values = page.storedValues != null
+                ? page.storedValues.slice().order(ByteOrder.LITTLE_ENDIAN)
+                : ByteBuffer.wrap(page.data, page.valuesOffset, page.limit - page.valuesOffset).slice()
+                        .order(ByteOrder.LITTLE_ENDIAN);
+        return new PageSections(page.encoding, page.numValues, page.nonNull, page.definitionLevels, values);
+    }
+
     public DecodedPage decode(DataPage dataPage, Dictionary dictionary, LevelScratch scratch, DecodeBuffers buffers,
                               boolean outlivesTask) {
         ParsedPage page = read(dataPage, dictionary, scratch, outlivesTask, buffers);
