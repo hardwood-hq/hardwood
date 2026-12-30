@@ -282,7 +282,7 @@ Every column chunk carries:
 - **`encoding_stats`**, the page count per page type and encoding. With it a reader can prune a row group on a chunk's dictionary.
 - **`SizeStatistics`**, where there is something to count: level histograms for nested and repeated columns, and the size of a `BYTE_ARRAY` column's values.
 
-Every file carries a page index: an `OffsetIndex` for every column chunk, and a `ColumnIndex` with each page's bounds and null count for every chunk whose bounds can be stated.
+Every file carries a page index: an `OffsetIndex` for every column chunk, and a `ColumnIndex` with each page's bounds and null count for every chunk whose bounds can be stated. Where the chunk has level histograms, the `ColumnIndex` carries those of each page too, unless they come to more than 16,777,216 counts, which takes a deeply nested column with very many small pages.
 
 `GeospatialStatistics` are not written, so [bounding-box pushdown](../how-to/geospatial.md) prunes nothing in a file Hardwood produced.
 

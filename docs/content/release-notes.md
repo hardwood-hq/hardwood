@@ -63,6 +63,7 @@ Highlights of this release:
 - A page too large for the reader to decode no longer fails the rows before it, where it was reached first while reading ahead on several threads ([#2289](https://github.com/hardwood-hq/hardwood/issues/2289))
 - A column chunk of more than 2 GB without a page index is read, where a full read returned no rows and one with `head` or a filter reported the file as corrupt ([#2292](https://github.com/hardwood-hq/hardwood/issues/2292))
 - `ParquetFileWriter.create()` and `close()` throw their own failure where discarding the output throws an unchecked exception, which is suppressed on it ([#2303](https://github.com/hardwood-hq/hardwood/issues/2303))
+- A deeply nested column with millions of small pages is written, without the pages' level histograms, instead of failing with a `NegativeArraySizeException` ([#2294](https://github.com/hardwood-hq/hardwood/issues/2294))
 
 ## 1.1
 

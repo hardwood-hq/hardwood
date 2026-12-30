@@ -323,7 +323,9 @@ Every column chunk gets an `OffsetIndex`, and a `ColumnIndex` wherever its bound
 | | `boundary_order` | `ASCENDING` or `DESCENDING` where every non-null page's bounds are at least, or at most, the previous non-null page's; `UNORDERED` otherwise. Taken over the bounds as written, since truncating text at a code-point boundary does not preserve the order of the values truncated |
 | | `null_counts` | per data page, always |
 | | `nan_counts` | per data page of a `FLOAT`, `DOUBLE` or `FLOAT16` chunk |
-| | `repetition_level_histograms` / `definition_level_histograms` | per data page, concatenated in page order, where the chunk's `SizeStatistics` carries the histogram |
+| | `repetition_level_histograms` / `definition_level_histograms` | per data page, concatenated in page order, where the chunk's `SizeStatistics` carries the histogram and the chunk's page histograms stay within a limit |
+
+Page histograms take a count per level and page, so for a deeply nested column with many small pages they can outgrow the data itself and what one index can hold. Above a fixed number of counts per chunk (`SizeStatisticsBuilder`) both are left out, and the chunk's histograms, which pruning reads, stay.
 
 A chunk has no `ColumnIndex` where the format leaves its bounds unstateable: a column whose order is undefined, the same set that writes no chunk bounds, and a floating-point chunk with a page whose present values are all `NaN`. That page has no bounds under `TYPE_DEFINED_ORDER`, and the format forbids a column index for its chunk rather than let a reader mistake legacy files that bounded `NaN`. Its `OffsetIndex` is still written.
 
