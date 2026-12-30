@@ -93,6 +93,19 @@ class WorkingSetHeldDictionariesTest {
                         + "30000 bytes, more than its limit of 29999 (hardwood.internal.maxWorkingSetBytes)");
     }
 
+    /// A dictionary refused is held by no batch: row group 1's, read after row group 2's was
+    /// refused, counts alone though one batch holds rows of both.
+    @Test
+    void refusedDictionaryIsNotCountedWithEarlierRowGroups() {
+        WorkingSet.Column column = column(3L * PAGE_BYTES - 1);
+
+        assertThatThrownBy(() -> column.inRowGroup(0, 200).dictionary(2 * ENTRIES, 2 * PAGE_BYTES))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Dictionary page needs 40000 bytes to decode, which takes the read's working set to "
+                        + "40000 bytes, more than its limit of 29999 (hardwood.internal.maxWorkingSetBytes)");
+        assertThatCode(() -> column.inRowGroup(0, 100).dictionary(ENTRIES, PAGE_BYTES)).doesNotThrowAnyException();
+    }
+
     @Test
     void rowGroupStartingItsOwnBatchCountsAlone() {
         WorkingSet.Column column = column(2L * PAGE_BYTES);
