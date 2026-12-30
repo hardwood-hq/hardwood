@@ -19,28 +19,14 @@
 #   Run from the root of a gh-pages checkout.
 
 import json
-import pathlib
-import re
 
-VERSIONS_FILE = pathlib.Path("versions.json")
-RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)\.(Alpha|Beta|CR|Final)(\d*)")
-QUALIFIERS = ["Alpha", "Beta", "CR", "Final"]
-
-
-def parse(version):
-    """The minor line of a release and its rank within it, a Final above every preview."""
-    match = RELEASE.fullmatch(version)
-    if match is None:
-        raise SystemExit(f"hide-superseded-versions: unexpected version {version!r}")
-    major, minor, patch, qualifier, number = match.groups()
-    rank = (qualifier == "Final", int(patch), QUALIFIERS.index(qualifier), int(number or 0))
-    return (int(major), int(minor)), rank
+import site_versions
 
 
 def main():
-    content = VERSIONS_FILE.read_text()
-    versions = json.loads(content)
-    releases = {v["version"]: parse(v["version"]) for v in versions if v["version"][0].isdigit()}
+    versions = site_versions.load()
+    content = site_versions.VERSIONS_FILE.read_text()
+    releases = site_versions.releases(versions)
 
     newest = {}
     for line, rank in releases.values():
@@ -59,7 +45,7 @@ def main():
 
     updated = json.dumps(versions, indent=2)
     if updated != content.rstrip("\n"):
-        VERSIONS_FILE.write_text(updated)
+        site_versions.VERSIONS_FILE.write_text(updated)
     print(f"hide-superseded-versions: {len(hidden)} hidden: {', '.join(hidden)}")
 
 
