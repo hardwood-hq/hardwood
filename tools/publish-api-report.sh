@@ -43,11 +43,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 # Released versions, oldest first. Release tags are `v<maven-version>`; the
-# `-docs` re-tags and the rolling `1.0-early-access` tag are not releases. The
+# `-docs` and `-cli` re-tags and the rolling `1.0-early-access` tag are not releases. The
 # release branches are tagged as siblings (not ancestors of one another), so the
 # predecessor cannot be derived from git ancestry — only from version order.
 RELEASES="$(git tag --list 'v[0-9]*' \
-  | grep -vE -- '-(docs|early-access)$' \
+  | grep -vE -- '-(docs|cli|early-access)$' \
   | sed 's/^v//' \
   | sort -V)"
 
