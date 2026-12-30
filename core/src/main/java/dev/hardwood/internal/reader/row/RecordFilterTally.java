@@ -15,40 +15,35 @@ import dev.hardwood.jfr.RecordFilterEvent;
 /// A file is the finest granularity the read pipeline maintains below the whole
 /// read: batches are flushed at file boundaries, so a batch — and every record in
 /// it — belongs to exactly one file, while a batch may span row groups. The
-/// [BatchCursor] calls [#switchFile] as it advances onto a batch from the next file,
-/// which closes out the counts gathered so far, and counts each batch whole.
+/// [BatchCursor] counts each batch whole, and a batch from the next file closes out the
+/// counts gathered so far.
 ///
 /// Counts are closed out on each *change* of file, so a read that lists the same
 /// path twice in a row reports one event covering both passes over it.
 ///
-/// Not thread-safe, and does not need to be: the cursor's selection, which feeds it,
-/// runs on the consumer thread. Moving any of that onto a decode thread would need
-/// this revisited.
+/// The thread advancing the cursor counts, and a close can report the counts on another
+/// thread meanwhile, so the two exclude each other. A batch counted after the close
+/// has reported is in no event; the cursor does not return it.
 public final class RecordFilterTally {
 
     private String file;
     private long evaluated;
     private long kept;
 
-    /// Attributes subsequent counts to `fileName`, emitting the counts gathered
-    /// for the previous file. Idempotent for repeated calls naming the same file,
-    /// which is the common case: the cursor calls this on every batch.
-    public void switchFile(String fileName) {
+    /// Counts a batch of `fileName` the predicate decided on in one go, emitting the counts
+    /// gathered for the previous file where it is the first of its file.
+    public synchronized void recordBatch(String fileName, int evaluatedRecords, int matchedRecords) {
         if (file != null && !file.equals(fileName)) {
             emit();
         }
         file = fileName;
-    }
-
-    /// Records a batch the predicate decided on in one go.
-    public void recordBatch(int evaluatedRecords, int matchedRecords) {
         evaluated += evaluatedRecords;
         kept += matchedRecords;
     }
 
-    /// Emits the counts of the file the read ended on. Safe to call more than once
-    /// — the second call has nothing left to report.
-    public void close() {
+    /// Emits the counts of the file the read ended on. Called once, by the thread that
+    /// claimed the cursor's close.
+    public synchronized void close() {
         emit();
     }
 

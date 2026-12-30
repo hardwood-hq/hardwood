@@ -314,6 +314,7 @@ public final class BatchCursor implements Closeable {
     /// record.
     ///
     /// @return `false` once the input is exhausted, and always where the reader exposes no column
+    /// @throws IllegalStateException if the cursor was closed meanwhile
     private boolean advanceToRecords() throws IOException {
         // the selection engine reads the column batches before the batch has a selection
         batch.select(0, null, 0, 0);
@@ -334,7 +335,12 @@ public final class BatchCursor implements Closeable {
             if (decodedCount < 0) {
                 return false;
             }
-            recordCount = trim(decodedCount, engine == null ? -1 : select(decodedCount));
+            int selected = engine == null ? -1 : select(decodedCount);
+            // After the selection counted the batch: a close not claimed by now reports it, and one
+            // claimed earlier may have reported without it, so the batch is not returned. Checked
+            // for a batch without a match too, or the next file's would report this one's again.
+            requireOpen();
+            recordCount = trim(decodedCount, selected);
             if (!inPlace) {
                 recycleUnseen(recordCount);
             }
@@ -365,8 +371,7 @@ public final class BatchCursor implements Closeable {
     ///         [SelectionEngine#words], or `-1` when every decoded record matches
     private int select(int decodedCount) {
         int matchCount = engine.computeSelection(batch, decodedCount);
-        tally.switchFile(batch.fileName());
-        tally.recordBatch(decodedCount, matchCount < 0 ? decodedCount : matchCount);
+        tally.recordBatch(batch.fileName(), decodedCount, matchCount < 0 ? decodedCount : matchCount);
         return matchCount;
     }
 
