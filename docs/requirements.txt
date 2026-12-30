@@ -7,11 +7,11 @@
 #
 
 mkdocs==1.6.1
-mkdocs-material==9.7.7
-mike==2.1.4
+mkdocs-material==9.8.3
+mike==2.2.0
 
 # Transitive dependency of mkdocs, which constrains it to `click>=7.0` only.
 # click 8.3.0 through 8.3.3 resolve `mkdocs serve`'s paired
 # `--livereload` / `--no-livereload` options to False, so the server starts
 # without a file watcher and never rebuilds. Fixed in 8.4.0.
-click>=8.4
+click>=8.5.1

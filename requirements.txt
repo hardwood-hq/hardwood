@@ -11,7 +11,7 @@
 # (rewrites the footer for annotations PyArrow can't emit) directly produce
 # bytes that end up checked into git, so their versions are pinned exactly.
 # Requires Python >=3.11, <3.16 (PyArrow 26.0.1 supports 3.11-3.15).
-numpy>=2.4.1
+numpy>=2.5.5
 pyarrow==26.0.1
 asciinema
 thriftpy2==0.6.0
