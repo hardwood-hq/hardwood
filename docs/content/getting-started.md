@@ -114,6 +114,15 @@ When using the BOM, declare without a version. For example, to add Snappy:
 implementation 'org.xerial.snappy:snappy-java'
 ```
 
+`brotli4j` loads a native library from a separate `native-*` artifact. Maven adds the one for the platform it runs on; Gradle adds none, so declare one for each platform you run on, here Linux x86_64:
+
+```groovy
+implementation 'com.aayushatharva.brotli4j:brotli4j'
+runtimeOnly 'com.aayushatharva.brotli4j:native-linux-x86_64:1.24.0'
+```
+
+Its version is that of `brotli4j`.
+
 If you attempt to read a file using a compression codec whose library is not on the classpath, Hardwood will throw an exception with a message indicating which dependency to add.
 
 ## Command-Line Tool
