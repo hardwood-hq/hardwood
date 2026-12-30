@@ -1,0 +1,35 @@
+ hardwood dive │ bloom_filter_multi_rg_dict_index_test.parquet │ 36.4 KiB │ 5 RG|
+ Overview › Schema                                                              |
+ 4 leaf columns. Press / to filter by path.                                     |
+╭ Schema 1-4 of 4 ─────────────────────────────────────────────────────────────╮|
+│  Name     Type        Logical  Repetition                                    │|
+│▶   id     INT64                REQUIRED    [col 0]                           │|
+│    value  INT64                REQUIRED    [col 1]                           │|
+│    name   BYTE_ARRAY  STRING   REQUIRED    [col 2]                           │|
+│    code   INT32                REQUIRED    [col 3]                           │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+╰──────────────────────────────────────────────────────────────────────────────╯|
+ [↑↓] move  [g/G] first/last  [Enter] open  [/] search  [Esc] back    [?] help  |
+ [q] quit                                                                       |
+
+0: 0=accent+BOLD 15=+DIM 17=- 62=+DIM 65=- 73=+DIM 76=-
+1: 1=+DIM 12=+BOLD 18=-
+2: 0=+DIM 43=-
+4: 3=accent+BOLD 43=-
+5: 1=selection+BOLD 7=- 10=selection+BOLD 52=-
+6: 3=accent 5=-
+7: 3=accent 5=-
+8: 3=accent 5=-
+22: 1=+DIM
+23: 1=+DIM 9=-

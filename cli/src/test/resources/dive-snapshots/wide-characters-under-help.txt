@@ -1,0 +1,49 @@
+ hardwood dive │ cli_wide_value_test.parquet │ 1.2 KiB │ 1 RG │ 2 rows          |
+ Overview ╭ hardwood dive — help ────────────────────────────────────╮          |
+╭ Data pre│Version: <version>                                        │─────────╮|
+│  # s    │                                                          │         │|
+│▶ 0 漢◁漢◁漢│Navigation                                                │         │|
+│  1 aaaaa│  ↑ / ↓             move one row or line                  │         │|
+│         │  PgDn / PgUp       move one screenful (Shift+↓/↑ on      │         │|
+│         │                    macOS)                                │         │|
+│         │  g / G             jump to first / last                  │         │|
+│         │  Enter             drill into selected item              │         │|
+│         │  Esc / Backspace   go back one level                     │         │|
+│         │  Tab / Shift-Tab   switch focused pane                   │         │|
+│         │  o                 return to Overview                    │         │|
+│         │                                                          │         │|
+│         │  ▶                 Enter does something on this row      │         │|
+│         │  colour            where the cursor is                   │         │|
+│         │                                                          │         │|
+│         │Schema tree                                               │         │|
+│         │  → / Enter         expand group · drill leaf             │         │|
+│         │  ←                 collapse group                        │         │|
+│         │                                                          │         │|
+╰─────────│ ↓ 22 more lines · Press ? or Esc to close · [↑↓] scroll  │─────────╯|
+ [↑↓] row ╰──────────────────────────────────────────────────────────╯sc] back  |
+ [?] help   [q] quit                                                            |
+
+0: 0=accent+BOLD 15=+DIM 17=- 44=+DIM 47=- 54=+DIM 57=- 61=+DIM 64=-
+1: 1=+DIM 10=-
+2: 0=+DIM 10=- 11=+DIM 69=- 70=+DIM
+3: 0=+DIM 1=accent+BOLD+DIM 10=- 70=accent+BOLD+DIM 79=+DIM
+4: 0=+DIM 1=selection+BOLD+DIM 4=+DIM 5=selection+BOLD+DIM 6=+DIM 7=selection+BOLD+DIM 8=+DIM 9=selection+BOLD+DIM 10=- 11=accent+BOLD 21=- 70=+DIM
+5: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+6: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+7: 0=+DIM 10=- 70=+DIM
+8: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+9: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+10: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+11: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+12: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+13: 0=+DIM 10=- 70=+DIM
+14: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+15: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+16: 0=+DIM 10=- 70=+DIM
+17: 0=+DIM 10=- 11=accent+BOLD 22=- 70=+DIM
+18: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+19: 0=+DIM 10=- 13=+BOLD 31=- 70=+DIM
+20: 0=+DIM 10=- 70=+DIM
+21: 0=+DIM 10=- 11=+DIM 69=- 70=+DIM
+22: 1=+DIM 10=- 70=+DIM
+23: 1=+DIM 20=-

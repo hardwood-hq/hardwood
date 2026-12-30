@@ -228,6 +228,8 @@ Tests: `DiveCommandTest`, `NativeBinarySmokeIT`, `RowLimitsTest`, `PrintCommandT
 | Handler | A screen's `handle` with synthesised `KeyEvent`s against a fixture model | The resulting `NavigationStack` | `DiveStateTest` |
 | Global dispatch | `DiveApp.dispatchKey` | Help toggle, `o`, quit, input-mode pass-through, the `:` prompt | `DiveAppTest` |
 | Render | Screens and chrome through `RenderHarness` into an in-memory `Buffer` | Captured cells: titles, rows, markers, breadcrumb; a parameterised matrix renders every screen against every fixture | `DiveRenderTest` |
+| Snapshot | `DiveApp.dispatchKey` and `renderOnce` along a key path to every screen, the help overlay, the jump prompt and modals, some on narrow terminals | Symbol and style of every cell, against the files in `dive-snapshots/` | `DiveSnapshotTest` |
+| Key decoding | TamboUI's `EventParser` with the bytes a terminal sends | `Keys` and `KeyEvent` recognise each key dive handles | `DiveKeyDecodingTest` |
 | Failure | `DiveApp` against deliberately damaged copies of a fixture | Session survives, overlay content, `Esc` and `o` | `DiveReadFailureTest` |
 | Data access | `PreviewWindow` and `readPreviewPage` against counting `InputFile`s | Rows returned, I/O per navigation step, bytes skipped by a seek | `PreviewWindowTest`, `DataPreviewIoTest` |
 | Panes and helpers | `CursorPane`, `ScrollPane`, `Document`, `Plurals`, `Theme`, `KvMetadataFormatter` | Unit behaviour | `*Test` in `cli.dive.internal` |

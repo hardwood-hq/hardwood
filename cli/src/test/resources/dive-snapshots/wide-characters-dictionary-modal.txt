@@ -1,0 +1,25 @@
+ hardwood dive │ cli_wide_value_test.par|
+ Overview › Footer & indexes › All dicti|
+ 2 entries. Press / to filter.          |
+╭ ╭ Entry #1 ────────────────────────╮─╮|
+│ │ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa│ │|
+│ │                                  │◁│|
+│▶│ ↓ 1 more lines · Esc / Enter clos│a│|
+│ ╰──────────────────────────────────╯ │|
+╰──────────────────────────────────────╯|
+ [↑↓] move  [g/G] first/last  [Enter]   |
+ view full value  [/] search  [t]       |
+ logical types  [Esc] back    [?] help  |
+
+0: 0=accent+BOLD 15=+DIM 17=-
+1: 1=+DIM
+2: 0=+DIM
+3: 0=+DIM 2=- 38=+DIM
+4: 0=+DIM 1=accent+BOLD+DIM 2=- 38=accent+BOLD+DIM 39=+DIM
+5: 0=+DIM 2=- 38=+DIM
+6: 0=+DIM 1=selection+BOLD+DIM 2=- 3=+DIM 37=- 38=selection+BOLD+DIM 39=+DIM
+7: 0=+DIM 2=- 38=+DIM
+8: 0=+DIM
+9: 1=+DIM 38=-
+10: 1=+DIM 34=-
+11: 1=+DIM

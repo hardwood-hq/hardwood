@@ -1,0 +1,49 @@
+ hardwood dive │ bloom_filter_multi_rg_dict_index_test.parquet │ 36.4 KiB │ 5 RG|
+ Overview › Schema › id across RGs › id › Pages                                 |
+╭ Pages 1-2 of 2 ──────────────────────────────────────────────────────────────╮|
+│ ╭ Page #0 header ──────────────────────────────────────────────────────────╮ │|
+│▶│ Type                DICTIONARY_PAGE                                      │ │|
+│ │ Compressed size     1.6 KiB  (1,600 B)                                   │ │|
+│ │ Uncompressed size   1.6 KiB  (1,600 B)                                   │ │|
+│ │ CRC                 —                                                    │ │|
+│ │                                                                          │ │|
+│ │ Num values          200                                                  │ │|
+│ │ Encoding            PLAIN                                                │ │|
+│ │                                                                          │ │|
+│ │ Esc / Enter close                                                        │ │|
+│ │                                                                          │ │|
+│ │                                                                          │ │|
+│ │                                                                          │ │|
+│ │                                                                          │ │|
+│ │                                                                          │ │|
+│ │                                                                          │ │|
+│ │                                                                          │ │|
+│ │                                                                          │ │|
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │|
+╰──────────────────────────────────────────────────────────────────────────────╯|
+     [?] help   [q] quit                                                        |
+
+0: 0=accent+BOLD 15=+DIM 17=- 62=+DIM 65=- 73=+DIM 76=-
+1: 1=+DIM 42=+BOLD 47=-
+2: 0=+DIM
+3: 0=+DIM 2=- 78=accent+BOLD+DIM 79=+DIM
+4: 0=+DIM 1=selection+BOLD+DIM 2=- 4=+BOLD 24=- 78=selection+BOLD+DIM 79=+DIM
+5: 0=+DIM 2=- 4=+BOLD 24=- 78=+DIM
+6: 0=+DIM 2=- 4=+BOLD 24=- 78=+DIM
+7: 0=+DIM 2=- 4=+BOLD 24=- 78=+DIM
+8: 0=+DIM 2=- 78=+DIM
+9: 0=+DIM 2=- 4=+BOLD 24=- 78=+DIM
+10: 0=+DIM 2=- 4=+BOLD 24=- 78=+DIM
+11: 0=+DIM 2=- 78=+DIM
+12: 0=+DIM 2=- 3=+DIM 21=- 78=+DIM
+13: 0=+DIM 2=- 78=+DIM
+14: 0=+DIM 2=- 78=+DIM
+15: 0=+DIM 2=- 78=+DIM
+16: 0=+DIM 2=- 78=+DIM
+17: 0=+DIM 2=- 78=+DIM
+18: 0=+DIM 2=- 78=+DIM
+19: 0=+DIM 2=- 78=+DIM
+20: 0=+DIM 2=- 78=+DIM
+21: 0=+DIM 2=- 78=+DIM
+22: 0=+DIM
+23: 1=+DIM 24=-

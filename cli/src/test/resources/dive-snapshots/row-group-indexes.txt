@@ -1,0 +1,30 @@
+ hardwood dive │ bloom_filter_multi_rg_dict_index_test.parquet │ 36.4 KiB │ 5 RG|
+ Overview › Row groups › RG #0 › Indexes                                        |
+╭ RG #0 index regions 1-8 of 8 ────────────────────────────────────────────────╮|
+│  Column                          Index type      Offset            Size      │|
+│▶ id                              Column index    33,194            31 B      │|
+│  id                              Offset index    34,009            12 B      │|
+│  value                           Column index    33,225            31 B      │|
+│  value                           Offset index    34,021            12 B      │|
+│  name                            Column index    33,256            78 B      │|
+│  name                            Offset index    34,033            16 B      │|
+│  code                            Column index    33,334            23 B      │|
+│  code                            Offset index    34,049            12 B      │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+╰──────────────────────────────────────────────────────────────────────────────╯|
+ [↑↓] move  [g/G] first/last  [Enter] open  [Esc] back    [?] help   [q] quit   |
+
+0: 0=accent+BOLD 15=+DIM 17=- 62=+DIM 65=- 73=+DIM 76=-
+1: 1=+DIM 33=+BOLD 40=-
+3: 3=accent+BOLD 79=-
+4: 1=selection+BOLD 79=-
+23: 1=+DIM 77=-
