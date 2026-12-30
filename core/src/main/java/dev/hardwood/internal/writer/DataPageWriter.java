@@ -24,7 +24,7 @@ import dev.hardwood.metadata.PageLocation;
 import dev.hardwood.writer.DataPageVersion;
 
 /// Writes one column chunk's data pages to its sink in page order, each body compressed on the
-/// chunk's thread or handed to the pool ([PageHandOff]).
+/// chunk's thread or handed to a worker ([PageHandOff]).
 ///
 /// A `DATA_PAGE` compresses its whole body, levels included. A `DATA_PAGE_V2` stores its level
 /// streams as encoded and compresses only the value section after them, or stores that as it is
@@ -79,7 +79,7 @@ final class DataPageWriter {
     /// has run, what is written for it.
     private static final class Pending {
 
-        private final TaskRun compression = new TaskRun(1, index -> compress());
+        private final TaskRun compression = new TaskRun(1, index -> compress(), false);
         private final Compressor compressor;
         private final Shape shape;
         private final int uncompressedLength;

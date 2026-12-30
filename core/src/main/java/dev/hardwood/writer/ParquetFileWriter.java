@@ -148,7 +148,7 @@ public final class ParquetFileWriter implements Closeable {
     /// schema, and not with a single available processor, where a slice is too short for a worker
     /// to gain anything on the processor the caller needs.
     private final boolean appendsInParallel;
-    /// Whether a flush hands the page bodies of chunks still being encoded to the pool: only
+    /// Whether a flush's workers compress page bodies of chunks still being encoded: only
     /// under a codec that compresses, and not with a single available processor, where a pool
     /// thread would compete with the chunk's own thread for it.
     private final boolean handsOffPages;
@@ -817,17 +817,18 @@ public final class ParquetFileWriter implements Closeable {
         }
         requireOpenContext();
         // The calling thread encodes too, so a pool thread per column beyond the first is the most
-        // that can be busy with chunks; the pages of the chunks still being encoded can take the
-        // whole pool. A context without a pool leaves it to the caller.
+        // that can be busy with chunks; compressing the pages of the chunks still being encoded, the
+        // whole pool can be. A context without a pool leaves it to the caller.
         int chunkWorkers = schema.getColumnCount() - 1;
         HardwoodContextImpl pool = chunkWorkers == 0 && !handsOffPages ? null : encodingContext();
         RowGroupBuffer.FlushedRowGroup rowGroup;
         if (pool == null || !pool.hasPool()) {
-            rowGroup = current.flushTo(out, null, 0, 0);
+            rowGroup = current.flushTo(out, null, 0, null);
         }
         else {
-            rowGroup = current.flushTo(out, pool.executor(), Math.min(pool.threads(), chunkWorkers),
-                    handsOffPages ? pool.threads() : 0);
+            rowGroup = handsOffPages
+                    ? current.flushTo(out, pool.executor(), pool.threads(), pool::queuedTasks)
+                    : current.flushTo(out, pool.executor(), Math.min(pool.threads(), chunkWorkers), null);
         }
         rowGroups.add(rowGroup);
         numRows += rowGroup.rowGroup().numRows();

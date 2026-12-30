@@ -28,10 +28,11 @@ import java.util.concurrent.locks.LockSupport;
 /// claiming being stopped. Settling allocates nothing: it happens where a task may just have failed
 /// to allocate, and a task never settled would leave its waiter waiting.
 ///
-/// **Waiting.** One thread waits: it spins for the [WakeCost], then parks until the task it waits
-/// for wakes it, and looks again after [#WAIT_NANOS] should a wake-up not come, as where a
-/// `StackOverflowError` strikes between settling a task and the `unpark`. A wait allocates nothing
-/// either, so it cannot fail while tasks still run.
+/// **Waiting.** One thread waits: where the tasks are about as short as a wake-up, it first spins
+/// for the [WakeCost]. It then parks until the task it waits for wakes it, and looks again after
+/// [#WAIT_NANOS] should a wake-up not come, as where a `StackOverflowError` strikes between settling
+/// a task and the `unpark`. A wait allocates nothing either, so it cannot fail while tasks still
+/// run.
 ///
 /// **Retention.** Once every task has settled, the run lets go of what the tasks work on: a pool
 /// busy with other work can keep a task queued long after, which has nothing left to claim.
@@ -66,6 +67,7 @@ public final class TaskRun {
     /// Set before a stop of the claiming moves [#next].
     private volatile boolean stopped;
     private final Outcome[] outcomes;
+    private final boolean spins;
     private volatile Thread waiter;
     /// The task [#waiter] waits for.
     private volatile int awaited = NONE;
@@ -82,9 +84,14 @@ public final class TaskRun {
 
     /// @param count the number of tasks
     /// @param task runs each of them
-    TaskRun(int count, Task task) {
+    /// @param spins whether a wait spins before it parks, and what waking it took counts towards the
+    ///        [WakeCost]. Only for the tasks of an append: a longer wait in between, as for a chunk,
+    ///        would lower the estimate append workers spin for, and the caller would have to wake
+    ///        them for each slice.
+    TaskRun(int count, Task task, boolean spins) {
         this.count = count;
         this.task = task;
+        this.spins = spins;
         this.outcomes = new Outcome[count];
         for (int i = 0; i < count; i++) {
             outcomes[i] = new Outcome();
@@ -184,7 +191,7 @@ public final class TaskRun {
             return;
         }
         long start = System.nanoTime();
-        long spin = WakeCost.spin(WAIT_NANOS);
+        long spin = spins ? WakeCost.spin(WAIT_NANOS) : 0;
         while (System.nanoTime() - start < spin) {
             Thread.onSpinWait();
             if (isDone(index)) {
@@ -202,7 +209,7 @@ public final class TaskRun {
             parked = true;
         }
         awaited = NONE;
-        if (parked) {
+        if (parked && spins) {
             WakeCost.sample(wokenAt);
         }
     }

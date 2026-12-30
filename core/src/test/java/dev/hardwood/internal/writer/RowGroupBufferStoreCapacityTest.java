@@ -245,7 +245,7 @@ class RowGroupBufferStoreCapacityTest {
             if (buffer.isEmpty()) {
                 return;
             }
-            rowGroups.add(buffer.flushTo(out, null, 0, 0).rowGroup());
+            rowGroups.add(buffer.flushTo(out, null, 0, null).rowGroup());
             buffer.reset();
         }
 

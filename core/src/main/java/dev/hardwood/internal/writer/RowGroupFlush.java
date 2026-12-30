@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntSupplier;
 
 import dev.hardwood.OutputFile;
 import dev.hardwood.schema.FileSchema;
@@ -26,7 +28,7 @@ import dev.hardwood.schema.FileSchema;
 /// a chunk does not change its bytes, and the drain order fixes their place, so the file is the
 /// same whatever the pool does.
 ///
-/// Once every chunk is claimed, the chunks still being encoded hand page bodies to the pool
+/// Once every chunk is claimed, the chunks still being encoded hand page bodies to the workers
 /// ([PageHandOff]), so a flush is not bounded by its most expensive chunk. The caller takes none:
 /// compressing a page while it waits would hold the drain up by that page once the chunk it waits
 /// for is done.
@@ -41,7 +43,10 @@ final class RowGroupFlush {
     /// The chunk the caller streams to the file, which it has claimed; every other is buffered.
     private int streamed = TaskRun.NONE;
     private final Executor executor;
-    /// Where chunks hand page bodies to the pool; `null` where each chunk compresses its own.
+    private final int workers;
+    /// Chunks not encoded yet, after the last of which no page body is handed off.
+    private final AtomicInteger unencoded;
+    /// The workers, where chunks hand them page bodies; `null` where each chunk compresses its own.
     private final PageHandOff handoff;
 
     /// A chunk encoded: its metadata with chunk-relative offsets, and its bytes, `null` where it
@@ -51,28 +56,28 @@ final class RowGroupFlush {
 
     /// @param out takes the chunks
     /// @param executor runs the worker tasks; unused where there are none
-    /// @param pageTasks the most page bodies the chunks have handed to `executor` at once, `0` for
-    ///        chunks that compress their own
-    RowGroupFlush(ColumnChunkBuffer[] columns, FileSchema schema, OutputFile out, Executor executor,
-                  int pageTasks) {
+    /// @param workers the most tasks of the pool to help the calling thread at once
+    /// @param poolQueueSize the number of tasks queued on the pool, for workers that compress page
+    ///        bodies the chunks hand off; `null` for chunks that compress their own
+    RowGroupFlush(ColumnChunkBuffer[] columns, FileSchema schema, OutputFile out, Executor executor, int workers,
+                  IntSupplier poolQueueSize) {
         this.columns = columns;
         this.schema = schema;
         this.out = out;
         this.executor = executor;
-        this.chunks = new TaskRun(columns.length, this::encode);
+        this.workers = workers;
+        this.chunks = new TaskRun(columns.length, this::encode, false);
         this.encoded = new Encoded[columns.length];
-        this.handoff = pageTasks == 0 ? null : new PageHandOff(executor, pageTasks, chunks);
+        this.unencoded = new AtomicInteger(columns.length);
+        this.handoff = poolQueueSize == null ? null : new PageHandOff(executor, poolQueueSize, workers, chunks);
     }
 
-    /// Encodes every chunk, up to `workers` tasks of the pool helping the calling thread, and
-    /// writes them in schema order.
+    /// Encodes every chunk, the workers helping the calling thread, and writes them in schema order.
     ///
     /// @return each chunk as written, in schema order
-    List<ColumnChunkBuffer.Flushed> write(int workers) throws IOException {
+    List<ColumnChunkBuffer.Flushed> write() throws IOException {
         try {
-            for (int w = 0; w < workers; w++) {
-                executor.execute(chunks::work);
-            }
+            startWorkers();
             List<ColumnChunkBuffer.Flushed> written = new ArrayList<>(columns.length);
             for (int d = 0; d < columns.length; d++) {
                 written.add(drain(d));
@@ -85,6 +90,21 @@ final class RowGroupFlush {
             // No thread may still read the row group's buffers once the failure leaves.
             chunks.cancel();
             throw t;
+        }
+        finally {
+            if (handoff != null) {
+                handoff.end();
+            }
+        }
+    }
+
+    private void startWorkers() {
+        if (handoff != null) {
+            handoff.start();
+            return;
+        }
+        for (int w = 0; w < workers; w++) {
+            executor.execute(chunks::work);
         }
     }
 
@@ -118,5 +138,9 @@ final class RowGroupFlush {
         ChunkSink.Buffered buffer = c == streamed ? null : new ChunkSink.Buffered();
         ChunkSink sink = buffer == null ? ChunkSink.to(out) : buffer;
         encoded[c] = new Encoded(columns[c].encodeTo(sink, schema.getColumn(c), handoff), buffer);
+        if (unencoded.decrementAndGet() == 0 && handoff != null) {
+            // Rather than once the chunks are written, which can take long
+            handoff.end();
+        }
     }
 }

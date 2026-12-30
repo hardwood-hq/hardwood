@@ -362,6 +362,17 @@ public class HardwoodContextImpl implements HardwoodContext {
         }
     }
 
+    /// The number of tasks queued on the pool and not started. A task that holds a thread of the
+    /// pool while it waits for work asks for it to see whether another task needs the thread.
+    ///
+    /// @throws UnsupportedOperationException if the executor, which only tests supply, has no queue to ask
+    public int queuedTasks() {
+        if (executor instanceof ThreadPoolExecutor pool) {
+            return pool.getQueue().size();
+        }
+        throw new UnsupportedOperationException("The executor of this HardwoodContext does not tell its queue's size");
+    }
+
     /// The number of threads in [#executor()], zero for a context without a pool.
     public int threads() {
         return threads;
