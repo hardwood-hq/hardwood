@@ -73,7 +73,7 @@ public final class ParallelAppend {
     /// @throws IOException or a `RuntimeException` or [Error], the first failure in schema order, as
     ///         raised
     public void append(TaskRun.Task task) throws IOException {
-        TaskRun current = new TaskRun(columns, task);
+        TaskRun current = new TaskRun(columns, task, true);
         publish(current);
         try {
             startWorkers();
