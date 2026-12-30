@@ -161,6 +161,13 @@
     <dependency>
       <groupId>com.github.freva</groupId>
       <artifactId>ascii-table</artifactId>
+      <exclusions>
+        <!-- Nullness annotations only, not needed at runtime -->
+        <exclusion>
+          <groupId>org.jspecify</groupId>
+          <artifactId>jspecify</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
 
     <!-- TamboUI (TUI library for the `dive` subcommand) -->

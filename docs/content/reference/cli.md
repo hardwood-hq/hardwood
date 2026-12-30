@@ -516,8 +516,8 @@ The [Docker image](../getting-started.md#docker) sets `HARDWOOD_LIB_PATH` to lib
 
 The native binary contains the Java runtime it was built with and the libraries it uses. The [Docker image](../getting-started.md#docker) contains the same binary.
 
-| Component | Version in 1.1.0.Final |
-|-----------|------------------------|
+| Component | Version in 1.2 (unreleased) |
+|-----------|-----------------------------|
 | GraalVM Community Edition | 25.6.5.1 |
 | JDK | 25.0.5.1 |
 | `snappy-java` | 1.1.10.12 (Snappy 1.1.10) |
@@ -531,6 +531,5 @@ The native binary contains the Java runtime it was built with and the libraries 
 | `ascii-table` | 1.13.0 |
 | SLF4J | 1.7.36 |
 | Reactive Streams | 1.0.4 |
-| JSpecify | 1.0.0 |
 
-`THIRD-PARTY.txt` in each [release archive](https://github.com/hardwood-hq/hardwood/releases/tag/v1.1.0.Final) lists the Maven artifacts of these libraries with their licenses.
+`THIRD-PARTY.txt` in each [release archive](https://github.com/hardwood-hq/hardwood/releases) lists the Maven artifacts of these libraries with their licenses.
