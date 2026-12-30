@@ -29,6 +29,6 @@ import jdk.jfr.StackTrace;
 public class BatchWaitEvent extends Event {
 
     @Label("Column")
-    @Description("Name of the column being waited on")
+    @Description("Name of the first column the next batch still waits for")
     public String column;
 }

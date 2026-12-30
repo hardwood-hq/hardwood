@@ -226,6 +226,23 @@ class ReadDriverTest {
         read.close(NOTHING);
     }
 
+    /// A question about the read's state applies the results queued while it holds the lock. One whose
+    /// application throws abandons the read, and the question is answered all the same.
+    @Test
+    void aQuestionWhoseQueuedResultThrowsIsAnsweredAndAbandonsTheRead() {
+        ReadDriver throwing = new ReadDriver(context, queue, Long.MAX_VALUE, () -> {
+            throw new OutOfMemoryError("poll");
+        }, t -> applied.add("broken: " + t.getMessage()), t -> applied.add("abandoned: " + t.getMessage()));
+
+        String answer = throwing.underLock(() -> {
+            throwing.submit(() -> applied.add("result"));
+            return "price";
+        });
+
+        assertThat(answer).isEqualTo("price");
+        assertThat(applied).containsExactly("result", "broken: poll", "abandoned: poll");
+    }
+
     /// A read abandoned while its close waits for a job that never ends: the close returns.
     @Test
     @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -347,7 +364,7 @@ class ReadDriverTest {
         driver.submit(() -> s.add(job("decode", 10, 100, JobScheduler.Kind.DECODE, charge, () -> {
         })));
         assertThat(context.readAheadBuffer().held()).isEqualTo(100);
-        driver.checkProgress("c", () -> {
+        driver.checkProgress(() -> "c", () -> {
             throw new OutOfMemoryError("check");
         });
         driver.close(NOTHING);
@@ -422,7 +439,7 @@ class ReadDriverTest {
     }
 
     private void checkProgress(ReadDriver d) {
-        d.checkProgress("c", () -> consumerWaits);
+        d.checkProgress(() -> "c", () -> consumerWaits);
     }
 
     private void addDecodeAt(ReadDriver d, long sequence) {
@@ -555,6 +572,24 @@ class ReadDriverTest {
         d.close(NOTHING);
 
         assertThat(applied).containsExactly("abandoned: reconcile");
+    }
+
+    /// A result queued during the check whose application throws abandons the read, though the check
+    /// itself found nothing wrong.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    void aResultQueuedDuringTheCheckThatThrowsAbandonsTheRead() {
+        ReadDriver d = new ReadDriver(context, queue, Long.MAX_VALUE, () -> {
+            throw new OutOfMemoryError("poll");
+        }, t -> applied.add("broken: " + t.getMessage()), t -> applied.add("abandoned: " + t.getMessage()));
+
+        d.checkProgress(() -> "c", () -> {
+            d.submit(() -> applied.add("result"));
+            return false;
+        });
+        d.close(NOTHING);
+
+        assertThat(applied).startsWith("result", "broken: poll", "abandoned: poll");
     }
 
     @Test

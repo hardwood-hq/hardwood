@@ -17,6 +17,7 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.InputFileCloser;
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
+import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -94,6 +95,13 @@ public final class ReadEngines {
                 close(metadata);
             }
         }
+    }
+
+    /// The column batch of the next batch of `engine`, a read of one column; `null` once it has
+    /// ended.
+    public static DecodedColumnBatch nextColumnBatch(ReadEngine engine) throws IOException, InterruptedException {
+        DecodedColumnBatch[] batch = engine.exchange().poll();
+        return batch == null ? null : batch[0];
     }
 
     /// Tracks nothing, and closes `metadata` and its files as the engine closes.

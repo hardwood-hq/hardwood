@@ -21,6 +21,7 @@ Highlights of this release:
 
 - Faster reads
     - A `DECIMAL` stored as bytes in at most eight of them is decoded without a `BigInteger`, which cuts the time to read such decimals by up to 45% ([#2268](https://github.com/hardwood-hq/hardwood/issues/2268))
+    - Reading every column of a file with thousands of columns takes up to 38% less time ([#1978](https://github.com/hardwood-hq/hardwood/issues/1978))
 
 **Breaking Changes:**
 

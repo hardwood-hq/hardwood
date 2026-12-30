@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.batch.BatchExchange;
-import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.StubRead;
 import dev.hardwood.internal.thrift.ThriftTruncatedException;
 import dev.hardwood.reader.ParquetReadException;
 
@@ -53,7 +53,7 @@ class ReadFailureTypingTest {
     /// failed thread will never finish would otherwise wait for ever.
     @Test
     void anErrorReachesTheConsumerAsItWasRaised() throws Exception {
-        BatchExchange exchange = BatchExchange.unpooled("amount", FlatColumnBatch::new);
+        BatchExchange exchange = new StubRead().exchange();
         OutOfMemoryError raised = new OutOfMemoryError("Java heap space");
 
         exchange.signalError(raised);
@@ -65,7 +65,7 @@ class ReadFailureTypingTest {
 
     @Test
     void checkErrorRaisesAReadFailureAsItStands() {
-        BatchExchange exchange = BatchExchange.unpooled("amount", FlatColumnBatch::new);
+        BatchExchange exchange = new StubRead().exchange();
         ParquetReadException signalled = new ParquetReadException("[f.parquet] CRC mismatch");
         exchange.signalError(signalled);
 
@@ -76,7 +76,7 @@ class ReadFailureTypingTest {
     void checkErrorRaisesAnErrorAsItStands() {
         // Relabelling this one would make an OutOfMemoryError catchable by a handler written
         // for a read failure, one frame below the reader.
-        BatchExchange exchange = BatchExchange.unpooled("amount", FlatColumnBatch::new);
+        BatchExchange exchange = new StubRead().exchange();
         OutOfMemoryError oome = new OutOfMemoryError("Java heap space");
         exchange.signalError(oome);
 

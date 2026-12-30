@@ -25,7 +25,7 @@ import dev.hardwood.internal.Failures;
 /// not started and is considered again on a later release, whose waiters run in registration order.
 /// Nothing waits for the buffer, so the reads of a context can share it: a read's own task, its
 /// demanded requests, its next unit and its next file are never charged here, and every
-/// charge is released by a task ending, a request every column has passed, a file being
+/// charge is released by a task ending, a request whose last reader is done, a file being
 /// planned, or the read closing, none of which depends on a read whose work was deferred.
 public final class ReadAheadBuffer {
 

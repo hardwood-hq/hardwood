@@ -233,7 +233,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     // ==================== Factory ====================
 
     /// Creates a [RowReader] over a read the [ReadEngine] drives, set up as a column read is
-    /// ([BatchCursor#open]) but for the reader it serves: the read's columns publish into exchanges
+    /// ([BatchCursor#open]) but for the reader it serves: its columns fill batches of holders
     /// the reader hands every flat batch back to, each decoded as its own repetition asks, and run their filter fragments, and the
     /// reader is initialized. A filter is installed on whichever path can carry it — per batch by
     /// the batch matchers, per record otherwise — which is decided by the predicate's shape alone,
@@ -976,7 +976,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
 
     /// Leaves no current row and no selection to walk, so that a `hasNext()` after a failed advance
     /// reaches the cursor, which raises the failure again. The cursor then hands the batch's column
-    /// batches back to their exchanges, so a held struct's leaves are taken off them here.
+    /// batches back to their holders, so a held struct's leaves are taken off them here.
     private void dropBatch() {
         plainLimit = 0;
         pendingRowIndex = -1;
@@ -990,7 +990,7 @@ public final class RowReaderImpl implements FileAwareRowReader {
     }
 
     /// Takes the arrays a held value reads off `batch`'s column batches, ahead of their holders
-    /// going back to their exchanges: the values and kept levels of every flat leaf below a group
+    /// going back to their holders: the values and kept levels of every flat leaf below a group
     /// field. A nested column batch's arrays are its own already.
     private void detachHeld(ColumnBatches batch) {
         for (int i = 0; i < heldFlat.length; i++) {

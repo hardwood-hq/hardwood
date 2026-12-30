@@ -14,7 +14,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher;
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
 import dev.hardwood.internal.reader.plan.FileMetadataCache;
@@ -189,16 +189,16 @@ public final class PreparedRead {
     /// @param layers the layers of each decoded column decoded through levels, `null` for a flat
     ///        one, in decoded order
     /// @param budgetRows the rows of the read's batch byte budget, which bound its look-ahead
-    /// @param exchanges the exchange each decoded column publishes into, in decoded order: a flat
+    /// @param holders the holders each decoded column fills its batches in, in decoded order: a flat
     ///        column's of [FlatColumnBatch], one decoded through levels of
-    ///        [dev.hardwood.internal.reader.batch.NestedColumnBatch]; `null` for a column read's exchanges
+    ///        [dev.hardwood.internal.reader.batch.NestedColumnBatch]; `null` for a column read's holders
     /// @param filters the filter fragment of each flat decoded column, `null` for a column without
     ///        one; `null` for none
     /// @throws IllegalStateException if the read has started already
     /// @throws IOException if the first file cannot be read as its row groups are listed
     public ReadEngine start(List<NestedLevelComputer.Layers> layers,
                             boolean fixedListFastPathEnabled,
-                            int batchSize, long budgetRows, List<BatchExchange> exchanges,
+                            int batchSize, long budgetRows, List<BatchHolders> holders,
                             ColumnBatchMatcher[] filters)
             throws IOException {
         if (started) {
@@ -206,7 +206,7 @@ public final class PreparedRead {
         }
         started = true;
         ReadEngine engine = new ReadEngine(this, layers, fixedListFastPathEnabled, batchSize,
-                budgetRows, exchanges, filters, () -> tracking.closed(this));
+                budgetRows, holders, filters, () -> tracking.closed(this));
         tracking.started(this, engine);
         return engine;
     }

@@ -23,7 +23,7 @@ import dev.hardwood.OutputFile;
 import dev.hardwood.Validity;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher;
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
@@ -177,7 +177,7 @@ class DictionaryNullViewsTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
             InputFile inputFile = InputFile.of(file);
             inputFile.open();
-            BatchExchange exchange = BatchExchange.unpooled(schema.getColumn(0).name(), () -> {
+            BatchHolders holders = BatchHolders.unpooled(schema.getColumn(0).name(), () -> {
                 FlatColumnBatch b = new FlatColumnBatch();
                 b.matches = new long[1];
                 return b;
@@ -187,13 +187,13 @@ class DictionaryNullViewsTest {
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context, ColumnProjection.columns("s"),
                     null, 0);
             try (ReadEngine engine = prepared.start(flat, false, BATCH, BATCH,
-                    List.of(exchange), new ColumnBatchMatcher[]{ null })) {
+                    List.of(holders), new ColumnBatchMatcher[]{ null })) {
                 List<FlatColumnBatch> batches = new ArrayList<>();
                 FlatColumnBatch batch;
-                while ((batch = (FlatColumnBatch) exchange.poll()) != null) {
+                while ((batch = (FlatColumnBatch) ReadEngines.nextColumnBatch(engine)) != null) {
                     batches.add(batch);
                 }
-                exchange.checkError();
+                engine.exchange().checkError();
                 return batches;
             }
         }
@@ -207,16 +207,16 @@ class DictionaryNullViewsTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create()) {
             InputFile inputFile = InputFile.of(file);
             inputFile.open();
-            BatchExchange exchange = BatchExchange.nested(column.name());
+            BatchHolders holders = BatchHolders.nested(column.name());
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context,
                     ignored -> ReadProjection.of(decoded), null, 0);
-            try (ReadEngine engine = prepared.start(List.of(layers), true, BATCH, BATCH, List.of(exchange), null)) {
+            try (ReadEngine engine = prepared.start(List.of(layers), true, BATCH, BATCH, List.of(holders), null)) {
                 List<NestedColumnBatch> batches = new ArrayList<>();
                 NestedColumnBatch batch;
-                while ((batch = (NestedColumnBatch) exchange.poll()) != null && batch.recordCount > 0) {
+                while ((batch = (NestedColumnBatch) ReadEngines.nextColumnBatch(engine)) != null && batch.recordCount > 0) {
                     batches.add(batch);
                 }
-                exchange.checkError();
+                engine.exchange().checkError();
                 return batches;
             }
         }

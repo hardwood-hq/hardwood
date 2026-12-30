@@ -22,7 +22,7 @@ import dev.hardwood.internal.predicate.ResolvedPredicate.BinaryPredicate.Compari
 import dev.hardwood.internal.predicate.matcher.BinaryEqBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.DictionaryBinaryBatchMatcher;
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
@@ -101,7 +101,7 @@ class FlatBinaryViewsTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
             InputFile inputFile = InputFile.of(FILE);
             inputFile.open();
-            BatchExchange exchange = BatchExchange.unpooled(
+            BatchHolders holders = BatchHolders.unpooled(
                     schema.getColumn(0).name(), () -> {
                         FlatColumnBatch b = new FlatColumnBatch();
                         b.matches = new long[1];
@@ -111,17 +111,17 @@ class FlatBinaryViewsTest {
             flat.add(null);
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context, ColumnProjection.all(), null, 0);
             try (ReadEngine engine = prepared.start(flat, false, 10, 10,
-                    List.of(exchange), new ColumnBatchMatcher[]{ filter })) {
+                    List.of(holders), new ColumnBatchMatcher[]{ filter })) {
                 List<BinaryBatchValues> batches = new ArrayList<>();
                 FlatColumnBatch batch;
-                while ((batch = (FlatColumnBatch) exchange.poll()) != null) {
+                while ((batch = (FlatColumnBatch) ReadEngines.nextColumnBatch(engine)) != null) {
                     BinaryBatchValues values = (BinaryBatchValues) batch.values;
                     if (readViews && batches.isEmpty()) {
                         values.window(batch.recordCount);
                     }
                     batches.add(values);
                 }
-                exchange.checkError();
+                engine.exchange().checkError();
                 return batches;
             }
         }

@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Timeout;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.plan.ReadEngines;
 import dev.hardwood.reader.FilterPredicate;
@@ -48,19 +48,19 @@ class PruningFailureRetentionTest {
     void aRowGroupWhosePruningFailsHoldsNothingInR() throws Exception {
         InputFile file = new FailingInputFile(InputFile.of(FIXTURE));
         file.open();
-        BatchExchange exchange = BatchExchange.flat("code", BATCH_SIZE);
+        BatchHolders holders = BatchHolders.flat("code", BATCH_SIZE);
         List<NestedLevelComputer.Layers> layers = new ArrayList<>();
         layers.add(null);
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2)) {
             PreparedRead prepared = ReadEngines.prepared(List.of(file), context, ColumnProjection.columns("code"),
                     FilterPredicate.or(FilterPredicate.eq("value", 8015L), FilterPredicate.eq("id", 50L)), 0);
             try (ReadEngine engine = prepared.start(layers, false, BATCH_SIZE,
-                    BATCH_SIZE, List.of(exchange), null)) {
+                    BATCH_SIZE, List.of(holders), null)) {
                 assertThatThrownBy(() -> {
-                    while (exchange.poll() != null) {
+                    while (engine.exchange().poll() != null) {
                         // drains to the failure
                     }
-                    exchange.checkError();
+                    engine.exchange().checkError();
                 })
                         .rootCause()
                         .hasMessage("injected");

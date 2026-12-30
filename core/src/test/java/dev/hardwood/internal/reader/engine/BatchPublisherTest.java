@@ -9,6 +9,7 @@ package dev.hardwood.internal.reader.engine;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 import java.util.function.LongUnaryOperator;
@@ -16,7 +17,9 @@ import java.util.function.LongUnaryOperator;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.StubRead;
 import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.reader.pipeline.BatchCell;
 import dev.hardwood.internal.reader.plan.BatchPlan;
@@ -30,7 +33,7 @@ class BatchPublisherTest {
     private final BatchPublisher publisher = new BatchPublisher(
             new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
             }, 1, 1000)), new ReadFailure(),
-            List.of(BatchExchange.flat("c", BATCH_ROWS)), BATCH_ROWS, 50);
+            new StubRead().exchange(), 1, BATCH_ROWS, 50);
 
     /// The last batch the plan has added may go on into the units not yet batched, such as
     /// those Bloom filters drop as they are planned: the planning of the next is within need, and
@@ -45,11 +48,11 @@ class BatchPublisherTest {
         assertThat(at.reach()).isEqualTo(5030);
     }
 
-    /// The look-ahead reaches the cap's rows past the first row some column has not published.
+    /// The look-ahead reaches the cap's rows past the first row not published.
     @Test
     void lookAheadReachesTheCapPastTheFirstUnpublishedRow() {
         BatchPublisher wide = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
-        }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.flat("c", BATCH_ROWS)), BATCH_ROWS, 500);
+        }, 1, 1000)), new ReadFailure(), new StubRead().exchange(), 1, BATCH_ROWS, 500);
         wide.add(new BatchPlan(BATCH_ROWS, false, false, 0).plan(0, 0, "a", false, 20, 1000), new BitSet());
 
         JobScheduler.Position at = wide.position(1020, pastBatched(1020));
@@ -63,7 +66,7 @@ class BatchPublisherTest {
     @Test
     void lookAheadCountsTheRowsEachUnitKeeps() {
         BatchPublisher wide = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
-        }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.flat("c", BATCH_ROWS)), BATCH_ROWS, 500);
+        }, 1, 1000)), new ReadFailure(), new StubRead().exchange(), 1, BATCH_ROWS, 500);
         BatchPlan plan = new BatchPlan(BATCH_ROWS, false, false, 0);
         // two units of 1,000 rows, numbered from their bases, each keeping 20 of them
         wide.add(plan.plan(0, 0, "a", false, 20, 1000), new BitSet());
@@ -80,7 +83,7 @@ class BatchPublisherTest {
     @Test
     void lookAheadEndsInTheBatchedUnitWhoseKeptRowsReachTheCap() {
         BatchPublisher three = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
-        }, 1, 1000)), new ReadFailure(), List.of(BatchExchange.flat("c", BATCH_ROWS)), BATCH_ROWS, 50);
+        }, 1, 1000)), new ReadFailure(), new StubRead().exchange(), 1, BATCH_ROWS, 50);
         // each unit closes its batch, so that the consumer's next batch is the first unit's and
         // need lies short of the look-ahead's end
         BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false, 0);
@@ -109,15 +112,15 @@ class BatchPublisherTest {
     /// batch is made: its own batches start after the continued one, at the plan's rows.
     @Test
     void aContinuingRowGroupStartsItsBatchesAfterTheOneItContinues() throws Exception {
-        BatchExchange exchange = BatchExchange.flat("c", BATCH_ROWS);
-        BatchPublisher one = publisher(List.of(exchange));
+        BatchExchange exchange = new StubRead().exchange();
+        BatchPublisher one = publisher(exchange, 1);
         BatchPlan plan = new BatchPlan(BATCH_ROWS, false, false, 0);
         // 20 rows open the first batch; 80 of the next row group's 150 close it, 70 start the next
         one.add(plan.plan(0, 0, "a", false, 20, 0), new BitSet());
         one.add(plan.plan(1, 0, "a", false, 150, 20), new BitSet());
 
-        TestCell first = cell(exchange, 0);
-        TestCell second = cell(exchange, 100);
+        TestCell first = new TestCell(0);
+        TestCell second = new TestCell(100);
         one.open(0, first);
         one.open(0, second);
         one.completed(0, first);
@@ -126,26 +129,38 @@ class BatchPublisherTest {
 
         assertThat(first.batchIndex()).isZero();
         assertThat(second.batchIndex()).isEqualTo(1);
-        assertThat(drain(exchange)).containsExactly(first.batch, second.batch);
+        assertThat(drain(exchange)).containsExactly(List.of(first.batch), List.of(second.batch));
+    }
+
+    /// The column a wait names is the first the consumer's next batch still waits for, not one that
+    /// has completed it.
+    @Test
+    void theAwaitedColumnIsTheFirstThatHasNotCompletedTheNextBatch() {
+        BatchPublisher three = publisher(new StubRead().exchange(), 3);
+        three.add(new BatchPlan(BATCH_ROWS, false, false, 0).plan(0, 0, "a", false, 100, 0), new BitSet());
+        TestCell[] cells = { new TestCell(0), new TestCell(0), new TestCell(0) };
+        for (int c = 0; c < cells.length; c++) {
+            three.open(c, cells[c]);
+        }
+        assertThat(three.awaitedColumn()).isZero();
+
+        three.completed(0, cells[0]);
+        assertThat(three.awaitedColumn()).isEqualTo(1);
+
+        three.completed(1, cells[1]);
+        assertThat(three.awaitedColumn()).isEqualTo(2);
     }
 
     /// A filter-only column that skips a row group opens its next cell past the row group's
-    /// batches without making them, and waits in publishing until the column reading the row group
-    /// has made and published them; then both finish.
+    /// batches without making them, and nothing is published until the column reading the row group
+    /// has made and completed them. The batches it skips hold no column batch of it.
     @Test
     void aColumnSkippingARowGroupWaitsForTheColumnsReadingIt() throws Exception {
-        BatchExchange payload = BatchExchange.flat("p", BATCH_ROWS);
-        BatchExchange filterOnly = BatchExchange.flat("f", BATCH_ROWS);
-        BatchPublisher two = publisher(List.of(payload, filterOnly));
-        // the consumer's takes publish what waited, as the engine's room listener does
-        payload.setRoomListener(() -> {
-            two.publishable(0);
-            two.publish(5 * BATCH_ROWS, true);
-        });
-        filterOnly.setRoomListener(() -> {
-            two.publishable(1);
-            two.publish(5 * BATCH_ROWS, true);
-        });
+        StubRead read = new StubRead();
+        BatchExchange exchange = read.exchange();
+        BatchPublisher two = publisher(exchange, 2);
+        // the consumer's takes publish what waited, as the engine does
+        read.onRoom(() -> two.publish(5 * BATCH_ROWS, true));
         BatchPlan plan = new BatchPlan(BATCH_ROWS, true, false, 0);
         BitSet skipped = new BitSet();
         skipped.set(1);
@@ -153,26 +168,29 @@ class BatchPublisherTest {
         two.add(plan.plan(0, 0, "a", true, 3 * BATCH_ROWS, 0), skipped);
         two.add(plan.plan(1, 0, "a", false, 2 * BATCH_ROWS, 3 * BATCH_ROWS), new BitSet());
 
-        List<TestCell> filterCells = List.of(cell(filterOnly, 3 * BATCH_ROWS), cell(filterOnly, 4 * BATCH_ROWS));
+        List<TestCell> filterCells = List.of(new TestCell(3 * BATCH_ROWS), new TestCell(4 * BATCH_ROWS));
         for (TestCell c : filterCells) {
             two.open(1, c);
             two.completed(1, c);
         }
         assertThat(filterCells.get(0).batchIndex()).isEqualTo(3);
         two.publish(5 * BATCH_ROWS, true);
-        assertThat(filterOnly.isFinished()).isFalse();
+        assertThat(two.firstUnpublished(5 * BATCH_ROWS)).isZero();
 
         List<TestCell> payloadCells = new ArrayList<>();
         for (int b = 0; b < 5; b++) {
-            TestCell c = cell(payload, (long) b * BATCH_ROWS);
+            TestCell c = new TestCell((long) b * BATCH_ROWS);
             two.open(0, c);
             two.completed(0, c);
             payloadCells.add(c);
         }
         two.publish(5 * BATCH_ROWS, true);
 
-        assertThat(drain(payload)).containsExactlyElementsOf(payloadCells.stream().map(c -> c.batch).toList());
-        assertThat(drain(filterOnly)).containsExactly(filterCells.get(0).batch, filterCells.get(1).batch);
+        List<List<DecodedColumnBatch>> batches = drain(exchange);
+        assertThat(batches).extracting(List::getFirst)
+                .containsExactlyElementsOf(payloadCells.stream().map(c -> c.batch).toList());
+        assertThat(batches).extracting(List::getLast)
+                .containsExactly(null, null, null, filterCells.get(0).batch, filterCells.get(1).batch);
         assertThat(two.firstUnpublished(5 * BATCH_ROWS)).isEqualTo(5 * BATCH_ROWS);
     }
 
@@ -182,16 +200,15 @@ class BatchPublisherTest {
     /// there, not at the end of the plan (#1814).
     @Test
     void needFollowsTheColumnFurthestBehind() throws Exception {
-        BatchExchange payload = BatchExchange.flat("p", BATCH_ROWS);
-        BatchExchange filterOnly = BatchExchange.flat("f", BATCH_ROWS);
-        BatchPublisher two = publisher(List.of(payload, filterOnly));
+        BatchExchange exchange = new StubRead().exchange();
+        BatchPublisher two = publisher(exchange, 2);
         BitSet skipped = new BitSet();
         skipped.set(1);
         two.add(new BatchPlan(BATCH_ROWS, false, false, 0).plan(0, 0, "a", false, 5 * BATCH_ROWS, 0), skipped);
 
         List<TestCell> payloadCells = new ArrayList<>();
         for (int b = 0; b < 5; b++) {
-            TestCell c = cell(payload, (long) b * BATCH_ROWS);
+            TestCell c = new TestCell((long) b * BATCH_ROWS);
             two.open(0, c);
             payloadCells.add(c);
         }
@@ -199,7 +216,7 @@ class BatchPublisherTest {
         two.completed(0, payloadCells.get(1));
         two.publish(5 * BATCH_ROWS, false);
 
-        assertThat(filterOnly.isFinished()).isFalse();
+        assertThat(exchange.isFinished()).isFalse();
         assertThat(two.position(5 * BATCH_ROWS, pastBatched(5 * BATCH_ROWS)).need()).isEqualTo(3 * BATCH_ROWS + 1);
     }
 
@@ -208,14 +225,14 @@ class BatchPublisherTest {
     /// first, which takes work again.
     @Test
     void theNextBatchIsIncompleteUntilItWaitsForRoomAlone() throws Exception {
-        BatchExchange exchange = BatchExchange.unpooled("c", FlatColumnBatch::new);
+        BatchExchange exchange = new StubRead().exchange();
         ReadFailure failure = new ReadFailure();
         BatchPublisher one = new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
-        }, 1, 1000)), failure, List.of(exchange), BATCH_ROWS, 50);
+        }, 1, 1000)), failure, exchange, 1, BATCH_ROWS, 50);
         one.add(new BatchPlan(BATCH_ROWS, false, false, 0).plan(0, 0, "a", false, 5 * BATCH_ROWS, 0), new BitSet());
         // the exchange takes the first two batches and has no room for the third
         for (int b = 0; b < 3; b++) {
-            TestCell c = cell(exchange, (long) b * BATCH_ROWS);
+            TestCell c = new TestCell((long) b * BATCH_ROWS);
             assertThat(nextIncomplete(one)).as("not made").isTrue();
             one.open(0, c);
             assertThat(nextIncomplete(one)).as("not filled").isTrue();
@@ -238,32 +255,28 @@ class BatchPublisherTest {
         return left -> batchedTo + left;
     }
 
-    private static BatchPublisher publisher(List<BatchExchange> exchanges) {
+    private static BatchPublisher publisher(BatchExchange exchange, int columns) {
         return new BatchPublisher(new RangeFetcher(new JobScheduler(new ReadAheadBuffer(1000), () -> {
-        }, 1, 1000)), new ReadFailure(), exchanges, BATCH_ROWS, 50);
-    }
-
-    private static TestCell cell(BatchExchange exchange, long firstRow) {
-        return new TestCell(firstRow, (FlatColumnBatch) exchange.newBatch());
+        }, 1, 1000)), new ReadFailure(), exchange, columns, BATCH_ROWS, 50);
     }
 
     /// The batches the exchange holds, in publish order, up to its end.
-    private static List<FlatColumnBatch> drain(BatchExchange exchange) throws IOException, InterruptedException {
-        List<FlatColumnBatch> batches = new ArrayList<>();
-        for (FlatColumnBatch b = (FlatColumnBatch) exchange.poll(); b != null; b = (FlatColumnBatch) exchange.poll()) {
-            batches.add(b);
+    private static List<List<DecodedColumnBatch>> drain(BatchExchange exchange)
+            throws IOException, InterruptedException {
+        List<List<DecodedColumnBatch>> batches = new ArrayList<>();
+        for (DecodedColumnBatch[] b = exchange.poll(); b != null; b = exchange.poll()) {
+            batches.add(Arrays.asList(b));
         }
         return batches;
     }
 
-    /// A cell holding a batch of its exchange, complete as soon as it is marked so.
+    /// A cell holding a batch, complete as soon as it is marked so.
     private static final class TestCell extends BatchCell<FlatColumnBatch> {
         /// The cell's batch, kept for the assertions past the cell's release.
-        private final FlatColumnBatch batch;
+        private final FlatColumnBatch batch = new FlatColumnBatch();
 
-        TestCell(long firstRow, FlatColumnBatch batch) {
+        TestCell(long firstRow) {
             super(null, false, firstRow);
-            this.batch = batch;
             columnBatch(batch);
         }
     }

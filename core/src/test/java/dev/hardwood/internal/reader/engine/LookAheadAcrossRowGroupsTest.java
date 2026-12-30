@@ -20,7 +20,7 @@ import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.plan.ReadEngines;
 import dev.hardwood.metadata.PhysicalType;
@@ -54,14 +54,14 @@ class LookAheadAcrossRowGroupsTest {
     void aSelectiveReadBatchesTheRowGroupsItsKeptRowsFitInTheLookAheadBeforeItsConsumerTakesABatch()
             throws Exception {
         InputFile file = InputFile.of(ByteBuffer.wrap(file()));
-        BatchExchange exchange = BatchExchange.flat("t", BATCH_SIZE);
+        BatchHolders holders = BatchHolders.flat("t", BATCH_SIZE);
         List<NestedLevelComputer.Layers> layers = new ArrayList<>();
         layers.add(null);
         FilterPredicate filter = FilterPredicate.and(FilterPredicate.gtEq("t", 25_000L),
                 FilterPredicate.lt("t", 25_010L));
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2);
              ReadEngine engine = ReadEngines.prepared(List.of(file), context, ColumnProjection.all(), filter, 0)
-                     .start(layers, false, BATCH_SIZE, BATCH_SIZE, List.of(exchange), null)) {
+                     .start(layers, false, BATCH_SIZE, BATCH_SIZE, List.of(holders), null)) {
             engine.awaitQuiescent();
 
             assertThat(engine.batchedSequence()).isGreaterThanOrEqualTo(6L * ROW_GROUP_ROWS);

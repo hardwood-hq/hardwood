@@ -422,9 +422,6 @@ final class RowGroupPlanner {
     /// Every file is listed, or the listing failed: no unit follows those listed.
     void listed() {
         listed = true;
-        if (allBatched()) {
-            publisher.allPublishable();
-        }
     }
 
     /// The sequence number below which every batch has been added.
@@ -544,9 +541,6 @@ final class RowGroupPlanner {
                 && p.listing().base() < readFailure.sequence()) {
             nextBatched++;
             takeBatches(p);
-        }
-        if (allBatched()) {
-            publisher.allPublishable();
         }
     }
 

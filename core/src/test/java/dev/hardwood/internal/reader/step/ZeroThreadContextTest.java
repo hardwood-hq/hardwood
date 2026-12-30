@@ -39,6 +39,7 @@ import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.StubRead;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ColumnReader;
@@ -589,9 +590,9 @@ class ZeroThreadContextTest {
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aPollNothingCanServeRaisesTheFailureOfItsCheck() throws Exception {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
-            BatchExchange exchange = BatchExchange.flat("c", 10);
-            exchange.setQueue(new ReadQueue(context));
-            exchange.setProgressCheck(waiting -> {
+            StubRead read = new StubRead();
+            BatchExchange exchange = read.exchange(new ReadQueue(context));
+            read.check(waiting -> {
                 if (waiting.getAsBoolean()) {
                     exchange.abandon(new IllegalStateException("stalled"));
                 }
@@ -609,10 +610,10 @@ class ZeroThreadContextTest {
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void aPollWhoseCheckFindsProgressAsksAgain() throws Exception {
         try (HardwoodContextImpl context = HardwoodContextImpl.create(0)) {
-            BatchExchange exchange = BatchExchange.flat("c", 10);
-            exchange.setQueue(new ReadQueue(context));
+            StubRead read = new StubRead();
+            BatchExchange exchange = read.exchange(new ReadQueue(context));
             int[] checks = { 0 };
-            exchange.setProgressCheck(waiting -> {
+            read.check(waiting -> {
                 if (++checks[0] == 2) {
                     exchange.finish();
                 }
