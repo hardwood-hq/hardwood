@@ -2,7 +2,7 @@
  Overview ╭ hardwood dive — help ────────────────────────────────────╮          |
 ╭ Data pre│Version: <version>                                        │─────────╮|
 │  # s    │                                                          │         │|
-│▶ 0 漢◁漢◁漢│Navigation                                                │         │|
+│▶ 0 漢◁漢◁ │Navigation                                                │         │|
 │  1 aaaaa│  ↑ / ↓             move one row or line                  │         │|
 │         │  PgDn / PgUp       move one screenful (Shift+↓/↑ on      │         │|
 │         │                    macOS)                                │         │|

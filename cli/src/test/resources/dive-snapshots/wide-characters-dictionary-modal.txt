@@ -3,7 +3,7 @@
  2 entries. Press / to filter.          |
 ╭ ╭ Entry #1 ────────────────────────╮─╮|
 │ │ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa│ │|
-│ │                                  │◁│|
+│ │                                  │ │|
 │▶│ ↓ 1 more lines · Esc / Enter clos│a│|
 │ ╰──────────────────────────────────╯ │|
 ╰──────────────────────────────────────╯|
