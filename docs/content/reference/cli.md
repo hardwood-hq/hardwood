@@ -233,6 +233,8 @@ The CLI additionally reads these environment variables:
 
 The native binary verifies HTTPS connections against the root certificates of the JDK it was built with. It does not read the operating system's certificate store. It rejects any certificate chain that contains a certificate listed in [`blocked.certs`](https://github.com/hardwood-hq/hardwood/blob/main/cli/src/main/trust/blocked.certs), whichever trust store is in use.
 
+This release blocks the 16 certificates of eMudhra intermediate CAs whose private keys have been compromised: the CLI rejects every server certificate issued under them ([#1604](https://github.com/hardwood-hq/hardwood/issues/1604)). The eMudhra root certificates themselves are still in the trust store, which comes from the JDK; that does not affect the block.
+
 To verify against a different set of root certificates, for example one that contains a company CA, pass a trust store file and its password before the command name:
 
 ```shell
@@ -251,6 +253,44 @@ source hardwood_completion
 ```
 
 To make it permanent, add the line above to your `~/.bashrc` or `~/.bash_profile`.
+
+## Bundled components
+
+The native binary contains the Java runtime it was built with and the libraries it uses. The [Docker image](#docker) contains the same binary.
+
+| Component | Version in 1.0.1.Final | Notes |
+|-----------|------------------------|-------|
+| GraalVM Community Edition | 25.0.2 (macOS x86_64: 25.0.1) | |
+| JDK | 25.0.2 (macOS x86_64: 25.0.1) | Compromised eMudhra intermediate CAs are blocked, see [TLS certificates](#tls-certificates) |
+| Quarkus | 3.27.2 (`quarkus-fs-util`: 1.1.0) | |
+| `snappy-java` | 1.1.10.8 (Snappy 1.1.10) | |
+| `zstd-jni` | 1.5.7-9 (Zstandard 1.5.7) | |
+| `lz4-java` | 1.11.0 (LZ4 1.10.0) | |
+| `brotli4j` | 1.23.0, with the native library of 1.16.0 (Brotli 1.1.0) | Affected by [CVE-2026-111497](https://github.com/hyperxpro/Brotli4j/security/advisories/GHSA-x524-jrqf-vwq6), see below |
+| AWS SDK for Java | 2.42.17 | |
+| picocli | 4.7.7 | |
+| TamboUI | 0.2.0 | |
+| JLine | 3.25.1 | |
+| `ascii-table` | 1.8.0 | |
+| Netty (`netty-buffer`, `netty-common`) | 4.1.130.Final | |
+| SmallRye Common | 2.13.9 | |
+| SmallRye Config | 3.13.4 | |
+| Mutiny | 2.9.5 | |
+| JBoss Logging | 3.6.1.Final | |
+| JBoss Log Manager | 3.1.2.Final (`slf4j-jboss-logmanager`: 2.0.2.Final) | |
+| JBoss Threads | 3.9.1 | |
+| WildFly Common | 2.0.1 | |
+| JCTools | 4.0.5 | |
+| Eclipse Parsson | 1.1.7 | |
+| MicroProfile APIs | Config 3.1, Context Propagation 1.3 | |
+| Jakarta APIs | Annotations 3.0.0, CDI 4.1.0, Expression Language 6.0.1, Inject 2.0.1, Interceptors 2.2.0, JSON Processing 2.1.3, Transactions 2.0.1 | |
+| CRaC API | 1.5.0 | |
+| SLF4J | 2.0.17 | |
+| Reactive Streams | 1.0.4 | |
+
+The Brotli decoder in this release can be made to write out of bounds by a crafted file ([CVE-2026-111497](https://github.com/hyperxpro/Brotli4j/security/advisories/GHSA-x524-jrqf-vwq6)). The CLI and the Docker image of Hardwood 1.1.0.Final contain a fixed version; on an Intel Mac, use the Docker image, as 1.1.0.Final has no archive for it.
+
+`THIRD-PARTY.txt` in each [release archive](https://github.com/hardwood-hq/hardwood/releases/tag/v1.0.1.Final) lists the Maven artifacts of these libraries with their licenses.
 
 ## Docker
 

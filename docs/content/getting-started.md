@@ -112,6 +112,29 @@ When using the BOM, declare without a version — for example, to add Snappy:
 implementation 'org.xerial.snappy:snappy-java'
 ```
 
+!!! warning "Brotli"
+    The BOM of this release selects `brotli4j` 1.23.0, whose decoder can be made to write out of bounds by a crafted file ([CVE-2026-111497](https://github.com/hyperxpro/Brotli4j/security/advisories/GHSA-x524-jrqf-vwq6)). The decoder is in the `native-*` artifacts of `brotli4j`, so these need version 1.24.0 too. Import the BOM of `brotli4j` 1.24.0, which selects both.
+
+    In Maven, import it before all other BOMs, as the first one that manages an artifact determines its version:
+
+    ```xml
+    <dependency>
+        <groupId>com.aayushatharva.brotli4j</groupId>
+        <artifactId>brotli4j-bom</artifactId>
+        <version>1.24.0</version>
+        <type>pom</type>
+        <scope>import</scope>
+    </dependency>
+    ```
+
+    Gradle does not add the `native-*` artifact by itself. Declare the one for each platform you run on, here Linux x86_64:
+
+    ```groovy
+    implementation platform('com.aayushatharva.brotli4j:brotli4j-bom:1.24.0')
+    implementation 'com.aayushatharva.brotli4j:brotli4j'
+    runtimeOnly 'com.aayushatharva.brotli4j:native-linux-x86_64'
+    ```
+
 ??? note "Without the BOM (explicit versions)"
 
     ```xml
@@ -133,7 +156,7 @@ implementation 'org.xerial.snappy:snappy-java'
     <dependency>
         <groupId>com.aayushatharva.brotli4j</groupId>
         <artifactId>brotli4j</artifactId>
-        <version>1.20.0</version>
+        <version>1.24.0</version>
     </dependency>
     ```
 
@@ -141,7 +164,8 @@ implementation 'org.xerial.snappy:snappy-java'
     implementation 'org.xerial.snappy:snappy-java:1.1.10.8'
     implementation 'com.github.luben:zstd-jni:1.5.7-6'
     implementation 'at.yawk.lz4:lz4-java:1.8.1'
-    implementation 'com.aayushatharva.brotli4j:brotli4j:1.20.0'
+    implementation 'com.aayushatharva.brotli4j:brotli4j:1.24.0'
+    runtimeOnly 'com.aayushatharva.brotli4j:native-linux-x86_64:1.24.0'
     ```
 
 If you attempt to read a file using a compression codec whose library is not on the classpath, Hardwood will throw an exception with a message indicating which dependency to add.
