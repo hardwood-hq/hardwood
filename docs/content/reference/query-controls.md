@@ -190,19 +190,21 @@ predicate. Some predicates use one or neither:
 
 | Control | Builders | Without a filter | With a filter |
 |---|---|---|---|
+| `rowRange(start, end)` | all | physical records in `[start, end)` | matching records in that physical interval |
 | `head(n)` | all | the first `n` rows | the first `n` matching rows |
 | `skip(n)` | all | every row from row `n` on; row groups before it are not fetched | every matching row after the first `n` |
 | `tail(n)` | `RowReaderBuilder`, on a single file | the last `n` rows; row groups before them are not fetched | rejected |
 | `filter(RowGroupPredicate.byteRange(start, end))` | all, on a single file | the row groups belonging to the range | the matching rows of those row groups |
 
-- `skip` is applied before `head`, and both count within the row groups a `byteRange` selects.
-- `tail` does not combine with `head`, `skip`, a filter or a `RowGroupPredicate`; `build()` rejects it.
+- `rowRange` counts records from zero across files in input order. It requires `0 <= start < end` and accepts an end beyond EOF. It cannot be combined with a `RowGroupPredicate`.
+- `skip` is applied before `head`. Both count within the input selected by `rowRange` or `byteRange`.
+- `tail` does not combine with `rowRange`, `head`, `skip`, a filter or a `RowGroupPredicate`; `build()` rejects it.
 - A `skip` past the last row, or the last matching row, gives an empty reader.
 - Over several files, `skip` and `head` count across the files in order. Without a filter, only the footers of
   skipped files are read. With one, their data is read to count matches, except row groups whose statistics
   rule out a match.
 - "All" builders are those of `RowReader`, `ColumnReader` and `ColumnReaders`. The builder of `AvroReaders`
-  takes `head`, `tail` and a `FilterPredicate`, but neither `skip` nor a `RowGroupPredicate`.
+  takes `head`, `tail` and a `FilterPredicate`, but does not take `skip`, `rowRange` or a `RowGroupPredicate`.
 - The column readers count records, and keep or drop a record with all its values.
 - A row group belongs to the byte range that holds its midpoint: the start of its first column
   chunk plus half its compressed size. A range whose end lies before its start is empty.

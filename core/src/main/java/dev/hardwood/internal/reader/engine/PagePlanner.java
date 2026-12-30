@@ -43,11 +43,13 @@ final class PagePlanner {
     private final ColumnContext columns;
     /// per decoded column, whether only the filter reads it
     private final boolean[] filterOnly;
+    private final boolean ranged;
     private final int maxSpan = CoalescingPolicy.maxSpanBytes();
 
-    PagePlanner(ColumnContext columns, boolean[] filterOnly) {
+    PagePlanner(ColumnContext columns, boolean[] filterOnly, boolean ranged) {
         this.columns = columns;
         this.filterOnly = filterOnly;
+        this.ranged = ranged;
     }
 
     /// Whether only the filter reads `column`.
@@ -104,7 +106,8 @@ final class PagePlanner {
         RowRanges matching = matching(p, indexes);
         // whether a predicate narrowed the pages, which is what a page filter event reports
         boolean pageFiltered = !matching.isAll();
-        RowRanges rows = matching.intersect(u.rows());
+        RowRanges rows = ranged && !u.rows().isAll() && !UnitPlan.takesMask(columns.schemas(), u.chunks())
+                ? matching : matching.intersect(u.rows());
         int n = columns.count();
         List<NeededPage>[] pages = new List[n];
         DictionaryPlan[] dictionaries = new DictionaryPlan[n];
