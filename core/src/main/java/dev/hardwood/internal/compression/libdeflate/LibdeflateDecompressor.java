@@ -16,10 +16,6 @@ import dev.hardwood.internal.compression.Decompressor;
 /// The real implementation using FFM is in META-INF/versions/22/ for Java 22+.
 public final class LibdeflateDecompressor implements Decompressor {
 
-    public LibdeflateDecompressor(LibdeflatePool pool) {
-        // Pool not used in stub - libdeflate not available on Java 21
-    }
-
     @Override
     public byte[] decompress(ByteBuffer compressed, int uncompressedSize, byte[] dest, DecodeBuffers buffers) {
         throw new UnsupportedOperationException("libdeflate requires Java 22+");

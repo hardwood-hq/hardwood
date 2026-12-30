@@ -90,7 +90,7 @@ class DecompressorCallerBufferTest {
         ByteBuffer compressed = ByteBuffer.wrap(new CompressorFactory().getCompressor(codec).compress(body, 0,
                 body.length));
         byte[] dest = new byte[body.length];
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(codec);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(codec);
 
         assertThat(decompressor.decompress(compressed, body.length, dest, TestDecodeBuffers.create())).isSameAs(dest).isEqualTo(body);
     }
@@ -108,7 +108,7 @@ class DecompressorCallerBufferTest {
         assertDecompressesInto(CompressionCodec.LZ4, ByteBuffer.wrap(hadoop), body);
         assertDecompressesInto(CompressionCodec.LZ4, PageBuffer.DIRECT.wrap(hadoop), body);
         byte[] dest = new byte[body.length];
-        assertThat(new DecompressorFactory(null).getDecompressor(CompressionCodec.LZ4)
+        assertThat(new DecompressorFactory(false).getDecompressor(CompressionCodec.LZ4)
                 .decompress(ByteBuffer.wrap(hadoop), body.length, dest, TestDecodeBuffers.create())).isSameAs(dest).isEqualTo(body);
     }
 
@@ -151,7 +151,7 @@ class DecompressorCallerBufferTest {
         byte[] page = HexFormat.of().parseHex("00000078010000429395000000960000009704005f9800000099040004179a0400139b"
                 + "0400939c0000009d0000009e0400539f000000a0040017a1040013a2040080a3000000a4000000");
 
-        assertThatThrownBy(() -> new DecompressorFactory(null).getDecompressor(CompressionCodec.LZ4)
+        assertThatThrownBy(() -> new DecompressorFactory(false).getDecompressor(CompressionCodec.LZ4)
                 .decompress(ByteBuffer.wrap(page), 120, new byte[120], TestDecodeBuffers.create()))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("LZ4 Hadoop chunk extends beyond the page");
@@ -224,7 +224,7 @@ class DecompressorCallerBufferTest {
                                                           int declared, String message) {
         byte[] dest = new byte[declared + 8_192];
         Arrays.fill(dest, SENTINEL);
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(codec);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(codec);
 
         assertThatThrownBy(() -> decompressor.decompress(page, declared, dest, TestDecodeBuffers.create()))
                 .isInstanceOf(ParquetReadException.class)
@@ -243,7 +243,7 @@ class DecompressorCallerBufferTest {
         ByteBuffer compressed = pageBuffer.wrap(Snappy.compress(body));
         byte[] dest = new byte[body.length + 64];
         Arrays.fill(dest, SENTINEL);
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(CompressionCodec.SNAPPY);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(CompressionCodec.SNAPPY);
 
         assertThatThrownBy(() -> decompressor.decompress(compressed, 1_000, dest, TestDecodeBuffers.create()))
                 .isInstanceOf(ParquetReadException.class)
@@ -257,7 +257,7 @@ class DecompressorCallerBufferTest {
         byte[] body = body();
         ByteBuffer compressed = pageBuffer.wrap(Snappy.compress(body));
         byte[] dest = new byte[body.length + 64];
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(CompressionCodec.SNAPPY);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(CompressionCodec.SNAPPY);
 
         assertThatThrownBy(() -> decompressor.decompress(compressed, body.length + 10, dest, TestDecodeBuffers.create()))
                 .isInstanceOf(ParquetReadException.class)
@@ -274,7 +274,7 @@ class DecompressorCallerBufferTest {
                 .compress(body, 0, body.length));
         byte[] dest = new byte[body.length + 64];
         Arrays.fill(dest, SENTINEL);
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(CompressionCodec.ZSTD);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(CompressionCodec.ZSTD);
 
         assertThatThrownBy(() -> decompressor.decompress(compressed, 1_000, dest, TestDecodeBuffers.create()))
                 .isInstanceOf(ParquetReadException.class)
@@ -285,7 +285,7 @@ class DecompressorCallerBufferTest {
     private static void assertDecompressesInto(CompressionCodec codec, ByteBuffer compressed, byte[] body) {
         byte[] dest = new byte[body.length + 64];
         Arrays.fill(dest, SENTINEL);
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(codec);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(codec);
 
         byte[] result = decompressor.decompress(compressed, body.length, dest, TestDecodeBuffers.create());
 

@@ -15,9 +15,8 @@ import dev.hardwood.writer.ParquetFileWriter;
 
 /// Context object that manages shared resources for reading and writing Parquet files.
 ///
-/// Holds the thread pool for parallel page decoding and column chunk encoding, the libdeflate
-/// decompressor pool for native GZIP decompression, the decompressor factory,
-/// and the [MetadataSource] installed through [#builder()], if any.
+/// Holds the thread pool for parallel page decoding and column chunk encoding, the decompressor
+/// factory, and the [MetadataSource] installed through [#builder()], if any.
 ///
 /// A context of zero threads ([#create(int)] with `0`) has no pool: a read on it decodes on the
 /// thread calling the reader, as that thread asks for each batch, and a writer encodes on the

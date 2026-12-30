@@ -182,7 +182,7 @@ public final class DataPages {
 
     /// A decoder of `column` whose pages are charged to `workingSet`.
     static PageDecoder decoder(ColumnSchema column, CompressionCodec codec, WorkingSet.Column workingSet) {
-        return new PageDecoder(metaData(column, codec), column, new DecompressorFactory(null), true, workingSet);
+        return new PageDecoder(metaData(column, codec), column, new DecompressorFactory(false), true, workingSet);
     }
 
     private static ColumnMetaData metaData(ColumnSchema column, CompressionCodec codec) {

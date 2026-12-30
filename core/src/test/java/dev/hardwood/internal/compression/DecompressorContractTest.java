@@ -49,7 +49,7 @@ class DecompressorContractTest {
     void aLengthTheStreamDoesNotBackIsReportedAsItself() {
         byte[] body = new byte[512];
         byte[] compressed = new BrotliCompressor().compress(body, 0, body.length);
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(CompressionCodec.BROTLI);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(CompressionCodec.BROTLI);
 
         assertThatThrownBy(() -> decompressor.decompress(ByteBuffer.wrap(compressed), body.length + 1024, new byte[body.length + 1024], TestDecodeBuffers.create()))
                 .as("the stream decoded; what disagrees is the length, and that is what to report")
@@ -61,7 +61,7 @@ class DecompressorContractTest {
     @EnumSource(value = CompressionCodec.class,
             names = {"GZIP", "SNAPPY", "ZSTD", "LZ4", "LZ4_RAW", "BROTLI"})
     void bytesThatDoNotDecodeRaiseParquetReadException(CompressionCodec codec) {
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(codec);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(codec);
 
         assertThatThrownBy(() -> decompressor.decompress(ByteBuffer.wrap(garbage()), 1024, new byte[1024], TestDecodeBuffers.create()))
                 .as("%s: corrupt bytes are the file's fault, and no retry changes them", codec)

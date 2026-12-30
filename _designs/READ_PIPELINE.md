@@ -394,7 +394,7 @@ Read-time behaviour lives on `ReaderConfig`, runtime resources on `HardwoodConte
 
 | Object | Nature | Lifetime | Holds |
 |---|---|---|---|
-| `HardwoodContext` | Stateful, `AutoCloseable`, shared | Spans many reads | Decode pool, libdeflate pool, decompressor factory |
+| `HardwoodContext` | Stateful, `AutoCloseable`, shared | Spans many reads | Decode pool, decode buffers, decompressor factory |
 | `ReaderConfig` | Immutable value, no lifecycle | One `open`/`openAll` | Behaviour options |
 
 Sizing the decode pool is a resource concern and stays on the context. A behaviour option on the context would tie it to a thread pool, so reading two files with different settings would need two pools; one context backs reads with different configs.

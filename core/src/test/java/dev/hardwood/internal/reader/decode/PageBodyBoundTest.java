@@ -308,7 +308,7 @@ class PageBodyBoundTest {
 
     private static Reader decoder(ColumnSchema column, CompressionCodec codec, Encoding encoding) {
         return new Reader(new PageDecoder(metaData(column.type(), codec, encoding), column,
-                new DecompressorFactory(null), true, WorkingSet.standalone(column)), column);
+                new DecompressorFactory(false), true, WorkingSet.standalone(column)), column);
     }
 
     /// A column's page decoder, read through the entry point that serves the column.

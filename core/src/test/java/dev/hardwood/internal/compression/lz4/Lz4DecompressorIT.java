@@ -126,7 +126,7 @@ class Lz4DecompressorIT {
     }
 
     private static DecompressorFactory factory() {
-        return new DecompressorFactory(null);
+        return new DecompressorFactory(false);
     }
 
     private static ByteBuffer createDirectBuffer(byte[] data) {

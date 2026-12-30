@@ -22,7 +22,6 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.compression.Decompressor;
 import dev.hardwood.internal.compression.libdeflate.LibdeflateDecompressor;
 import dev.hardwood.internal.compression.libdeflate.LibdeflateLoader;
-import dev.hardwood.internal.compression.libdeflate.LibdeflatePool;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.reader.RowReader;
@@ -115,23 +114,17 @@ class GzipDecompressionTest {
         ByteBuffer slicedHeap = ByteBuffer.wrap(backing).position(3).slice().position(4).limit(4 + page.length);
         ByteBuffer positionedDirect = ByteBuffer.allocateDirect(backing.length).put(backing).position(7)
                 .limit(7 + page.length);
-        LibdeflatePool pool = new LibdeflatePool();
-        try {
-            Decompressor decompressor = new LibdeflateDecompressor(pool);
-            for (ByteBuffer buffer : new ByteBuffer[]{ slicedHeap, positionedDirect }) {
-                int position = buffer.position();
-                for (int attempt = 0; attempt < 2; attempt++) {
-                    byte[] dest = new byte[original.length];
-                    decompress(decompressor, buffer, original.length, dest);
+        Decompressor decompressor = new LibdeflateDecompressor();
+        for (ByteBuffer buffer : new ByteBuffer[]{ slicedHeap, positionedDirect }) {
+            int position = buffer.position();
+            for (int attempt = 0; attempt < 2; attempt++) {
+                byte[] dest = new byte[original.length];
+                decompress(decompressor, buffer, original.length, dest);
 
-                    assertThat(dest).as("%s, attempt %d", buffer, attempt).isEqualTo(original);
-                    assertThat(buffer.position()).as("%s position", buffer).isEqualTo(position);
-                    assertThat(buffer.limit()).as("%s limit", buffer).isEqualTo(position + page.length);
-                }
+                assertThat(dest).as("%s, attempt %d", buffer, attempt).isEqualTo(original);
+                assertThat(buffer.position()).as("%s position", buffer).isEqualTo(position);
+                assertThat(buffer.limit()).as("%s limit", buffer).isEqualTo(position + page.length);
             }
-        }
-        finally {
-            pool.clear();
         }
     }
 
@@ -178,37 +171,31 @@ class GzipDecompressionTest {
         byte[] first = body(2_000, 1);
         byte[] second = body(2_000, 3);
         byte[] twoMembers = concat(member(first), member(second));
-        LibdeflatePool pool = new LibdeflatePool();
-        try {
-            Decompressor decompressor = new LibdeflateDecompressor(pool);
+        Decompressor decompressor = new LibdeflateDecompressor();
 
-            assertThat(decompress(decompressor, ByteBuffer.wrap(concat(member(body), garbage)), body.length,
-                    new byte[body.length])).as("bytes after a complete page").isEqualTo(body);
-            assertThat(decompress(decompressor, ByteBuffer.wrap(concat(member(body), member(second))),
-                    body.length, new byte[body.length])).as("a member after a complete page").isEqualTo(body);
-            assertThat(decompress(decompressor, ByteBuffer.wrap(twoMembers), 4_000, new byte[4_000]))
-                    .as("members until the declared size").isEqualTo(concat(first, second));
-            assertThatThrownBy(() -> decompress(decompressor, ByteBuffer.wrap(twoMembers), 3_000,
-                    new byte[3_000]))
+        assertThat(decompress(decompressor, ByteBuffer.wrap(concat(member(body), garbage)), body.length,
+                new byte[body.length])).as("bytes after a complete page").isEqualTo(body);
+        assertThat(decompress(decompressor, ByteBuffer.wrap(concat(member(body), member(second))),
+                body.length, new byte[body.length])).as("a member after a complete page").isEqualTo(body);
+        assertThat(decompress(decompressor, ByteBuffer.wrap(twoMembers), 4_000, new byte[4_000]))
+                .as("members until the declared size").isEqualTo(concat(first, second));
+        assertThatThrownBy(() -> decompress(decompressor, ByteBuffer.wrap(twoMembers), 3_000,
+                new byte[3_000]))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("GZIP data decompresses to more than the expected 3000 bytes");
+        assertThatThrownBy(() -> decompress(decompressor, ByteBuffer.wrap(member(body)), 5_000,
+                new byte[5_000]))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("Decompressed size mismatch: expected 5000, got 4000");
+        // A trailer that disagrees with the output: libdeflate does not say which field
+        for (int fromEnd : new int[]{ 8, 4 }) {
+            byte[] corrupt = member(body);
+            corrupt[corrupt.length - fromEnd] ^= 0x01;
+            assertThatThrownBy(() -> decompress(decompressor, ByteBuffer.wrap(corrupt), body.length,
+                    new byte[body.length]))
+                    .as("trailer byte %d from the end", fromEnd)
                     .isInstanceOf(ParquetReadException.class)
-                    .hasMessage("GZIP data decompresses to more than the expected 3000 bytes");
-            assertThatThrownBy(() -> decompress(decompressor, ByteBuffer.wrap(member(body)), 5_000,
-                    new byte[5_000]))
-                    .isInstanceOf(ParquetReadException.class)
-                    .hasMessage("Decompressed size mismatch: expected 5000, got 4000");
-            // A trailer that disagrees with the output: libdeflate does not say which field
-            for (int fromEnd : new int[]{ 8, 4 }) {
-                byte[] corrupt = member(body);
-                corrupt[corrupt.length - fromEnd] ^= 0x01;
-                assertThatThrownBy(() -> decompress(decompressor, ByteBuffer.wrap(corrupt), body.length,
-                        new byte[body.length]))
-                        .as("trailer byte %d from the end", fromEnd)
-                        .isInstanceOf(ParquetReadException.class)
-                        .hasMessage("libdeflate decompression failed: Bad data (invalid or corrupt compressed data)");
-            }
-        }
-        finally {
-            pool.clear();
+                    .hasMessage("libdeflate decompression failed: Bad data (invalid or corrupt compressed data)");
         }
     }
 

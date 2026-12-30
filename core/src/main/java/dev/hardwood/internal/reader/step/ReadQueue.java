@@ -51,15 +51,9 @@ public final class ReadQueue {
     }
 
     private void addLast(Runnable task) {
-        checkOpen();
+        context.checkOpen();
         items.addLast(task);
         tasks.signal();
-    }
-
-    private void checkOpen() {
-        if (context.isClosed()) {
-            throw new RejectedExecutionException("The HardwoodContext is closed");
-        }
     }
 
     /// Runs the item at the head on the calling thread, if there is one.

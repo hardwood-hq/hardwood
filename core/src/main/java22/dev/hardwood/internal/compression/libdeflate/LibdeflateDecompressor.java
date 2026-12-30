@@ -19,12 +19,13 @@ import dev.hardwood.reader.ParquetReadException;
 
 /// High-performance GZIP decompressor using libdeflate via FFM API.
 ///
-/// libdeflate decompressor instances are NOT thread-safe, so this implementation
-/// uses a pool to manage decompressor instances across threads.
+/// A native decompressor is not thread-safe, so each set of [DecodeBuffers], which one task uses
+/// at a time, keeps one of its own. It is freed with its set, once nothing can reach the set.
 ///
 /// Performance: libdeflate is typically 2-4x faster than zlib for decompression.
 public final class LibdeflateDecompressor implements Decompressor {
 
+    private static final DecodeBuffers.Slot<MemorySegment> DECOMPRESSOR = DecodeBuffers.slot();
     private static final DecodeBuffers.Slot<MemorySegment> NATIVE_INPUT = DecodeBuffers.slot();
     private static final DecodeBuffers.Slot<MemorySegment> NATIVE_OUTPUT = DecodeBuffers.slot();
     private static final DecodeBuffers.Slot<MemorySegment> IN_SIZE_PTR = DecodeBuffers.slot();
@@ -34,12 +35,6 @@ public final class LibdeflateDecompressor implements Decompressor {
     /// destination.
     private static final GzipDecompressor LARGE_PAGES = new GzipDecompressor();
 
-    private final LibdeflatePool pool;
-
-    public LibdeflateDecompressor(LibdeflatePool pool) {
-        this.pool = pool;
-    }
-
     @Override
     public byte[] decompress(ByteBuffer compressed, int uncompressedSize, byte[] dest, DecodeBuffers buffers) {
         if (Math.max(compressed.remaining(), uncompressedSize) > DecodeBuffers.RETAINED_BYTES) {
@@ -48,76 +43,81 @@ public final class LibdeflateDecompressor implements Decompressor {
             // that it does not take a second buffer of its size
             return LARGE_PAGES.decompress(compressed, uncompressedSize, dest, buffers);
         }
-        LibdeflatePool.DecompressorHandle decompressor = pool.acquire();
-        try {
-            LibdeflateBindings bindings = LibdeflateBindings.get();
+        MemorySegment decompressor = borrowDecompressor(buffers);
+        LibdeflateBindings bindings = LibdeflateBindings.get();
 
-            int compressedSize = compressed.remaining();
+        int compressedSize = compressed.remaining();
 
-            // The FFM downcall requires a native MemorySegment for its pointer
-            // arguments. A direct buffer already maps to native memory, but a
-            // heap-backed buffer (e.g. ByteBuffer.allocate) yields a heap
-            // segment that the downcall rejects, so copy it into a reusable
-            // native scratch segment first.
-            MemorySegment input = MemorySegment.ofBuffer(compressed);
-            if (!compressed.isDirect()) {
-                MemorySegment scratch = borrowNative(buffers, NATIVE_INPUT, compressedSize);
-                MemorySegment.copy(input, 0, scratch, 0, compressedSize);
-                input = scratch;
-            }
-            MemorySegment output = borrowNative(buffers, NATIVE_OUTPUT, uncompressedSize);
-            MemorySegment actualInSizePtr = borrowSizePtr(buffers, IN_SIZE_PTR);
-            MemorySegment actualOutSizePtr = borrowSizePtr(buffers, OUT_SIZE_PTR);
-
-            long inputOffset = 0;
-            long outputOffset = 0;
-
-            // Handle concatenated GZIP members
-            while (outputOffset < uncompressedSize && inputOffset < compressedSize) {
-                int result;
-                try {
-                    result = (int) bindings.gzipDecompressEx.invokeExact(
-                            decompressor.handle(),
-                            input.asSlice(inputOffset),
-                            compressedSize - inputOffset,
-                            output.asSlice(outputOffset),
-                            uncompressedSize - outputOffset,
-                            actualInSizePtr,
-                            actualOutSizePtr);
-                }
-                catch (Throwable t) {
-                    throw new ParquetReadException("libdeflate invocation failed", t);
-                }
-
-                if (result == LibdeflateBindings.LIBDEFLATE_INSUFFICIENT_SPACE) {
-                    throw new ParquetReadException("GZIP data decompresses to more than the expected " +
-                            uncompressedSize + " bytes");
-                }
-                if (result != LibdeflateBindings.LIBDEFLATE_SUCCESS) {
-                    throw new ParquetReadException("libdeflate decompression failed: " +
-                            LibdeflateBindings.errorMessage(result));
-                }
-
-                long consumedInput = actualInSizePtr.get(ValueLayout.JAVA_LONG, 0);
-                long producedOutput = actualOutSizePtr.get(ValueLayout.JAVA_LONG, 0);
-
-                inputOffset += consumedInput;
-                outputOffset += producedOutput;
-            }
-
-            if (outputOffset != uncompressedSize) {
-                throw new ParquetReadException(String.format(
-                        "Decompressed size mismatch: expected %d, got %d",
-                        uncompressedSize, outputOffset));
-            }
-
-            byte[] result = dest;
-            MemorySegment.copy(output, ValueLayout.JAVA_BYTE, 0, result, 0, uncompressedSize);
-            return result;
+        // The FFM downcall requires a native MemorySegment for its pointer
+        // arguments. A direct buffer already maps to native memory, but a
+        // heap-backed buffer (e.g. ByteBuffer.allocate) yields a heap
+        // segment that the downcall rejects, so copy it into a reusable
+        // native scratch segment first.
+        MemorySegment input = MemorySegment.ofBuffer(compressed);
+        if (!compressed.isDirect()) {
+            MemorySegment scratch = borrowNative(buffers, NATIVE_INPUT, compressedSize);
+            MemorySegment.copy(input, 0, scratch, 0, compressedSize);
+            input = scratch;
         }
-        finally {
-            pool.release(decompressor);
+        MemorySegment output = borrowNative(buffers, NATIVE_OUTPUT, uncompressedSize);
+        MemorySegment actualInSizePtr = borrowSizePtr(buffers, IN_SIZE_PTR);
+        MemorySegment actualOutSizePtr = borrowSizePtr(buffers, OUT_SIZE_PTR);
+
+        long inputOffset = 0;
+        long outputOffset = 0;
+
+        // Handle concatenated GZIP members
+        while (outputOffset < uncompressedSize && inputOffset < compressedSize) {
+            int result;
+            try {
+                result = (int) bindings.gzipDecompressEx.invokeExact(
+                        decompressor,
+                        input.asSlice(inputOffset),
+                        compressedSize - inputOffset,
+                        output.asSlice(outputOffset),
+                        uncompressedSize - outputOffset,
+                        actualInSizePtr,
+                        actualOutSizePtr);
+            }
+            catch (Throwable t) {
+                throw new ParquetReadException("libdeflate invocation failed", t);
+            }
+
+            if (result == LibdeflateBindings.LIBDEFLATE_INSUFFICIENT_SPACE) {
+                throw new ParquetReadException("GZIP data decompresses to more than the expected " +
+                        uncompressedSize + " bytes");
+            }
+            if (result != LibdeflateBindings.LIBDEFLATE_SUCCESS) {
+                throw new ParquetReadException("libdeflate decompression failed: " +
+                        LibdeflateBindings.errorMessage(result));
+            }
+
+            long consumedInput = actualInSizePtr.get(ValueLayout.JAVA_LONG, 0);
+            long producedOutput = actualOutSizePtr.get(ValueLayout.JAVA_LONG, 0);
+
+            inputOffset += consumedInput;
+            outputOffset += producedOutput;
         }
+
+        if (outputOffset != uncompressedSize) {
+            throw new ParquetReadException(String.format(
+                    "Decompressed size mismatch: expected %d, got %d",
+                    uncompressedSize, outputOffset));
+        }
+
+        byte[] result = dest;
+        MemorySegment.copy(output, ValueLayout.JAVA_BYTE, 0, result, 0, uncompressedSize);
+        return result;
+    }
+
+    /// The set's native decompressor, allocated on first use.
+    private static MemorySegment borrowDecompressor(DecodeBuffers buffers) {
+        MemorySegment decompressor = buffers.get(DECOMPRESSOR);
+        if (decompressor == null) {
+            decompressor = LibdeflateBindings.get().newDecompressor();
+            buffers.set(DECOMPRESSOR, decompressor);
+        }
+        return decompressor;
     }
 
     /// The set's native buffer of `slot`'s kind, grown to at least `minSize` bytes, which is at

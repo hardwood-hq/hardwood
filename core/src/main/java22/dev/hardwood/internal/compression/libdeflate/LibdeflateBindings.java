@@ -7,8 +7,10 @@
  */
 package dev.hardwood.internal.compression.libdeflate;
 
+import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
@@ -29,8 +31,8 @@ final class LibdeflateBindings {
         static final LibdeflateBindings INSTANCE = new LibdeflateBindings();
     }
 
-    final MethodHandle allocDecompressor;
-    final MethodHandle freeDecompressor;
+    private final MethodHandle allocDecompressor;
+    private final MethodHandle freeDecompressor;
     final MethodHandle gzipDecompressEx;
 
     private LibdeflateBindings() {
@@ -69,6 +71,30 @@ final class LibdeflateBindings {
 
     static LibdeflateBindings get() {
         return Holder.INSTANCE;
+    }
+
+    /// A new native decompressor, freed once the segment returned is unreachable.
+    MemorySegment newDecompressor() {
+        MemorySegment decompressor;
+        try {
+            decompressor = (MemorySegment) allocDecompressor.invokeExact();
+        }
+        catch (Throwable t) {
+            throw new IllegalStateException("libdeflate_alloc_decompressor failed", t);
+        }
+        if (decompressor.equals(MemorySegment.NULL)) {
+            throw new OutOfMemoryError("Failed to allocate libdeflate decompressor");
+        }
+        return decompressor.reinterpret(Arena.ofAuto(), this::free);
+    }
+
+    private void free(MemorySegment decompressor) {
+        try {
+            freeDecompressor.invokeExact(decompressor);
+        }
+        catch (Throwable t) {
+            throw new IllegalStateException("libdeflate_free_decompressor failed", t);
+        }
     }
 
     static String errorMessage(int result) {

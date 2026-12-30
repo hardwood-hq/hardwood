@@ -111,7 +111,7 @@ class PageReaderOracleTest {
                 : CompressionCodec.SNAPPY;
         ByteBuffer page = page(form, encoding, levels, column, values, codec);
 
-        Object expected = new ReferencePageDecoder(column, codec, new DecompressorFactory(null))
+        Object expected = new ReferencePageDecoder(column, codec, new DecompressorFactory(false))
                 .decode(page.duplicate(), dictionary).values();
         PageDecoder decoder = DataPages.decoder(column, codec);
 

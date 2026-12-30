@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -292,6 +293,26 @@ class ZeroThreadContextTest {
             assertThat(sumIds(columns)).isEqualTo(Read.idSum());
             assertThat(inputs.get(1).footerReadCount()).as("footer reads of the file: one load's trailer and body").isEqualTo(2);
         }
+    }
+
+    /// A closed context parses and decodes nothing in place, as the pool of one that has threads
+    /// would refuse it.
+    @Test
+    void aClosedContextRefusesToParseAndToDecode() throws Exception {
+        HardwoodContextImpl context = observedContext();
+        try (ParquetFileReader reader = ParquetFileReader.openAll(inputFiles(), context)) {
+            context.close();
+
+            assertThatThrownBy(() -> reader.getFileMetaData(1))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("The HardwoodContext was closed while a reader using it was reading")
+                    .hasCauseInstanceOf(RejectedExecutionException.class);
+            assertThatThrownBy(() -> context.decode(buffers -> "decoded"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("The HardwoodContext was closed while a reader using it was reading")
+                    .hasCauseInstanceOf(RejectedExecutionException.class);
+        }
+        assertThat(workThreads).isEmpty();
     }
 
     /// Two reads of one reader, of which one is not driven: the other loads the footers both want
