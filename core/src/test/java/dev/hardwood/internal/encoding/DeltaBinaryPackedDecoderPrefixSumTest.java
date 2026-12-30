@@ -32,8 +32,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// values left over after the last full four, from none to three.
 ///
 /// The first half calls the two sums directly and checks them against the same sum done one
-/// value at a time in `long` arithmetic, which wraps the way the format's deltas do. The second
-/// half decodes pages parquet-java wrote, so that the decoder's own calls see the same
+/// value at a time in `long` arithmetic, which wraps the way the format's deltas do. A test there
+/// is one residual pattern and length, and goes through every minimum delta and start value. The
+/// second half decodes pages parquet-java wrote, so that the decoder's own calls see the same
 /// boundaries.
 class DeltaBinaryPackedDecoderPrefixSumTest {
 
@@ -88,10 +89,19 @@ class DeltaBinaryPackedDecoderPrefixSumTest {
     /// and two sums of four before it, and the counts around a block of 128.
     private static final int[] COUNTS = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 125, 126, 127, 128, 129, 130, 131 };
 
-    @ParameterizedTest(name = "{0} residuals, {1} of them, min delta {2}, from {3}")
+    @ParameterizedTest(name = "{0} residuals, {1} of them")
     @MethodSource("sums")
-    void sumsInThirtyTwoBits(Residuals kind, int count, long minDelta, long start) {
+    void sumsInThirtyTwoBits(Residuals kind, int count) {
         int[] residuals = kind.of(count);
+        for (long minDelta : MIN_DELTAS) {
+            for (long start : STARTS) {
+                assertSumInThirtyTwoBits(residuals, minDelta, start);
+            }
+        }
+    }
+
+    private static void assertSumInThirtyTwoBits(int[] residuals, long minDelta, long start) {
+        int count = residuals.length;
         long[] expected = sumValueByValue(residuals, minDelta, start);
 
         int[] dest = new int[OFFSET + count + OFFSET];
@@ -104,17 +114,27 @@ class DeltaBinaryPackedDecoderPrefixSumTest {
         for (int i = 0; i < count; i++) {
             want[OFFSET + i] = (int) expected[i];
         }
-        assertThat(dest).as("values, and the elements around them untouched").containsExactly(want);
+        assertThat(dest).as("min delta %d, from %d: values, and the elements around them untouched", minDelta, start)
+                .containsExactly(want);
         // Only the low 32 bits are carried on into the next block
-        assertThat((int) last).as("last value").isEqualTo((int) lastOf(expected, start));
+        assertThat((int) last).as("min delta %d, from %d: last value", minDelta, start)
+                .isEqualTo((int) lastOf(expected, start));
     }
 
-    @ParameterizedTest(name = "{0} residuals, {1} of them, min delta {2}, from {3}")
+    @ParameterizedTest(name = "{0} residuals, {1} of them")
     @MethodSource("sums")
-    void widensResidualsAsItSumsIntoLongs(Residuals kind, int count, long minDelta, long start) {
+    void widensResidualsAsItSumsIntoLongs(Residuals kind, int count) {
         // The residuals sit at the start of a batch-sized scratch array, which holds more after them
         int[] residuals = Arrays.copyOf(kind.of(count), count + OFFSET);
         Arrays.fill(residuals, count, residuals.length, SENTINEL);
+        for (long minDelta : MIN_DELTAS) {
+            for (long start : STARTS) {
+                assertSumIntoLongs(residuals, count, minDelta, start);
+            }
+        }
+    }
+
+    private static void assertSumIntoLongs(int[] residuals, int count, long minDelta, long start) {
         long[] expected = sumValueByValue(Arrays.copyOf(residuals, count), minDelta, start);
 
         long[] dest = new long[OFFSET + count + OFFSET];
@@ -124,16 +144,15 @@ class DeltaBinaryPackedDecoderPrefixSumTest {
         long[] want = new long[dest.length];
         Arrays.fill(want, SENTINEL);
         System.arraycopy(expected, 0, want, OFFSET, count);
-        assertThat(dest).as("values, and the elements around them untouched").containsExactly(want);
-        assertThat(last).as("last value").isEqualTo(lastOf(expected, start));
+        assertThat(dest).as("min delta %d, from %d: values, and the elements around them untouched", minDelta, start)
+                .containsExactly(want);
+        assertThat(last).as("min delta %d, from %d: last value", minDelta, start)
+                .isEqualTo(lastOf(expected, start));
     }
 
     static Stream<Arguments> sums() {
         return Arrays.stream(Residuals.values())
-                .flatMap(kind -> Arrays.stream(COUNTS).boxed()
-                        .flatMap(count -> Arrays.stream(MIN_DELTAS).boxed()
-                                .flatMap(minDelta -> Arrays.stream(STARTS)
-                                        .mapToObj(start -> Arguments.of(kind, count, minDelta, start)))));
+                .flatMap(kind -> IntStream.of(COUNTS).mapToObj(count -> Arguments.of(kind, count)));
     }
 
     /// The sum one value at a time, in `long` arithmetic that wraps on overflow.
