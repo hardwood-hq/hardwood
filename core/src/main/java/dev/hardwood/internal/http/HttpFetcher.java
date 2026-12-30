@@ -133,7 +133,8 @@ public final class HttpFetcher implements InputFile {
         fileLength = length;
         long requestNo = networkRequestCount.incrementAndGet();
         long totalBytes = networkBytesFetched.addAndGet(tail.remaining());
-        tailCache = tail;
+        // Read-only, since every read inside the tail gets a slice of it
+        tailCache = tail.asReadOnlyBuffer();
         tailCacheOffset = fileLength - tail.remaining();
         logFetch("open-tail", tailCacheOffset, tail.remaining(), requestNo, totalBytes);
     }

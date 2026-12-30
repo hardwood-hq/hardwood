@@ -27,8 +27,8 @@ import dev.hardwood.internal.util.Lazy;
 /// The first call to [#readRange] for a given range delegates to the
 /// wrapped file, writes the bytes into the mapping at their absolute
 /// offset, and marks the range populated. Subsequent reads of any
-/// range fully covered by populated bytes return zero-copy slices of
-/// the mapping — no further calls to the wrapped file.
+/// range fully covered by populated bytes return zero-copy, read-only
+/// slices of the mapping — no further calls to the wrapped file.
 ///
 /// **Footprint.** The mapping reserves `length()` bytes of virtual
 /// address space at [#open]. The temp file is sparse-truncated to the
@@ -54,9 +54,8 @@ public final class RangeBackedInputFile implements InputFile {
     private final InputFile delegate;
     private final Path tempDir;
 
-    private long fileLength = -1;
     private Path tempFile;
-    private FileChannel channel;
+    /// The whole file, set while this file is open.
     private MappedByteBuffer mapping;
     private RangeSet populated;
     /// Guards the mapping and its population; a lock rather than a monitor, so that a virtual
@@ -93,21 +92,21 @@ public final class RangeBackedInputFile implements InputFile {
                         + Integer.MAX_VALUE + " bytes. Open with "
                         + "RangeBacking.NONE for files > 2 GB.");
             }
-            this.fileLength = length;
-            this.tempFile = Files.createTempFile(tempDir, "hardwood-range-", ".cache");
-            try {
-                this.channel = FileChannel.open(tempFile,
-                        StandardOpenOption.READ, StandardOpenOption.WRITE);
+            Path file = Files.createTempFile(tempDir, "hardwood-range-", ".cache");
+            MappedByteBuffer mapped;
+            // The mapping outlives the channel
+            try (FileChannel channel = FileChannel.open(file,
+                    StandardOpenOption.READ, StandardOpenOption.WRITE)) {
                 channel.truncate(length);
-                this.mapping = channel.map(FileChannel.MapMode.READ_WRITE, 0, length);
-                this.populated = new RangeSet();
+                mapped = channel.map(FileChannel.MapMode.READ_WRITE, 0, length);
             }
             catch (IOException | RuntimeException e) {
-                // Allocation failed mid-setup; clean up the temp file we
-                // already created so it doesn't leak.
-                cleanupTempFile();
+                deleteTempFile(file);
                 throw e;
             }
+            tempFile = file;
+            populated = new RangeSet();
+            mapping = mapped;
         }
         finally {
             lock.unlock();
@@ -121,7 +120,7 @@ public final class RangeBackedInputFile implements InputFile {
             if (mapping == null) {
                 throw new IllegalStateException("File not opened: " + name());
             }
-            ReadRanges.checkBounds(name(), offset, length, fileLength);
+            ReadRanges.checkBounds(name(), offset, length, mapping.capacity());
             long end = offset + length;
             if (!populated.contains(offset, end)) {
                 // Fetch every gap in `[offset, end)` from the delegate and
@@ -140,7 +139,7 @@ public final class RangeBackedInputFile implements InputFile {
                     populated.add(gapStart, gapEnd);
                 }
             }
-            return mapping.slice(Math.toIntExact(offset), length);
+            return mapping.slice(Math.toIntExact(offset), length).asReadOnlyBuffer();
         }
         finally {
             lock.unlock();
@@ -149,10 +148,11 @@ public final class RangeBackedInputFile implements InputFile {
 
     @Override
     public long length() {
-        if (fileLength < 0) {
+        MappedByteBuffer mapped = mapping;
+        if (mapped == null) {
             throw new IllegalStateException("File not opened: " + name());
         }
-        return fileLength;
+        return mapped.capacity();
     }
 
     @Override
@@ -174,34 +174,14 @@ public final class RangeBackedInputFile implements InputFile {
     public void close() throws IOException {
         lock.lock();
         try {
-            IOException firstFailure = null;
             // Drop the mapping reference; the actual unmap happens when the
             // GC runs the cleaner. We don't have a portable way to force it.
             mapping = null;
-            if (channel != null) {
-                try {
-                    channel.close();
-                }
-                catch (IOException e) {
-                    firstFailure = e;
-                }
-                channel = null;
+            if (tempFile != null) {
+                deleteTempFile(tempFile);
+                tempFile = null;
             }
-            cleanupTempFile();
-            try {
-                delegate.close();
-            }
-            catch (IOException e) {
-                if (firstFailure == null) {
-                    firstFailure = e;
-                }
-                else {
-                    firstFailure.addSuppressed(e);
-                }
-            }
-            if (firstFailure != null) {
-                throw firstFailure;
-            }
+            delegate.close();
         }
         finally {
             lock.unlock();
@@ -214,19 +194,15 @@ public final class RangeBackedInputFile implements InputFile {
     /// is expected there rather than exceptional — failing [#close] over
     /// it would break every range-backed read on that platform. The
     /// deferral is logged so a leaked temp file is never silent.
-    private void cleanupTempFile() {
-        if (tempFile == null) {
-            return;
-        }
+    private static void deleteTempFile(Path file) {
         try {
-            Files.deleteIfExists(tempFile);
+            Files.deleteIfExists(file);
         }
         catch (IOException e) {
-            tempFile.toFile().deleteOnExit();
+            file.toFile().deleteOnExit();
             LOG.get().log(System.Logger.Level.WARNING,
                     "Could not delete range-cache file {0} ({1}); deferred to JVM exit",
-                    tempFile, e);
+                    file, e);
         }
-        tempFile = null;
     }
 }

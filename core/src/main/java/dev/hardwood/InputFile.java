@@ -35,8 +35,8 @@ import dev.hardwood.internal.io.MappedInputFile;
 ///
 /// Implementations must be safe for concurrent use from multiple threads once opened.
 /// The returned [ByteBuffer] instances are owned by the caller and may
-/// be slices of a larger mapping or freshly allocated buffers, depending on
-/// the implementation.
+/// be read-only slices of a larger mapping or freshly allocated buffers,
+/// depending on the implementation.
 ///
 /// @see dev.hardwood.reader.ParquetFileReader#open(InputFile)
 public interface InputFile extends Closeable {
