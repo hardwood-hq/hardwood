@@ -32,6 +32,8 @@ public final class HttpRangeClient {
 
     private static final Duration BASE_DELAY = Duration.ofMillis(100);
     private static final Duration MAX_DELAY = Duration.ofSeconds(5);
+    /// Doublings after which the delay is past [#MAX_DELAY]; more would overflow it.
+    private static final int MAX_DOUBLINGS = 6;
 
     private final HttpClient httpClient;
     private final Duration requestTimeout;
@@ -204,7 +206,7 @@ public final class HttpRangeClient {
     /// Sleeps for the backoff before retry `attempt` (1 for the first retry): an exponential delay
     /// with jitter, capped at a few seconds.
     public static void sleepBeforeRetry(int attempt) throws IOException {
-        Duration delay = BASE_DELAY.multipliedBy(1L << (attempt - 1));
+        Duration delay = BASE_DELAY.multipliedBy(1L << Math.min(attempt - 1, MAX_DOUBLINGS));
         if (delay.compareTo(MAX_DELAY) > 0) {
             delay = MAX_DELAY;
         }

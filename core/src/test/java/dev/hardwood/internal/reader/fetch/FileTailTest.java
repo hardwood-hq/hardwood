@@ -122,6 +122,18 @@ class FileTailTest {
         assertThat(HeldBytes.heldFrom(tailed)).isEqualTo(Long.MAX_VALUE);
     }
 
+    /// `offset + length` wraps to a negative `long`; the check against the tail's end must not be
+    /// fooled by it.
+    @Test
+    void aReadFarPastTheFileIsOutOfBounds() throws Exception {
+        System.setProperty(TailedInputFile.TAIL_BYTES_PROPERTY, "100");
+        InputFile tailed = TailedInputFile.take(new CountingInputFile(ByteBuffer.allocate(300)));
+
+        assertThatThrownBy(() -> tailed.readRange(Long.MAX_VALUE, 10))
+                .isInstanceOf(IndexOutOfBoundsException.class)
+                .hasMessage("[<memory>] readRange(9223372036854775807, 10) out of bounds (300 bytes)");
+    }
+
     /// The tail is the reader's, shared by its reads: a read that has listed the file reads every
     /// row when another read of the reader drops the tail by closing. On a context of zero threads,
     /// so that the first read plans nothing before the second closes.

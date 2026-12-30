@@ -58,6 +58,7 @@ Highlights of this release:
 - A failure inside a column chunk is no longer reported as, or along with, a chunk that holds too few rows, and a corrupt page past the last row a filter keeps no longer fails the read of a file without a page index ([#2290](https://github.com/hardwood-hq/hardwood/issues/2290))
 - A filtered or skipping read fails with a `ParquetReadException` instead of an internal error where a column chunk holds none of the rows it should ([#2316](https://github.com/hardwood-hq/hardwood/issues/2316))
 - With `RangeBacking.SPARSE_TEMPFILE`, an S3 file that fails to open no longer leaves a file descriptor open, and writing to a buffer `readRange` returned no longer changes what later reads return ([#2308](https://github.com/hardwood-hq/hardwood/issues/2308))
+- An empty file on a server that refuses its range with HTTP 416 opens, and reading it fails with a `ParquetReadException` as for a local file, an empty S3 bucket name, as in `s3:///key`, is refused with an `IllegalArgumentException`, and a request retried 64 times no longer fails with an `ArithmeticException` ([#2299](https://github.com/hardwood-hq/hardwood/issues/2299))
 
 ## 1.1
 

@@ -45,6 +45,18 @@ class S3SourceOutputTest {
     }
 
     @Test
+    void rejectsAnEmptyBucket() {
+        try (S3Source source = S3Source.builder().region("us-east-1").credentials(S3Credentials.of("a", "s")).build()) {
+            assertThatThrownBy(() -> source.outputFile("s3:///file.parquet"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("bucket must not be empty");
+            assertThatThrownBy(() -> source.inputFile("s3:///file.parquet"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("bucket must not be empty");
+        }
+    }
+
+    @Test
     void rejectsAPartSizeBelowTheMinimum() {
         assertThatThrownBy(() -> S3Source.builder().uploadPartSize(5 * 1024 * 1024 - 1))
                 .isInstanceOf(IllegalArgumentException.class)

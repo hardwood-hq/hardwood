@@ -104,12 +104,14 @@ public final class HttpFetcher implements InputFile {
         }
         int suffixLength = TailedInputFile.tailBytes();
         HttpResponse<RangeBody> response = requests.getSuffix(suffixLength);
-        if (response.statusCode() == HTTP_RANGE_NOT_SATISFIABLE) {
-            int wholeLength = lengthBelow(suffixLength, response);
-            if (wholeLength > 0) {
-                networkRequestCount.incrementAndGet();
-                response = requests.getSuffix(wholeLength);
-            }
+        long refusedLength = refusedFileLength(response);
+        if (refusedLength == 0) {
+            opened(ByteBuffer.allocateDirect(0), 0, response);
+            return;
+        }
+        if (refusedLength > 0 && refusedLength < suffixLength) {
+            networkRequestCount.incrementAndGet();
+            response = requests.getSuffix(Math.toIntExact(refusedLength));
         }
         int status = response.statusCode();
         RangeBody body = response.body();
@@ -126,7 +128,11 @@ public final class HttpFetcher implements InputFile {
         // (e.g. libdeflate), which require native MemorySegments.
         // Sliced to the bytes received: a body without a Content-Length has a buffer of the suffix
         ByteBuffer tail = body.bytes().slice();
-        long length = status == 206 ? lengthOfFileEndingIn(tail, response) : tail.remaining();
+        opened(tail, status == 206 ? lengthOfFileEndingIn(tail, response) : tail.remaining(), response);
+    }
+
+    /// Takes the file as the open's last `response` describes it: `length` bytes, ending in `tail`.
+    private void opened(ByteBuffer tail, long length, HttpResponse<?> response) {
         Optional<String> etag = response.headers().firstValue("ETag");
         identity = requests.identity(etag.filter(FileVersion::isEntityTag));
         version = new FileVersion(etag.orElse(null), length);
@@ -269,20 +275,20 @@ public final class HttpFetcher implements InputFile {
     }
 
     /// The file's length, from the `416` of a server that refuses a suffix range longer than the
-    /// file instead of answering it with the whole file: its `Content-Range` is `bytes */length`.
-    /// Returns 0 when the response names no length, or one the suffix range did not exceed.
-    private static int lengthBelow(int suffixLength, HttpResponse<?> response) {
+    /// file, any suffix of an empty one included, instead of answering it with the whole file: its
+    /// `Content-Range` is `bytes */length`. Returns -1 for another response, or one that names no
+    /// length.
+    private static long refusedFileLength(HttpResponse<?> response) {
         String contentRange = response.headers().firstValue("Content-Range").orElse("");
-        if (!contentRange.startsWith(UNSATISFIED_RANGE)) {
-            return 0;
+        if (response.statusCode() != HTTP_RANGE_NOT_SATISFIABLE || !contentRange.startsWith(UNSATISFIED_RANGE)) {
+            return -1;
         }
         try {
-            long length = Long.parseLong(contentRange.substring(UNSATISFIED_RANGE.length()));
-            return length > 0 && length < suffixLength ? Math.toIntExact(length) : 0;
+            return Long.parseLong(contentRange.substring(UNSATISFIED_RANGE.length()));
         }
         catch (NumberFormatException e) {
             // No length to ask for; the open fails with the 416
-            return 0;
+            return -1;
         }
     }
 

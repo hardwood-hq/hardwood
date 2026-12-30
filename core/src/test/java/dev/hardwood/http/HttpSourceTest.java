@@ -40,6 +40,7 @@ import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ParquetFileWriter;
@@ -173,7 +174,11 @@ class HttpSourceTest {
             respondWithText(exchange, 302, "Redirecting to " + location);
             return;
         }
-        byte[] content = path.equals("/small.parquet") ? smallFile : file;
+        byte[] content = switch (path) {
+            case "/small.parquet" -> smallFile;
+            case "/empty.parquet" -> new byte[0];
+            default -> file;
+        };
         if (content == file && !path.equals("/data.parquet")) {
             respondWithText(exchange, 404, "not found");
             return;
@@ -404,6 +409,20 @@ class HttpSourceTest {
 
         assertThat(cdnRequests).extracting(Request::range)
                 .containsExactly("bytes=-262144", "bytes=-" + smallFile.length);
+    }
+
+    /// No range of an empty file can be satisfied, so its `416` says all there is to know.
+    @Test
+    void opensEmptyFileFromServerRefusingItsSuffix() throws IOException {
+        refusesLongSuffix = true;
+
+        try (InputFile inputFile = source.inputFile(originBase + "/empty.parquet")) {
+            inputFile.open();
+            assertThat(inputFile.length()).isZero();
+        }
+        assertThatThrownBy(() -> ParquetFileReader.open(source.inputFile(originBase + "/empty.parquet")))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage("[" + originBase + "/empty.parquet] File too small to be a valid Parquet file");
     }
 
     @Test
