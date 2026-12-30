@@ -12,6 +12,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.HardwoodContext;
 import dev.hardwood.internal.HardwoodContextImpl;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -73,18 +74,53 @@ class ParquetFileReaderOpenFailureTest {
         HardwoodContextImpl context = HardwoodContextImpl.create(1);
         RecordingInputFile first = RecordingInputFile.notParquet("bad");
 
-        assertThatThrownBy(() -> ParquetFileReader.openInternal(List.of(first), context, ReaderConfig.defaults(), true))
+        assertThatThrownBy(() -> ParquetFileReader.openInternal(List.of(first), () -> context, ReaderConfig.defaults(), true))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage(BAD_MAGIC_MESSAGE);
 
         assertThat(context.isClosed()).isTrue();
     }
 
+    /// An [Error], such as the heap running out on a large footer, closes what an exception does.
+    @Test
+    void anErrorClosesEveryFileAndAnOwnedContext() {
+        HardwoodContextImpl context = (HardwoodContextImpl) HardwoodContext.builder()
+                .threads(1)
+                .metadataSource(file -> {
+                    throw new OutOfMemoryError("footer");
+                })
+                .build();
+        RecordingInputFile first = RecordingInputFile.notParquet("first");
+        RecordingInputFile second = RecordingInputFile.notParquet("second");
+
+        assertThatThrownBy(() -> ParquetFileReader.openInternal(List.of(first, second), () -> context,
+                ReaderConfig.defaults(), true))
+                .isInstanceOf(OutOfMemoryError.class)
+                .hasMessage("footer");
+
+        assertThat(first.closed).isTrue();
+        assertThat(second.closed).isTrue();
+        assertThat(context.isClosed()).isTrue();
+    }
+
+    @Test
+    void aRefusedContextClosesEveryFile() {
+        RecordingInputFile first = RecordingInputFile.notParquet("first");
+        RecordingInputFile second = RecordingInputFile.notParquet("second");
+
+        assertThatThrownBy(() -> ParquetFileReader.openAll(List.of(first, second), (HardwoodContext) null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("context must not be null");
+
+        assertThat(first.closed).isTrue();
+        assertThat(second.closed).isTrue();
+    }
+
     @Test
     void emptyFileListClosesAnOwnedContext() {
         HardwoodContextImpl context = HardwoodContextImpl.create(1);
 
-        assertThatThrownBy(() -> ParquetFileReader.openInternal(List.of(), context, ReaderConfig.defaults(), true))
+        assertThatThrownBy(() -> ParquetFileReader.openInternal(List.of(), () -> context, ReaderConfig.defaults(), true))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("At least one file must be provided");
 

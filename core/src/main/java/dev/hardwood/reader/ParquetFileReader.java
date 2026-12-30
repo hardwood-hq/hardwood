@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import dev.hardwood.Experimental;
@@ -142,7 +143,6 @@ public class ParquetFileReader implements Closeable {
     private final boolean fixedListFastPathEnabled;
     private final boolean metadataFilteringEnabled;
     private final boolean ownsContext;
-    private final boolean ownsInputFiles;
     /// Child readers that have not been closed yet, keyed by the read each reads through,
     /// so [#close()] can close a child the caller never closed. A read is tracked from the
     /// start of its engine, with the engine as the value until the child around it is
@@ -174,7 +174,7 @@ public class ParquetFileReader implements Closeable {
 
     private ParquetFileReader(List<InputFile> inputFiles, InputFile firstFile, FileFooter firstFileFooter,
                               HardwoodContextImpl context, boolean fixedListFastPathEnabled,
-                              boolean metadataFilteringEnabled, boolean ownsContext, boolean ownsInputFiles) {
+                              boolean metadataFilteringEnabled, boolean ownsContext) {
         this.inputFiles = inputFiles;
         this.firstFileMetaData = firstFileFooter.metaData();
         this.fileMetadataCache = new FileMetadataCache(inputFiles, firstFile, firstFileFooter, context);
@@ -186,7 +186,6 @@ public class ParquetFileReader implements Closeable {
         this.fixedListFastPathEnabled = fixedListFastPathEnabled;
         this.metadataFilteringEnabled = metadataFilteringEnabled;
         this.ownsContext = ownsContext;
-        this.ownsInputFiles = ownsInputFiles;
     }
 
     /// Reader option key: set to `"false"` to disable metadata-based filtering
@@ -299,14 +298,14 @@ public class ParquetFileReader implements Closeable {
     /// all files (see **Ownership** above).
     public static ParquetFileReader openAll(List<? extends InputFile> inputFiles, ReaderConfig readerConfig)
             throws IOException {
-        return openInternal(inputFiles, HardwoodContextImpl.create(), readerConfig, true);
+        return openInternal(inputFiles, HardwoodContextImpl::create, readerConfig, true);
     }
 
     /// Open multiple Parquet files with a shared context. Takes ownership of
     /// all files (see **Ownership** above); the caller retains ownership of the
     /// context.
     public static ParquetFileReader openAll(List<? extends InputFile> inputFiles, HardwoodContext context) throws IOException {
-        return openInternal(inputFiles, HardwoodContextImpl.of(context), ReaderConfig.defaults(), false);
+        return openInternal(inputFiles, () -> HardwoodContextImpl.of(context), ReaderConfig.defaults(), false);
     }
 
     /// Open multiple Parquet files with a shared context and an explicit
@@ -314,20 +313,26 @@ public class ParquetFileReader implements Closeable {
     /// the caller retains ownership of the context.
     public static ParquetFileReader openAll(List<? extends InputFile> inputFiles, HardwoodContext context,
                                             ReaderConfig readerConfig) throws IOException {
-        return openInternal(inputFiles, HardwoodContextImpl.of(context), readerConfig, false);
+        return openInternal(inputFiles, () -> HardwoodContextImpl.of(context), readerConfig, false);
     }
 
     /// Opens the reader, or closes every input file and an owned context before
     /// the failure propagates. Visible for testing.
-    static ParquetFileReader openInternal(List<? extends InputFile> inputFiles, HardwoodContextImpl context,
+    ///
+    /// @param contextSource creates the context, or checks the caller's; a failure of it closes
+    ///        the input files as any other does
+    static ParquetFileReader openInternal(List<? extends InputFile> inputFiles,
+                                          Supplier<HardwoodContextImpl> contextSource,
                                           ReaderConfig readerConfig, boolean ownsContext) throws IOException {
+        HardwoodContextImpl context = null;
         try {
+            context = contextSource.get();
             Objects.requireNonNull(readerConfig, "readerConfig must not be null");
             return openFirstFile(inputFiles, context, readerConfig, ownsContext);
         }
-        catch (Exception e) {
-            closeAfterOpenFailure(inputFiles, context, ownsContext, e);
-            throw e;
+        catch (Throwable t) {
+            closeOwned(ownsContext ? context : null, inputFiles, t);
+            throw t;
         }
     }
 
@@ -355,24 +360,28 @@ public class ParquetFileReader implements Closeable {
         fileOpenedEvent.commit();
 
         return new ParquetFileReader(files, firstFooterRead.inputFile(), firstFileFooter, context,
-                fixedListFastPathEnabled, metadataFilteringEnabled, ownsContext, true);
+                fixedListFastPathEnabled, metadataFilteringEnabled, ownsContext);
     }
 
-    /// Closes every input file the failed open took ownership of, and the context
-    /// when the open created it, attaching each close failure to `failure`.
-    private static void closeAfterOpenFailure(List<? extends InputFile> inputFiles, HardwoodContextImpl context,
-                                              boolean ownsContext, Exception failure) {
-        if (inputFiles != null) {
-            InputFileCloser.closeAll(inputFiles, failure);
-        }
-        if (ownsContext) {
+    /// Closes what a reader, or an open that failed, owns: the context, then every input file,
+    /// each whatever closing the ones before it threw.
+    ///
+    /// @param ownedContext the context, `null` where it is the caller's or was never made
+    /// @param inputFiles the files, `null` where the caller passed none
+    /// @return `failure` with each close failure suppressed beneath it, or the first close
+    ///         failure where `failure` is `null`
+    private static Throwable closeOwned(HardwoodContextImpl ownedContext, List<? extends InputFile> inputFiles,
+                                        Throwable failure) {
+        Throwable first = failure;
+        if (ownedContext != null) {
             try {
-                context.close();
+                ownedContext.close();
             }
-            catch (RuntimeException closeException) {
-                failure.addSuppressed(closeException);
+            catch (RuntimeException | Error e) {
+                first = Failures.combine(first, e);
             }
         }
+        return inputFiles != null ? InputFileCloser.closeAll(inputFiles, first) : first;
     }
 
     /// File metadata of the first input file.
@@ -1478,31 +1487,24 @@ public class ParquetFileReader implements Closeable {
                 return;
             }
             tornDown = true;
-            closeOwned();
+            tearDown();
         }
         finally {
             lock.unlock();
         }
     }
 
-    private void closeOwned() throws IOException {
+    private void tearDown() throws IOException {
         Throwable failure = closeChildren();
 
         try {
             fileMetadataCache.close();
         }
-        catch (Error e) {
-            failure = withSuppressed(failure, e);
+        catch (RuntimeException | Error e) {
+            failure = Failures.combine(failure, e);
         }
 
-        if (ownsContext) {
-            context.close();
-        }
-
-        if (ownsInputFiles) {
-            failure = InputFileCloser.closeAll(inputFiles, failure);
-        }
-        InputFileCloser.rethrow(failure);
+        InputFileCloser.rethrow(closeOwned(ownsContext ? context : null, inputFiles, failure));
     }
 
     /// Closes each child reader still open, returning the first failure, an [IOException], a
@@ -1512,10 +1514,5 @@ public class ParquetFileReader implements Closeable {
         Throwable failure = InputFileCloser.closeAll(openChildren.values(), null);
         openChildren.clear();
         return failure;
-    }
-
-    /// Returns `first` with `next` suppressed beneath it, or `next` when there is no `first`.
-    private static Throwable withSuppressed(Throwable first, Throwable next) {
-        return Failures.combine(first, next);
     }
 }

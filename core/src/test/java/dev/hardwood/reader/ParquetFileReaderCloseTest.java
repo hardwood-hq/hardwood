@@ -12,7 +12,11 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -20,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import dev.hardwood.InputFile;
+import dev.hardwood.internal.HardwoodContextImpl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -64,6 +69,31 @@ class ParquetFileReaderCloseTest {
                         .containsExactly("cannot close second"));
 
         assertThat(third.closed).isTrue();
+    }
+
+    /// An owned context that fails to close does not keep the files open.
+    @Test
+    void aContextCloseFailureStillClosesEveryFile() throws IOException {
+        RecordingInputFile first = file("first", null);
+        RecordingInputFile second = file("second", new IOException("cannot close second"));
+        ExecutorService failing = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>()) {
+            @Override
+            public boolean awaitTermination(long timeout, TimeUnit unit) {
+                throw new OutOfMemoryError("cannot close context");
+            }
+        };
+        ParquetFileReader reader = ParquetFileReader.openInternal(List.of(first, second),
+                () -> HardwoodContextImpl.create(failing, 1, Set.of()), ReaderConfig.defaults(), true);
+
+        assertThatThrownBy(reader::close)
+                .isInstanceOf(OutOfMemoryError.class)
+                .hasMessage("cannot close context")
+                .satisfies(e -> assertThat(e.getSuppressed())
+                        .extracting(Throwable::getMessage)
+                        .containsExactly("cannot close second"));
+
+        assertThat(first.closed).isTrue();
+        assertThat(second.closed).isTrue();
     }
 
     @Test
