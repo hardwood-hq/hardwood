@@ -1,0 +1,25 @@
+ hardwood dive │ bloom_filter_multi_rg_d|
+ Overview                               |
+╭ File facts ──────╮╭ Drill into ──────╮|
+│  Format version  ││▶ Schema          │|
+│  Created by      ││  Row groups      │|
+│  Uncompressed    ││  Footer & indexes│|
+│  Compressed      ││  Data preview    │|
+│  Compression     ││                  │|
+│                  ││                  │|
+╰──────────────────╯╰──────────────────╯|
+ [Tab] pane  [↑↓] move  [g/G]           |
+ first/last  [Enter] open    [?] help   |
+
+0: 0=accent+BOLD 15=+DIM 17=-
+1: 1=+BOLD 9=-
+2: 0=+DIM 20=-
+3: 0=+DIM 1=+BOLD 19=+DIM 20=- 21=selection+BOLD 39=-
+4: 0=+DIM 1=+BOLD 19=+DIM 20=- 21=+BOLD 39=-
+5: 0=+DIM 1=+BOLD 19=+DIM 20=- 21=+BOLD 39=-
+6: 0=+DIM 1=+BOLD 19=+DIM 20=- 21=+BOLD 39=-
+7: 0=+DIM 1=+BOLD 19=+DIM 20=-
+8: 0=+DIM 1=- 19=+DIM 20=-
+9: 0=+DIM 20=-
+10: 1=+DIM 30=-
+11: 1=+DIM

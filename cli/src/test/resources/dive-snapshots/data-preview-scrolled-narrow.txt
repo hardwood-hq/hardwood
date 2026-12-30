@@ -1,0 +1,22 @@
+ hardwood dive │ dive_screenshots_fixtur|
+ Overview › Data preview                |
+╭ Data preview (rows 3–4 of 600 · cols ╮|
+│  # version confidence bbox           │|
+│  2 1002    0.37       { xmin : -122.…│|
+│▶ 3 1003    0.38       { xmin : -122.…│|
+╰──────────────────────────────────────╯|
+ [↑↓] row  [Enter] view record  [←→]    |
+ columns  [PgDn/PgUp or Shift+↓↑] page  |
+ [g/G] start/end  [t] logical types     |
+ [:] jump to row  [Esc] back    [?]     |
+ help   [q] quit                        |
+
+0: 0=accent+BOLD 15=+DIM 17=-
+1: 1=+DIM 12=+BOLD 24=-
+3: 1=accent+BOLD 39=-
+5: 1=selection+BOLD 4=- 5=selection+BOLD 9=- 13=selection+BOLD 17=- 24=selection+BOLD 39=-
+7: 1=+DIM 37=-
+8: 1=+DIM
+9: 1=+DIM 37=-
+10: 1=+DIM 36=-
+11: 1=+DIM 16=-

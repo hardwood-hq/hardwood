@@ -1,0 +1,81 @@
+ hardwood dive │ bloom_filter_multi_rg_dict_index_test.parquet │ 36.4 KiB │ 5 RGs │ 1000 rows                           |
+ Overview                                                                                                               |
+╭ File facts ──────────────────────────────────────────────╮╭ Drill into ──────────────────────────────────────────────╮|
+│  Format version  2                                       ││▶ Schema              4 columns      · browse by column   │|
+│  Created by      parquet-cpp-arrow version 26.0.1        ││  Row groups          5 groups       · browse by row group│|
+│  Uncompressed    30.5 KiB                                ││  Footer & indexes    6.0 KiB                             │|
+│  Compressed      30.5 KiB                                ││  Data preview        1,000 rows                          │|
+│  Compression     100.0%                                  ││                                                          │|
+│                                                          ││                                                          │|
+│  key/value meta (1)                                      ││                                                          │|
+│▶ ARROW:schema    /////xABAAAQAAAAAAAKAAwABgAFAAg…        ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+│                                                          ││                                                          │|
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯|
+ [Tab] pane  [↑↓] move  [g/G] first/last  [Enter] open    [?] help   [q] quit                                           |
+
+0: 0=accent+BOLD 15=+DIM 17=- 62=+DIM 65=- 73=+DIM 76=- 81=+DIM 84=-
+1: 1=+BOLD 9=-
+2: 0=+DIM 60=-
+3: 0=+DIM 1=+BOLD 19=- 59=+DIM 60=- 61=selection+BOLD 83=- 97=+DIM 116=-
+4: 0=+DIM 1=+BOLD 19=- 59=+DIM 60=- 61=+BOLD 83=- 97=+DIM 119=-
+5: 0=+DIM 1=+BOLD 19=- 59=+DIM 60=- 61=+BOLD 83=-
+6: 0=+DIM 1=+BOLD 19=- 59=+DIM 60=- 61=+BOLD 83=-
+7: 0=+DIM 1=+BOLD 19=- 59=+DIM 60=-
+8: 0=+DIM 1=- 59=+DIM 60=-
+9: 0=+DIM 1=accent+BOLD 21=- 59=+DIM 60=-
+10: 0=+DIM 1=+BOLD 19=- 59=+DIM 60=-
+11: 0=+DIM 1=- 59=+DIM 60=-
+12: 0=+DIM 1=- 59=+DIM 60=-
+13: 0=+DIM 1=- 59=+DIM 60=-
+14: 0=+DIM 1=- 59=+DIM 60=-
+15: 0=+DIM 1=- 59=+DIM 60=-
+16: 0=+DIM 1=- 59=+DIM 60=-
+17: 0=+DIM 1=- 59=+DIM 60=-
+18: 0=+DIM 1=- 59=+DIM 60=-
+19: 0=+DIM 1=- 59=+DIM 60=-
+20: 0=+DIM 1=- 59=+DIM 60=-
+21: 0=+DIM 1=- 59=+DIM 60=-
+22: 0=+DIM 1=- 59=+DIM 60=-
+23: 0=+DIM 1=- 59=+DIM 60=-
+24: 0=+DIM 1=- 59=+DIM 60=-
+25: 0=+DIM 1=- 59=+DIM 60=-
+26: 0=+DIM 1=- 59=+DIM 60=-
+27: 0=+DIM 1=- 59=+DIM 60=-
+28: 0=+DIM 1=- 59=+DIM 60=-
+29: 0=+DIM 1=- 59=+DIM 60=-
+30: 0=+DIM 1=- 59=+DIM 60=-
+31: 0=+DIM 1=- 59=+DIM 60=-
+32: 0=+DIM 1=- 59=+DIM 60=-
+33: 0=+DIM 1=- 59=+DIM 60=-
+34: 0=+DIM 1=- 59=+DIM 60=-
+35: 0=+DIM 1=- 59=+DIM 60=-
+36: 0=+DIM 1=- 59=+DIM 60=-
+37: 0=+DIM 1=- 59=+DIM 60=-
+38: 0=+DIM 60=-
+39: 1=+DIM 77=-

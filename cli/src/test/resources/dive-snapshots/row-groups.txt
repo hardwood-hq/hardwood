@@ -1,0 +1,31 @@
+ hardwood dive │ bloom_filter_multi_rg_dict_index_test.parquet │ 36.4 KiB │ 5 RG|
+ Overview › Row groups                                                          |
+╭ Row groups 1-5 of 5 ─────────────────────────────────────────────────────────╮|
+│  #     Rows         Uncompresse  Compressed   Compression  CI        OI      │|
+│▶ 0     200          6.1 KiB      6.1 KiB      100.0%       4/4       4/4     │|
+│  1     200          6.1 KiB      6.1 KiB      100.0%       4/4       4/4     │|
+│  2     200          6.1 KiB      6.1 KiB      100.0%       4/4       4/4     │|
+│  3     200          6.1 KiB      6.1 KiB      100.0%       4/4       4/4     │|
+│  4     200          6.1 KiB      6.1 KiB      100.0%       4/4       4/4     │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+╰──────────────────────────────────────────────────────────────────────────────╯|
+ [↑↓] move  [g/G] first/last  [Enter] open  [d] data  [:] jump to row group     |
+ [Esc] back    [?] help   [q] quit                                              |
+
+0: 0=accent+BOLD 15=+DIM 17=- 62=+DIM 65=- 73=+DIM 76=-
+1: 1=+DIM 12=+BOLD 22=-
+3: 3=accent+BOLD 79=-
+4: 1=selection+BOLD 79=-
+22: 1=+DIM 77=-
+23: 1=+DIM 34=-

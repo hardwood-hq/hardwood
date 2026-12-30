@@ -1,0 +1,44 @@
+ hardwood dive │ bloom_filter_multi_rg_dict_index_test.parquet │ 36.4 KiB │ 5 RG|
+ Overview › Footer & indexes                                                    |
+╭ Footer & indexes ────────────────────────────────────────────────────────────╮|
+│   File size               36.4 KiB  (37,313 B)                               │|
+│   Format version          2                                                  │|
+│   Created by              parquet-cpp-arrow version 26.0.1                   │|
+│   Footer trailer offset   37,305                                             │|
+│   Trailer bytes           8                                                  │|
+│   Data region             4 .. 31,199  (30.5 KiB)                            │|
+│   Footer + indexes        6.0 KiB  (6,114 B)                                 │|
+│                                                                              │|
+│ Encodings                                                                    │|
+│   PLAIN                   20 chunks                                          │|
+│   RLE                     20 chunks                                          │|
+│   RLE_DICTIONARY          20 chunks                                          │|
+│                                                                              │|
+│ Codecs                                                                       │|
+│   UNCOMPRESSED            20 chunks  (100%)                                  │|
+│                                                                              │|
+│ Page indexes                                                                 │|
+│▶  Column indexes          815 B  (20/20 chunks  (100%))                      │|
+╰──────────────────────────────────────────────────────────────────────────────╯|
+ [↑↓] move  [PgDn/PgUp or Shift+↓↑] page  [g/G] first/last  [Enter] open  [Esc] |
+ back    [?] help   [q] quit                                                    |
+
+0: 0=accent+BOLD 15=+DIM 17=- 62=+DIM 65=- 73=+DIM 76=-
+1: 1=+DIM 12=+BOLD 28=-
+3: 1=+BOLD 28=-
+4: 1=+BOLD 28=-
+5: 1=+BOLD 28=-
+6: 1=+BOLD 28=-
+7: 1=+BOLD 28=-
+8: 1=+BOLD 28=-
+9: 1=+BOLD 28=-
+11: 1=accent+BOLD 12=-
+12: 1=+BOLD 28=-
+13: 1=+BOLD 28=-
+14: 1=+BOLD 28=-
+16: 1=accent+BOLD 9=-
+17: 1=+BOLD 28=-
+19: 1=accent+BOLD 15=-
+20: 1=selection+BOLD 57=-
+22: 1=+DIM
+23: 1=+DIM 28=-

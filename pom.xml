@@ -537,6 +537,7 @@
                     <exclude>**/*.cast</exclude>
                     <exclude>**/*.parquet</exclude>
                     <exclude>**/resources/variant/**</exclude>
+                    <exclude>**/resources/dive-snapshots/**</exclude>
                     <exclude>**/.dontdelete</exclude>
                     <exclude>**/.jfr</exclude>
                     <exclude>**/__pycache__/**</exclude>

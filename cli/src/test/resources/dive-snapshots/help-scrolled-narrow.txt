@@ -1,0 +1,25 @@
+ hardwood dive │ bloom_filter_multi_rg_d|
+ O╭ hardwood dive — help ────────────╮  |
+╭ │                    screenful     │─╮|
+│ │                    (Shift+↓/↑ on │ │|
+│ │                    macOS)        │ │|
+│ │  g / G             jump to first │s│|
+│ │                    / last        │ │|
+│ │  Enter             drill into    │ │|
+│ │                                  │ │|
+╰─│ ↓ 52 more lines · Press ? or Esc │─╯|
+ [╰──────────────────────────────────╯  |
+ first/last  [Enter] open    [?] help   |
+
+0: 0=accent+BOLD 15=+DIM 17=-
+1: 1=+BOLD 2=-
+2: 0=+DIM 2=- 38=+DIM
+3: 0=+DIM 1=+BOLD+DIM 2=- 38=selection+BOLD+DIM 39=+DIM
+4: 0=+DIM 1=+BOLD+DIM 2=- 38=+BOLD+DIM 39=+DIM
+5: 0=+DIM 1=+BOLD+DIM 2=- 5=+BOLD 23=- 38=+BOLD+DIM 39=+DIM
+6: 0=+DIM 1=+BOLD+DIM 2=- 38=+BOLD+DIM 39=+DIM
+7: 0=+DIM 1=+BOLD+DIM 2=- 5=+BOLD 23=- 38=+DIM
+8: 0=+DIM 2=- 38=+DIM
+9: 0=+DIM 2=- 3=+DIM 37=- 38=+DIM
+10: 1=+DIM 2=-
+11: 1=+DIM

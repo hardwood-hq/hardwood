@@ -1,0 +1,31 @@
+ hardwood dive │ cli_wide_value_test.parquet │ 1.2 KiB │ 1 RG │ 2 rows          |
+ Overview › Data preview                                                        |
+╭ Data preview (rows 1–2 of 2 · cols 1–1 of 1) ────────────────────────────────╮|
+│  # s                                                                         │|
+│▶ 0 漢◁漢◁漢◁漢◁漢◁漢◁漢◁漢◁漢◁漢◁漢◁漢◁漢◁漢◁漢◁…                                           │|
+│  1 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…                                          │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+│                                                                              │|
+╰──────────────────────────────────────────────────────────────────────────────╯|
+ [↑↓] row  [Enter] view record  [t] logical types  [:] jump to row  [Esc] back  |
+ [?] help   [q] quit                                                            |
+
+0: 0=accent+BOLD 15=+DIM 17=- 44=+DIM 47=- 54=+DIM 57=- 61=+DIM 64=-
+1: 1=+DIM 12=+BOLD 24=-
+3: 1=accent+BOLD 79=-
+4: 1=selection+BOLD 4=- 5=selection+BOLD 6=- 7=selection+BOLD 8=- 9=selection+BOLD 10=- 11=selection+BOLD 12=- 13=selection+BOLD 14=- 15=selection+BOLD 16=- 17=selection+BOLD 18=- 19=selection+BOLD 20=- 21=selection+BOLD 22=- 23=selection+BOLD 24=- 25=selection+BOLD 26=- 27=selection+BOLD 28=- 29=selection+BOLD 30=- 31=selection+BOLD 32=- 33=selection+BOLD 34=- 35=selection+BOLD 36=-
+22: 1=+DIM
+23: 1=+DIM 20=-

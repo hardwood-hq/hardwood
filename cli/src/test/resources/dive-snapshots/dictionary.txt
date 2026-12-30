@@ -1,0 +1,32 @@
+ hardwood dive │ bloom_filter_multi_rg_dict_index_test.parquet │ 36.4 KiB │ 5 RG|
+ Overview › Schema › id across RGs › id › Dictionary                            |
+ 200 entries. Press / to filter.                                                |
+╭ Dictionary entries 1-16 of 200 ──────────────────────────────────────────────╮|
+│  #         Value                                                             │|
+│  [0]       0                                                                 │|
+│  [1]       1                                                                 │|
+│  [2]       2                                                                 │|
+│  [3]       3                                                                 │|
+│  [4]       4                                                                 │|
+│  [5]       5                                                                 │|
+│  [6]       6                                                                 │|
+│  [7]       7                                                                 │|
+│  [8]       8                                                                 │|
+│  [9]       9                                                                 │|
+│  [10]      10                                                                │|
+│  [11]      11                                                                │|
+│  [12]      12                                                                │|
+│  [13]      13                                                                │|
+│  [14]      14                                                                │|
+│  [15]      15                                                                │|
+╰──────────────────────────────────────────────────────────────────────────────╯|
+ [↑↓] move  [PgDn/PgUp or Shift+↓↑] page  [g/G] first/last  [/] search  [Esc]   |
+ back    [?] help   [q] quit                                                    |
+
+0: 0=accent+BOLD 15=+DIM 17=- 62=+DIM 65=- 73=+DIM 76=-
+1: 1=+DIM 42=+BOLD 52=-
+2: 0=+DIM 32=-
+4: 1=accent+BOLD 79=-
+5: 1=selection+BOLD 79=-
+22: 1=+DIM 78=-
+23: 1=+DIM 28=-
