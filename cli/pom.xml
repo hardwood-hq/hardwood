@@ -115,12 +115,12 @@
       <dependency>
         <groupId>org.jline</groupId>
         <artifactId>jline-terminal</artifactId>
-        <version>3.25.1</version>
+        <version>3.30.17</version>
       </dependency>
       <dependency>
         <groupId>org.jline</groupId>
         <artifactId>jline-terminal-jni</artifactId>
-        <version>3.25.1</version>
+        <version>3.30.17</version>
       </dependency>
       <!-- Compares convert's JSON output as JSON in tests -->
       <dependency>
