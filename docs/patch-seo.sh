@@ -21,7 +21,8 @@ set -euo pipefail
 # - api/dev/: inject noindex.
 #
 # Also hides superseded releases from the version selector, through
-# hide-superseded-versions.py: the site's publish workflow runs this script only.
+# hide-superseded-versions.py, and puts a banner on the pages of outdated releases, through
+# add-outdated-banner.py: the site's publish workflow runs this script only.
 #
 # Idempotent — files that already contain the relevant tag are skipped.
 #
@@ -78,3 +79,4 @@ fi
 echo "patch-seo: patched $patched file(s)"
 
 "$(dirname "$0")/hide-superseded-versions.py"
+"$(dirname "$0")/add-outdated-banner.py"
