@@ -26,6 +26,7 @@ import dev.hardwood.Experimental;
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.BuildInfo;
+import dev.hardwood.internal.Failures;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.compression.Compressor;
 import dev.hardwood.internal.compression.CompressorFactory;
@@ -360,13 +361,19 @@ public final class ParquetFileWriter implements Closeable {
         catch (Throwable t) {
             // The destination is open and holds no valid file. Discard it rather than leaving
             // the temporary artefact a local OutputFile streams into orphaned at the target.
-            try {
-                out.discard();
-            }
-            catch (IOException suppressed) {
-                t.addSuppressed(suppressed);
-            }
+            discardAfter(t, out);
             throw t;
+        }
+    }
+
+    /// Discards `out` after `failure`, which the caller rethrows. Whatever the discard throws is
+    /// added to it as suppressed.
+    private static void discardAfter(Throwable failure, OutputFile out) {
+        try {
+            out.discard();
+        }
+        catch (Throwable t) {
+            Failures.addSuppressed(failure, t);
         }
     }
 
@@ -656,8 +663,9 @@ public final class ParquetFileWriter implements Closeable {
         }
     }
 
-    /// Runs a caller's filler, during which [#endRowGroup()] and [#close()] are rejected: a
-    /// record or batch half filled when either ran would be cut off from the rows it belongs to.
+    /// Runs a caller's filler, during which [#endRowGroup()], [#close()] and [#abort()] are
+    /// rejected: the write goes on once the filler returns, with a record or batch that the first
+    /// two would have cut off from its rows, and on a writer the last two would have closed.
     <T> void runFiller(Consumer<T> filler, T target) {
         activeFillers++;
         try {
@@ -714,12 +722,7 @@ public final class ParquetFileWriter implements Closeable {
             catch (Throwable t) {
                 // The footer is incomplete, so the file is not valid. Discard it rather than
                 // letting out.close() publish a truncated file.
-                try {
-                    out.discard();
-                }
-                catch (IOException suppressed) {
-                    t.addSuppressed(suppressed);
-                }
+                discardAfter(t, out);
                 throw t;
             }
             out.close();
@@ -770,12 +773,19 @@ public final class ParquetFileWriter implements Closeable {
     /// has thrown. Does nothing if the writer is already closed or aborted, so a file `close()`
     /// has published stays published.
     ///
+    /// From inside a batch or record filler the call is rejected and fails the writer, so that
+    /// [#close()] discards the output. To abandon the file from a filler, throw from it.
+    ///
     /// @throws IOException if the discarded output cannot be released, for example an upload
     ///         that cannot be cancelled
+    /// @throws IllegalStateException if called from inside a batch or record filler
     public void abort() throws IOException {
         if (state == State.CLOSED) {
             return;
         }
+        // Before the check: a filler may swallow the rejection, and the file is given up all the same.
+        markFailed();
+        requireNoActiveFiller("abort()");
         state = State.CLOSED;
         try {
             out.discard();

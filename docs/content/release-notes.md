@@ -35,6 +35,7 @@ Highlights of this release:
 - Reading a shredded Variant whose `typed_value` is a `DECIMAL` of more than 38 digits, which Variant does not allow, fails when the reader is built ([#2276](https://github.com/hardwood-hq/hardwood/issues/2276))
 - Buffers that `InputFile.readRange` returns for S3 objects and files read over HTTP can be read-only; writing to one throws `ReadOnlyBufferException` ([#2308](https://github.com/hardwood-hq/hardwood/issues/2308))
 - `S3InputFile.length()` throws `IllegalStateException` after `close()` with `RangeBacking.SPARSE_TEMPFILE`, as `readRange` does ([#2308](https://github.com/hardwood-hq/hardwood/issues/2308))
+- `ParquetFileWriter.abort()` throws `IllegalStateException` inside a batch or record filler, as `close()` does, and the output is still discarded; it left threads running that nothing stopped ([#2303](https://github.com/hardwood-hq/hardwood/issues/2303))
 
 **Bug fixes:**
 
@@ -61,6 +62,7 @@ Highlights of this release:
 - An empty file on a server that refuses its range with HTTP 416 opens, and reading it fails with a `ParquetReadException` as for a local file, an empty S3 bucket name, as in `s3:///key`, is refused with an `IllegalArgumentException`, and a request retried 64 times no longer fails with an `ArithmeticException` ([#2299](https://github.com/hardwood-hq/hardwood/issues/2299))
 - A page too large for the reader to decode no longer fails the rows before it, where it was reached first while reading ahead on several threads ([#2289](https://github.com/hardwood-hq/hardwood/issues/2289))
 - A column chunk of more than 2 GB without a page index is read, where a full read returned no rows and one with `head` or a filter reported the file as corrupt ([#2292](https://github.com/hardwood-hq/hardwood/issues/2292))
+- `ParquetFileWriter.create()` and `close()` throw their own failure where discarding the output throws an unchecked exception, which is suppressed on it ([#2303](https://github.com/hardwood-hq/hardwood/issues/2303))
 
 ## 1.1
 

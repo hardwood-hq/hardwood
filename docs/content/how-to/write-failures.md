@@ -53,7 +53,7 @@ try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
 }
 ```
 
-`abort()` discards the output and closes the writer, so the `close()` at the end of the block does nothing. Call `abort()` the same way to abandon a file for any other reason.
+`abort()` discards the output and closes the writer, so the `close()` at the end of the block does nothing. Call `abort()` the same way to abandon a file for any other reason. Inside a filler, throw an exception instead: `abort()` fails there, and `close()` then discards the output.
 
 ## The Output Cannot Be Discarded
 
