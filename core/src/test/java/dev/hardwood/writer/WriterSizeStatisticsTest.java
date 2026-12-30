@@ -189,7 +189,38 @@ class WriterSizeStatisticsTest {
         assertThat(isNotNull.reads()).noneMatch(read -> touchesData(read, rowGroups.get(1)));
     }
 
+    /// 255 definition levels make 256 counts a page, so one page more than 65,536 takes the
+    /// chunk's page histograms past what the writer keeps.
+    @Test
+    void omitsThePageHistogramsOfAChunkWithTooManyCounts() throws Exception {
+        int rows = 65_537;
+        FileSchema schema = FileSchema.builder("schema", root -> addOptionalStructs(root, 254)).build();
+        WriterConfig oneRowPages = WriterConfig.builder()
+                .compression(Compression.uncompressed())
+                .pageTargetRows(1)
+                .build();
+
+        byte[] file = write(schema, oneRowPages, batch -> batch.ints(0, new int[rows]));
+
+        Index index = index(file, 0, 0);
+        assertThat(index.offsets().pageLocations()).hasSize(rows);
+        assertThat(index.columns().nullCounts()).hasSize(rows);
+        assertThat(index.columns().definitionLevelHistograms()).isNull();
+        long[] allPresent = new long[256];
+        allPresent[255] = rows;
+        assertThat(index.chunk().metaData().sizeStatistics().definitionLevelHistogram()).containsExactly(allPresent);
+    }
+
     // ==================== Helpers ====================
+
+    private static void addOptionalStructs(FileSchema.StructBuilder parent, int depth) {
+        if (depth == 0) {
+            parent.primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL);
+        }
+        else {
+            parent.struct("s", RepetitionType.OPTIONAL, child -> addOptionalStructs(child, depth - 1));
+        }
+    }
 
     private record Index(ColumnChunk chunk, OffsetIndex offsets, ColumnIndex columns) {
     }
