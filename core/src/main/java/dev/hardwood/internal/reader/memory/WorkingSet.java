@@ -9,7 +9,6 @@ package dev.hardwood.internal.reader.memory;
 
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 
 import dev.hardwood.internal.reader.batch.BatchValueForm;
@@ -43,8 +42,16 @@ import dev.hardwood.schema.ColumnSchema;
 /// consumer, so whether a read of every page fails depends on
 /// the file and the limit alone, not on timing, the context's threads or other reads. A read that
 /// stops early, at a row limit or a closed reader, has also charged whatever pages its columns
-/// decoded ahead of where it stopped, which depends on timing. Nothing is released: a read that
-/// has passed a large page stays charged for it.
+/// decoded ahead of where it stopped, which depends on timing.
+///
+/// The sum is a high-water mark of the largest pages met, not the memory in use: nothing is
+/// subtracted once a page is done with. Nor is it an exact bound: it adds up pages of different
+/// columns that no batch holds together, and counts only the largest page of a flat column whose
+/// batch spans several.
+///
+/// A charge that would take the working set past the limit is refused and leaves it as it was, so
+/// that it takes no room from the pages before the one refused. A charge made for a page decoded
+/// ahead does count against them, so the page a read fails at can depend on timing.
 ///
 /// The limit is per read and nothing waits for it. Working-set memory is released only as the
 /// consumer reads, so a read that waited for another's could wait for a consumer blocked on
@@ -54,19 +61,20 @@ public final class WorkingSet {
     public static final String MAX_WORKING_SET_BYTES_PROPERTY = "hardwood.internal.maxWorkingSetBytes";
 
     /// The share of the maximum heap a read's working set may take without the override: all of
-    /// it, since the charges err high and a read whose working set exceeds the heap could not run.
+    /// it, since a read whose working set exceeds the heap could not run.
     private static final int DEFAULT_HEAP_PERCENT = 100;
 
     private final long limit;
     private final AtomicLongArray dictionaries;
-    /// Per column, the dictionaries its batches hold.
+    /// Per column, the dictionaries its batches hold; under the lock.
     private final HeldDictionaries[] heldDictionaries;
     private final AtomicLongArray pages;
     /// Per column, the per-entry outcome tables its filter keeps beside each dictionary.
     private final int[] outcomeTables;
-    /// The largest buffers a task has needed, in a one-element array to share [#raise].
-    private final AtomicLongArray task = new AtomicLongArray(1);
-    private final AtomicLong total = new AtomicLong();
+    /// The largest buffers a task has needed.
+    private volatile long task;
+    /// The sum of the columns' dictionaries and pages and the task buffers; under the lock.
+    private long total;
 
     /// A working set of `columns` decoded columns, held to [#maxWorkingSetBytes].
     public WorkingSet(int columns) {
@@ -116,7 +124,7 @@ public final class WorkingSet {
     /// `readRow`, which no batch starting there or later holds: the caller charges no dictionary
     /// whose batch starts before `readRow` from then on. Bounds what the columns keep to the
     /// chunks of the batches still ahead, and leaves the charges made as they are.
-    public void dropHeldDictionariesBefore(long readRow) {
+    public synchronized void dropHeldDictionariesBefore(long readRow) {
         for (HeldDictionaries h : heldDictionaries) {
             h.dropBefore(readRow);
         }
@@ -135,32 +143,42 @@ public final class WorkingSet {
     }
 
     /// Charges a page or dictionary page needing `needed` bytes: raises `slots`' entry at `slot`
-    /// to `held`, the task buffers to `taskBytes`, and the total with them; fails if the total then
-    /// exceeds the limit.
+    /// to `held`, the task buffers to `taskBytes`, and the total with them, or, where the total
+    /// would then exceed the limit, fails and raises none of them. A charge that raises nothing, as
+    /// most are, takes no lock.
     private void charge(AtomicLongArray slots, int slot, long held, long taskBytes, long needed, String what) {
-        long added = raise(slots, slot, held) + raise(task, 0, taskBytes);
-        if (added == 0) {
+        if (held <= slots.get(slot) && taskBytes <= task) {
             return;
         }
-        long total = this.total.addAndGet(added);
-        if (total > limit) {
-            throw new ParquetReadException(what + " needs " + needed + " bytes to decode, which takes "
-                    + "the read's working set to " + total + " bytes, more than its limit of " + limit + " ("
-                    + MAX_WORKING_SET_BYTES_PROPERTY + ")");
+        synchronized (this) {
+            long raisedSlot = Math.max(slots.get(slot), held);
+            long raisedTask = Math.max(task, taskBytes);
+            long raisedTotal = total + (raisedSlot - slots.get(slot)) + (raisedTask - task);
+            if (raisedTotal > limit) {
+                throw new ParquetReadException(what + " needs " + needed + " bytes to decode, which takes "
+                        + "the read's working set to " + raisedTotal + " bytes, more than its limit of " + limit + " ("
+                        + MAX_WORKING_SET_BYTES_PROPERTY + ")");
+            }
+            slots.set(slot, raisedSlot);
+            task = raisedTask;
+            total = raisedTotal;
         }
     }
 
-    /// Raises `slots`' entry at `slot` to `bytes` if it is lower, and returns by how much.
-    private static long raise(AtomicLongArray slots, int slot, long bytes) {
-        long previous;
-        do {
-            previous = slots.get(slot);
-            if (bytes <= previous) {
-                return 0;
-            }
+    /// Charges a dictionary of `entries` bytes that the batches of the column at `index` hold for a
+    /// chunk whose batch starts at the read's row `batchStartRow` and whose rows end before
+    /// `endRow`, beside those they hold already. One refused is held by none of them. The lock spans
+    /// both steps, so that no other charge counts a dictionary about to be refused.
+    private synchronized void chargeHeld(int index, long batchStartRow, long endRow, long entries, long taskBytes) {
+        HeldDictionaries held = heldDictionaries[index];
+        long most = held.add(batchStartRow, endRow, entries);
+        try {
+            charge(dictionaries, index, most, taskBytes, entries + taskBytes, "Dictionary page");
         }
-        while (!slots.compareAndSet(slot, previous, bytes));
-        return bytes - previous;
+        catch (ParquetReadException e) {
+            held.remove(endRow, entries);
+            throw e;
+        }
     }
 
     /// One decoded column of a [WorkingSet].
@@ -252,8 +270,7 @@ public final class WorkingSet {
             else if (schema.type() == PhysicalType.FIXED_LEN_BYTE_ARRAY) {
                 entries = entries / schema.typeLength() * form.bytesPerValue();
             }
-            set.charge(set.dictionaries, index, heldWith(entries), uncompressedSize,
-                    entries + uncompressedSize, "Dictionary page");
+            dictionary(entries, uncompressedSize);
         }
 
         /// Charges the entries of a dictionary parsed before the column reached its chunk, as
@@ -265,13 +282,18 @@ public final class WorkingSet {
                     ? binary.byteCount() + Integer.BYTES * ((long) dictionary.size() + binary.chunkCount())
                             + outcomeBytes(dictionary.size())
                     : (long) dictionary.size() * form.bytesPerValue();
-            set.charge(set.dictionaries, index, heldWith(entries), 0, entries, "Dictionary page");
+            dictionary(entries, 0);
         }
 
-        /// Adds a dictionary of `entries` bytes, and returns the bytes of the dictionaries held with
-        /// it: in a row group, those the batch holding its first row holds; outside one, its own.
-        private long heldWith(long entries) {
-            return inRowGroup ? set.heldDictionaries[index].add(batchStartRow, endRow, entries) : entries;
+        /// Charges a dictionary of `entries` bytes whose parse holds `taskBytes`: in a row group,
+        /// beside those the batches holding its rows hold; outside one, alone.
+        private void dictionary(long entries, long taskBytes) {
+            if (inRowGroup) {
+                set.chargeHeld(index, batchStartRow, endRow, entries, taskBytes);
+            }
+            else {
+                set.charge(set.dictionaries, index, entries, taskBytes, entries + taskBytes, "Dictionary page");
+            }
         }
 
         /// Charges a data page before it is decompressed and decoded: the batches its task fills,
@@ -371,7 +393,8 @@ public final class WorkingSet {
     /// dictionary of every chunk whose batch starts at or before `b` and whose rows end after it;
     /// a charge returns the most any batch it changes holds. The result does not depend on the
     /// order of the charges: a chunk charged after a later one still counts in the batches they
-    /// share, and the most any batch holds is the same as with the charges in row order.
+    /// share, and the most any batch holds is the same as with the charges in row order. Used under
+    /// the working set's lock.
     private static final class HeldDictionaries {
 
         /// A dictionary charged, of a chunk whose batch starts at `batchStartRow` and whose rows
@@ -386,7 +409,7 @@ public final class WorkingSet {
         /// Adds the dictionary of `bytes` of a chunk whose batch starts at the read's row
         /// `batchStartRow` and whose row group's planned rows end before `endRow`, and returns the
         /// most bytes of dictionaries a batch holding any of the chunk's rows holds.
-        synchronized long add(long batchStartRow, long endRow, long bytes) {
+        long add(long batchStartRow, long endRow, long bytes) {
             held.merge(endRow, new Held(batchStartRow, bytes),
                     (previous, added) -> new Held(previous.batchStartRow(), previous.bytes() + added.bytes()));
             long most = 0;
@@ -404,8 +427,14 @@ public final class WorkingSet {
             return most;
         }
 
+        /// Takes back a dictionary of `bytes` [#add]ed for the chunk whose rows end before `endRow`.
+        void remove(long endRow, long bytes) {
+            held.computeIfPresent(endRow, (row, h) -> h.bytes() == bytes ? null
+                    : new Held(h.batchStartRow(), h.bytes() - bytes));
+        }
+
         /// Drops the dictionaries whose chunks' rows end at or before `readRow`.
-        synchronized void dropBefore(long readRow) {
+        void dropBefore(long readRow) {
             while (!held.isEmpty() && held.firstKey() <= readRow) {
                 held.pollFirstEntry();
             }

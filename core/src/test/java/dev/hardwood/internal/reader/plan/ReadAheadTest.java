@@ -30,6 +30,8 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.ObservedPool;
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.reader.engine.ReadEngine;
+import dev.hardwood.internal.reader.memory.WorkingSet;
+import dev.hardwood.internal.reader.plan.GatedReads.GatedFile;
 import dev.hardwood.internal.reader.plan.GatedReads.ReadGate;
 import dev.hardwood.internal.reader.plan.GatedReads.RemoteLike;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -43,13 +45,17 @@ import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ColumnEncoding;
+import dev.hardwood.writer.Compression;
 import dev.hardwood.writer.ParquetFileWriter;
 import dev.hardwood.writer.WriterConfig;
 
 import static dev.hardwood.internal.reader.plan.GatedReads.awaitSettled;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// How far a read fetches ahead of its consumer (READ_PIPELINE.md, Back-pressure chain;
 /// FETCH_PLANNING.md, Requests): the next unit's first request starts before any column
@@ -61,6 +67,7 @@ class ReadAheadTest {
     @AfterEach
     void clearProperties() {
         System.clearProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY);
+        System.clearProperty(WorkingSet.MAX_WORKING_SET_BYTES_PROPERTY);
     }
 
     /// Four row groups of 50 rows, with a page index.
@@ -140,6 +147,55 @@ class ReadAheadTest {
         }
 
         assertThat(rows).isEqualTo(100 + 10_000);
+    }
+
+    /// The first row group's request is held back until the read has refused a page of the second
+    /// one, which decompresses to more than the working-set limit: the first row group's rows are
+    /// read all the same, and the failure names the page refused.
+    @Test
+    void aPageRefusedAheadLeavesTheRowsBeforeItReadable() throws Exception {
+        int rows = 100;
+        FileSchema schema = FileSchema.builder("refused")
+                .primitive("tag", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
+                .primitive("payload", PhysicalType.BYTE_ARRAY, RepetitionType.REQUIRED)
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, WriterConfig.builder()
+                .rowGroupTargetRows(rows).defaultEncoding(ColumnEncoding.PLAIN).compression(Compression.gzip()).build())) {
+            writer.columnWriter().writeBatch(batch -> batch.bytes("tag", filled(rows, 32)).bytes("payload", filled(rows, 1)));
+            writer.columnWriter().writeBatch(batch -> batch.bytes("tag", filled(rows, 1)).bytes("payload", filled(rows, 4096)));
+        }
+        System.setProperty(WorkingSet.MAX_WORKING_SET_BYTES_PROPERTY, "200000");
+        ReadGate gate = new ReadGate(reason -> reason.startsWith("rg=0 col="));
+        gate.arm();
+        // one thread, so that the second row group's pages are charged in column order
+        ObservedPool pool = new ObservedPool(1, "read-ahead-test");
+        QuiescentExecutor io = new QuiescentExecutor();
+        try (HardwoodContextImpl context = pool.context(io);
+             ParquetFileReader reader = ParquetFileReader.open(
+                     new GatedFile(InputFile.of(ByteBuffer.wrap(InMemoryFiles.toByteArray(out))), gate), context);
+             ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.all()).batchSize(rows).build()) {
+            assertThat(gate.awaitInFlight(1)).as("the first row group's request is held back").isTrue();
+            awaitSettled(io, gate, pool);
+            gate.release();
+
+            assertThat(columns.nextBatch()).isTrue();
+            assertThat(columns.getRecordCount()).isEqualTo(rows);
+            assertThatThrownBy(columns::nextBatch)
+                    .isInstanceOf(ParquetReadException.class)
+                    .hasMessage("[<memory>: row group 1, column 'payload', page 0] Data page needs 822000 bytes to "
+                            + "decode, which takes the read's working set to 824100 bytes, more than its limit of 200000 "
+                            + "(hardwood.internal.maxWorkingSetBytes)");
+        }
+    }
+
+    /// `count` values of `length` bytes each.
+    private static byte[][] filled(int count, int length) {
+        byte[][] values = new byte[count][length];
+        for (byte[] value : values) {
+            Arrays.fill(value, (byte) 'x');
+        }
+        return values;
     }
 
     /// `metaData` with no page index for the second of its two row groups.
