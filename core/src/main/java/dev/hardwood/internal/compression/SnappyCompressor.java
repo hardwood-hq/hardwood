@@ -13,6 +13,7 @@ import java.util.Arrays;
 import org.xerial.snappy.Snappy;
 import org.xerial.snappy.SnappyError;
 
+import dev.hardwood.internal.util.ByteArrayPool;
 import dev.hardwood.writer.ParquetWriteException;
 
 /// [Compressor] for the SNAPPY codec, the inverse of [SnappyDecompressor].
@@ -22,18 +23,22 @@ import dev.hardwood.writer.ParquetWriteException;
 /// would be a second copy of what the reader has.
 public class SnappyCompressor implements Compressor {
 
+    private final ByteArrayPool outputs = new ByteArrayPool();
+
     @Override
     public byte[] compress(byte[] data, int offset, int length) {
-        byte[] output = new byte[Snappy.maxCompressedLength(length)];
-        int written;
+        byte[] output = outputs.take(Snappy.maxCompressedLength(length));
         try {
-            // Declared by the codec, which compresses an array and reaches nothing.
-            written = Snappy.rawCompress(data, offset, length, output, 0);
+            int written = Snappy.rawCompress(data, offset, length, output, 0);
+            return Arrays.copyOf(output, written);
         }
         catch (IOException e) {
+            // Declared by the codec, which compresses an array and reaches nothing.
             throw new ParquetWriteException("Snappy compression failed", e);
         }
-        return Arrays.copyOf(output, written);
+        finally {
+            outputs.give(output);
+        }
     }
 
     @Override

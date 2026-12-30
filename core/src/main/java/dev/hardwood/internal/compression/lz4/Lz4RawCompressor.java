@@ -10,6 +10,7 @@ package dev.hardwood.internal.compression.lz4;
 import java.util.Arrays;
 
 import dev.hardwood.internal.compression.Compressor;
+import dev.hardwood.internal.util.ByteArrayPool;
 import net.jpountz.lz4.LZ4Compressor;
 import net.jpountz.lz4.LZ4Factory;
 
@@ -23,6 +24,7 @@ import net.jpountz.lz4.LZ4Factory;
 public class Lz4RawCompressor implements Compressor {
 
     private final LZ4Compressor compressor;
+    private final ByteArrayPool outputs = new ByteArrayPool();
 
     /// Compresses through the fast compressor.
     public Lz4RawCompressor() {
@@ -38,9 +40,15 @@ public class Lz4RawCompressor implements Compressor {
 
     @Override
     public byte[] compress(byte[] data, int offset, int length) {
-        byte[] output = new byte[compressor.maxCompressedLength(length)];
-        int written = compressor.compress(data, offset, length, output, 0, output.length);
-        return Arrays.copyOf(output, written);
+        int bound = compressor.maxCompressedLength(length);
+        byte[] output = outputs.take(bound);
+        try {
+            int written = compressor.compress(data, offset, length, output, 0, bound);
+            return Arrays.copyOf(output, written);
+        }
+        finally {
+            outputs.give(output);
+        }
     }
 
     @Override
