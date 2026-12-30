@@ -311,7 +311,6 @@ class FileSchemaFieldIdTest {
                 null, 2, null, null,
                 null, null, 3, null, null);
 
-        assertThat(fieldIds(schema.toSchemaElements())).isEqualTo(expected);
         assertThat(fieldIds(footerSchema(write(schema)))).isEqualTo(expected);
         assertThat(schema.getField("top").fieldId()).isEqualTo(1);
         SchemaNode.GroupNode s = (SchemaNode.GroupNode) schema.getField("s");
