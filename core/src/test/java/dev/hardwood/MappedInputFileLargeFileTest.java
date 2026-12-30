@@ -18,19 +18,32 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import dev.hardwood.internal.thrift.FooterRewriter;
+import dev.hardwood.internal.thrift.ThriftCompactConstants;
+import dev.hardwood.internal.thrift.ThriftCompactWriter;
+import dev.hardwood.metadata.ColumnChunk;
+import dev.hardwood.metadata.ColumnMetaData;
+import dev.hardwood.metadata.FileMetaData;
+import dev.hardwood.metadata.PageType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.RowReader;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ParquetFileWriter;
+import dev.hardwood.writer.WriterConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -160,6 +173,84 @@ class MappedInputFileLargeFileTest {
             assertThat(other.nextBatch()).isTrue();
             assertThat(other.getLongs()).startsWith(1, 2, 3);
         }
+    }
+
+    /// A column chunk without an OffsetIndex whose first page and the rest of whose rows lie 3 GB
+    /// apart is read past 2 GB, whole, or under a row limit, which plans only the chunk's start and
+    /// has the scan fetch the rest.
+    @ParameterizedTest
+    @ValueSource(longs = { 2000, 1020 })
+    void readsAColumnChunkWithoutAnOffsetIndexPastTwoGigabytes(long rows, @TempDir Path tmpDir)
+            throws Exception {
+        Path path = fileWithALargeChunk(tmpDir.resolve("large.parquet"));
+
+        List<Long> read = new ArrayList<>();
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path));
+                RowReader rowReader = reader.buildRowReader().head(rows).build()) {
+            while (rowReader.hasNext()) {
+                rowReader.next();
+                read.add(rowReader.getLong("v"));
+            }
+        }
+
+        assertThat(read).isEqualTo(LongStream.range(0, rows).boxed().toList());
+    }
+
+    /// Two row groups of 1,000 rows without a page index, holding their row numbers in pages of 10.
+    /// After the second one's first page come three index pages of 1 GB each, which a reader passes
+    /// over, written as holes.
+    private static Path fileWithALargeChunk(Path path) throws IOException {
+        FileSchema schema = FileSchema.builder("large")
+                .primitive("v", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,
+                WriterConfig.builder().rowGroupTargetRows(1000).pageTargetRows(10).build())) {
+            writer.columnWriter().writeBatch(batch -> batch.longs("v", LongStream.range(0, 2000).toArray()));
+        }
+        byte[] written = InMemoryFiles.toByteArray(out);
+        long secondPage;
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(ByteBuffer.wrap(written)))) {
+            secondPage = reader.getRowGroupIndexes(0, 1).getOffsetIndex(0).pageLocations().get(1).offset();
+        }
+        ThriftCompactWriter writer = new ThriftCompactWriter();
+        writer.writeFieldBegin(1, ThriftCompactConstants.FieldType.I32);
+        writer.writeI32(PageType.INDEX_PAGE.ordinal());
+        writer.writeFieldBegin(2, ThriftCompactConstants.FieldType.I32);
+        writer.writeI32(ONE_GB);
+        writer.writeFieldBegin(3, ThriftCompactConstants.FieldType.I32);
+        writer.writeI32(ONE_GB);
+        writer.writeFieldStop();
+        byte[] header = writer.toByteArray();
+        long added = 3L * (header.length + ONE_GB);
+
+        byte[] bytes = FooterRewriter.rewrite(FooterRewriter.withoutPageIndex(written),
+                metaData -> withLargerSecondChunk(metaData, added));
+        int split = Math.toIntExact(secondPage);
+        try (RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw")) {
+            raf.write(bytes, 0, split);
+            for (int i = 0; i < 3; i++) {
+                raf.write(header);
+                raf.seek(raf.getFilePointer() + ONE_GB);
+            }
+            raf.write(bytes, split, bytes.length - split);
+        }
+        return path;
+    }
+
+    /// `metaData` whose second row group's one chunk takes `added` more bytes.
+    private static FileMetaData withLargerSecondChunk(FileMetaData metaData, long added) {
+        RowGroup rowGroup = metaData.rowGroups().get(1);
+        ColumnMetaData c = rowGroup.columns().getFirst().metaData();
+        ColumnMetaData larger = new ColumnMetaData(c.type(), c.encodings(), c.pathInSchema(), c.codec(), c.numValues(),
+                c.totalUncompressedSize() + added, c.totalCompressedSize() + added, c.keyValueMetadata(),
+                c.dataPageOffset(), c.dictionaryPageOffset(), c.statistics(), c.geospatialStatistics(),
+                c.bloomFilterOffset(), c.bloomFilterLength(), c.encodingStats(), c.sizeStatistics());
+        RowGroup second = new RowGroup(List.of(new ColumnChunk(larger, null, null, null, null, null)),
+                rowGroup.totalByteSize() + added, rowGroup.numRows());
+        return new FileMetaData(metaData.version(), metaData.schema(), metaData.numRows(),
+                List.of(metaData.rowGroups().getFirst(), second), metaData.keyValueMetadata(), metaData.createdBy(),
+                metaData.columnOrders());
     }
 
     /// A Parquet file of the values 1, 2 and 3, its footer moved past 2 GB by a hole.

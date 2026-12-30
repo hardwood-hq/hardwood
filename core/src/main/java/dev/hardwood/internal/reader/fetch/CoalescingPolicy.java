@@ -10,10 +10,7 @@ package dev.hardwood.internal.reader.fetch;
 import java.util.ArrayList;
 import java.util.List;
 
-import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.reader.memory.InternalProperty;
-import dev.hardwood.metadata.ColumnChunk;
-import dev.hardwood.schema.ColumnSchema;
 
 /// Decides whether two byte ranges a read needs are fetched as one request: when the gap between
 /// them is at most [#GAP_BYTES] (G) and the merged span at most [#maxSpanBytes()] (S). Every merge
@@ -133,22 +130,6 @@ public final class CoalescingPolicy {
         return needs;
     }
 
-    /// The length of `columnChunk`.
-    ///
-    /// @throws UnsupportedOperationException if the chunk is longer than this reader can address
-    public static int chunkLength(ColumnChunk columnChunk, int rowGroupIndex, String fileName,
-                                  ColumnSchema columnSchema) {
-        long totalCompressedSize = columnChunk.metaData().totalCompressedSize();
-        if (totalCompressedSize > Integer.MAX_VALUE) {
-            // the file is correct; this reader does not fetch a region it cannot address with an int
-            throw new UnsupportedOperationException(ExceptionContext.readPrefix(fileName, rowGroupIndex,
-                    columnSchema.fieldPath().toString())
-                    + "Column chunk too large (" + totalCompressedSize
-                    + " bytes); the reader supports column chunks of up to " + Integer.MAX_VALUE + " bytes");
-        }
-        return Math.toIntExact(totalCompressedSize);
-    }
-
     /// The size of the first part of a column chunk without an OffsetIndex a read under `maxRows`
     /// fetches, the rest following on demand.
     ///
@@ -165,7 +146,7 @@ public final class CoalescingPolicy {
     /// first part into requests of at most S that run concurrently, whereas the scan fetches the
     /// rest one request after another. A chunk of at most [#FETCH_WHOLE_COLUMN_THRESHOLD] bytes is
     /// fetched whole.
-    public static int computeChunkSize(int columnChunkLength, long rowGroupRows, long maxRows, int maxSpan) {
+    public static long computeChunkSize(long columnChunkLength, long rowGroupRows, long maxRows, int maxSpan) {
         if (maxRows <= 0) {
             return Math.max(columnChunkLength, maxSpan);
         }
@@ -175,11 +156,11 @@ public final class CoalescingPolicy {
         if (rowGroupRows <= 0) {
             return MAX_ROWS_CHUNK_FLOOR;
         }
-        // the rows are bounded by the row group's and the length by an int, so the product cannot overflow
-        long effectiveRows = Math.min(maxRows, rowGroupRows);
-        long estimate = Math.ceilDiv(effectiveRows * columnChunkLength * MAX_ROWS_CHUNK_SAFETY_FACTOR, rowGroupRows);
+        // in floating point, as the rows times the length can pass a long
+        double rows = Math.min(maxRows, rowGroupRows);
+        long estimate = (long) Math.ceil(rows * columnChunkLength * MAX_ROWS_CHUNK_SAFETY_FACTOR / rowGroupRows);
         // a span limit below the floor lowers the floor, so the clamp range stays valid
         long floor = Math.min(MAX_ROWS_CHUNK_FLOOR, maxSpan);
-        return Math.toIntExact(Math.clamp(estimate, floor, columnChunkLength));
+        return Math.clamp(estimate, floor, columnChunkLength);
     }
 }

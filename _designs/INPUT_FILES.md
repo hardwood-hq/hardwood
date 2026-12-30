@@ -129,11 +129,10 @@ The single-read bound turns into limits on regions the read path addresses as on
 
 | Region addressed with `int` offsets | Limit | Failure beyond it |
 |---|---|---|
-| A column chunk without an OffsetIndex, read in pieces but scanned as one range | 2 GB compressed | `UnsupportedOperationException` from `CoalescingPolicy.chunkLength` |
 | A page | 2 GB (`compressed_page_size` is `i32` in the format) | cannot occur |
 | One OffsetIndex or ColumnIndex | 2 GB (its length is `i32` in the format) | cannot occur |
 
-For local files the effective limit is therefore per column chunk read without an OffsetIndex, not per file; a chunk with an OffsetIndex is read in page groups that each stay within the gap policy's span limit ([parquet-layout.md](../docs/content/concepts/parquet-layout.md#column-chunk)). Every site that narrows a `long` region size to the `int` `readRange` takes uses `Math.toIntExact`, so an oversized region fails before any read rather than wrapping. How the fetch plans split a column chunk into reads is in [FETCH_PLANNING.md](FETCH_PLANNING.md).
+A column chunk has no such limit, with or without an OffsetIndex: it is read in requests that stay within the gap policy's span limit, unless one page alone is longer, and a header scan tracks its place as a `long` offset in the file. Every site that narrows a `long` region size to the `int` `readRange` takes uses `Math.toIntExact`, so an oversized region fails before any read rather than wrapping. How the fetch plans split a column chunk into reads is in [FETCH_PLANNING.md](FETCH_PLANNING.md).
 
 Page-index slices are merged into requests that stay within the gap policy's span limit, contiguous slices included, unless one slice alone is longer; a slice is at most 2 GB, so no page-index request needs a larger buffer however far apart the slices lie ([FETCH_PLANNING.md](FETCH_PLANNING.md#gap-policy)).
 
