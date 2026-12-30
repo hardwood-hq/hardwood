@@ -357,10 +357,11 @@ The writer copies values, encodes and compresses column chunks in parallel, on t
 | `close()` after the writer has failed | Discards the output, leaving nothing at the destination |
 | `abort()` | Discards the output and closes the writer |
 | `close()` or `abort()` on a closed or aborted writer | Nothing |
+| `close()`, `abort()` or `endRowGroup()` inside a batch or record filler | Throws `IllegalStateException`. `abort()` also fails the writer, even where the filler catches the exception |
 
 The writer fails when `ColumnWriter.writeBatch`, `RowWriter.writeRow` or `endRowGroup` throws, whatever the exception, one thrown by the filler included. `RowWriter.tryWriteRow` returns some rejections instead; see [`RowWriteResult`](#rowwriteresult). A failed writer rejects further writes.
 
-A failure while `close()` finishes or publishes the file discards the output as well, and `close()` throws it. When the output cannot be discarded, `abort()` and `close()` throw an `IOException`, or attach it as suppressed to the failure already being thrown. A write that fails at the destination discards the output at once, and carries a failure to discard it as suppressed.
+A failure while `close()` finishes or publishes the file discards the output as well, and `close()` throws it. When the output cannot be discarded, `abort()` and `close()` throw the exception, usually an `IOException`, or attach it as suppressed to the failure already being thrown. A write that fails at the destination discards the output at once, and carries a failure to discard it as suppressed.
 
 ## `RowWriteResult`
 

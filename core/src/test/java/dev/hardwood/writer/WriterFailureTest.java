@@ -36,6 +36,9 @@ class WriterFailureTest {
 
     private static final String FAILED = "A previous write failed; the writer accepts no more data";
 
+    private static final String ABORT_IN_FILLER =
+            "abort() was called while a batch or record is being filled; call it between writes";
+
     @TempDir
     Path dir;
 
@@ -98,7 +101,7 @@ class WriterFailureTest {
     @Test
     void destinationFailureDuringBatchDiscardsOnClose() throws Exception {
         Path file = dir.resolve("out.parquet");
-        ParquetFileWriter writer = failedWriter(new FailingOutputFile(OutputFile.of(file), 3, false));
+        ParquetFileWriter writer = failedWriter(new FailingOutputFile(OutputFile.of(file), 3, null));
 
         assertThatThrownBy(() -> writer.columnWriter().writeBatch(batch -> batch.ints(0, new int[] { 4 })))
                 .isInstanceOf(IllegalStateException.class)
@@ -218,7 +221,7 @@ class WriterFailureTest {
     @Test
     void metadataIsSettableAfterFailure() throws Exception {
         Path file = dir.resolve("out.parquet");
-        ParquetFileWriter writer = failedWriter(new FailingOutputFile(OutputFile.of(file), 3, false));
+        ParquetFileWriter writer = failedWriter(new FailingOutputFile(OutputFile.of(file), 3, null));
 
         writer.keyValueMetadata("key", "value");
         writer.createdBy("test version 1.0 (build abc)");
@@ -230,7 +233,7 @@ class WriterFailureTest {
     @Test
     void closeAfterFailureTwiceDoesNothingTheSecondTime() throws Exception {
         Path file = dir.resolve("out.parquet");
-        FailingOutputFile out = new FailingOutputFile(OutputFile.of(file), 3, false);
+        FailingOutputFile out = new FailingOutputFile(OutputFile.of(file), 3, null);
         ParquetFileWriter writer = failedWriter(out);
 
         writer.close();
@@ -242,7 +245,7 @@ class WriterFailureTest {
     @Test
     void flushFailingInsideCloseDiscardsOnce() throws Exception {
         Path file = dir.resolve("out.parquet");
-        FailingOutputFile out = new FailingOutputFile(OutputFile.of(file), 0, false);
+        FailingOutputFile out = new FailingOutputFile(OutputFile.of(file), 0, null);
         ParquetFileWriter writer = ParquetFileWriter.create(out, oneColumn(), flushPerRecord(), FAILING_CODEC);
         // Staged but not yet submitted, so the batch that fails is the one close() submits.
         writer.rowWriter().writeRow(row -> row.setInt(0, 1));
@@ -259,7 +262,7 @@ class WriterFailureTest {
     @Test
     void closeReportsAnOutputThatCannotBeDiscarded() throws Exception {
         ParquetFileWriter writer = failedWriter(
-                new FailingOutputFile(OutputFile.of(dir.resolve("out.parquet")), 3, true));
+                new FailingOutputFile(OutputFile.of(dir.resolve("out.parquet")), 3, DISCARD_FAILURE));
 
         assertThatThrownBy(writer::close)
                 .isInstanceOf(IOException.class)
@@ -320,9 +323,55 @@ class WriterFailureTest {
         assertThat(readInts(file)).containsExactly(1, 2, 3);
     }
 
+    /// The filler swallows the rejection, so its record is staged as if nothing had happened; the
+    /// file the caller gave up is still not published.
+    @Test
+    void abortRejectedInsideAFillerFailsTheWriter() throws Exception {
+        Path file = dir.resolve("out.parquet");
+
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), oneColumn())) {
+            RowWriter rows = writer.rowWriter();
+            rows.tryWriteRow(row -> {
+                row.setInt(0, 1);
+                assertThatThrownBy(writer::abort)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessage(ABORT_IN_FILLER);
+            });
+            assertThatThrownBy(() -> rows.tryWriteRow(row -> row.setInt(0, 2)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage(FAILED);
+        }
+
+        assertNothingAt(file);
+    }
+
+    @Test
+    void closeKeepsItsFailureWhereTheDiscardThrowsUnchecked() throws Exception {
+        IllegalStateException discardFailure = new IllegalStateException("no credentials");
+        FailingOutputFile out = new FailingOutputFile(OutputFile.of(dir.resolve("out.parquet")), 0, discardFailure);
+        ParquetFileWriter writer = ParquetFileWriter.create(out, oneColumn(), flushPerRecord(), FAILING_CODEC);
+        writer.rowWriter().writeRow(row -> row.setInt(0, 1));
+
+        assertThatThrownBy(writer::close)
+                .isInstanceOf(ParquetWriteException.class)
+                .hasMessage("codec unavailable")
+                .hasSuppressedException(discardFailure);
+    }
+
+    @Test
+    void createKeepsItsFailureWhereTheDiscardThrowsUnchecked() {
+        IllegalStateException discardFailure = new IllegalStateException("no credentials");
+        FailingOutputFile out = new FailingOutputFile(OutputFile.of(dir.resolve("out.parquet")), 1, discardFailure);
+
+        assertThatThrownBy(() -> ParquetFileWriter.create(out, oneColumn()))
+                .isInstanceOf(IOException.class)
+                .hasMessage("write 1 failed")
+                .hasSuppressedException(discardFailure);
+    }
+
     @Test
     void abortReportsAnOutputThatCannotBeDiscarded() throws Exception {
-        FailingOutputFile out = new FailingOutputFile(OutputFile.of(dir.resolve("out.parquet")), 0, true);
+        FailingOutputFile out = new FailingOutputFile(OutputFile.of(dir.resolve("out.parquet")), 0, DISCARD_FAILURE);
         ParquetFileWriter writer = ParquetFileWriter.create(out, oneColumn());
 
         assertThatThrownBy(writer::abort)
@@ -401,6 +450,8 @@ class WriterFailureTest {
                 .build();
     }
 
+    private static final IOException DISCARD_FAILURE = new IOException("discard failed");
+
     private static final Compressor ERROR_CODEC = new Compressor() {
         @Override
         public byte[] compress(byte[] data, int offset, int length) {
@@ -425,20 +476,20 @@ class WriterFailureTest {
         }
     };
 
-    /// An [OutputFile] whose `n`th `write` fails (none for `0`), whose `discard` optionally
-    /// fails after releasing the delegate, and which counts the discards.
+    /// An [OutputFile] whose `n`th `write` fails (none for `0`), whose `discard` throws
+    /// `discardFailure`, unless it is `null`, after releasing the delegate, and which counts the discards.
     private static final class FailingOutputFile implements OutputFile {
 
         private final OutputFile delegate;
         private final int failingWrite;
-        private final boolean failDiscard;
+        private final Exception discardFailure;
         private int writes;
         private int discards;
 
-        FailingOutputFile(OutputFile delegate, int failingWrite, boolean failDiscard) {
+        FailingOutputFile(OutputFile delegate, int failingWrite, Exception discardFailure) {
             this.delegate = delegate;
             this.failingWrite = failingWrite;
-            this.failDiscard = failDiscard;
+            this.discardFailure = discardFailure;
         }
 
         @Override
@@ -473,8 +524,11 @@ class WriterFailureTest {
         public void discard() throws IOException {
             discards++;
             delegate.discard();
-            if (failDiscard) {
-                throw new IOException("discard failed");
+            if (discardFailure instanceof RuntimeException unchecked) {
+                throw unchecked;
+            }
+            if (discardFailure != null) {
+                throw (IOException) discardFailure;
             }
         }
     }
