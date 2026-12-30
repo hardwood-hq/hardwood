@@ -38,7 +38,7 @@ In `BinaryValues`, value `i` is the bytes `[start(i), end(i))` of the array `buf
 - When a read includes a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` column, filter columns included, every batch ends at a row-group boundary, so a batch can hold fewer records than the batch size.
 - A filtered reader returns the matching rows only, and no empty batches.
 
-Each batch has arrays of its own, which later batches do not overwrite. Three objects are shared between batches, and must not be written to: `Validity.NO_NULLS`, the `BinaryDictionary`, and the array `getBinaryValues().buffer(i)` returns for a dictionary-encoded value.
+By default, each batch has arrays of its own, which later batches do not overwrite. With `reuseArrays()`, read or copy arrays, validity, dictionary ids and binary views before `nextBatch()` or `close()`. You can keep the `BinaryDictionary` across batches because its entries never change. Three objects are shared between batches, and must not be written to: `Validity.NO_NULLS`, the `BinaryDictionary`, and the array `getBinaryValues().buffer(i)` returns for a dictionary-encoded value.
 
 ## Dictionary ids
 

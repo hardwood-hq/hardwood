@@ -22,6 +22,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import com.sun.management.ThreadMXBean;
@@ -44,19 +45,13 @@ import dev.hardwood.writer.WriterConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Pins the public-API non-aliasing contract documented on [ColumnReader]:
+/// Pins the default non-aliasing contract documented on [ColumnReader]:
 /// every array and [dev.hardwood.Validity] handed back by an accessor
 /// is freshly allocated by the [ColumnReader#nextBatch()] that produced it,
 /// and a later `nextBatch()` never reuses or overwrites an array returned for
 /// an earlier batch. That guarantee is what lets a caller retain a returned
 /// array and process it after advancing — including handing it to another
 /// thread.
-///
-/// The contract is currently load-bearing but unpinned: the natural post-1.0
-/// perf optimization is to switch the per-batch buffers to reusable scratch,
-/// which would silently make consecutive batches alias the same arrays and
-/// corrupt every caller using the documented hand-off pattern. These tests
-/// lock the invariant in before that pressure shows up.
 ///
 /// `batch_array_identity_test.parquet` carries one flat column per accessor
 /// family plus a `list<int32>`, four rows with the null pattern
@@ -232,45 +227,7 @@ class ColumnReaderBatchArrayIdentityTest {
     @Test
     void retainedValidityAndIdsOfAFilteredReadAreNotOverwritten() throws Exception {
         int rows = 3_000;
-        FileSchema schema = FileSchema.builder("schema")
-                .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
-                .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL)
-                .primitive("city", LogicalType.string(), RepetitionType.OPTIONAL)
-                .struct("s", RepetitionType.OPTIONAL, s -> s
-                        .primitive("x", PhysicalType.INT64, RepetitionType.OPTIONAL))
-                .build();
-        InMemoryOutputFile out = OutputFile.inMemory();
-        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,
-                WriterConfig.builder().rowGroupTargetRows(500).build())) {
-            for (int i = 0; i < rows; i++) {
-                int id = i;
-                writer.rowWriter().writeRow(row -> {
-                    row.setLong("id", id);
-                    if (id % 5 == 0) {
-                        row.setNull("v");
-                    }
-                    else {
-                        row.setInt("v", id);
-                    }
-                    if (id % 7 == 0) {
-                        row.setNull("city");
-                    }
-                    else {
-                        row.setString("city", "city" + id % 11);
-                    }
-                    if (id % 4 == 0) {
-                        row.setNull("s");
-                    }
-                    else if (id % 9 == 0) {
-                        row.setStruct("s", s -> s.setNull("x"));
-                    }
-                    else {
-                        row.setStruct("s", s -> s.setLong("x", -id));
-                    }
-                });
-            }
-        }
-
+        InMemoryOutputFile out = mixedColumns(rows);
         List<Retained> batches = new ArrayList<>();
         long[] ids = LongStream.range(0, rows).filter(id -> id % 3 == 0).toArray();
         try (HardwoodContext context = HardwoodContext.create(0);
@@ -300,6 +257,104 @@ class ColumnReaderBatchArrayIdentityTest {
             expected.add((id % 5 == 0 ? "null" : id) + "/" + city + "/" + x);
         }
         assertThat(read).isEqualTo(expected);
+    }
+
+    private static InMemoryOutputFile mixedColumns(int rows) throws Exception {
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .primitive("v", PhysicalType.INT32, RepetitionType.OPTIONAL)
+                .primitive("city", LogicalType.string(), RepetitionType.OPTIONAL)
+                .list("tags", RepetitionType.REQUIRED, element -> element.primitive(PhysicalType.INT32, RepetitionType.REQUIRED))
+                .struct("s", RepetitionType.OPTIONAL, s -> s
+                        .primitive("x", PhysicalType.INT64, RepetitionType.OPTIONAL))
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema,
+                WriterConfig.builder().rowGroupTargetRows(500).build())) {
+            for (int i = 0; i < rows; i++) {
+                int id = i;
+                writer.rowWriter().writeRow(row -> {
+                    row.setLong("id", id);
+                    row.setList("tags", tags -> {
+                        for (int j = 0; j < id % 4; j++) {
+                            tags.addInt(id + j);
+                        }
+                    });
+                    if (id % 5 == 0) {
+                        row.setNull("v");
+                    }
+                    else {
+                        row.setInt("v", id);
+                    }
+                    if (id % 7 == 0) {
+                        row.setNull("city");
+                    }
+                    else {
+                        row.setString("city", "city" + id % 11);
+                    }
+                    if (id % 4 == 0) {
+                        row.setNull("s");
+                    }
+                    else if (id % 9 == 0) {
+                        row.setStruct("s", s -> s.setNull("x"));
+                    }
+                    else {
+                        row.setStruct("s", s -> s.setLong("x", -id));
+                    }
+                });
+            }
+        }
+        return out;
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "false, 0", "true, 0", "false, 4", "true, 4" })
+    void reuseMatchesDefaultForStructDictionaryAndRepeatedValues(boolean filtered, int threads) throws Exception {
+        InMemoryOutputFile out = mixedColumns(3000);
+        try (HardwoodContext context = HardwoodContext.create(threads);
+             ParquetFileReader file = ParquetFileReader.open(InputFile.of(out.buffer()), context)) {
+            ParquetFileReader.ColumnReadersBuilder builder = file.buildColumnReaders(ColumnProjection.all()).batchSize(100);
+            if (filtered) {
+                builder.filter(FilterPredicate.in("id", LongStream.range(0, 3000).filter(i -> i % 3 == 0).toArray()));
+            }
+            try (ColumnReaders expected = builder.build();
+                 ColumnReaders actual = builder.reuseArrays().build()) {
+                BinaryDictionary first = null;
+                String entry = null;
+                int rows = 0;
+                while (expected.nextBatch()) {
+                    assertThat(actual.nextBatch()).isTrue();
+                    assertThat(actual.getRecordCount()).isEqualTo(expected.getRecordCount());
+                    rows += actual.getRecordCount();
+                    ColumnReader city = actual.getColumnReader("city");
+                    ColumnReader reference = expected.getColumnReader("city");
+                    assertThat(city.getDictionaryIds()).isNotNull().isEqualTo(reference.getDictionaryIds());
+                    if (first == null) {
+                        first = city.getBinaryDictionary();
+                        entry = first.getString(0);
+                    }
+                    BinaryValues values = city.getBinaryValues();
+                    BinaryValues referenceValues = reference.getBinaryValues();
+                    ColumnReader x = actual.getColumnReader("s.x");
+                    ColumnReader referenceX = expected.getColumnReader("s.x");
+                    for (int i = 0; i < actual.getRecordCount(); i++) {
+                        assertThat(values.getBinary(i)).isEqualTo(referenceValues.getBinary(i));
+                        assertThat(x.getLayerValidity(0).isNull(i)).isEqualTo(referenceX.getLayerValidity(0).isNull(i));
+                        assertThat(x.getLeafValidity().isNull(i)).isEqualTo(referenceX.getLeafValidity().isNull(i));
+                        if (!x.getLeafValidity().isNull(i)) {
+                            assertThat(x.getLongs()[i]).isEqualTo(referenceX.getLongs()[i]);
+                        }
+                    }
+                    ColumnReader tags = actual.getColumnReader("tags.list.element");
+                    ColumnReader referenceTags = expected.getColumnReader("tags.list.element");
+                    assertThat(tags.getLayerOffsets(0)).isEqualTo(referenceTags.getLayerOffsets(0));
+                    assertThat(tags.getInts()).isEqualTo(referenceTags.getInts());
+                }
+                assertThat(actual.nextBatch()).isFalse();
+                assertThat(rows).isEqualTo(filtered ? 1000 : 3000);
+                assertThat(first.getString(0)).isEqualTo(entry);
+            }
+        }
     }
 
     /// What a caller retained of one batch of `v`, `city` and `s.x`.
