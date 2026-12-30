@@ -13,6 +13,8 @@ import dev.hardwood.writer.ParquetWriteException;
 ///
 /// A page's body — level streams and values — is compressed as one unit before its
 /// header is framed, so the header can record both the uncompressed and compressed sizes.
+///
+/// Thread-safe: the threads encoding a row group share the writer's compressor.
 public interface Compressor {
 
     /// The largest page body written with any codec: short of the longest array the JVM allocates on

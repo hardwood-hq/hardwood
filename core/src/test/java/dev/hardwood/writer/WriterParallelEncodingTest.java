@@ -60,7 +60,7 @@ class WriterParallelEncodingTest {
     /// ahead of its turn has to copy; `ZSTD` hands it a fresh array per page, and under
     /// [DataPageVersion#V2] the level streams ahead of it out of the body buffer.
     @ParameterizedTest(name = "{0} {1}")
-    @CsvSource({ "ZSTD, V1", "UNCOMPRESSED, V1", "ZSTD, V2", "UNCOMPRESSED, V2" })
+    @CsvSource({ "ZSTD, V1", "SNAPPY, V1", "LZ4_RAW, V1", "UNCOMPRESSED, V1", "ZSTD, V2", "UNCOMPRESSED, V2" })
     void writesTheSameBytesWhateverThePoolDoes(CompressionCodec codec, DataPageVersion version) throws Exception {
         WriterConfig config = WriterConfig.builder()
                 .compression(Compression.of(codec))
