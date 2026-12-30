@@ -267,7 +267,7 @@ The native binary contains the Java runtime it was built with and the libraries 
 | `zstd-jni` | 1.5.7-9 (Zstandard 1.5.7) | |
 | `lz4-java` | 1.11.0 (LZ4 1.10.0) | |
 | `brotli4j` | 1.23.0, with the native library of 1.16.0 (Brotli 1.1.0) | Affected by [CVE-2026-111497](https://github.com/hyperxpro/Brotli4j/security/advisories/GHSA-x524-jrqf-vwq6), see below |
-| AWS SDK for Java | 2.42.17 | |
+| AWS SDK for Java: `auth` module and its dependencies | 2.42.17 | |
 | picocli | 4.7.7 | |
 | TamboUI | 0.2.0 | |
 | JLine | 3.25.1 | |
