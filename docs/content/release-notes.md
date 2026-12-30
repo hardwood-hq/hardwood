@@ -15,6 +15,10 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 
 ## 1.0.1.Final (2026-10-21)
 
+**Security:**
+
+- The Hardwood BOM of 1.0.0.Final, 1.0.1.Final and 1.1.0.Beta1 to 1.1.0.Beta3 selects `brotli4j` 1.23.0, whose Brotli decoder can be made to write out of bounds by a crafted file ([CVE-2026-111497](https://github.com/hyperxpro/Brotli4j/security/advisories/GHSA-x524-jrqf-vwq6)). The decoder is in the `native-*` artifacts of `brotli4j`, so an application needs version 1.24.0 of these as well as of `brotli4j`, whichever version of Hardwood it uses. Importing `com.aayushatharva.brotli4j:brotli4j-bom` 1.24.0 selects both; in Maven, import it before all other BOMs. The native CLI and the Docker image of these releases contain an affected decoder too; use those of 1.1.0.Final (on an Intel Mac, the Docker image).
+
 **Bug fixes:**
 
 - The native CLI rejects TLS certificates issued under intermediate CAs whose private keys have been compromised, including with a trust store passed via `-Djavax.net.ssl.trustStore` ([#1604](https://github.com/hardwood-hq/hardwood/issues/1604))
