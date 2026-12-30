@@ -360,6 +360,8 @@ final class ReadDriver {
         }
     }
 
+    /// Hands `job` to what runs it. Called only from a drain, which looks for queued results again
+    /// after it.
     private void dispatch(JobScheduler.Job<?> job) {
         try {
             if (job.cpu()) {
@@ -375,8 +377,10 @@ final class ReadDriver {
             }
         }
         catch (RejectedExecutionException e) {
-            // a closed context refuses the job: it ends here, with its failure
-            submit(new JobEnd(job, scheduler.refused(job, HardwoodContextImpl.contextClosed(e))));
+            // a closed context refuses the job: it ends here, with its failure. The drain this
+            // dispatch is part of applies the end next; draining here would nest one drain per
+            // refused job, as many as a wide file has columns
+            results.add(new JobEnd(job, scheduler.refused(job, HardwoodContextImpl.contextClosed(e))));
         }
     }
 
