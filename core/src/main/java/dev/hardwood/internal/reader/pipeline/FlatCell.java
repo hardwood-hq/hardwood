@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
@@ -94,18 +94,18 @@ public final class FlatCell extends BatchCell<FlatColumnBatch> {
         return segment;
     }
 
-    /// Takes the holder the cell fills from `exchange` (a returned one, or a
+    /// Takes the holder the cell fills from `holders` (a returned one, or a
     /// new one) and gives it a value array of at least [#capacity] values, and a level array as
     /// large to a column that keeps its definition levels, unless a task already did: a returned
     /// holder's arrays when they are large enough, new ones otherwise. Runs on the first task that reaches the cell; another that reaches it
     /// meanwhile parks on the cell's lock until the array exists, rather than spinning while it is
     /// zeroed, and the lock orders the array's creation before its writes into it.
-    public FlatColumnBatch allocate(BatchExchange exchange, BatchValueForm form) {
+    public FlatColumnBatch allocate(BatchHolders holders, BatchValueForm form) {
         if (!allocated) {
             allocation.lock();
             try {
                 if (!allocated) {
-                    FlatColumnBatch taken = (FlatColumnBatch) exchange.newBatch();
+                    FlatColumnBatch taken = (FlatColumnBatch) holders.newBatch();
                     if (taken.values == null || taken.capacity < capacity) {
                         taken.values = form.allocate(capacity);
                         taken.capacity = capacity;

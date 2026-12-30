@@ -28,7 +28,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.Validity;
 import dev.hardwood.internal.HardwoodContextImpl;
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
@@ -223,17 +223,17 @@ class NestedColumnTest {
         try (HardwoodContextImpl context = HardwoodContextImpl.create()) {
             InputFile inputFile = InputFile.of(file);
             inputFile.open();
-            BatchExchange exchange = BatchExchange.nested(column.name());
+            BatchHolders holders = BatchHolders.nested(column.name());
             PreparedRead prepared = ReadEngines.prepared(List.of(inputFile), context,
                     ignored -> ReadProjection.of(decoded), null, maxRows);
             try (ReadEngine engine = prepared.start(List.of(layers), true, batchSize, batchSize,
-                    List.of(exchange), null)) {
+                    List.of(holders), null)) {
                 List<NestedColumnBatch> batches = new ArrayList<>();
                 NestedColumnBatch batch;
-                while ((batch = (NestedColumnBatch) exchange.poll()) != null && batch.recordCount > 0) {
+                while ((batch = (NestedColumnBatch) ReadEngines.nextColumnBatch(engine)) != null && batch.recordCount > 0) {
                     batches.add(batch);
                 }
-                exchange.checkError();
+                engine.exchange().checkError();
                 return batches;
             }
         }

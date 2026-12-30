@@ -76,7 +76,7 @@ final class ReadDriver {
     /// a result that changes nothing, queued where only the scheduler's answer may have changed (R
     /// has room again, an action under the lock completed), so that the lock's holder asks it again
     /// before it lets go
-    private static final Runnable POLL_AGAIN = () -> {
+    static final Runnable POLL_AGAIN = () -> {
     };
 
     private final ReentrantLock lock = new ReentrantLock();
@@ -93,7 +93,7 @@ final class ReadDriver {
     private final ReadTasks tasks;
     /// fails the read with what a result threw, which no rule of the read should let happen
     private final Consumer<Throwable> onApplyFailure;
-    /// fails every column's stream with a failure that cannot be reported under the lock
+    /// fails the read's stream with a failure that cannot be reported under the lock
     private final Consumer<Throwable> onAbandon;
 
     /// @param fetchAheadBytes F
@@ -101,7 +101,7 @@ final class ReadDriver {
     /// @param onApplyFailure fails the read with what a result or a poll threw, a runtime failure
     ///        classified as every failure of a read is ([ExceptionContext#asReadFailure]); under the
     ///        lock
-    /// @param onAbandon fails every column's stream with a failure that reporting a job's end threw,
+    /// @param onAbandon fails the read's stream with a failure that reporting a job's end threw,
     ///        without allocating ([BatchExchange#abandon])
     /// @param queue the read's queue on a context of zero threads, `null` on one with a pool
     ReadDriver(HardwoodContextImpl context, ReadQueue queue, long fetchAheadBytes,
@@ -119,6 +119,11 @@ final class ReadDriver {
 
     JobScheduler scheduler() {
         return scheduler;
+    }
+
+    /// The read's jobs in flight, which signal the threads waiting on the read.
+    ReadTasks tasks() {
+        return tasks;
     }
 
     /// Queues `result` for the thread holding the lock, and drains the queue where none holds it:
@@ -167,19 +172,38 @@ final class ReadDriver {
         }
     }
 
-    /// Fails the read where it can no longer progress, for a consumer whose poll of `column` has
-    /// waited without a batch. The read is stalled where its consumer still waits, no job of it is
+    /// What `state` reads of the read's state under the lock. Where applying the
+    /// results queued meanwhile throws, the read is abandoned, as [#submitOrAbandon] abandons it, and
+    /// the caller has its answer all the same.
+    <T> T underLock(Supplier<T> state) {
+        lock.lock();
+        try {
+            return state.get();
+        }
+        finally {
+            try {
+                drainAndUnlock();
+            }
+            catch (Throwable t) {
+                abandon(t);
+            }
+        }
+    }
+
+    /// Fails the read where it can no longer progress, for a consumer whose poll waits
+    /// without a batch. The read is stalled where its consumer still waits, no job of it is
     /// in flight and no result is queued, starting jobs at the consumer's position starts nothing,
     /// and it does not wait for a footer someone else loads. Room in R is nothing it can wait for:
     /// the scheduler keeps one job in flight whatever the bounds. Nothing could then wake it, and it
     /// is abandoned with an `IllegalStateException` naming what holds it back. A reconcile that
     /// publishes the consumer's batch, or a job that starts, fails it too: work no event tried, a
-    /// lost wake-up the check does not cover for. A check that throws abandons the read with the throw.
+    /// lost wake-up the check does not cover for. A check that throws abandons the read with the throw,
+    /// and so does applying the results queued during it.
     ///
-    /// @param waiting whether the consumer still waits on the column; asked under the lock, where
-    ///        the column publishes
-    void checkProgress(String column, BooleanSupplier waiting) {
-        Throwable stall;
+    /// @param column the name of the column the consumer's batch waits for; asked under the lock
+    /// @param waiting whether the consumer still waits; asked under the lock, where the read publishes
+    void checkProgress(Supplier<String> column, BooleanSupplier waiting) {
+        Throwable stall = null;
         lock.lock();
         try {
             try {
@@ -196,7 +220,14 @@ final class ReadDriver {
             }
         }
         finally {
-            drainAndUnlock();
+            try {
+                drainAndUnlock();
+            }
+            catch (Throwable t) {
+                // a job counted as started may never have been dispatched: no close may wait for it
+                toAbandoned();
+                stall = stall != null ? stall : t;
+            }
         }
         if (stall != null) {
             onAbandon.accept(stall);
@@ -205,14 +236,14 @@ final class ReadDriver {
     }
 
     /// The failure the read stalled with, `null` where it can progress; under the lock.
-    private Throwable stall(String column, BooleanSupplier waiting) {
+    private Throwable stall(Supplier<String> column, BooleanSupplier waiting) {
         if (state != State.RUNNING || !waiting.getAsBoolean() || !results.isEmpty() || scheduler.inFlight() > 0
                 || !tasks.idle()) {
             return null;
         }
         JobScheduler.Position at = reconcile.get();
         if (!waiting.getAsBoolean()) {
-            return new IllegalStateException("The read of column '" + column
+            return new IllegalStateException("The read of column '" + column.get()
                     + "' missed a wake-up: no job was in flight, and its next batch was publishable");
         }
         if (at.awaitsFooter()) {
@@ -221,10 +252,10 @@ final class ReadDriver {
         List<JobScheduler.Job<?>> started = scheduler.start(at);
         if (!started.isEmpty()) {
             JobScheduler.Job<?> job = started.getFirst();
-            return new IllegalStateException("The read of column '" + column + "' missed a wake-up: no job was in flight, and a "
+            return new IllegalStateException("The read of column '" + column.get() + "' missed a wake-up: no job was in flight, and a "
                     + job.kind().name().toLowerCase(Locale.ROOT) + " job at sequence number " + job.sequence() + " could start");
         }
-        return new IllegalStateException("The read of column '" + column + "' stalled: " + scheduler.describeStall(at));
+        return new IllegalStateException("The read of column '" + column.get() + "' stalled: " + scheduler.describeStall(at));
     }
 
     /// Runs `result` under the lock; one that throws fails the read. A closed read takes no result:

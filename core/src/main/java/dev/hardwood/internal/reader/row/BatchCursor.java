@@ -21,6 +21,7 @@ import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.CompiledBatchFilter;
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
@@ -49,7 +50,7 @@ import dev.hardwood.schema.FileSchema;
 /// What a batch returns is its selection ([ColumnBatches]). A cursor for the column readers
 /// compacts every payload column batch to the selection; the readers keep the column batches.
 /// A cursor for a row reader leaves the column batches as the read published them, for the
-/// reader to serve the selection from, and hands the flat ones back to their exchanges at the
+/// reader to serve the selection from, and hands the flat ones back to their holders at the
 /// next batch.
 ///
 /// One party advances a cursor: a row reader, a [dev.hardwood.reader.ColumnReaders] group, or
@@ -57,6 +58,8 @@ import dev.hardwood.schema.FileSchema;
 /// after the advance. A row reader can fail to, and reports that failure ([#fail]).
 public final class BatchCursor implements Closeable {
 
+    /// The exchange the read's batches are taken from.
+    private final BatchExchange exchange;
     private final ColumnCursor[] cursors;
     private final int payloadCount;
     /// `null` for an unfiltered read.
@@ -67,7 +70,7 @@ public final class BatchCursor implements Closeable {
     /// first file before the first batch. What a caller's mistake names.
     private String fileName;
     /// Whether the reader serves each batch's selection from the column batches as published,
-    /// which go back to their exchanges at the next batch, rather than from column batches
+    /// which go back to their holders at the next batch, rather than from column batches
     /// compacted to it.
     private final boolean inPlace;
     /// The records after the filter still to drop, and still to return.
@@ -91,7 +94,8 @@ public final class BatchCursor implements Closeable {
     /// parent's, waits until that close has completed.
     private final CloseClaim closeClaim = new CloseClaim();
 
-    /// A cursor over the `cursors` of a started read, the first `payloadCount` of which the
+    /// A cursor over the batches a started read publishes into `exchange`, taken into `cursors`,
+    /// the first `payloadCount` of which the
     /// reader exposes.
     ///
     /// @param engine the read's selection, `null` for an unfiltered read
@@ -102,8 +106,9 @@ public final class BatchCursor implements Closeable {
     /// @param drop the records after the filter the cursor drops before the first it returns
     /// @param limit the records after the filter the cursor returns at most, `Long.MAX_VALUE` for
     ///        no limit
-    BatchCursor(ColumnCursor[] cursors, int payloadCount, SelectionEngine engine, Closeable read,
-                String referenceFileName, boolean inPlace, long drop, long limit) {
+    BatchCursor(BatchExchange exchange, ColumnCursor[] cursors, int payloadCount, SelectionEngine engine,
+                Closeable read, String referenceFileName, boolean inPlace, long drop, long limit) {
+        this.exchange = exchange;
         this.cursors = cursors;
         this.batch = new ColumnBatches(cursors);
         this.payloadCount = payloadCount;
@@ -187,26 +192,26 @@ public final class BatchCursor implements Closeable {
         ColumnBatchMatcher[] matchers = compiled == null ? null : compiled.columnMatchers();
         // the per-record matcher tests a group for null from its layer's validity
         BitSet groupNullTests = filter == null ? new BitSet() : ResolvedPredicate.groupNullTestColumns(filter);
-        List<BatchExchange> exchanges = new ArrayList<>(columnCount);
+        List<BatchHolders> holders = new ArrayList<>(columnCount);
         for (int c = 0; c < columnCount; c++) {
             boolean matched = matchers != null && c < matchers.length && matchers[c] != null;
             boolean layered = carriesLayers[c] || groupNullTests.get(decoded.toOriginalIndex(c));
             int[] layerThresholds = layered ? columnLayers[c].defThresholds() : null;
             boolean keepChunks = rows && !(heldFlat != null && c < heldFlat.length && heldFlat[c]);
-            exchanges.add(exchange(columns[c], nestedLayers.get(c) != null, matched, layerThresholds, keepChunks,
+            holders.add(holders(columns[c], nestedLayers.get(c) != null, matched, layerThresholds, keepChunks,
                     batchSize));
         }
         ReadEngine engine = read.start(nestedLayers, fixedListFastPathEnabled, batchSize,
-                budgetRows, exchanges, matchers);
+                budgetRows, holders, matchers);
         ColumnCursor[] cursors = new ColumnCursor[columnCount];
         for (int i = 0; i < cursors.length; i++) {
-            cursors[i] = ColumnCursor.of(engine.exchanges().get(i), nestedLayers.get(i) != null);
+            cursors[i] = ColumnCursor.of(holders.get(i), nestedLayers.get(i) != null);
         }
-        return new BatchCursor(cursors, projection.payloadColumnCount(), selection, engine,
+        return new BatchCursor(engine.exchange(), cursors, projection.payloadColumnCount(), selection, engine,
                 read.referenceFileName(), rows, drop, limit);
     }
 
-    /// The exchange the column batches of `column` are taken through. A flat batch carries a
+    /// The holders of the column batches of `column`. A flat batch carries a
     /// `matches` array where `matched`, and a binary one keeps its chunks for the next fill of its
     /// holder where `keepChunks`.
     ///
@@ -215,17 +220,17 @@ public final class BatchCursor implements Closeable {
     ///        keep; `null` for none
     /// @throws IllegalStateException if a matcher is compiled for a column decoded through levels,
     ///         whose batches carry no `matches` array
-    private static BatchExchange exchange(ColumnSchema column, boolean nested, boolean matched,
-                                          int[] layerThresholds, boolean keepChunks, int batchSize) {
+    private static BatchHolders holders(ColumnSchema column, boolean nested, boolean matched,
+                                        int[] layerThresholds, boolean keepChunks, int batchSize) {
         String name = column.name();
         if (nested) {
             if (matched) {
                 throw new IllegalStateException("Column '" + name
                         + "' is decoded through levels and cannot carry a batch matcher");
             }
-            return BatchExchange.nested(name);
+            return BatchHolders.nested(name);
         }
-        return BatchExchange.flat(name, batchSize, matched, layerThresholds, keepChunks);
+        return BatchHolders.flat(name, batchSize, matched, layerThresholds, keepChunks);
     }
 
     /// Closes the cursor after `failure` ended the build of its reader, adding a failure of the
@@ -262,12 +267,12 @@ public final class BatchCursor implements Closeable {
     /// Advances to the next batch, which ends the current one: a reader drops what it holds of it
     /// before the call.
     ///
-    /// A failed advance can leave the columns apart, so every later one raises its failure again; an
-    /// interrupt as an [IllegalStateException], since the thread is no longer interrupted.
+    /// Every advance after a failed one raises its failure again, so that no batch the failure left
+    /// out is skipped; an interrupt as an [IllegalStateException], since the thread is no longer interrupted.
     ///
     /// @return `false` once the input is exhausted, and always where the reader exposes no column
     /// @throws IllegalStateException if the cursor is closed, an earlier advance was interrupted, or
-    ///         the column cursors did not advance in lockstep
+    ///         the column batches of the batch differ in records
     public boolean advance() throws IOException {
         hasBatch = false;
         requireOpen();
@@ -303,13 +308,12 @@ public final class BatchCursor implements Closeable {
     }
 
     /// Advances the column cursors to their next column batches
-    /// ([ColumnCursor#advance(ColumnCursor\[\], int)]), then selects the records the batch returns:
+    /// ([ColumnCursor#advance(BatchExchange, ColumnCursor\[\])]), then selects the records the batch returns:
     /// those the filter matches, less those the cursor's drop and limit leave out ([#trim]). A
     /// cursor that does not serve its selection in place compacts the payload column batches to
     /// it, and one that does first hands the previous batch's column batches back to their
-    /// exchanges. A filter-only column is not advanced in a batch statistics proved; a nested
-    /// one keeps an earlier batch's column batch in a column read, any other holds none. Nothing reads it: the selection answers
-    /// the batch from the first column, a payload column. A batch that returns no record is
+    /// holders. A filter-only column holds no column batch in a batch statistics proved, which the
+    /// selection answers from the first column, a payload column. A batch that returns no record is
     /// passed over and the cursor advances again, so a batch the cursor holds always returns a
     /// record.
     ///
@@ -331,7 +335,7 @@ public final class BatchCursor implements Closeable {
                     cursor.recycle();
                 }
             }
-            int decodedCount = ColumnCursor.advance(cursors, payloadCount);
+            int decodedCount = ColumnCursor.advance(exchange, cursors);
             if (decodedCount < 0) {
                 return false;
             }

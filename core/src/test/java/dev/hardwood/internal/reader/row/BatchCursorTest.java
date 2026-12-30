@@ -16,9 +16,12 @@ import org.junit.jupiter.api.Timeout;
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
+import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
+import dev.hardwood.internal.reader.batch.StubRead;
 import dev.hardwood.internal.schema.ProjectedSchema;
 import dev.hardwood.jfr.AbstractJfrRecorderTest;
 import dev.hardwood.metadata.PhysicalType;
@@ -43,13 +46,14 @@ class BatchCursorTest extends AbstractJfrRecorderTest {
     @Test
     @Timeout(value = 60, unit = TimeUnit.SECONDS)
     void closeDuringAFilteredAdvanceReportsEveryReturnedBatch() throws Exception {
-        BatchExchange exchange = BatchExchange.flat("id", BATCH_SIZE);
+        StubRead read = new StubRead();
+        BatchExchange exchange = read.exchange();
         BatchCursor cursor = filteredCursor(exchange);
-        exchange.tryPublish(matchingBatch());
-        exchange.tryPublish(matchingBatch());
+        exchange.publish(new DecodedColumnBatch[]{ matchingBatch() });
+        exchange.publish(new DecodedColumnBatch[]{ matchingBatch() });
 
         assertThat(cursor.advance()).isTrue();
-        exchange.setRoomListener(() -> closeOnAnotherThread(cursor));
+        read.onRoom(() -> closeOnAnotherThread(cursor));
 
         assertThatThrownBy(cursor::advance)
                 .isInstanceOf(IllegalStateException.class)
@@ -73,8 +77,8 @@ class BatchCursorTest extends AbstractJfrRecorderTest {
         ResolvedPredicate filter = FilterPredicateResolver.resolve(FilterPredicate.gt("id", 0L), schema);
         SelectionEngine selection = SelectionEngine.create(schema, NestedLevelComputer.computeLayers(schema), decoded,
                 filter, SelectionEngine.compile(schema, decoded, filter), column -> false, BATCH_SIZE);
-        ColumnCursor[] cursors = { ColumnCursor.of(exchange, false) };
-        return new BatchCursor(cursors, 1, selection, exchange::stop, "a.parquet", true, 0, Long.MAX_VALUE);
+        ColumnCursor[] cursors = { ColumnCursor.of(BatchHolders.flat("id", BATCH_SIZE), false) };
+        return new BatchCursor(exchange, cursors, 1, selection, exchange::stop, "a.parquet", true, 0, Long.MAX_VALUE);
     }
 
     private static FlatColumnBatch matchingBatch() {

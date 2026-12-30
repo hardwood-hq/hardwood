@@ -11,7 +11,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import dev.hardwood.internal.DecodeBuffers;
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
@@ -57,11 +57,11 @@ final class NestedFill {
     private NestedFill() {
     }
 
-    /// Fills `cell` into a batch taken from `exchange`.
+    /// Fills `cell` into a batch taken from `holders`.
     ///
     /// @throws IllegalStateException if the cell's values draw on two dictionaries, or its bytes
     ///         would exceed 2 GB
-    static NestedColumnBatch fill(NestedCell cell, BatchExchange exchange, ColumnSchema column,
+    static NestedColumnBatch fill(NestedCell cell, BatchHolders holders, ColumnSchema column,
                             BatchValueForm form,
                             NestedLevelComputer.Layers layers,
                             BinaryBatchValues.ViewDemand viewDemand, DecodeBuffers buffers) {
@@ -134,7 +134,7 @@ final class NestedFill {
             requireAllSlots(dest, slots);
         }
 
-        NestedColumnBatch batch = (NestedColumnBatch) exchange.newBatch();
+        NestedColumnBatch batch = (NestedColumnBatch) holders.newBatch();
         batch.values = out;
         batch.recordCount = records;
         batch.fileName = cell.fileName();

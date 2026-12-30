@@ -18,7 +18,7 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.compression.DecompressorFactory;
 import dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher;
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.Dictionary;
@@ -44,7 +44,7 @@ import dev.hardwood.metadata.Encoding;
 import dev.hardwood.reader.ParquetReadException;
 
 /// Writes each column's pages into the cells of a read's batch plan: places them, decodes and fills
-/// them, and completes each cell into the column's batch it took from its exchange. Pages are placed
+/// them, and completes each cell into the column's batch it took from its holders. Pages are placed
 /// through Hardwood's [ColumnPlacer], in page order: a column's chunks unit after unit, a chunk's pages as they are known
 /// (planned, once their unit is batched, or found by a scan), each once it can be. A flat page can be placed at
 /// once; its job then decodes it and fills its segments, and its cell completes at its last fill
@@ -123,7 +123,7 @@ final class CellWriter {
     private final BatchPublisher publisher;
     private final ReadFailure readFailure;
     private final ColumnContext columns;
-    private final List<BatchExchange> exchanges;
+    private final List<BatchHolders> holders;
     private final boolean fixedListFastPathEnabled;
     private final DecompressorFactory decompressors;
     private final List<ColumnPlacer<? extends BatchCell<?>>> placers = new ArrayList<>();
@@ -140,14 +140,14 @@ final class CellWriter {
     private int endScanned;
 
     CellWriter(JobScheduler scheduler, BatchPublisher publisher, ReadFailure readFailure, ColumnContext columns,
-               List<BatchExchange> exchanges, boolean fixedListFastPathEnabled, int batchCapacity,
+               List<BatchHolders> holders, boolean fixedListFastPathEnabled, int batchCapacity,
                DecompressorFactory decompressors, ColumnBatchMatcher[] filters) {
         this.scheduler = scheduler;
         this.filters = filters;
         this.publisher = publisher;
         this.readFailure = readFailure;
         this.columns = columns;
-        this.exchanges = exchanges;
+        this.holders = holders;
         this.fixedListFastPathEnabled = fixedListFastPathEnabled;
         this.decompressors = decompressors;
         int n = columns.count();
@@ -337,7 +337,7 @@ final class CellWriter {
             List<FlatCell> completed = new ArrayList<>(1);
             for (FlatSegment segment : task.segments()) {
                 FlatCell cell = segment.cell();
-                FlatColumnBatch batch = cell.allocate(exchanges.get(column), columns.form(column));
+                FlatColumnBatch batch = cell.allocate(holders.get(column), columns.form(column));
                 if (binary) {
                     BinaryFill.fill(segment, runs, bytes, (BinaryBatchValues) batch.values, maxDefinitionLevel);
                 }
@@ -375,7 +375,7 @@ final class CellWriter {
 
     /// Completes the column's batch of a flat cell once its last fill and its seal are both done.
     private void complete(int column, FlatCell cell) {
-        FlatColumnBatch batch = cell.allocate(exchanges.get(column), columns.form(column));
+        FlatColumnBatch batch = cell.allocate(holders.get(column), columns.form(column));
         int records = cell.records();
         batch.recordCount = records;
         FlatFill.backfillValidity(cell);
@@ -401,7 +401,7 @@ final class CellWriter {
     private void fill(int column, NestedCell cell) {
         long sequence = publisher.of(column, cell).sequence();
         scheduler.add(new JobScheduler.Job<Void>(sequence, 0, JobScheduler.Kind.CPU, null, buffers -> {
-            cell.fill(exchanges.get(column), columns.schema(column), columns.form(column),
+            cell.fill(holders.get(column), columns.schema(column), columns.form(column),
                     columns.layers(column),
                     views[column], buffers, scratch.get(column));
             return null;

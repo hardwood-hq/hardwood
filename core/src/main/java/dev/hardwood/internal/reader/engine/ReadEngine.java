@@ -13,6 +13,7 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.Failures;
@@ -22,6 +23,7 @@ import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher;
 import dev.hardwood.internal.predicate.matcher.DictionaryBinaryBatchMatcher;
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
@@ -35,7 +37,7 @@ import dev.hardwood.schema.FileSchema;
 
 /// Runs one read of a [dev.hardwood.reader.ParquetFileReader], for its column reads and its row
 /// reads, started by its [PreparedRead] once the reader's columns exist: builds the read's parts, which plan, fetch and decode the row groups of its files and
-/// publish them into its columns' exchanges, hands the consumer's polls to them, and closes them.
+/// publish them into its exchange, hands the consumer's polls to them, and closes them.
 /// The parts each own their state:
 ///
 /// - [FooterReader] reads the footers of the files after the first and lists them in order.
@@ -50,13 +52,13 @@ import dev.hardwood.schema.FileSchema;
 /// - [CellWriter] writes each column's pages into the cells of the batch plan: places them in page
 ///   order, decodes and fills them, and completes the cells into batches.
 /// - [ColumnContext] gives every part each decoded column's schema, working set and failure context.
-/// - [BatchPublisher] publishes each column's batches in row order, and its end or the read's failure.
+/// - [BatchPublisher] publishes the read's batches in row order, and its end or its failure.
 /// - [JobScheduler] decides which job starts next, by one priority within three bounds.
 /// - [ReadDriver] runs the jobs and applies their results under the read's one lock.
 ///
 /// A failure, of a footer, a file's listing, a row group's planning or a page, is placed at its
 /// row in the read's one [ReadFailure], an item the parts report to; `reconcile()` settles it, and
-/// each column publishes every batch before it and then ends with it.
+/// the read publishes every batch before it and then ends with it.
 ///
 /// A read with a row limit lists row groups until the limit is covered and truncates the pages past
 /// it; once every column has placed its last row, the read plans nothing more.
@@ -81,8 +83,7 @@ public final class ReadEngine implements Closeable {
     /// each decoded column's schema, working set and failure context
     private final ColumnContext columns;
     private final ReadFailure readFailure = new ReadFailure();
-    /// each decoded column's exchange, in decoded order
-    private final List<BatchExchange> exchanges;
+    private final BatchExchange exchange;
     private final Runnable closeListener;
     /// the read's row the columns' held dictionaries were last dropped before; under the lock
     private long heldDictionariesDroppedBefore;
@@ -92,7 +93,7 @@ public final class ReadEngine implements Closeable {
     ReadEngine(PreparedRead read, List<NestedLevelComputer.Layers> layers,
                boolean fixedListFastPathEnabled, int batchSize,
                long budgetRows,
-               List<BatchExchange> exchanges, ColumnBatchMatcher[] filters, Runnable closeListener)
+               List<BatchHolders> holders, ColumnBatchMatcher[] filters, Runnable closeListener)
             throws IOException {
         this.closeListener = closeListener;
         HardwoodContextImpl context = read.context();
@@ -106,21 +107,21 @@ public final class ReadEngine implements Closeable {
         ColumnSchema[] schemas = new ColumnSchema[n];
         BatchValueForm[] forms = new BatchValueForm[n];
         boolean[] filterOnly = new boolean[n];
-        List<BatchExchange> started = new ArrayList<>(n);
+        List<BatchHolders> started = new ArrayList<>(n);
         for (int c = 0; c < n; c++) {
             schemas[c] = schema.getColumn(decoded.toOriginalIndex(c));
             forms[c] = BatchValueForm.ofRead(schemas[c]);
             filterOnly[c] = read.projection().isFilterOnly(c);
             String name = schemas[c].name();
-            started.add(exchanges != null ? exchanges.get(c) : layers.get(c) != null
-                    ? BatchExchange.nested(name) : BatchExchange.flat(name, batchSize));
+            started.add(holders != null ? holders.get(c) : layers.get(c) != null
+                    ? BatchHolders.nested(name) : BatchHolders.flat(name, batchSize));
         }
-        this.exchanges = List.copyOf(started);
         driver = new ReadDriver(context, readQueue, fetchAheadBytes(),
                 this::reconcile, t -> readFailure.failAt(0, t), this::abandon);
+        exchange = new BatchExchange(new Published(), driver.tasks(), readQueue);
         JobScheduler scheduler = driver.scheduler();
         RangeFetcher fetcher = new RangeFetcher(scheduler);
-        publisher = new BatchPublisher(fetcher, readFailure, started, batchSize, CAP_BUDGETS * budgetRows);
+        publisher = new BatchPublisher(fetcher, readFailure, exchange, n, batchSize, CAP_BUDGETS * budgetRows);
         columns = new ColumnContext(schemas, forms, layers, new WorkingSet(outcomeTables(filters, n)),
                 read.files().footersSupplied());
         cells = new CellWriter(scheduler, publisher, readFailure, columns, started, fixedListFastPathEnabled,
@@ -135,15 +136,6 @@ public final class ReadEngine implements Closeable {
                 read.pruning(), limit > 0 ? limit : Long.MAX_VALUE, filter != null, read.landing());
         footers = new FooterReader(read.files(), scheduler, planner, readFailure, read.compatibility(), filter,
                 read.pruning(), limit > 0, driver::submitOrAbandon);
-        for (int c = 0; c < n; c++) {
-            int column = c;
-            if (readQueue != null) {
-                started.get(c).setQueue(readQueue);
-            }
-            started.get(c).setRoomListener(() -> driver.submitOrAbandon(() -> publisher.publishable(column)));
-            String name = schemas[c].name();
-            started.get(c).setProgressCheck(waiting -> driver.checkProgress(name, waiting));
-        }
         try {
             driver.runLocked(() -> {
                 try {
@@ -172,16 +164,37 @@ public final class ReadEngine implements Closeable {
                 "a non-negative byte count");
     }
 
-    /// Fails every column's stream with `t` without allocating ([BatchExchange#abandon]).
+    /// Fails the read's stream with `t` without allocating ([BatchExchange#abandon]).
     private void abandon(Throwable t) {
-        for (int c = 0; c < exchanges.size(); c++) {
-            exchanges.get(c).abandon(t);
-        }
+        exchange.abandon(t);
     }
 
-    /// Each decoded column's exchange, in decoded order.
-    public List<BatchExchange> exchanges() {
-        return exchanges;
+    /// The exchange the consumer takes the read's batches from.
+    public BatchExchange exchange() {
+        return exchange;
+    }
+
+    /// What the exchange asks of the read as the consumer takes and waits for its batches.
+    private final class Published implements BatchExchange.Read {
+
+        @Override
+        public void roomMade() {
+            driver.submitOrAbandon(ReadDriver.POLL_AGAIN);
+        }
+
+        @Override
+        public void checkProgress(BooleanSupplier waiting) {
+            driver.checkProgress(this::awaited, waiting);
+        }
+
+        @Override
+        public String awaitedColumn() {
+            return driver.underLock(this::awaited);
+        }
+
+        private String awaited() {
+            return columns.schema(publisher.awaitedColumn()).name();
+        }
     }
 
     /// Ends or seals the columns' placement where the read has reached its end or a failure
@@ -212,7 +225,7 @@ public final class ReadEngine implements Closeable {
             return reconcile();
         }
         planner.report(publisher.firstUnpublished(batchedTo));
-        // a dictionary not charged yet lies in a batch some column has not published; that row
+        // a dictionary not charged yet lies in a batch not published yet; that row
         // moves once per batch, and the drop visits every column
         long firstUnpublishedReadRow = publisher.firstUnpublishedReadRow();
         if (firstUnpublishedReadRow > heldDictionariesDroppedBefore) {
@@ -233,7 +246,6 @@ public final class ReadEngine implements Closeable {
         cells.stopAt(failedAt, batchedTo >= failedAt);
         if (!driver.scheduler().pendingThrough(failedAt)) {
             readFailure.settle();
-            publisher.allPublishable();
         }
     }
 
@@ -248,7 +260,7 @@ public final class ReadEngine implements Closeable {
     /// Interrupts nothing. Idempotent.
     @Override
     public void close() {
-        driver.close(publisher::stop);
+        driver.close(exchange::stop);
         // under the lock, beside another read's load ending, which then starts nothing
         driver.runLocked(footers::close);
         closeListener.run();

@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.forked.ForkedJvm;
+import dev.hardwood.internal.reader.step.ReadTasks;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,27 +24,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 class BatchExchangeHeapTest {
 
     /// A consumer waiting for the next batch learns that the stream finished although the heap has
-    /// no room left for the end-of-stream sentinel.
+    /// no room left.
     @Test
     void releasesAWaitingConsumerWhenTheFinishFindsNoRoomOnTheHeap() throws Exception {
-        BatchExchange exchange = BatchExchange.flat("c", 8);
+        BatchExchange exchange = new StubRead().exchange();
 
         Outcome outcome = endWithTheHeapFull(exchange, exchange::finish);
 
-        assertThat(outcome.heapFull()).as("the heap had no room for the sentinel's queue node").isTrue();
+        assertThat(outcome.heapFull()).as("the heap had no room left").isTrue();
         assertThat(outcome.polled()).as("end of stream").isNull();
         assertThat(outcome.raised()).as("raised by the end").isNull();
     }
 
-    /// The read's close stops every exchange of the read, one after the other, so a stop that finds
-    /// no room on the heap raises nothing, and its consumer learns that the stream stopped.
+    /// The read's close stops its exchange, and a stop that finds no room on the heap raises
+    /// nothing, and its consumer learns that the stream stopped.
     @Test
     void releasesAWaitingConsumerWhenTheStopFindsNoRoomOnTheHeap() throws Exception {
-        BatchExchange exchange = BatchExchange.flat("c", 8);
+        BatchExchange exchange = new StubRead().exchange();
 
         Outcome outcome = endWithTheHeapFull(exchange, exchange::stop);
 
-        assertThat(outcome.heapFull()).as("the heap had no room for the sentinel's queue node").isTrue();
+        assertThat(outcome.heapFull()).as("the heap had no room left").isTrue();
         assertThat(outcome.polled()).as("end of stream").isNull();
         assertThat(outcome.raised()).as("raised by the stop").isNull();
         assertThat(exchange.isStopped()).isTrue();
@@ -79,6 +80,8 @@ class BatchExchangeHeapTest {
             catch (OutOfMemoryError e) {
                 heapFull = true;
             }
+            // past the bound of the consumer's wait, which waits again with the heap full
+            Thread.sleep(2 * ReadTasks.ABANDONED_CHECK_MILLIS);
             try {
                 end.run();
             }

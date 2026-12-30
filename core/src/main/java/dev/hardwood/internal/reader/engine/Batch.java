@@ -10,12 +10,13 @@ package dev.hardwood.internal.reader.engine;
 import java.util.ArrayList;
 import java.util.List;
 
+import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.pipeline.BatchCell;
 
 /// One batch of a read's batch plan, which may span row groups: per column, the cell its
 /// placement opened for it and whether the cell is complete. A batch spans every decoded column
 /// and holds no values: each column's cell builds the column's batch for it (a `FlatColumnBatch` or a
-/// `NestedColumnBatch`), which the column publishes to its consumer. Written under the read's lock.
+/// `NestedColumnBatch`), which the batch hands to the consumer once every column has completed it. Written under the read's lock.
 final class Batch {
 
     /// the sequence number of its first row, and the sequence number past its last row of the row
@@ -28,8 +29,7 @@ final class Batch {
     private final boolean[] complete;
     /// the columns not `complete`
     private int incomplete;
-    private int columnsLeft;
-    /// the ranges its pages were decoded from, held until every column has published it
+    /// the ranges its pages were decoded from, held until it is published
     private final List<RangeFetch> held = new ArrayList<>(0);
 
     Batch(long sequence, long readRow, int columns) {
@@ -39,7 +39,6 @@ final class Batch {
         this.cells = new BatchCell<?>[columns];
         this.complete = new boolean[columns];
         this.incomplete = columns;
-        this.columnsLeft = columns;
     }
 
     /// The sequence number of its first row.
@@ -90,21 +89,23 @@ final class Batch {
         }
     }
 
-    /// Whether `column` is not read in it: complete without a cell.
-    boolean skips(int column) {
-        return complete[column] && cells[column] == null;
-    }
-
-    /// It holds `ranges` until every column has published it.
+    /// It holds `ranges` until it is published.
     void hold(List<RangeFetch> ranges) {
         held.addAll(ranges);
     }
 
-    /// `column` is done with it; returns whether it was the last column, after which the ranges it
-    /// holds are returned.
-    boolean passed(int column) {
-        cells[column] = null;
-        return --columnsLeft == 0;
+    /// The column batch of each column, `null` for one not read in it, letting go of the cells that
+    /// filled them; once every column has completed it.
+    DecodedColumnBatch[] take() {
+        DecodedColumnBatch[] batches = new DecodedColumnBatch[cells.length];
+        for (int c = 0; c < cells.length; c++) {
+            BatchCell<?> cell = cells[c];
+            if (cell != null) {
+                batches[c] = cell.columnBatch();
+                cell.release();
+            }
+        }
+        return batches;
     }
 
     /// The ranges it holds.

@@ -17,8 +17,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.CountingInputFile;
-import dev.hardwood.internal.reader.batch.BatchExchange;
-import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
@@ -54,17 +53,17 @@ class ReadRetentionTest {
             ProjectedSchema decoded = ProjectedSchema.create(first.schema(), ColumnProjection.all());
             PreparedRead prepared = ReadEngines.prepare(cache, context, first.schema(), first.rowGroups(),
                     ReadProjection.of(decoded), null, true, 0, 0);
-            List<BatchExchange> exchanges = new ArrayList<>();
+            List<BatchHolders> holders = new ArrayList<>();
             List<NestedLevelComputer.Layers> flat = new ArrayList<>();
             for (int column = 0; column < COLUMNS; column++) {
-                exchanges.add(BatchExchange.flat(first.schema().getColumn(column).name(), BATCH_SIZE));
+                holders.add(BatchHolders.flat(first.schema().getColumn(column).name(), BATCH_SIZE));
                 flat.add(null);
             }
             try (ReadEngine engine = prepared.start(flat, false, BATCH_SIZE,
-                    BATCH_SIZE, exchanges, null)) {
+                    BATCH_SIZE, holders, null)) {
                 int read = 0;
-                while (takeBatch(exchanges)) {
-                    // One batch per file: every column has published the batch of file `read`, so it
+                while (takeBatch(engine)) {
+                    // One batch per file: the read has published the batch of file `read`, so it
                     // has passed every file before it. The read drops a file's footer under the lock
                     // it publishes in, after the publish, so the check waits for the read to be idle
                     engine.awaitQuiescent();
@@ -80,17 +79,7 @@ class ReadRetentionTest {
     }
 
     /// Takes the next batch of every column; `false` once the read has ended.
-    private static boolean takeBatch(List<BatchExchange> exchanges) throws Exception {
-        boolean taken = false;
-        for (BatchExchange exchange : exchanges) {
-            FlatColumnBatch batch = (FlatColumnBatch) exchange.poll();
-            if (batch == null || batch.recordCount == 0) {
-                exchange.checkError();
-            }
-            else {
-                taken = true;
-            }
-        }
-        return taken;
+    private static boolean takeBatch(ReadEngine engine) throws Exception {
+        return engine.exchange().poll() != null;
     }
 }

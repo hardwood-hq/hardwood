@@ -9,41 +9,25 @@ package dev.hardwood.internal.reader.batch;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.util.concurrent.BlockingDeque;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingDeque;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
 
 import dev.hardwood.internal.Failures;
 import dev.hardwood.internal.reader.step.ReadQueue;
 import dev.hardwood.internal.reader.step.ReadTasks;
 import dev.hardwood.jfr.BatchWaitEvent;
 
-/// Exchange buffer between a decoded column's jobs and the consumer. The column publishes without
-/// waiting ([#tryPublish]); a batch that finds no room waits in the column until the consumer's
-/// next take ([#setRoomListener]).
+/// The hand-off of a read's batches to its consumer, and how the read ended. A batch is handed off
+/// whole, as the column batch of every decoded column in decoded order, once every column has
+/// completed it; a column the batch publishes none of, a filter-only one of a batch statistics
+/// proved, has `null` in its place.
 ///
-/// Row reads and column reads take their batches through the same exchange; they differ only in
-/// what the consumer hands back ([#recycle]). A row reader returns every flat batch as it moves
-/// past it; a column reader returns only the flat batches whose arrays it handed to nobody. A cell
-/// takes the holder returned last when there is one, and a new one from the factory otherwise
-/// ([#newBatch]). A flat cell refills a returned holder's arrays where they are large enough; a
-/// nested cell allocates its arrays for every batch ([dev.hardwood.internal.reader.pipeline.NestedFill]),
-/// so nested holders are not returned at all.
-///
-/// Back-pressure comes from a limit on the batches the ready queue holds, two, read from the queue's
-/// own size: a hand-off updates no other state that the column and the consumer share.
-///
-/// The free queue keeps every holder returned and hands out the one returned last, so that what a
-/// read holds never exceeds what it once had in flight. A burst of short batches leaves many small
-/// holders in it; only the holders in steady use are refilled, and grown where a later batch needs
-/// more room, while the others keep the size they had.
-public class BatchExchange {
+/// The read publishes without waiting ([#publish]) while the exchange has room ([#hasRoom]): it
+/// holds at most two batches. The consumer's take tells the read that there is room again
+/// ([Read#roomMade]).
+public final class BatchExchange {
 
-    /// Where the stream stands. Its column ends it, finished or failed, and a finished stream can
+    /// Where the stream stands. The read ends it, finished or failed, and a finished stream can
     /// still fail; the read's close stops an open one ([#stop]); a read that cannot report its
     /// failure abandons it from any state ([#abandon]).
     private enum State {
@@ -59,207 +43,72 @@ public class BatchExchange {
         ABANDONED
     }
 
-    /// The batches the ready queue holds.
+    /// What the exchange asks of the read that publishes into it, on the consumer's thread.
+    public interface Read {
+
+        /// The consumer took a batch: the read publishes the one that found no room, if any.
+        void roomMade();
+
+        /// Fails the read where it can no longer publish the batch the consumer waits for, by
+        /// abandoning the stream ([#abandon]). Asked whenever the consumer finds no batch and no job
+        /// of the read queued or in flight.
+        ///
+        /// @param waiting whether the consumer still waits, asked where the read publishes
+        void checkProgress(BooleanSupplier waiting);
+
+        /// The name of the column the next batch waits for, for messages and events: the first
+        /// whose column batch is not complete.
+        String awaitedColumn();
+    }
+
+    /// The batches the exchange holds.
     private static final int READY_BATCHES = 2;
 
-    /// Offered to the ready queue by every end of the stream ([#offerEnd]), so that a poll already
-    /// waiting on the queue learns of the end at once rather than after its bounded wait. A batch of
-    /// no column, which never leaves the exchange: every take tells it apart by identity and hands
-    /// out the end in its place.
-    private static final DecodedColumnBatch END_OF_STREAM = new FlatColumnBatch();
-
-    private final BlockingQueue<DecodedColumnBatch> readyQueue = new LinkedBlockingQueue<>();
-    /// The holders the consumer returned, the last returned first; `null` for nested batches,
-    /// which are not returned.
-    private final BlockingDeque<DecodedColumnBatch> freeQueue;
-    private final Supplier<? extends DecodedColumnBatch> batchFactory;
-    private final String columnName;
-
+    private final ArrayBlockingQueue<DecodedColumnBatch[]> ready = new ArrayBlockingQueue<>(READY_BATCHES);
+    private final Read read;
+    /// The read's jobs in flight, on whose signal the consumer waits.
+    private final ReadTasks tasks;
+    /// The read's queue on a context without a pool, which [#poll()] runs; `null` where the
+    /// context's pool runs the read.
+    private final ReadQueue queue;
     /// moved by the transitions below, each synchronized on the exchange; read without a lock
     private volatile State state = State.OPEN;
     /// the failure [State#FAILED] or [State#ABANDONED] raises, written before the state: the first
     /// failure signalled, or the one the read was abandoned with, which replaces it
     private volatile Throwable cause;
-    /// Run on the consumer's thread after it takes a batch, for a column whose [#tryPublish]
-    /// found no room; `null` for none.
-    private volatile Runnable roomListener;
-    /// The read's queue on a context without a pool, which [#poll()] runs; `null` where the
-    /// context's pool runs the read.
-    private ReadQueue queue;
-    /// Asked by a poll that waits without a batch whether the read can still progress
-    /// ([#setProgressCheck]); a no-op until the read sets it.
-    private ProgressCheck progressCheck = waiting -> {
-    };
     /// Whether the consumer still waits: no batch is ready and the stream is open.
-    private final BooleanSupplier waiting = this::waiting;
+    private final BooleanSupplier waiting = () -> ready.isEmpty() && state == State.OPEN;
 
-    /// Asks the read whether it can still progress, and fails it where it cannot.
-    @FunctionalInterface
-    public interface ProgressCheck {
-
-        /// Fails the read where it can no longer publish the batch the consumer waits for, by
-        /// abandoning its streams ([#abandon]).
-        ///
-        /// @param waiting whether the consumer still waits on the column, asked where the column
-        ///        publishes
-        void check(BooleanSupplier waiting);
-    }
-
-    private BatchExchange(String columnName, BlockingDeque<DecodedColumnBatch> freeQueue,
-                          Supplier<? extends DecodedColumnBatch> batchFactory) {
-        this.columnName = columnName;
-        this.freeQueue = freeQueue;
-        this.batchFactory = batchFactory;
-    }
-
-    /// Creates an exchange whose batches are never returned: every batch comes from
-    /// `batchFactory`.
-    ///
-    /// @param columnName column name for error messages
-    /// @param batchFactory creates a fresh batch on each call
-    /// @return an exchange that takes back no batch
-    public static BatchExchange unpooled(String columnName, Supplier<? extends DecodedColumnBatch> batchFactory) {
-        return new BatchExchange(columnName, null, batchFactory);
-    }
-
-    /// Creates an exchange for flat batches, as a column read takes them.
-    ///
-    /// @param columnName column name for error messages
-    /// @param batchCapacity the most rows a batch holds
-    /// @return an exchange of [FlatColumnBatch]es
-    public static BatchExchange flat(String columnName, int batchCapacity) {
-        return flat(columnName, batchCapacity, false, null, false);
-    }
-
-    /// Creates an exchange for flat batches, as [#flat(String, int)] does, whose batches carry a
-    /// [FlatColumnBatch#matches] array for the column's filter fragment when `matches` is set, and
-    /// the column's definition levels and its layers' validity derived from them where
-    /// `layerThresholds` are given.
-    ///
-    /// @param columnName column name for error messages
-    /// @param batchCapacity the most rows a batch holds
-    /// @param matches whether each batch carries a [FlatColumnBatch#matches] array of `batchCapacity` bits
-    /// @param layerThresholds the [FlatColumnBatch#layerThresholds] each batch derives its layers'
-    ///        validity at, `null` for none
-    /// @param keepChunks whether a binary batch keeps the full chunks of its fill for its next
-    ///        one ([FlatColumnBatch#keepsChunks]), as a row read's do
-    /// @return an exchange of [FlatColumnBatch]es
-    public static BatchExchange flat(String columnName, int batchCapacity, boolean matches,
-                                     int[] layerThresholds, boolean keepChunks) {
-        if (batchCapacity <= 0) {
-            throw new IllegalArgumentException("Batch capacity must be positive: " + batchCapacity);
-        }
-        int matchWords = (batchCapacity + 63) >>> 6;
-        boolean definitionLevels = layerThresholds != null;
-        Supplier<FlatColumnBatch> factory = matches || definitionLevels || keepChunks ? () -> {
-            FlatColumnBatch batch = new FlatColumnBatch();
-            if (matches) {
-                batch.matches = new long[matchWords];
-            }
-            // the fill allocates the levels, as it does the values
-            batch.keepsDefinitionLevels = definitionLevels;
-            batch.layerThresholds = layerThresholds;
-            batch.keepsChunks = keepChunks;
-            return batch;
-        } : FlatColumnBatch::new;
-        return new BatchExchange(columnName, new LinkedBlockingDeque<>(), factory);
-    }
-
-    /// Creates an exchange for nested batches, which takes none back.
-    ///
-    /// @param columnName column name for error messages
-    /// @return an exchange of [NestedColumnBatch]es
-    public static BatchExchange nested(String columnName) {
-        return unpooled(columnName, NestedColumnBatch::new);
-    }
-
-    // ==================== Column Side ====================
-
-    /// Queues the batch without waiting, if the ready queue holds fewer than [#READY_BATCHES]. For
-    /// one publisher at a time: the consumer only ever takes batches out, so the room this checks is
-    /// still there when it queues.
-    ///
-    /// @return whether the batch was queued; if not, the [#setRoomListener] listener runs once
-    ///         the consumer has taken a batch
-    public boolean tryPublish(DecodedColumnBatch batch) {
-        if (readyQueue.size() >= READY_BATCHES) {
-            return false;
-        }
-        readyQueue.offer(batch);
-        signalQueue();
-        return true;
-    }
-
-    /// A batch for the column to fill and publish ([#tryPublish]): the holder returned last when one
-    /// is free, a new one otherwise. Its arrays are the returned holder's, or none.
-    public DecodedColumnBatch newBatch() {
-        DecodedColumnBatch free = freeQueue != null ? freeQueue.pollFirst() : null;
-        return free != null ? free : batchFactory.get();
-    }
-
-    /// Sets what runs on the consumer's thread each time it takes a batch: for a column whose
-    /// [#tryPublish] found no room, and which publishes there instead of waiting.
-    public void setRoomListener(Runnable listener) {
-        this.roomListener = listener;
-    }
-
-    private boolean waiting() {
-        return readyQueue.isEmpty() && state == State.OPEN;
-    }
-
-    /// Sets what a poll asks whenever it has waited without a batch: on a pool after each bounded
-    /// wait, on a context of zero threads each time no job of the read is queued or in flight.
-    /// Called before the read starts.
-    public void setProgressCheck(ProgressCheck check) {
-        this.progressCheck = check;
-    }
-
-    /// Makes [#poll()] run the read's queue whenever it finds no batch, rather than wait for one,
-    /// and the column's publishes signal the queue. Called before the read starts.
-    public void setQueue(ReadQueue queue) {
+    /// @param tasks the jobs of `read`, which signal the waiting consumer
+    /// @param queue the read's queue on a context of zero threads, `null` on one with a pool
+    public BatchExchange(Read read, ReadTasks tasks, ReadQueue queue) {
+        this.read = read;
+        this.tasks = tasks;
         this.queue = queue;
     }
 
-    /// Wakes the threads parked on the read's queue, after the ready queue changed.
-    private void signalQueue() {
-        if (queue != null) {
-            queue.tasks().signal();
-        }
+    // ==================== Read Side ====================
+
+    /// Whether the exchange takes a batch. For one publisher at a time: the consumer only ever takes
+    /// batches out, so the room is still there when it publishes.
+    public boolean hasRoom() {
+        return ready.remainingCapacity() > 0;
     }
 
-    /// Runs the room listener after the consumer has taken a batch. The sentinel and
-    /// an empty poll are passed through.
-    private DecodedColumnBatch taken(DecodedColumnBatch batch) {
-        if (batch == null || batch == END_OF_STREAM) {
-            return batch;
+    /// Hands `batch` to the consumer, without waiting.
+    ///
+    /// @throws IllegalStateException if the exchange has no room ([#hasRoom])
+    public void publish(DecodedColumnBatch[] batch) {
+        if (!ready.offer(batch)) {
+            throw new IllegalStateException("A batch is published to an exchange without room");
         }
-        Runnable listener = roomListener;
-        if (listener != null) {
-            listener.run();
-        }
-        return batch;
+        tasks.signal();
     }
 
-    /// Marks the stream ended, and hands a waiting consumer the sentinel that says so
-    /// ([#offerEnd]).
+    /// Ends an open stream: every batch is published.
     public void finish() {
         toFinished();
-        offerEnd();
-        signalQueue();
-    }
-
-    /// Offers the end-of-stream sentinel, once the state says the stream has ended, to wake a
-    /// consumer waiting in [#poll()] at once. Best effort, and never thrown out of: a consumer that
-    /// no sentinel reaches reads the end from the state after its bounded wait. The ready queue is
-    /// unbounded, its limit being the batches [#tryPublish] admits, so the offer has room, but it
-    /// allocates, and fails where the heap has none.
-    private void offerEnd() {
-        try {
-            readyQueue.offer(END_OF_STREAM);
-        }
-        catch (Throwable ignored) {
-            // the state ends the stream; the sentinel only wakes a waiting poll sooner
-        }
+        tasks.signal();
     }
 
     /// Whether the stream has ended: finished, stopped, failed or abandoned.
@@ -267,12 +116,11 @@ public class BatchExchange {
         return state != State.OPEN;
     }
 
-    /// Ends an open stream as the read closes, handing a waiting consumer the sentinel as
-    /// [#finish()] does; the consumer tells the two ends apart by [#isStopped()].
+    /// Ends an open stream as the read closes; the consumer tells it from a finished one by
+    /// [#isStopped()].
     public void stop() {
         toStopped();
-        offerEnd();
-        signalQueue();
+        tasks.signal();
     }
 
     /// Whether the read's close ended the stream before every batch was published.
@@ -283,11 +131,11 @@ public class BatchExchange {
     /// Fails the stream with `t` where the read cannot report it through [#signalError], as when
     /// reporting it threw with the heap exhausted: a transition of the stream's state, which
     /// allocates nothing, raised by [#poll()] and [#checkError()] ahead of every batch, in place of
-    /// a failure signalled before. The wake-up of a waiting poll is best effort ([#offerEnd]); a
+    /// a failure signalled before. The wake-up of a waiting poll is best effort ([ReadTasks#signal]); a
     /// waiting poll looks at the state at least every [ReadTasks#ABANDONED_CHECK_MILLIS].
     public void abandon(Throwable t) {
         toAbandoned(t);
-        offerEnd();
+        tasks.signal();
     }
 
     /// Ends the stream with a failure. Goes through [#finish()] so that a waiting consumer is
@@ -348,167 +196,90 @@ public class BatchExchange {
     /// interrupt status restored: the read is not at its end, and the consumer must not report
     /// that it is.
     public InterruptedIOException interrupted(InterruptedException e) {
+        // before the read is asked, whose answer may throw where the heap is exhausted
         Thread.currentThread().interrupt();
         InterruptedIOException interrupted = new InterruptedIOException(
-                "Interrupted while waiting for the next batch of column '" + columnName + "'");
+                "Interrupted while waiting for the next batch of column '" + read.awaitedColumn() + "'");
         interrupted.initCause(e);
         return interrupted;
     }
 
-    /// Polls for the next batch. Returns the batch if available, or `null` if
-    /// the pipeline has finished and the queue is drained.
+    /// Takes the next batch, waiting for it; `null` once the read has ended and every batch is
+    /// taken. A failed read raises its failure after the batches before it, an abandoned one ahead
+    /// of every batch.
     ///
-    /// This method handles the ordering between `readyQueue` and the stream's state
-    /// correctly: a non-blocking poll is attempted first, and if the queue is
-    /// empty the method falls through to bounded waits. The state
-    /// is only checked **after** a poll returns null, guaranteeing that any
-    /// batch published before `finish()` is visible.
-    ///
-    /// The end of the stream arrives twice over, and the ordering above is why that is safe. It
-    /// arrives as [#END_OF_STREAM] through the queue, which releases a poll already waiting at
-    /// once, and it arrives as the state, which a poll reads after every poll of the queue that
-    /// comes back empty, a bounded wait's included. Both are behind every batch: the sentinel by
-    /// queue order, the state because it is only read once a poll has come back empty. The state
-    /// alone ends the stream: a sentinel whose offer found no room on the heap is never queued.
-    public DecodedColumnBatch poll() throws InterruptedException, IOException {
-        // The event spans the stall: from the first wait on an empty queue of an open stream to
-        // every exit from it.
-        BatchWaitEvent event = null;
-        try {
-            while (true) {
-                throwIfAbandoned();
-                DecodedColumnBatch batch = taken(event == null ? readyQueue.poll()
-                        : readyQueue.poll(ReadTasks.ABANDONED_CHECK_MILLIS, TimeUnit.MILLISECONDS));
-                if (batch == END_OF_STREAM) {
-                    checkError();
-                    return null;
-                }
-                if (batch != null) {
-                    return batch;
-                }
-                // read on every pass, so that a consumer whose sentinel was never queued, its
-                // offer having found no room on the heap, still learns of the end
-                if (state != State.OPEN) {
-                    return afterEnd();
-                }
-                if (event != null) {
-                    progressCheck.check(waiting);
-                }
-                else if (queue != null) {
-                    return drive();
-                }
-                else {
-                    event = new BatchWaitEvent();
-                    event.begin();
-                }
-            }
-        }
-        finally {
-            if (event != null) {
-                event.column = columnName;
-                event.commit();
-            }
-        }
-    }
-
-    /// Runs the read's queue on the consumer's thread until a batch is published or the stream
-    /// ends, parking while nothing is queued; [BatchWaitEvent] spans the parks, which wait for
-    /// reads in flight. An interrupt ends the wait before the next item runs, as it ends a pooled
-    /// read's wait: an item may read a file, whose channel an interrupted thread would close.
-    /// While no job of the read is queued or in flight, only another read can wake it: the poll
-    /// asks the read's [ProgressCheck] each time, which fails the read where nothing can, and
-    /// otherwise parks for at most the bounded wait before it asks again.
-    private DecodedColumnBatch drive() throws InterruptedException, IOException {
+    /// The state is read before the queue, so that a stream seen ended with the queue empty has no
+    /// batch left: every batch is published before the end. A consumer that finds neither runs the
+    /// read's queue on a context without a pool, and otherwise parks until the read signals; the
+    /// count of signals is read first, so that no signal is lost between the look and the park. An
+    /// interrupt ends the wait before the next item runs: an item may read a file, whose channel an
+    /// interrupted thread would close.
+    public DecodedColumnBatch[] poll() throws InterruptedException, IOException {
         while (true) {
-            throwIfAbandoned();
-            long seen = queue.tasks().signals();
-            DecodedColumnBatch batch = taken(readyQueue.poll());
-            if (batch == END_OF_STREAM) {
+            long seen = tasks.signals();
+            State at = state;
+            if (at == State.ABANDONED) {
+                throw raised(cause);
+            }
+            DecodedColumnBatch[] batch = ready.poll();
+            if (batch != null) {
+                read.roomMade();
+                return batch;
+            }
+            if (at != State.OPEN) {
                 checkError();
                 return null;
             }
-            if (batch != null) {
-                return batch;
-            }
-            if (state != State.OPEN) {
-                return afterEnd();
-            }
             if (Thread.interrupted()) {
                 throw new InterruptedException();
             }
-            if (queue.runOne()) {
-                continue;
+            if (queue == null || !queue.runOne()) {
+                await(seen);
             }
-            boolean idle = queue.tasks().idle();
-            if (idle) {
-                progressCheck.check(waiting);
-                if (!waiting.getAsBoolean()) {
-                    continue;
-                }
-            }
-            BatchWaitEvent event = new BatchWaitEvent();
-            event.begin();
-            // one event for the whole stall: a park that returns after its bound parks again, unless
-            // the read is idle, whose progress is checked again after each bound
+        }
+    }
+
+    /// Waits until the read signals after `seen`, or ends. While no job of the read is queued or in
+    /// flight, only another read can wake it: its progress is checked before each park, which fails it
+    /// where nothing can.
+    ///
+    /// One event and one registration span the whole stall. While a job of the read is in flight, a
+    /// park that returns after its bound parks again without allocating, so that a consumer already
+    /// waiting as the heap is exhausted waits on for the end or the failure of its read.
+    private void await(long seen) {
+        if (!canProgress()) {
+            return;
+        }
+        BatchWaitEvent event = new BatchWaitEvent();
+        if (event.isEnabled()) {
+            event.column = read.awaitedColumn();
+        }
+        event.begin();
+        tasks.enter();
+        try {
             do {
-                queue.tasks().park(seen);
+                tasks.parkEntered(seen);
             }
-            while (!idle && queue.tasks().signals() == seen && state != State.ABANDONED
-                    && !Thread.currentThread().isInterrupted());
-            event.column = columnName;
-            event.commit();
-            if (Thread.interrupted()) {
-                throw new InterruptedException();
-            }
+            while (tasks.signals() == seen && state == State.OPEN && !Thread.currentThread().isInterrupted()
+                    && canProgress());
         }
-    }
-
-    /// What a poll takes once the stream has ended: a batch still queued, or, where none is, the
-    /// end, or the failure of a stream abandoned meanwhile.
-    private DecodedColumnBatch afterEnd() throws IOException {
-        DecodedColumnBatch batch = drop(taken(readyQueue.poll()));
-        if (batch == null) {
-            throwIfAbandoned();
+        finally {
+            tasks.leave();
         }
-        return batch;
+        event.commit();
     }
 
-    /// The sentinel read as nothing, so that a queue holding only it reads as an empty one.
-    private static DecodedColumnBatch drop(DecodedColumnBatch element) {
-        return element == END_OF_STREAM ? null : element;
-    }
-
-    /// The name of the column this exchange publishes, as its messages give it.
-    public String columnName() {
-        return columnName;
-    }
-
-    /// Returns a consumed batch to the free pool so a later cell can reuse it: the next cell takes
-    /// it first. Not valid on an exchange of nested batches. The caller must no longer read the
-    /// batch, nor have handed out any of its arrays. A binary batch that keeps no chunks for its next
-    /// fill ([FlatColumnBatch#keepsChunks]) lets go of its chunks and its dictionary here rather than
-    /// when a later cell takes it, which may be never; one that keeps them holds them for that cell.
-    public void recycle(DecodedColumnBatch batch) {
-        if (freeQueue == null) {
-            throw new IllegalStateException(
-                    "recycle() is not valid for column '" + columnName + "'");
+    /// Whether the consumer has something to wait for: a job of the read queued or in flight, or, where
+    /// there is none, a read whose check finds that it can progress.
+    private boolean canProgress() {
+        if (!tasks.idle()) {
+            return true;
         }
-        FlatColumnBatch flat = (FlatColumnBatch) batch;
-        if (!flat.keepsChunks && flat.values instanceof BinaryBatchValues binary) {
-            binary.prepareForFill();
-        }
-        freeQueue.offerFirst(batch);
+        read.checkProgress(waiting);
+        return waiting.getAsBoolean();
     }
 
-    /// Raises the failure the read was abandoned with, if it was.
-    private void throwIfAbandoned() throws IOException {
-        if (state == State.ABANDONED) {
-            throw raised(cause);
-        }
-    }
-
-    /// Checks if the pipeline encountered an error and throws if so.
-    /// Call this after detecting a finished/null batch to surface pipeline errors.
+    /// Raises the failure the read ended with, if it failed.
     public void checkError() throws IOException {
         State s = state;
         if (s == State.FAILED || s == State.ABANDONED) {
@@ -523,7 +294,7 @@ public class BatchExchange {
     /// `Error` is neither the file's fault nor something a caller retries. Relabelling any of them
     /// would undo that one frame below the reader, and an `OutOfMemoryError` reported as a
     /// `RuntimeException` is catchable by handlers that must never see it.
-    private RuntimeException raised(Throwable t) throws IOException {
+    private static RuntimeException raised(Throwable t) throws IOException {
         if (t instanceof IOException io) {
             throw io;
         }
@@ -533,6 +304,6 @@ public class BatchExchange {
         if (t instanceof Error e) {
             throw e;
         }
-        return new IllegalStateException("The read of column '" + columnName + "' failed", t);
+        return new IllegalStateException("The read failed", t);
     }
 }

@@ -33,8 +33,8 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void stalledConsumerEmitsBatchWaitEventForItsColumn() throws Exception {
-        BatchExchange exchange = BatchExchange.unpooled("price", FlatColumnBatch::new);
-        AtomicReference<DecodedColumnBatch> polled = new AtomicReference<>();
+        BatchExchange exchange = new StubRead().exchange();
+        AtomicReference<DecodedColumnBatch[]> polled = new AtomicReference<>();
         Thread consumer = Thread.ofPlatform().start(() -> {
             try {
                 polled.set(exchange.poll());
@@ -44,15 +44,15 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
             }
         });
 
-        // Published only once the consumer waits in the empty ready queue; nothing else takes the
-        // queue's lock before the publish, so a waiting consumer is one inside poll()'s wait
+        // Published only once the consumer waits; nothing else makes it wait before the
+        // publish, so a waiting consumer is one inside poll()'s wait
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (consumer.getState() != Thread.State.TIMED_WAITING) {
             assertThat(System.nanoTime() - deadline).as("the consumer waits for a batch").isNegative();
             Thread.sleep(1);
         }
-        FlatColumnBatch published = new FlatColumnBatch();
-        exchange.tryPublish(published);
+        DecodedColumnBatch[] published = { new FlatColumnBatch() };
+        exchange.publish(published);
         consumer.join();
         assertThat(polled.get()).isSameAs(published);
         awaitEvents();
@@ -69,9 +69,9 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void consumerServedWithoutWaitingEmitsNoEvent() throws Exception {
-        BatchExchange exchange = BatchExchange.unpooled("price", FlatColumnBatch::new);
-        FlatColumnBatch published = new FlatColumnBatch();
-        exchange.tryPublish(published);
+        BatchExchange exchange = new StubRead().exchange();
+        DecodedColumnBatch[] published = { new FlatColumnBatch() };
+        exchange.publish(published);
 
         assertThat(exchange.poll()).isSameAs(published);
         awaitEvents();
@@ -83,7 +83,7 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
 
     @Test
     void drainedFinishedExchangeEmitsNoEvent() throws Exception {
-        BatchExchange exchange = BatchExchange.unpooled("price", FlatColumnBatch::new);
+        BatchExchange exchange = new StubRead().exchange();
         exchange.finish();
 
         assertThat(exchange.poll()).isNull();

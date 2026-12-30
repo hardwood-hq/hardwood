@@ -27,15 +27,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// A read that runs to completion learns of the end of every column's stream.
 ///
 /// This is the read-path counterpart of [ReaderCloseMidReadTest]. That one covers teardown: a
-/// fetch stopped for room in its column's queue ends only if the close queues it a step. This
+/// read stopped for room in its exchange ends only if its close stops it. This
 /// covers the read itself: the *consumer* waiting inside
-/// [dev.hardwood.internal.reader.batch.BatchExchange#poll()] cannot see the end-of-stream flag, and
-/// learns of the end only from the sentinel the column's end hands its queue. Teardown strands a
+/// [dev.hardwood.internal.reader.batch.BatchExchange#poll()] learns of the end from the stream's
+/// state once the end wakes it. Teardown strands a
 /// producer whose consumer has stopped consuming; this strands a consumer whose producer has
 /// stopped producing, which is the ordinary path rather than the abandoned one.
 ///
-/// The consumer's wait is untimed, so an end that never reaches it leaves the last `nextBatch()`
-/// waiting forever, which the `@Timeout` catches.
+/// An end that never reaches the consumer leaves the last `nextBatch()` waiting forever, which the
+/// `@Timeout` catches.
 ///
 /// Each column is opened through its own [ParquetFileReader#columnReader(String)] and drained
 /// before the next is opened, so each column's consumer reaches the exchange on its own: a

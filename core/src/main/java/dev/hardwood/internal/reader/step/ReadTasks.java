@@ -18,15 +18,14 @@ import java.util.function.BooleanSupplier;
 /// The work of one read that its close waits for, and the wait of every thread using the read.
 ///
 /// It counts the read's jobs that are submitted and not finished ([#started()], [#ended()]). The read's close waits until
-/// none is left, and a poll on a context of zero threads that finds none asks the read whether it
-/// can still progress ([dev.hardwood.internal.reader.batch.BatchExchange#poll()]), which fails a
-/// read nothing could wake any more. A task's end that ends its column, such as a step the closed
-/// context refuses, therefore comes after the column's failure or end is published: a poll that
+/// none is left, and a poll that finds none asks the read whether it can still progress ([dev.hardwood.internal.reader.batch.BatchExchange#poll()]), which fails a
+/// read nothing could wake any more. A task's end that ends the read, such as a step the closed
+/// context refuses, therefore comes after the read's failure or end is published: a poll that
 /// found the read idle first would find it stalled.
 ///
 /// A thread that waits for the read parks until the read signals ([#signal()]): its last task
-/// ended, and, on a context of zero threads, an item was queued on or ended on the read's queue,
-/// or one of its columns published, finished or failed. A thread reads the count of signals
+/// ended, it published a batch, finished or failed, or, on a context of zero threads, an item was
+/// queued on or ended on its queue. A thread reads the count of signals
 /// before it looks, and parks only while the count is unchanged, so no signal is lost between its
 /// look and its park. Any number of threads may wait at once.
 public final class ReadTasks {
@@ -62,13 +61,20 @@ public final class ReadTasks {
         return signals.get();
     }
 
-    /// Wakes every thread parked on the read.
+    /// Wakes every thread parked on the read. Best effort, and never thrown out of, as it runs where
+    /// a read is abandoned with the heap exhausted: listing the parked threads allocates, and a thread
+    /// it does not reach finds the count of signals moved after its bounded wait.
     public void signal() {
         signals.incrementAndGet();
-        if (!parked.isEmpty()) {
-            for (Thread thread : parked) {
-                LockSupport.unpark(thread);
+        try {
+            if (!parked.isEmpty()) {
+                for (Thread thread : parked) {
+                    LockSupport.unpark(thread);
+                }
             }
+        }
+        catch (Throwable ignored) {
+            // the count of signals says what happened; the unpark only wakes a thread sooner
         }
     }
 
@@ -76,16 +82,31 @@ public final class ReadTasks {
     /// an interrupt or after [#ABANDONED_CHECK_MILLIS], and may return for no reason, so the caller
     /// looks again.
     public void park(long seen) {
-        Thread current = Thread.currentThread();
-        parked.add(current);
+        enter();
         try {
-            if (signals.get() == seen) {
-                LockSupport.parkNanos(this, TimeUnit.MILLISECONDS.toNanos(ABANDONED_CHECK_MILLIS));
-            }
+            parkEntered(seen);
         }
         finally {
-            parked.remove(current);
+            leave();
         }
+    }
+
+    /// Registers the calling thread for the wake-ups of [#signal()] until it [leaves][#leave()].
+    public void enter() {
+        parked.add(Thread.currentThread());
+    }
+
+    /// Parks the calling thread, which has [entered][#enter()], as [#park] does. Allocates nothing, so
+    /// that a thread already waiting as the heap is exhausted goes on waiting.
+    public void parkEntered(long seen) {
+        if (signals.get() == seen) {
+            LockSupport.parkNanos(this, TimeUnit.MILLISECONDS.toNanos(ABANDONED_CHECK_MILLIS));
+        }
+    }
+
+    /// Ends the registration of the calling thread.
+    public void leave() {
+        parked.remove(Thread.currentThread());
     }
 
     /// Waits until `done` holds, running `queue`, the read's queue on a context of zero threads,

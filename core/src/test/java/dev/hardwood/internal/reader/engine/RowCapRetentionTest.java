@@ -22,7 +22,7 @@ import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.CountingInputFile;
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
@@ -63,18 +63,18 @@ class RowCapRetentionTest {
         System.setProperty(CoalescingPolicy.MAX_SPAN_BYTES_PROPERTY, "16384");
         System.setProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY, "32768");
         CountingInputFile file = new CountingInputFile(ByteBuffer.wrap(file()));
-        BatchExchange exchange = BatchExchange.flat("v", BATCH_SIZE);
+        BatchHolders holders = BatchHolders.flat("v", BATCH_SIZE);
         List<NestedLevelComputer.Layers> layers = new ArrayList<>();
         layers.add(null);
         try (HardwoodContextImpl context = HardwoodContextImpl.create(2);
              ReadEngine engine = ReadEngines.prepared(List.of(file), context, ColumnProjection.all(),
-                     FilterPredicate.gtEq("v", 0L), 10).start(layers, false, BATCH_SIZE, BATCH_SIZE, List.of(exchange), null)) {
+                     FilterPredicate.gtEq("v", 0L), 10).start(layers, false, BATCH_SIZE, BATCH_SIZE, List.of(holders), null)) {
             long rows = 0;
             Object batch;
-            while ((batch = exchange.poll()) != null && ((FlatColumnBatch) batch).recordCount > 0) {
+            while ((batch = ReadEngines.nextColumnBatch(engine)) != null && ((FlatColumnBatch) batch).recordCount > 0) {
                 rows += ((FlatColumnBatch) batch).recordCount;
             }
-            exchange.checkError();
+            engine.exchange().checkError();
 
             assertThat(rows).isEqualTo(10);
             engine.awaitQuiescent();

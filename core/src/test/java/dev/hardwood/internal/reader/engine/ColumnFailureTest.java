@@ -28,9 +28,8 @@ import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
-import dev.hardwood.internal.reader.batch.BatchExchange;
-import dev.hardwood.internal.reader.batch.FlatColumnBatch;
-import dev.hardwood.internal.reader.batch.NestedColumnBatch;
+import dev.hardwood.internal.reader.batch.BatchHolders;
+import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.plan.ReadEngines;
@@ -246,7 +245,7 @@ class ColumnFailureTest {
         corruptPageHeader(file, 1, 5);
         try (Read read = Read.start(InputFile.of(withIndexes(file, true, false)), threads, FilterPredicate.lt("a", 50L), 0)) {
             AtomicLong taken = new AtomicLong();
-            drainInLockstep(read.exchanges(), taken);
+            drain(read.engine(), taken);
             assertThat(taken).hasValue(50);
         }
     }
@@ -300,7 +299,7 @@ class ColumnFailureTest {
             throws Exception {
         try (Read read = Read.start(file, threads, filter, maxRows)) {
             AtomicLong taken = new AtomicLong();
-            Throwable failure = catchThrowable(() -> drainInLockstep(read.exchanges(), taken));
+            Throwable failure = catchThrowable(() -> drain(read.engine(), taken));
             assertThat(failure).hasMessage(message);
             assertThat(taken).hasValue(rows);
             return failure;
@@ -308,7 +307,7 @@ class ColumnFailureTest {
     }
 
     /// A read of both columns of a file, through the context it creates and closes.
-    private record Read(HardwoodContextImpl context, ReadEngine engine, List<BatchExchange> exchanges)
+    private record Read(HardwoodContextImpl context, ReadEngine engine)
             implements AutoCloseable {
 
         /// Starts a read of every column of `file`, a column that repeats decoded through levels,
@@ -324,19 +323,19 @@ class ColumnFailureTest {
             }, filter, maxRows);
             FileSchema schema = fileSchema.get();
             NestedLevelComputer.Layers[] allLayers = NestedLevelComputer.computeLayers(schema);
-            List<BatchExchange> exchanges = new ArrayList<>();
+            List<BatchHolders> holders = new ArrayList<>();
             List<NestedLevelComputer.Layers> layers = new ArrayList<>();
             for (int column = 0; column < schema.getColumnCount(); column++) {
                 String name = schema.getColumn(column).name();
                 boolean repeated = schema.getColumn(column).maxRepetitionLevel() > 0;
-                exchanges.add(repeated
-                        ? BatchExchange.nested(name)
-                        : BatchExchange.flat(name, BATCH_SIZE));
+                holders.add(repeated
+                        ? BatchHolders.nested(name)
+                        : BatchHolders.flat(name, BATCH_SIZE));
                 layers.add(repeated ? allLayers[column] : null);
             }
             ReadEngine engine = prepared.start(layers, false, BATCH_SIZE,
-                    BATCH_SIZE, exchanges, null);
-            return new Read(context, engine, exchanges);
+                    BATCH_SIZE, holders, null);
+            return new Read(context, engine);
         }
 
         @Override
@@ -347,22 +346,12 @@ class ColumnFailureTest {
         }
     }
 
-    /// Takes the batches of `exchanges` in lockstep, a batch of every column in column order at a
-    /// time, as a column read does; adds the rows of each step to `rows`, and raises the first
-    /// failure it meets.
-    private static void drainInLockstep(List<BatchExchange> exchanges, AtomicLong rows) throws Exception {
-        while (true) {
-            int records = 0;
-            for (BatchExchange exchange : exchanges) {
-                Object batch = exchange.poll();
-                records = batch instanceof NestedColumnBatch nested ? nested.recordCount
-                        : batch == null ? 0 : ((FlatColumnBatch) batch).recordCount;
-                if (records == 0) {
-                    exchange.checkError();
-                    return;
-                }
-            }
-            rows.addAndGet(records);
+    /// Takes the batches of `engine`, as a column read does; adds the rows of each to `rows`, and
+    /// raises the failure it meets.
+    private static void drain(ReadEngine engine, AtomicLong rows) throws Exception {
+        for (DecodedColumnBatch[] batch = engine.exchange().poll(); batch != null; batch = engine.exchange().poll()) {
+            assertThat(batch).extracting(column -> column.recordCount).containsOnly(batch[0].recordCount);
+            rows.addAndGet(batch[0].recordCount);
         }
     }
 

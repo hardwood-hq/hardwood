@@ -8,7 +8,7 @@
 package dev.hardwood.internal.reader.batch;
 
 /// A decoded column's batch: the column's values for one batch of the read's batch plan, as its
-/// cell fills it and its [BatchExchange] publishes it to the consumer. A column without levels
+/// cell fills it and the read's [BatchExchange] hands it to the consumer. A column without levels
 /// fills a [FlatColumnBatch], one decoded through levels a [NestedColumnBatch].
 ///
 /// The two are subclasses of this class and not of each other, so that each stays a leaf type

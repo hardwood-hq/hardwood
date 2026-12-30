@@ -377,7 +377,7 @@ final class PageTracker {
             Dictionary dictionary = tracked.dictionary() == null ? null : tracked.dictionary().output().value();
             return cells.decode(tracked.column(), tracked.task(), page, dictionary, buffers);
         }, completed -> {
-            // its ranges are held by the batch of its last row until every column has published it,
+            // its ranges are held by the batch of its last row until it is published,
             // as R holds the bytes fetched ahead of the consumer
             publisher.hold(tracked.column(), tracked.task().segments().getLast().cell(), tracked.ranges());
             for (FlatCell cell : completed) {

@@ -22,7 +22,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
-import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.plan.ReadEngines;
@@ -46,13 +46,12 @@ class SpeculativeErrorTest {
     void anErrorReadAheadFailsTheReadAtOnce(int threads) throws Exception {
         LastRowGroupErrorFile file = new LastRowGroupErrorFile(InputFile.of(FILE));
         try (HardwoodContextImpl context = HardwoodContextImpl.create(threads)) {
-            BatchExchange exchange = BatchExchange.flat("__row__", 10);
-            ReadEngine engine = start(ReadEngines.prepared(List.of(file), context, ROW, null, 0), exchange);
+            ReadEngine engine = start(ReadEngines.prepared(List.of(file), context, ROW, null, 0));
             engine.awaitQuiescent();
             assertThat(file.failed.getCount()).as("the last row group's request failed").isZero();
 
             // fewer than the 150 rows before the last row group
-            assertThat(rowsUntilThrown(exchange, file.error)).isLessThan(150);
+            assertThat(rowsUntilThrown(engine, file.error)).isLessThan(150);
             engine.close();
         }
     }
@@ -63,43 +62,42 @@ class SpeculativeErrorTest {
     void anErrorOfAFooterReadAheadFailsTheReadAtOnce(int threads) throws Exception {
         FooterErrorFile third = new FooterErrorFile(InputFile.of(FILE));
         try (HardwoodContextImpl context = HardwoodContextImpl.create(threads)) {
-            BatchExchange exchange = BatchExchange.flat("__row__", 10);
             ReadEngine engine = start(ReadEngines.prepared(
-                    List.of(InputFile.of(FILE), InputFile.of(FILE), third), context, ROW, null, 0), exchange);
+                    List.of(InputFile.of(FILE), InputFile.of(FILE), third), context, ROW, null, 0));
             engine.awaitQuiescent();
             assertThat(third.failed.getCount()).as("the third file's footer read failed").isZero();
 
             // fewer than the 400 rows of the files before the third
-            assertThat(rowsUntilThrown(exchange, third.error)).isLessThan(400);
+            assertThat(rowsUntilThrown(engine, third.error)).isLessThan(400);
             engine.close();
         }
     }
 
-    /// Starts `read` of the row number into `exchange`, in batches of 10 rows, a read-ahead of one
+    /// Starts `read` of the row number, in batches of 10 rows, a read-ahead of one
     /// row.
-    private static ReadEngine start(PreparedRead read, BatchExchange exchange)
+    private static ReadEngine start(PreparedRead read)
             throws IOException {
         List<NestedLevelComputer.Layers> flat = new ArrayList<>();
         flat.add(null);
         return read.start(flat, false, 10, 1,
-                List.of(exchange), null);
+                List.of(BatchHolders.flat("__row__", 10)), null);
     }
 
-    /// The rows taken from `exchange` before it throws `error`.
-    private static long rowsUntilThrown(BatchExchange exchange, Error error) {
+    /// The rows taken from `engine` before it throws `error`.
+    private static long rowsUntilThrown(ReadEngine engine, Error error) {
         long[] rows = new long[1];
         assertThatThrownBy(() -> {
             while (true) {
-                rows[0] += takeBatch(exchange);
+                rows[0] += takeBatch(engine);
             }
         }).isSameAs(error);
         return rows[0];
     }
 
-    private static int takeBatch(BatchExchange exchange) throws Exception {
-        FlatColumnBatch batch = (FlatColumnBatch) exchange.poll();
+    private static int takeBatch(ReadEngine engine) throws Exception {
+        FlatColumnBatch batch = (FlatColumnBatch) ReadEngines.nextColumnBatch(engine);
         if (batch == null) {
-            exchange.checkError();
+            engine.exchange().checkError();
             return 0;
         }
         return batch.recordCount;
