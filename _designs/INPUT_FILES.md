@@ -27,7 +27,7 @@ Related documents:
 
 The mapped and range-backed backends throw `IllegalStateException` for a `readRange` or `length` call before `open()`. They do so after `close()` too, until the file is opened again. Every built-in backend throws `IndexOutOfBoundsException` for a range outside `[0, length())`, through the shared check `ReadRanges.checkBounds`, with the message `[name] readRange(offset, length) out of bounds (n bytes)`. An I/O failure is an `IOException`; an implementation that reports a failed read as `UncheckedIOException` is still treated as a transport failure, not as a corrupt file (see [EXCEPTION_MODEL.md](EXCEPTION_MODEL.md)).
 
-A returned buffer belongs to the caller that asked for it, and the read pipeline treats it as immutable. The contract does not require it to be read-only: a mapped slice is, an in-memory slice inherits the mutability of the user's buffer, and a range-cache slice is a writable view of the cache.
+A returned buffer belongs to the caller that asked for it, and the read pipeline treats it as immutable. The contract does not require it to be read-only, but every slice a built-in backend takes of a mapping, of the range cache or of the tail an open over HTTP fetched is. Only an in-memory slice inherits the mutability of the user's buffer.
 
 Nothing in core keys state on an `InputFile` across readers: the parsed-footer cache lives inside one reader, and a footer that outlives a reader lives in the caller's `MetadataSource` ([FILE_METADATA.md](FILE_METADATA.md#supplied-footers)).
 

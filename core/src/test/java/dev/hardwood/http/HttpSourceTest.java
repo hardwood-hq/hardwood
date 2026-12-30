@@ -407,6 +407,15 @@ class HttpSourceTest {
     }
 
     @Test
+    void tailKeptByTheFileCannotBeWritten() throws IOException {
+        try (InputFile inputFile = source.inputFile(originBase + "/small.parquet")) {
+            inputFile.open();
+
+            assertThat(inputFile.readRange(inputFile.length() - 4, 4).isReadOnly()).isTrue();
+        }
+    }
+
+    @Test
     void openFailsOnMissingFile() {
         InputFile inputFile = source.inputFile(originBase + "/missing.parquet?token=abc");
 

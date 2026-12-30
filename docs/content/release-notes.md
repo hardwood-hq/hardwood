@@ -33,6 +33,8 @@ Highlights of this release:
 - A local `InputFile` throws `IllegalStateException` when it is used after `close()` without being opened again, where one of up to 2 GB still served reads, and opening it again reads the file's current content ([#1939](https://github.com/hardwood-hq/hardwood/issues/1939))
 - A shredded Variant decimal stored as `FIXED_LEN_BYTE_ARRAY` has the type `DECIMAL16` whatever its precision, where one of up to 18 digits had `DECIMAL4` or `DECIMAL8` ([#2276](https://github.com/hardwood-hq/hardwood/issues/2276))
 - Reading a shredded Variant whose `typed_value` is a `DECIMAL` of more than 38 digits, which Variant does not allow, fails when the reader is built ([#2276](https://github.com/hardwood-hq/hardwood/issues/2276))
+- Buffers that `InputFile.readRange` returns for S3 objects and files read over HTTP can be read-only; writing to one throws `ReadOnlyBufferException` ([#2308](https://github.com/hardwood-hq/hardwood/issues/2308))
+- `S3InputFile.length()` throws `IllegalStateException` after `close()` with `RangeBacking.SPARSE_TEMPFILE`, as `readRange` does ([#2308](https://github.com/hardwood-hq/hardwood/issues/2308))
 
 **Bug fixes:**
 
@@ -55,6 +57,7 @@ Highlights of this release:
 - A filtered read of a file without a page index no longer returns nulls in place of a column's values where the statistics in a page header contradict those of the row group ([#2314](https://github.com/hardwood-hq/hardwood/issues/2314))
 - A failure inside a column chunk is no longer reported as, or along with, a chunk that holds too few rows, and a corrupt page past the last row a filter keeps no longer fails the read of a file without a page index ([#2290](https://github.com/hardwood-hq/hardwood/issues/2290))
 - A filtered or skipping read fails with a `ParquetReadException` instead of an internal error where a column chunk holds none of the rows it should ([#2316](https://github.com/hardwood-hq/hardwood/issues/2316))
+- With `RangeBacking.SPARSE_TEMPFILE`, an S3 file that fails to open no longer leaves a file descriptor open, and writing to a buffer `readRange` returned no longer changes what later reads return ([#2308](https://github.com/hardwood-hq/hardwood/issues/2308))
 
 ## 1.1
 

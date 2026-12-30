@@ -10,11 +10,18 @@ package dev.hardwood.internal.io;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+
+import dev.hardwood.InputFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -147,6 +154,75 @@ class RangeBackedInputFileTest {
         assertThat(countCacheFiles(tempDir))
                 .as("temp file should be deleted on close")
                 .isEqualTo(beforeOpen);
+    }
+
+    /// A delegate of a negative length fails the open once the temp file is open, as a file system
+    /// that cannot map the file does. Each retry would open another.
+    @Test
+    @EnabledOnOs(value = OS.LINUX, disabledReason = "lists the open files in /proc")
+    void failedOpenLeavesNoFileOpen(@TempDir Path tempDir) throws IOException {
+        InputFile unmappable = new CountingInputFile(ByteBuffer.allocate(0)) {
+            @Override
+            public long length() {
+                return -1;
+            }
+        };
+        try (RangeBackedInputFile cached = new RangeBackedInputFile(unmappable, tempDir)) {
+            for (int attempt = 0; attempt < 3; attempt++) {
+                assertThatThrownBy(cached::open).isInstanceOf(IllegalArgumentException.class);
+            }
+
+            assertThat(openFilesIn(tempDir)).isEmpty();
+            assertThat(countCacheFiles(tempDir)).isZero();
+        }
+    }
+
+    @Test
+    void fileHasNoLengthAfterFailedOpenAndAfterClose(@TempDir Path tempDir) throws IOException {
+        Path cacheDir = tempDir.resolve("cache");
+        RangeBackedInputFile cached = new RangeBackedInputFile(
+                new CountingInputFile(ByteBuffer.wrap(makeData(100))), cacheDir);
+
+        assertThatThrownBy(cached::open).isInstanceOf(NoSuchFileException.class);
+        assertThatThrownBy(cached::length)
+                .isExactlyInstanceOf(IllegalStateException.class)
+                .hasMessage("File not opened: " + cached.name());
+
+        Files.createDirectory(cacheDir);
+        cached.open();
+        assertThat(cached.length()).isEqualTo(100);
+        cached.close();
+        assertThatThrownBy(cached::length)
+                .isExactlyInstanceOf(IllegalStateException.class)
+                .hasMessage("File not opened: " + cached.name());
+    }
+
+    @Test
+    void cachedBytesCannotBeWritten(@TempDir Path tempDir) throws IOException {
+        try (RangeBackedInputFile cached = new RangeBackedInputFile(
+                new CountingInputFile(ByteBuffer.wrap(makeData(100))), tempDir)) {
+            cached.open();
+
+            assertThat(cached.readRange(0, 10).isReadOnly()).isTrue();
+        }
+    }
+
+    private static List<Path> openFilesIn(Path dir) throws IOException {
+        List<Path> open = new ArrayList<>();
+        try (Stream<Path> descriptors = Files.list(Path.of("/proc/self/fd"))) {
+            for (Path descriptor : descriptors.toList()) {
+                try {
+                    Path file = Files.readSymbolicLink(descriptor);
+                    if (file.startsWith(dir)) {
+                        open.add(file);
+                    }
+                }
+                catch (NoSuchFileException e) {
+                    // Closed since it was listed, as the descriptor of the listing itself is
+                }
+            }
+        }
+        return open;
     }
 
     private static long countCacheFiles(Path dir) throws IOException {
