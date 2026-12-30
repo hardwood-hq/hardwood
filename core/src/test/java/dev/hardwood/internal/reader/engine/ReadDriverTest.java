@@ -389,15 +389,21 @@ class ReadDriverTest {
         assertThat(applied).containsExactly("failed: reset");
     }
 
+    /// Every job a closed context refuses ends with its failure, however many a wide file has
+    /// ready: each refusal makes room for the next job, on the same stack.
     @Test
-    void jobAClosedContextRefusesEndsWithItsFailure() {
+    void jobsAClosedContextRefusesEndWithTheirFailure() {
+        int jobs = 20_000;
         JobScheduler s = driver.scheduler();
         context.close();
 
-        driver.submit(() -> s.add(job("decode", 10, 0, JobScheduler.Kind.DECODE, null, () -> {
-        })));
+        driver.submit(() -> {
+            for (int i = 0; i < jobs; i++) {
+                s.add(job("decode", 10, 0, JobScheduler.Kind.DECODE, null, NOTHING));
+            }
+        });
 
-        assertThat(applied).containsExactly(
+        assertThat(applied).hasSize(jobs).containsOnly(
                 "decode failed: The HardwoodContext was closed while a reader using it was reading");
         driver.awaitIdle();
     }
