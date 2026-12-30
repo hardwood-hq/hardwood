@@ -3225,7 +3225,7 @@ print("  - 2 rows in one string column; the data page header carries an 1100-byt
 # Variant logical type — unshredded
 # ============================================================================
 #
-# PyArrow 24.0.0 lacks a public `pa.variant()` writer, but the Variant column
+# PyArrow 26.0.1 lacks a public `pa.variant()` writer, but the Variant column
 # is just a group of two binary fields `{metadata, value}` — we write that
 # structure with PyArrow, then post-process the footer to stamp the
 # VARIANT(specification_version=1) annotation on the outer group. Same
@@ -5314,7 +5314,7 @@ print("Generated map_typed_keys_test.parquet (#463): Map<int64,*> + Map<binary,*
 #    are covered separately by their dedicated fixtures
 #    (logical_types_test / typed_accessors_issue_445 /
 #    variant_in_repeated_test); inlining them here trips
-#    `pa.table(..., schema=struct_with_extension_type)` on PyArrow 24.
+#    `pa.table(..., schema=struct_with_extension_type)` on PyArrow 26.
 wide_struct_schema = pa.schema([
     ('id', pa.int32(), False),
     ('fields', pa.struct([

@@ -38,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   repetition-level histogram
 /// - `score` — `DOUBLE` `(1.5, NaN, 3.0, null)`
 ///
-/// PyArrow 24.0.0 writes no `nan_count` (`Statistics` field 9) or `nan_counts`
+/// PyArrow 26.0.1 writes no `nan_count` (`Statistics` field 9) or `nan_counts`
 /// (`ColumnIndex` field 8) for any column, including `score`. No available writer emits
 /// them, so those two fields are asserted absent here and covered positively by the
 /// reader unit tests.
