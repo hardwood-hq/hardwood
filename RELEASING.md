@@ -71,7 +71,8 @@ Versioned documentation is published after the release from a branch of its own,
    git commit -am "[docs] <VERSION> documentation"
    git push -u origin v<VERSION>-docs
    ```
-3. Run the **Publish versioned documentation** workflow with **ref** `v<VERSION>-docs`, **version** `<VERSION>`, and **update-latest** unchecked for a release of an older line.
+3. Update the versions under **Bundled components** in `docs/content/reference/cli.md` on `v<VERSION>-docs` and, for the latest release only, on `main`. `THIRD-PARTY.txt` in each release archive names the libraries, and `strings bin/hardwood | grep -E 'GraalVM CE|VM.Java.Version='` prints the GraalVM and JDK versions of the binary; check the archives of all platforms, as they can differ.
+4. Run the **Publish versioned documentation** workflow with **ref** `v<VERSION>-docs`, **version** `<VERSION>`, and **update-latest** unchecked for a release of an older line.
 
 To update the published documentation later, cherry-pick the change from `main` onto `v<VERSION>-docs`, push the branch and run the workflow again.
 
