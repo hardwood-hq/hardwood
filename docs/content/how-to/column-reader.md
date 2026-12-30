@@ -128,7 +128,7 @@ The batch size counts records. A record of a repeated column holds many values, 
 
 ### Retaining and Handing Off Batch Arrays
 
-Each batch has arrays of its own. You can keep a returned array after advancing and process it later, including on another thread:
+By default, each batch has arrays of its own. You can keep a returned array after advancing and process it later, including on another thread:
 
 ```java
 while (columns.nextBatch()) {
@@ -141,6 +141,26 @@ while (columns.nextBatch()) {
 ```
 
 Only the loop thread calls `nextBatch()`. Treat the arrays as read-only: some hold dictionary entries that [batches share](../reference/column-reader.md#batches).
+
+### Reusing Batch Arrays
+
+If you finish processing each batch before advancing, call `reuseArrays()` on either column builder.
+Read or copy arrays, validity, dictionary ids and binary views before `nextBatch()` or `close()`.
+You can keep the `BinaryDictionary` across batches because its entries never change.
+For the asynchronous hand-off above, keep the default.
+
+```java
+try (ColumnReader column = file.buildColumnReader("trip_distance").reuseArrays().build()) {
+    while (column.nextBatch()) {
+        double[] distances = column.getDoubles();
+        process(column.getRecordCount(), distances);
+    }
+}
+```
+
+Columns without a repeated layer can reuse arrays, including leaves of optional structs.
+Columns with a repeated layer still allocate their values per batch.
+A filtered batch may also allocate a compacted copy.
 
 ### Dictionary-Encoded Columns
 

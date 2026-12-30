@@ -54,7 +54,12 @@ import dev.hardwood.schema.ColumnSchema;
 /// distinguishes empty from null at REPEATED layers (validity carries the
 /// null bit).
 ///
-/// **Array ownership.** Every array and [Validity] handed back by an
+/// **Array ownership.** With `reuseArrays()` on either column builder, consume or copy arrays,
+/// validity, dictionary ids and binary views before advancing or closing. The reader may
+/// overwrite their storage on advance. You may keep the [BinaryDictionary] across batches
+/// because its entries never change.
+///
+/// By default every array and [Validity] handed back by an
 /// accessor ([#getInts()], [#getLongs()], [#getLayerOffsets(int)],
 /// [#getLeafValidity()], and the rest) belongs to the current batch and is
 /// freshly allocated by the call that produced it — [#nextBatch()], or

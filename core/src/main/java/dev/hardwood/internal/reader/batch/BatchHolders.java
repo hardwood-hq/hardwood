@@ -15,8 +15,8 @@ import java.util.function.Supplier;
 /// ([#newBatch]), and where the consumer returns one it is done with ([#recycle]).
 ///
 /// Row reads and column reads differ only in what the consumer hands back. A row reader returns
-/// every flat batch as it moves past it; a column reader returns only the flat batches whose
-/// arrays it handed to nobody. A flat cell refills a returned holder's arrays where they are large
+/// every flat batch as it moves past it; a column reader returns unseen flat batches and, with
+/// array reuse, whole flat batches on advance. A flat cell refills a returned holder's arrays where they are large
 /// enough; a nested cell allocates its arrays for every batch
 /// ([dev.hardwood.internal.reader.pipeline.NestedFill]), so nested holders are not returned at all.
 ///
@@ -113,8 +113,8 @@ public final class BatchHolders {
     }
 
     /// Returns a consumed batch to the free pool so a later cell can reuse it: the next cell takes
-    /// it first. Not valid on the holders of nested batches. The caller must no longer read the
-    /// batch, nor have handed out any of its arrays. A binary batch that keeps no chunks for its next
+    /// it first. Not valid on the holders of nested batches. Neither the caller nor its consumers
+    /// may still depend on the batch or its arrays. A binary batch that keeps no chunks for its next
     /// fill ([FlatColumnBatch#keepsChunks]) lets go of its chunks and its dictionary here rather than
     /// when a later cell takes it, which may be never; one that keeps them holds them for that cell.
     public void recycle(DecodedColumnBatch batch) {

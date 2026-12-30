@@ -48,10 +48,10 @@ import dev.hardwood.schema.FileSchema;
 /// publishes, or, under a filter, the matching rows its offset covers.
 ///
 /// What a batch returns is its selection ([ColumnBatches]). A cursor for the column readers
-/// compacts every payload column batch to the selection; the readers keep the column batches.
-/// A cursor for a row reader leaves the column batches as the read published them, for the
-/// reader to serve the selection from, and hands the flat ones back to their holders at the
-/// next batch.
+/// compacts every payload column batch to the selection; by default the readers keep the column
+/// batches, and with array reuse they return uncompacted flat ones before advancing. A cursor for a
+/// row reader leaves the column batches as the read published them, for the reader to serve the
+/// selection from, and hands the flat ones back to their holders at the next batch.
 ///
 /// One party advances a cursor: a row reader, a [dev.hardwood.reader.ColumnReaders] group, or
 /// the single [dev.hardwood.reader.ColumnReader] that is its only view. It takes up each batch
@@ -69,10 +69,8 @@ public final class BatchCursor implements Closeable {
     /// The name of the file the current batch, or else the last one, was read from; the read's
     /// first file before the first batch. What a caller's mistake names.
     private String fileName;
-    /// Whether the reader serves each batch's selection from the column batches as published,
-    /// which go back to their holders at the next batch, rather than from column batches
-    /// compacted to it.
-    private final boolean inPlace;
+    /// How the reader consumes and returns batches.
+    private final Reader reader;
     /// The records after the filter still to drop, and still to return.
     private long dropLeft;
     private long limitLeft;
@@ -101,13 +99,12 @@ public final class BatchCursor implements Closeable {
     /// @param engine the read's selection, `null` for an unfiltered read
     /// @param read the read the cursors' columns run on, which the cursor's close closes
     /// @param referenceFileName the name of the read's first file
-    /// @param inPlace whether the reader serves each batch's selection from the column batches
-    ///        as published, as a row read does, rather than from column batches compacted to it
+    /// @param reader how the reader consumes and returns batches
     /// @param drop the records after the filter the cursor drops before the first it returns
     /// @param limit the records after the filter the cursor returns at most, `Long.MAX_VALUE` for
     ///        no limit
     BatchCursor(BatchExchange exchange, ColumnCursor[] cursors, int payloadCount, SelectionEngine engine,
-                Closeable read, String referenceFileName, boolean inPlace, long drop, long limit) {
+                Closeable read, String referenceFileName, Reader reader, long drop, long limit) {
         this.exchange = exchange;
         this.cursors = cursors;
         this.batch = new ColumnBatches(cursors);
@@ -115,19 +112,21 @@ public final class BatchCursor implements Closeable {
         this.engine = engine;
         this.read = read;
         this.fileName = referenceFileName;
-        this.inPlace = inPlace;
+        this.reader = reader;
         this.dropLeft = drop;
         this.limitLeft = limit;
     }
 
     /// The reader a cursor is opened for, which decides how it takes the cursor's batches. A
     /// column read hands its caller column batches it keeps, so it compacts a batch's column batches
-    /// to its selection and hands back only those no caller sees. A row read reads each batch in
-    /// place and hands its flat column batches back as it moves past them. Both hold a
+    /// to its selection and hands back only those no caller sees. With reuse enabled it also returns
+    /// uncompacted flat batches on advance and still compacts the selection. A row read reads each
+    /// batch in place and hands its flat column batches back as it moves past them. Both hold a
     /// `FLOAT16` column's values widened to floats
     /// ([dev.hardwood.internal.reader.batch.BatchValueForm]).
     public enum Reader {
         COLUMNS,
+        REUSING_COLUMNS,
         ROWS
     }
 
@@ -208,7 +207,7 @@ public final class BatchCursor implements Closeable {
             cursors[i] = ColumnCursor.of(holders.get(i), nestedLayers.get(i) != null);
         }
         return new BatchCursor(engine.exchange(), cursors, projection.payloadColumnCount(), selection, engine,
-                read.referenceFileName(), rows, drop, limit);
+                read.referenceFileName(), reader, drop, limit);
     }
 
     /// The holders of the column batches of `column`. A flat batch carries a
@@ -309,13 +308,12 @@ public final class BatchCursor implements Closeable {
 
     /// Advances the column cursors to their next column batches
     /// ([ColumnCursor#advance(BatchExchange, ColumnCursor\[\])]), then selects the records the batch returns:
-    /// those the filter matches, less those the cursor's drop and limit leave out ([#trim]). A
-    /// cursor that does not serve its selection in place compacts the payload column batches to
-    /// it, and one that does first hands the previous batch's column batches back to their
-    /// holders. A filter-only column holds no column batch in a batch statistics proved, which the
-    /// selection answers from the first column, a payload column. A batch that returns no record is
-    /// passed over and the cursor advances again, so a batch the cursor holds always returns a
-    /// record.
+    /// those the filter matches, less those the cursor's drop and limit leave out ([#trim]).
+    /// Both column modes compact the payload to the selection. [Reader#REUSING_COLUMNS] also
+    /// returns the previous batch's uncompacted flat holders before advancing. [Reader#ROWS]
+    /// returns flat holders on advance and serves the selection in place.
+    /// A filter-only column holds no batch where statistics proved the selection.
+    /// The cursor skips batches that return no records.
     ///
     /// @return `false` once the input is exhausted, and always where the reader exposes no column
     /// @throws IllegalStateException if the cursor was closed meanwhile
@@ -330,7 +328,7 @@ public final class BatchCursor implements Closeable {
                 // its close stops it.
                 return false;
             }
-            if (inPlace) {
+            if (reader != Reader.COLUMNS) {
                 for (ColumnCursor cursor : cursors) {
                     cursor.recycle();
                 }
@@ -345,7 +343,7 @@ public final class BatchCursor implements Closeable {
             // for a batch without a match too, or the next file's would report this one's again.
             requireOpen();
             recordCount = trim(decodedCount, selected);
-            if (!inPlace) {
+            if (reader != Reader.ROWS) {
                 recycleUnseen(recordCount);
             }
         }
@@ -404,7 +402,7 @@ public final class BatchCursor implements Closeable {
         }
         int from = drop == 0 ? 0 : positionOf(words, drop, decodedCount);
         int to = drop + keep == count ? decodedCount : positionOf(words, drop + keep, decodedCount);
-        if (inPlace) {
+        if (reader == Reader.ROWS) {
             batch.select(keep, words, from, to);
             return keep;
         }

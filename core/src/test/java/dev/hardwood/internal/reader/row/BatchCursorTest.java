@@ -10,8 +10,9 @@ package dev.hardwood.internal.reader.row;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
@@ -43,12 +44,13 @@ class BatchCursorTest extends AbstractJfrRecorderTest {
     /// The close runs after the advance has taken its batch and before it has counted it. The
     /// event the close reports covers the batch returned before, and the one it overtook is not
     /// returned.
-    @Test
+    @ParameterizedTest
+    @EnumSource(BatchCursor.Reader.class)
     @Timeout(value = 60, unit = TimeUnit.SECONDS)
-    void closeDuringAFilteredAdvanceReportsEveryReturnedBatch() throws Exception {
+    void closeDuringAFilteredAdvanceReportsEveryReturnedBatch(BatchCursor.Reader reader) throws Exception {
         StubRead read = new StubRead();
         BatchExchange exchange = read.exchange();
-        BatchCursor cursor = filteredCursor(exchange);
+        BatchCursor cursor = filteredCursor(exchange, reader);
         exchange.publish(new DecodedColumnBatch[]{ matchingBatch() });
         exchange.publish(new DecodedColumnBatch[]{ matchingBatch() });
 
@@ -69,7 +71,7 @@ class BatchCursorTest extends AbstractJfrRecorderTest {
         assertThat(events.getFirst().getLong("recordsSkipped")).isZero();
     }
 
-    private static BatchCursor filteredCursor(BatchExchange exchange) {
+    private static BatchCursor filteredCursor(BatchExchange exchange, BatchCursor.Reader reader) {
         FileSchema schema = FileSchema.builder("t")
                 .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
                 .build();
@@ -78,7 +80,7 @@ class BatchCursorTest extends AbstractJfrRecorderTest {
         SelectionEngine selection = SelectionEngine.create(schema, NestedLevelComputer.computeLayers(schema), decoded,
                 filter, SelectionEngine.compile(schema, decoded, filter), column -> false, BATCH_SIZE);
         ColumnCursor[] cursors = { ColumnCursor.of(BatchHolders.flat("id", BATCH_SIZE), false) };
-        return new BatchCursor(exchange, cursors, 1, selection, exchange::stop, "a.parquet", true, 0, Long.MAX_VALUE);
+        return new BatchCursor(exchange, cursors, 1, selection, exchange::stop, "a.parquet", reader, 0, Long.MAX_VALUE);
     }
 
     private static FlatColumnBatch matchingBatch() {

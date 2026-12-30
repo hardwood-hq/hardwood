@@ -33,6 +33,9 @@ public final class ColumnCursor {
     /// The full-size column batch that [#replace] swapped for its compacted copy, held until
     /// [#recycleOriginal] hands it back to its holders; `null` otherwise.
     private FlatColumnBatch awaitingRecycle;
+    /// A compacted copy may lack the original holder's match or definition-level storage.
+    /// Only the original holder can be reused.
+    private boolean compacted;
 
     private ColumnCursor(BatchHolders holders, boolean nested) {
         this.holders = holders;
@@ -81,6 +84,7 @@ public final class ColumnCursor {
             throw new IllegalStateException(CLOSED);
         }
         for (int i = 0; i < cursors.length; i++) {
+            cursors[i].compacted = false;
             cursors[i].batch = next == null ? null : next[i];
         }
         if (next == null) {
@@ -127,6 +131,7 @@ public final class ColumnCursor {
     public void replace(FlatColumnBatch compacted) {
         awaitingRecycle = flatBatch();
         batch = compacted;
+        this.compacted = true;
     }
 
     /// Hands the column batch [#replace] took out back to its holders, if there is one. Its `matches`
@@ -138,16 +143,15 @@ public final class ColumnCursor {
         }
     }
 
-    /// Hands the current flat column batch back to its holders, for a later cell to reuse, and lets
-    /// go of a nested one, whose arrays no later fill reuses. The caller hands back only a batch whose
-    /// arrays no reader still refers to: a row read every batch it moves past, a column read the flat
-    /// batches it hands to nobody.
+    /// Returns a flat holder once no reader needs its arrays. Drops nested batches and compacted
+    /// copies. For a compacted batch [#recycleOriginal] already returned the original holder.
     public void recycle() {
         if (batch != null) {
-            if (!nested) {
+            if (!nested && !compacted) {
                 holders.recycle(batch);
             }
             batch = null;
+            compacted = false;
         }
     }
 }
