@@ -69,7 +69,7 @@ public final class BatchHolders {
     /// @param layerThresholds the [FlatColumnBatch#layerThresholds] each batch derives its layers'
     ///        validity at, `null` for none
     /// @param keepChunks whether a binary batch keeps the full chunks of its fill for its next
-    ///        one ([FlatColumnBatch#keepsChunks]), as a row read's do
+    ///        one ([FlatColumnBatch#keepsChunks])
     /// @return the holders of [FlatColumnBatch]es
     public static BatchHolders flat(String columnName, int batchCapacity, boolean matches,
                                      int[] layerThresholds, boolean keepChunks) {
