@@ -595,7 +595,7 @@ The native binary contains the Java runtime it was built with and the libraries 
 | `zstd-jni` | 1.6.0-2 (Zstandard 1.6.0) |
 | `lz4-java` | 1.15.0 (LZ4 1.11.1) |
 | `brotli4j` | 1.24.0 (Brotli 1.2.1) |
-| AWS SDK for Java | 2.60.3 |
+| AWS SDK for Java: `auth` module and its dependencies | 2.60.3 |
 | Aesh | 3.19.4 (`readline-api` and `terminal-*`: 3.19.3) |
 | TamboUI | 0.6.0 |
 | JLine | 3.25.1 |
