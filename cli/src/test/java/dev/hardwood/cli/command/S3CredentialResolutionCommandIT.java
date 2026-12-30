@@ -152,7 +152,7 @@ class S3CredentialResolutionCommandIT {
         assertThat(result.exitCode()).isZero();
         assertThat(result.output()).startsWith("""
                 Format Version:    2
-                Created By:        parquet-cpp-arrow version 24.0.0
+                Created By:        parquet-cpp-arrow version 26.0.1
                 Row Groups:        1
                 Total Rows:        3""");
     }
@@ -183,7 +183,7 @@ class S3CredentialResolutionCommandIT {
             assertThat(result.exitCode()).isZero();
             assertThat(result.output()).startsWith("""
                     Format Version:    2
-                    Created By:        parquet-cpp-arrow version 24.0.0
+                    Created By:        parquet-cpp-arrow version 26.0.1
                     Row Groups:        1
                     Total Rows:        3""");
         }

@@ -1171,7 +1171,7 @@ def strip_converted_type(src: str, dst: str, field_name: str) -> None:
     The result carries only `logicalType` (modern-only annotation), which is the
     case a reader must handle when the writer omits the legacy annotation.
 
-    PyArrow 24.0.0 (pinned in `requirements.txt`) does not emit
+    PyArrow 26.0.1 (pinned in `requirements.txt`) does not emit
     `MAP_KEY_VALUE` on the inner `key_value` group, so for MAP fixtures only
     the outer group's `converted_type` needs clearing for the result to be
     fully modern-only end-to-end.
@@ -1391,7 +1391,7 @@ def annotate_map_as_legacy_key_value(src: str, dst: str, field_name: str) -> Non
     The outer group loses every annotation and the inner repeated `key_value`
     group gains `converted_type=MAP_KEY_VALUE`, reproducing files from older
     parquet-mr / Hive / Impala writers that annotated only the inner group with
-    no MAP annotation on the outer group. PyArrow 24.0.0 emits neither
+    no MAP annotation on the outer group. PyArrow 26.0.1 emits neither
     annotation on the inner group, so this helper supplies it directly.
     """
     shutil.copy2(src, dst)

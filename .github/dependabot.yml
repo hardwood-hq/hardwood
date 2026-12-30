@@ -28,6 +28,24 @@ updates:
       maven-minor-and-patch:
         update-types: [minor, patch]
 
+  - package-ecosystem: pip
+    directories: [/, /docs]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        patterns: ['*']
+    # These two write the checked-in test fixtures, so a new version comes with regenerated
+    # fixtures. `update-types` ignores routine updates only: a vulnerable version still raises an
+    # alert.
+    ignore:
+      - dependency-name: pyarrow
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: thriftpy2
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+
   - package-ecosystem: docker
     directories: [/, /cli/docker, /etc/dev-container/github-proxy]
     schedule:

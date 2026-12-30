@@ -21,7 +21,7 @@ Related documents:
 | `.mvn/wrapper/maven-wrapper.properties` | The Maven distribution the wrapper runs and its SHA-256 |
 | `etc/` | License header templates and the Eclipse formatter configuration |
 | `.github/workflows/` | CI; `pr-build.yml` gates pull requests, `main-build.yml` builds `main` and seeds the caches the PR build reads |
-| `.github/dependabot.yml` | Weekly update proposals for the GitHub Actions, the Maven dependencies and the container base images |
+| `.github/dependabot.yml` | Weekly update proposals for the GitHub Actions, the Maven dependencies, the Python packages and the container base images |
 
 `hardwood-error-prone-checks` is the first module of the reactor. It sets `maven.deploy.skip`, because the checks run only during this repository's compilation and no published artifact depends on them at runtime.
 
@@ -146,7 +146,7 @@ Untested: no check enforces that a PR job has a `main` counterpart or that a clo
 
 ## Supply chain
 
-Every input the build downloads is pinned. The JDKs are pinned by major version, so each build gets their latest update; every other input is fixed by a version and, where the format allows, a checksum:
+Every input the build downloads is pinned. The JDKs are pinned by major version, so each build gets their latest update; every other input is fixed by a version and, where the format allows, a checksum, except for some Python packages:
 
 | Input | Pinned by | Updated by |
 |---|---|---|
@@ -156,6 +156,7 @@ Every input the build downloads is pinned. The JDKs are pinned by major version,
 | JReleaser | Version and SHA-256 of `jreleaser-tool-provider` in `release.yml`; the `stage` job refuses a download with another SHA-256 | Hand, the sum taken from a JAR whose release signature was checked |
 | Maven artifacts | Their versions in the POMs; `--strict-checksums` fails the build on an artifact whose checksum is missing or wrong | Dependabot, weekly, minor and patch updates grouped |
 | UMLDoclet | As the other Maven artifacts; its version is in the `docletArtifact` of `maven-javadoc-plugin` in the parent POM | Hand |
+| Python packages | `requirements.txt` (fixture generation) and `docs/requirements.txt` (documentation site); an exact version for PyArrow and thriftpy2, which write the checked-in fixtures, and for the MkDocs packages, a lower bound or none for the others | Dependabot, weekly, all in one pull request; PyArrow and thriftpy2 by hand, together with the regenerated fixtures |
 | Container base images | A Fedora release tag (`fedora-minimal:<release>`) rather than a digest, so each build of the CLI image picks up that release's package updates | Dependabot, weekly, for the CLI image and the dev container |
 | Build JDKs | Temurin by major version through `actions/setup-java` (`java-version: '25'`, and `'21'` for the Java 21 integration tests), resolved to the runner image's preinstalled JDK or, if it has none of that major version, to a download of the latest update; `verify-signature: true` fails the job unless the download carries a valid signature from Adoptium's release key, which setup-java bundles | Floats with the releases |
 | Native toolchain | GraalVM CE, the latest JDK 25 Innovation release (`version: '25i-latest'`), whose SHA-256 setup-graalvm checks against the download service's metadata | Floats with the releases |

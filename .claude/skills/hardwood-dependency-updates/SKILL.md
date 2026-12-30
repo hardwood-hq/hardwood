@@ -5,7 +5,7 @@ description: Triage Hardwood's open Dependabot pull requests into one pull reque
 
 # Hardwood dependency updates
 
-Dependabot (`.github/dependabot.yml`) opens weekly PRs once a release is seven days old (`cooldown`; security updates come at once): one grouped PR for minor and patch Maven updates, one per major Maven update, one grouped PR for actions, and Docker base-image updates. Merging them one by one leaves `main` broken between merges and hides why an update was skipped. This skill folds them into one PR of a few commits, each a group a reviewer can judge on its own.
+Dependabot (`.github/dependabot.yml`) opens weekly PRs once a release is seven days old (`cooldown`; security updates come at once): one grouped PR for minor and patch Maven updates, one per major Maven update, one grouped PR for actions, one for Python packages, and Docker base-image updates. PyArrow and thriftpy2 get no routine PR, since a new version needs the test fixtures regenerated (CLAUDE.md, Testing); a security PR for one of them needs that before it can merge. Merging them one by one leaves `main` broken between merges and hides why an update was skipped. This skill folds them into one PR of a few commits, each a group a reviewer can judge on its own.
 
 ## 1. Collect
 
