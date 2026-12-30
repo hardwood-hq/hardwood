@@ -358,8 +358,8 @@ public final class BinaryBatchValues {
         return bufferIds;
     }
 
-    /// Makes the batch keep its full chunks from one fill to the next: for a row read's holder,
-    /// whose batches are read before the holder is refilled and never shared with another batch.
+    /// Keeps full chunks across fills of a holder. Its consumer must finish reading before refill
+    /// and must never share the chunks with a compacted copy.
     public void keepChunks() {
         keepsChunks = true;
     }

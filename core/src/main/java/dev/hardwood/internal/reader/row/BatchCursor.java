@@ -191,12 +191,15 @@ public final class BatchCursor implements Closeable {
         ColumnBatchMatcher[] matchers = compiled == null ? null : compiled.columnMatchers();
         // the per-record matcher tests a group for null from its layer's validity
         BitSet groupNullTests = filter == null ? new BitSet() : ResolvedPredicate.groupNullTestColumns(filter);
+        // A compacted copy shares its original's binary chunks. Only keep them for refill when
+        // neither filtering nor trimming at the cursor can produce such a copy.
+        boolean reuseChunks = reader == Reader.REUSING_COLUMNS && filter == null && drop == 0 && limit == Long.MAX_VALUE;
         List<BatchHolders> holders = new ArrayList<>(columnCount);
         for (int c = 0; c < columnCount; c++) {
             boolean matched = matchers != null && c < matchers.length && matchers[c] != null;
             boolean layered = carriesLayers[c] || groupNullTests.get(decoded.toOriginalIndex(c));
             int[] layerThresholds = layered ? columnLayers[c].defThresholds() : null;
-            boolean keepChunks = rows && !(heldFlat != null && c < heldFlat.length && heldFlat[c]);
+            boolean keepChunks = reuseChunks || (rows && !(heldFlat != null && c < heldFlat.length && heldFlat[c]));
             holders.add(holders(columns[c], nestedLayers.get(c) != null, matched, layerThresholds, keepChunks,
                     batchSize));
         }

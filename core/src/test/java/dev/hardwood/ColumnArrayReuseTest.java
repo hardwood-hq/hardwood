@@ -19,6 +19,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.reader.BinaryValues;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.FilterPredicate;
@@ -109,6 +110,69 @@ class ColumnArrayReuseTest {
             }
             assertThat(row).isEqualTo(expected.length);
         }
+    }
+
+    @Test
+    void wholeBatchesReusePlainBinaryChunksOnlyWhenRequested() throws Exception {
+        try (HardwoodContext context = HardwoodContext.create(0);
+             ParquetFileReader file = ParquetFileReader.open(binaryInput(), context)) {
+            try (ColumnReader column = file.buildColumnReader("label").batchSize(4096).build()) {
+                assertThat(readBinary(column, 0, 1, ROWS)).isFalse();
+            }
+            try (ColumnReader column = file.buildColumnReader("label").batchSize(4096).reuseArrays().build()) {
+                assertThat(readBinary(column, 0, 1, ROWS)).isTrue();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "0, false", "4, false", "0, true", "4, true" })
+    void binaryViewsSurvivePartialSelections(int threads, boolean filtered) throws Exception {
+        try (HardwoodContext context = HardwoodContext.create(threads);
+             ParquetFileReader file = ParquetFileReader.open(binaryInput(), context)) {
+            ParquetFileReader.ColumnReaderBuilder builder = file.buildColumnReader("label").batchSize(4096).skip(13).head(7000).reuseArrays();
+            if (filtered) {
+                builder.filter(FilterPredicate.eq("flag", 1));
+            }
+            try (ColumnReader column = builder.build()) {
+                readBinary(column, filtered ? 27 : 13, filtered ? 2 : 1, 7000);
+            }
+        }
+    }
+
+    private static boolean readBinary(ColumnReader column, int first, int step, int count) throws Exception {
+        Set<byte[]> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        boolean repeated = false;
+        int row = first;
+        while (column.nextBatch()) {
+            BinaryValues values = column.getBinaryValues();
+            repeated |= !seen.add(values.buffer(0));
+            for (int i = 0; i < values.size(); i++, row += step) {
+                assertThat(values.end(i) - values.start(i)).isEqualTo(64);
+                assertThat(values.buffer(i)[values.start(i)]).isEqualTo((byte) ('A' + row % 26));
+                assertThat(values.buffer(i)[values.end(i) - 1]).isEqualTo((byte) ('A' + row / 26 % 26));
+            }
+        }
+        assertThat(row).isEqualTo(first + step * count);
+        return repeated;
+    }
+
+    private static InputFile binaryInput() throws Exception {
+        FileSchema schema = FileSchema.builder("test")
+                .primitive("label", LogicalType.string(), RepetitionType.REQUIRED)
+                .primitive("flag", PhysicalType.INT32, RepetitionType.REQUIRED).build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        WriterConfig config = WriterConfig.builder().defaultEncoding(ColumnEncoding.PLAIN)
+                .compression(Compression.uncompressed()).rowGroupTargetRows(ROWS).pageTargetRows(4096).build();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {
+            RowWriter rows = writer.rowWriter();
+            for (int i = 0; i < ROWS; i++) {
+                String label = (char) ('A' + i % 26) + "x".repeat(62) + (char) ('A' + i / 26 % 26);
+                int flag = i % 2;
+                rows.writeRow(row -> row.setString("label", label).setInt("flag", flag));
+            }
+        }
+        return InputFile.of(out.buffer());
     }
 
     private static int flag(int id) {
