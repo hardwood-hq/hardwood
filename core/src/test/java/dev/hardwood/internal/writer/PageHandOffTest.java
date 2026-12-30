@@ -7,7 +7,12 @@
  */
 package dev.hardwood.internal.writer;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -16,6 +21,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 
@@ -24,6 +30,7 @@ import org.junit.jupiter.api.Timeout;
 
 import dev.hardwood.internal.compression.Compressor;
 import dev.hardwood.internal.encoding.ByteArrayBuilder;
+import dev.hardwood.internal.util.ByteArrayPool;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
 import dev.hardwood.writer.DataPageVersion;
@@ -165,6 +172,156 @@ class PageHandOffTest {
         }
     }
 
+    /// A JVM may give native code a copy of the array a page is in, which Snappy, LZ4 and the JDK's
+    /// deflate have written back whole once they end. The page built meanwhile is not lost, though
+    /// the one before is compressed from the array it was built in.
+    @Test
+    void buildsNoPageInAnArrayBeingCompressed() throws Exception {
+        CountDownLatch compressing = new CountDownLatch(1);
+        CountDownLatch nextBuilt = new CountDownLatch(1);
+        CountDownLatch bothCompressed = new CountDownLatch(2);
+        AtomicReference<byte[]> compressedFrom = new AtomicReference<>();
+        Compressor writingBack = new TestCompressor() {
+            @Override
+            public byte[] compress(byte[] data, int offset, int length) {
+                byte[] copy = data.clone();
+                compressedFrom.compareAndSet(null, data);
+                compressing.countDown();
+                await(nextBuilt);
+                System.arraycopy(copy, 0, data, 0, copy.length);
+                bothCompressed.countDown();
+                return Arrays.copyOfRange(copy, offset, offset + length);
+            }
+        };
+        ByteArrayOutputStream bodies = new ByteArrayOutputStream();
+        try (ThreadPoolExecutor pool = pool()) {
+            PageHandOff handOff = handOff(pool, pool.getQueue()::size);
+            try {
+                DataPageWriter pages = pageWriter(bodiesTo(bodies), writingBack, handOff);
+                // Room for both pages
+                ByteArrayBuilder body = new ByteArrayBuilder(4000);
+                byte[] first = body.array();
+                writePage(pages, body, 1000, 1);
+                compressing.await();
+                // Queued for the worker, which first ends the page before
+                writePage(pages, body, 1000, 2);
+                nextBuilt.countDown();
+                bothCompressed.await();
+                pages.finish();
+
+                assertThat(compressedFrom.get()).as("compressed without a copy").isSameAs(first);
+            }
+            finally {
+                nextBuilt.countDown();
+                handOff.end();
+            }
+        }
+        byte[] expected = new byte[2000];
+        Arrays.fill(expected, 0, 1000, (byte) 1);
+        Arrays.fill(expected, 1000, 2000, (byte) 2);
+        assertThat(bodies.toByteArray()).isEqualTo(expected);
+    }
+
+    /// Under V2, a page compressing does not shrink is stored as it was built. Its array is reused
+    /// only once those bytes are out of it.
+    @Test
+    void storesAPageAsBuiltBeforeItsArrayIsReused() throws Exception {
+        Compressor notShrinking = new TestCompressor() {
+            @Override
+            public byte[] compress(byte[] data, int offset, int length) {
+                return new byte[length];
+            }
+        };
+        ByteArrayPool overwriting = new ByteArrayPool() {
+            @Override
+            public void give(byte[] array) {
+                Arrays.fill(array, (byte) -1);
+                super.give(array);
+            }
+        };
+        ByteArrayOutputStream bodies = new ByteArrayOutputStream();
+        try (ThreadPoolExecutor pool = pool()) {
+            PageHandOff handOff = handOff(pool, pool.getQueue()::size);
+            try {
+                DataPageWriter pages = new DataPageWriter(bodiesTo(bodies), CompressionCodec.GZIP, notShrinking,
+                        DataPageVersion.V2, handOff, overwriting, 0);
+                ByteArrayBuilder body = new ByteArrayBuilder();
+                // The first is handed off, which brings the worker
+                writePage(pages, body, 1000, 1);
+                writePage(pages, body, 1000, 1);
+                pages.finish();
+            }
+            finally {
+                handOff.end();
+            }
+        }
+        byte[] expected = new byte[2000];
+        Arrays.fill(expected, (byte) 1);
+        assertThat(bodies.toByteArray()).isEqualTo(expected);
+    }
+
+    @Test
+    void reusesTheArraysOfPagesCompressed() throws Exception {
+        Set<byte[]> compressedFrom = Collections.newSetFromMap(new IdentityHashMap<>());
+        AtomicBoolean reused = new AtomicBoolean();
+        Thread chunk = Thread.currentThread();
+        Compressor recording = new TestCompressor() {
+            @Override
+            public byte[] compress(byte[] data, int offset, int length) {
+                // One worker, so the set has one thread
+                if (Thread.currentThread() != chunk && !compressedFrom.add(data)) {
+                    reused.set(true);
+                }
+                return Arrays.copyOfRange(data, offset, offset + length);
+            }
+        };
+        try (ThreadPoolExecutor pool = pool()) {
+            PageHandOff handOff = handOff(pool, pool.getQueue()::size);
+            try {
+                DataPageWriter pages = pageWriter(recording, handOff);
+                ByteArrayBuilder body = new ByteArrayBuilder();
+                while (!reused.get()) {
+                    writePage(pages, body, 1000, 1);
+                    Thread.sleep(1);
+                }
+                pages.finish();
+            }
+            finally {
+                handOff.end();
+            }
+        }
+    }
+
+    /// The pool would not keep an array that large, so the chunk does and the worker gets a copy.
+    @Test
+    void keepsAnArrayTooLargeToReuse() throws Exception {
+        int length = ByteArrayPool.RETAINED_BYTES + 1;
+        try (ThreadPoolExecutor pool = pool()) {
+            PageHandOff handOff = handOff(pool, pool.getQueue()::size);
+            try {
+                AtomicReference<byte[]> compressedFrom = new AtomicReference<>();
+                Compressor recording = new TestCompressor() {
+                    @Override
+                    public byte[] compress(byte[] data, int offset, int bodyLength) {
+                        compressedFrom.set(data);
+                        return new byte[1];
+                    }
+                };
+                DataPageWriter pages = pageWriter(recording, handOff);
+                ByteArrayBuilder body = new ByteArrayBuilder(length);
+                byte[] array = body.array();
+                writePage(pages, body, length, 1);
+                pages.finish();
+
+                assertThat(body.array()).isSameAs(array);
+                assertThat(compressedFrom.get()).isNotSameAs(array).isEqualTo(array);
+            }
+            finally {
+                handOff.end();
+            }
+        }
+    }
+
     private static ThreadPoolExecutor pool() {
         return new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     }
@@ -179,8 +336,12 @@ class PageHandOffTest {
     }
 
     private static DataPageWriter pageWriter(Compressor compressor, PageHandOff handOff) {
-        return new DataPageWriter(new ChunkSink.Buffered(), CompressionCodec.GZIP, compressor, DataPageVersion.V1,
-                handOff, 0);
+        return pageWriter(new ChunkSink.Buffered(), compressor, handOff);
+    }
+
+    private static DataPageWriter pageWriter(ChunkSink sink, Compressor compressor, PageHandOff handOff) {
+        return new DataPageWriter(sink, CompressionCodec.GZIP, compressor, DataPageVersion.V1, handOff,
+                new ByteArrayPool(), 0);
     }
 
     /// Writes pages until `done`, which the test's timeout bounds: whether a worker takes a page
@@ -193,9 +354,24 @@ class PageHandOffTest {
     }
 
     private static void writePage(DataPageWriter pages) throws Exception {
-        ByteArrayBuilder body = new ByteArrayBuilder();
-        body.writeBytes(new byte[]{ 1, 2, 3, 4 });
-        pages.write(body, new DataPageWriter.Shape(4, 0, 4, 0, 0, Encoding.PLAIN, 0));
+        writePage(pages, new ByteArrayBuilder(), 4, 1);
+    }
+
+    /// Collects the pages' bodies, of 1000 bytes each, and leaves out their headers.
+    private static ChunkSink bodiesTo(ByteArrayOutputStream out) {
+        return (bytes, offset, length, reused) -> {
+            if (length == 1000) {
+                out.write(bytes, offset, length);
+            }
+        };
+    }
+
+    /// Builds a page of `length` bytes `value` in `body` and writes it.
+    private static void writePage(DataPageWriter pages, ByteArrayBuilder body, int length, int value)
+            throws IOException {
+        body.reset();
+        body.fill(value, length);
+        pages.write(body, new DataPageWriter.Shape(length, 0, length, 0, 0, Encoding.PLAIN, 0));
     }
 
     private static void await(CountDownLatch latch) {

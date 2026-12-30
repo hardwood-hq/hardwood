@@ -31,6 +31,7 @@ import dev.hardwood.internal.encoding.ValueEncoder;
 import dev.hardwood.internal.thrift.PageHeaderWriter;
 import dev.hardwood.internal.thrift.PageLimit;
 import dev.hardwood.internal.thrift.ThriftCompactWriter;
+import dev.hardwood.internal.util.ByteArrayPool;
 import dev.hardwood.metadata.ColumnIndex;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.CompressionCodec;
@@ -165,8 +166,10 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     private long presentCount;
 
     /// The page body under construction, reused across the chunk's pages: a fresh builder per
-    /// page would regrow from nothing to the page size every time.
+    /// page would regrow from nothing to the page size every time. A body handed to a worker takes
+    /// the array along ([DataPageWriter]).
     private final ByteArrayBuilder body = new ByteArrayBuilder();
+    private final ByteArrayPool bodyArrays;
 
     /// The RLE encoder every one of this chunk's streams runs through — the level streams and,
     /// for a dictionary-encoded chunk, each page's index stream. Reset per stream rather than
@@ -282,12 +285,13 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// @param storeCapacity the most any of this chunk's `int`-indexed stores may hold
     /// @param bloomFilterFpp the false-positive probability of the column's Bloom filter, or
     ///        [#NO_BLOOM_FILTER]
+    /// @param bodyArrays shared by the writer's chunks: arrays for page bodies handed to workers
     /// @param budgetBytesPerColumn the row group's byte target divided among its columns
     /// @param targetRows the records at which the row group is cut
     ColumnChunkBuffer(ColumnSchema column, int pageTargetBytes, int pageTargetRows, int maxPageEntries,
                       long budgetBytesPerColumn, int targetRows, ColumnEncoding encoding, int statisticsTruncationLength,
                       Compressor compressor, CompressionCodec codec, DataPageVersion pageVersion, int storeCapacity,
-                      double bloomFilterFpp) {
+                      double bloomFilterFpp, ByteArrayPool bodyArrays) {
         this.budgetBytes = budgetBytesPerColumn;
         this.targetRows = targetRows;
         this.type = column.type();
@@ -323,6 +327,7 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         this.pageVersion = pageVersion;
         this.storeCapacity = storeCapacity;
         this.bloomFilterFpp = bloomFilterFpp;
+        this.bodyArrays = bodyArrays;
     }
 
     /// The byte target a page is cut at for a configured `pageTargetBytes`: that target, clamped to
@@ -868,9 +873,9 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
     /// `sink`, and returns its metadata and page index with every offset counted from the chunk's
     /// first byte; [Flushed#at] places them in the file.
     ///
-    /// Touches nothing but this chunk's own state, the shared, stateless [Compressor], and copies
-    /// of its page bodies handed to `handoff`, so the chunks of one row group can be encoded on
-    /// different threads.
+    /// Touches nothing but this chunk's own state, the shared, thread-safe [Compressor] and array
+    /// pool, and its page bodies until it hands them to `handoff`, so the chunks of one row group can
+    /// be encoded on different threads.
     ///
     /// @param handoff where page bodies are handed to workers, or `null` to compress every
     ///        page on the calling thread
@@ -921,7 +926,8 @@ final class ColumnChunkBuffer implements RecordShredder.LevelSink {
         SizeStatisticsBuilder sizes = new SizeStatisticsBuilder(column);
         byte[] repetitions = maxRepLevel > 0 ? repLevels.array() : null;
         byte[] definitions = maxDefLevel > 0 ? defLevels.array() : null;
-        DataPageWriter pages = new DataPageWriter(sink, codec, compressor, pageVersion, handoff, dataPageOffset);
+        DataPageWriter pages = new DataPageWriter(sink, codec, compressor, pageVersion, handoff, bodyArrays,
+                dataPageOffset);
         int dataPageCount = 0;
         int entryFrom = 0;
         int valueFrom = 0;
