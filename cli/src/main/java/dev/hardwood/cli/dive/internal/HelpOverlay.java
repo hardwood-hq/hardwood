@@ -56,7 +56,7 @@ public final class HelpOverlay {
         lines.addAll(kv("PgDn / PgUp", "move one screenful (Shift+↓/↑ on macOS)", descBudget));
         lines.addAll(kv("g / G", "jump to first / last", descBudget));
         lines.addAll(kv("Enter", "drill into selected item", descBudget));
-        lines.addAll(kv("Esc / Backspace", "go back one level", descBudget));
+        lines.addAll(kv("Esc", "go back one level", descBudget));
         lines.addAll(kv("Tab / Shift-Tab", "switch focused pane", descBudget));
         lines.addAll(kv("o", "return to Overview", descBudget));
         lines.add(Line.empty());

@@ -345,7 +345,7 @@ hardwood dive -f data.parquet
 | `PgDn` / `PgUp` (or `Shift-↓` / `Shift-↑`) | Move the cursor one page down / up |
 | `g` / `G` | Move the cursor to the first / last row |
 | `Enter` | Drill into the selected item |
-| `Esc` / `Backspace` | Go back one level |
+| `Esc` | Go back one level |
 | `Tab` / `Shift-Tab` | Switch focused pane |
 | `/` | Inline search (Schema, Column index, Dictionary) |
 | `t` | Toggle logical / physical value rendering (screen-specific: Pages, Column index, Dictionary, Data preview, Column chunk detail) |

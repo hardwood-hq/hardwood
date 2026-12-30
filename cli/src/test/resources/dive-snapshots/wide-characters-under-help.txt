@@ -8,7 +8,7 @@
 │         │                    macOS)                                │         │|
 │         │  g / G             jump to first / last                  │         │|
 │         │  Enter             drill into selected item              │         │|
-│         │  Esc / Backspace   go back one level                     │         │|
+│         │  Esc               go back one level                     │         │|
 │         │  Tab / Shift-Tab   switch focused pane                   │         │|
 │         │  o                 return to Overview                    │         │|
 │         │                                                          │         │|

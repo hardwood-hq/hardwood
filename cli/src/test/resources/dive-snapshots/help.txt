@@ -8,7 +8,7 @@
 │  Compres│                    macOS)                                │         │|
 │         │  g / G             jump to first / last                  │         │|
 │  key/val│  Enter             drill into selected item              │         │|
-│▶ ARROW:s│  Esc / Backspace   go back one level                     │         │|
+│▶ ARROW:s│  Esc               go back one level                     │         │|
 │         │  Tab / Shift-Tab   switch focused pane                   │         │|
 │         │  o                 return to Overview                    │         │|
 │         │                                                          │         │|
