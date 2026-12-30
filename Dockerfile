@@ -144,11 +144,8 @@ COPY etc/dev-container/claude-entrypoint.sh /usr/local/bin/claude-entrypoint
 
 ENV PATH="/root/.local/bin:$PATH"
 
+# docker-compose.yaml mounts the repository here, which hides anything the image puts below it;
+# claude-entrypoint therefore sets up the Python venv when the container starts.
 WORKDIR /workspace
-
-# Set up Python venv for test data generation (simple-datagen.py)
-COPY requirements.txt .
-RUN python3 -m venv .docker-venv \
-    && .docker-venv/bin/pip install --no-cache-dir -r requirements.txt
 
 CMD ["claude"]
