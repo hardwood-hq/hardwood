@@ -17,6 +17,7 @@ import dev.hardwood.OutputFile;
 import dev.hardwood.internal.compression.Compressor;
 import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.internal.thrift.PageLimit;
+import dev.hardwood.internal.util.ByteArrayPool;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.ColumnIndex;
 import dev.hardwood.metadata.CompressionCodec;
@@ -115,10 +116,11 @@ public final class RowGroupBuffer {
         // An equal share each, so the whole schema's buffers start at one row group's worth
         // however many columns it has.
         long budgetBytesPerColumn = rowGroupBufferTargetBytes / columns.length;
+        ByteArrayPool bodyArrays = new ByteArrayPool();
         for (int c = 0; c < columns.length; c++) {
             columns[c] = new ColumnChunkBuffer(schema.getColumn(c), pageTargetBytes, pageTargetRows,
                     PageLimit.MAX_PAGE_VALUES, budgetBytesPerColumn, targetRows, encodings[c], statisticsTruncationLength,
-                    compressor, codec, pageVersion, storeCapacity, bloomFilterFpps[c]);
+                    compressor, codec, pageVersion, storeCapacity, bloomFilterFpps[c], bodyArrays);
         }
     }
 

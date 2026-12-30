@@ -28,6 +28,7 @@ import dev.hardwood.OutputFile;
 import dev.hardwood.Validity;
 import dev.hardwood.internal.compression.CompressorFactory;
 import dev.hardwood.internal.thrift.PageLimit;
+import dev.hardwood.internal.util.ByteArrayPool;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
@@ -182,7 +183,8 @@ class FlatAppendTest {
         // Small pages, so a chunk has many and the page cuts are compared too.
         return new ColumnChunkBuffer(schema.getColumn(0), 4096, WriterConfig.DEFAULT_PAGE_TARGET_ROWS,
                 PageLimit.MAX_PAGE_VALUES, 1 << 20, RowGroupBuffer.MAX_ROWS, encoding, 64, new CompressorFactory().getCompressor(CompressionCodec.UNCOMPRESSED),
-                CompressionCodec.UNCOMPRESSED, DataPageVersion.V1, RowGroupBuffer.MAX_STORE_CAPACITY, bloomFilterFpp);
+                CompressionCodec.UNCOMPRESSED, DataPageVersion.V1, RowGroupBuffer.MAX_STORE_CAPACITY, bloomFilterFpp,
+                new ByteArrayPool());
     }
 
     private static FileSchema schema(PhysicalType type, Shape shape) {

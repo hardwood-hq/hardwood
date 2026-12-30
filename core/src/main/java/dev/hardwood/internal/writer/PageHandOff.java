@@ -20,7 +20,7 @@ import java.util.function.IntSupplier;
 /// **Handing off.** A worker past its last chunk takes bodies, and has at most one queued on
 /// average, so that it finds the next where it ends one. A chunk hands a body off only while fewer
 /// are queued than there are such workers and workers the pool has yet to start, and compresses it
-/// itself otherwise, which bounds the bodies copied. A flush that has failed hands none off.
+/// itself otherwise, which bounds the arrays they take. A flush that has failed hands none off.
 ///
 /// **Making way.** A worker without a chunk keeps its pool thread only while no other task is
 /// queued on the pool. It looks after each body, and at least every [#CHECK_NANOS] while it waits,

@@ -18,6 +18,7 @@ import dev.hardwood.internal.compression.Compressor;
 import dev.hardwood.internal.encoding.ByteArrayBuilder;
 import dev.hardwood.internal.thrift.PageHeaderWriter;
 import dev.hardwood.internal.thrift.ThriftCompactWriter;
+import dev.hardwood.internal.util.ByteArrayPool;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
 import dev.hardwood.metadata.PageLocation;
@@ -48,6 +49,8 @@ final class DataPageWriter {
     private final DataPageVersion version;
     /// Where bodies are handed off; `null` where every body is compressed here.
     private final PageHandOff handoff;
+    /// Where the arrays of bodies handed off come from and go back to.
+    private final ByteArrayPool bodyArrays;
     private final long firstPageOffset;
     /// Pages not yet written, in page order: those handed off, and those compressed here behind a
     /// page a worker still holds.
@@ -95,10 +98,12 @@ final class DataPageWriter {
         private byte[] stored;
         private boolean compressed;
         private int crc;
+        /// Takes [#body]'s array once it is compressed; `null` where it is the chunk's, or a copy.
+        private final ByteArrayPool bodyArrays;
 
         /// @param body holds the `length` bytes to compress from `offset`
         private Pending(Compressor compressor, Shape shape, int uncompressedLength, byte[] levels,
-                        boolean rawIfNotSmaller, byte[] body, int offset, int length) {
+                        boolean rawIfNotSmaller, byte[] body, int offset, int length, ByteArrayPool bodyArrays) {
             this.compressor = compressor;
             this.shape = shape;
             this.uncompressedLength = uncompressedLength;
@@ -107,13 +112,17 @@ final class DataPageWriter {
             this.body = body;
             this.offset = offset;
             this.length = length;
+            this.bodyArrays = bodyArrays;
         }
 
         private void compress() {
             byte[] out = compressor.compress(body, offset, length);
             compressed = !rawIfNotSmaller || out.length < length;
-            // Copied: the body may be the chunk's buffer, which its next page overwrites.
+            // Copied: the body's array is reused for another page.
             stored = compressed ? out : Arrays.copyOfRange(body, offset, offset + length);
+            if (bodyArrays != null) {
+                bodyArrays.give(body);
+            }
             body = null;
             CRC32 checksum = new CRC32();
             checksum.update(levels, 0, levels.length);
@@ -127,19 +136,25 @@ final class DataPageWriter {
     /// @param compressor compresses each body
     /// @param version the header and layout of every page
     /// @param handoff where bodies are handed off, or `null` to compress every body here
+    /// @param bodyArrays shared by the writer's chunks: a body handed off takes its array along, and
+    ///        the chunk goes on in one from here
     /// @param firstPageOffset the chunk-relative offset of the first data page
     DataPageWriter(ChunkSink sink, CompressionCodec codec, Compressor compressor, DataPageVersion version,
-                   PageHandOff handoff, long firstPageOffset) {
+                   PageHandOff handoff, ByteArrayPool bodyArrays, long firstPageOffset) {
         this.sink = sink;
         this.codec = codec;
         this.compressor = compressor;
         this.version = version;
         this.handoff = codec == CompressionCodec.UNCOMPRESSED ? null : handoff;
+        this.bodyArrays = bodyArrays;
         this.firstPageOffset = firstPageOffset;
     }
 
     /// Writes the page whose body `body` holds, or hands the body off and writes the page once it
-    /// is compressed. `body` may be reused once this returns.
+    /// is compressed. No page is built in the array of a body handed off: a codec's
+    /// native code may write to the array it compresses from (JNI lets it work on a copy, which is
+    /// written back whole), so no other thread may use any part of that array meanwhile. `body` may
+    /// be reused once this returns.
     ///
     /// @param body the page's level streams, then its value section
     /// @param shape what the page's header states besides its sizes and CRC
@@ -153,8 +168,7 @@ final class DataPageWriter {
         boolean v2 = version == DataPageVersion.V2;
         int prefix = v2 ? shape.levelsLength() : 0;
         if (handoff != null && handoff.tryReserve()) {
-            Pending page = new Pending(compressor, shape, length, levels(body, prefix), v2,
-                    Arrays.copyOfRange(body.array(), prefix, length), 0, length - prefix);
+            Pending page = handedOff(body, shape, length, prefix);
             // Pending before another thread can start it, so that a failure in between leaves no
             // body being compressed that [#abandon()] does not know of.
             pending.add(page);
@@ -166,7 +180,7 @@ final class DataPageWriter {
             // Compressed here without waiting for the pages handed off before it, and written after
             // them.
             Pending page = new Pending(compressor, shape, length, levels(body, prefix), v2, body.array(), prefix,
-                    length - prefix);
+                    length - prefix, null);
             page.compression.work();
             pending.add(page);
             writeDone();
@@ -185,6 +199,23 @@ final class DataPageWriter {
         // compressor's output is not.
         frame(shape, length, body.array(), prefix, true, compressedValues, compressedValues.length,
                 (int) crc.getValue(), false, true);
+    }
+
+    /// The page `body` holds, for another thread to compress, with `body` free for the next one.
+    private Pending handedOff(ByteArrayBuilder body, Shape shape, int length, int prefix) {
+        boolean v2 = version == DataPageVersion.V2;
+        byte[] levels = levels(body, prefix);
+        if (!ByteArrayPool.retains(body.array())) {
+            // An array that large is not reused, so giving it away would cost a new one, which the
+            // next page may outgrow. A copy costs no more, and the chunk keeps its array.
+            byte[] copy = Arrays.copyOfRange(body.array(), prefix, length);
+            return new Pending(compressor, shape, length, levels, v2, copy, 0, copy.length, null);
+        }
+        Pending page = new Pending(compressor, shape, length, levels, v2, body.array(), prefix, length - prefix,
+                bodyArrays);
+        // The next page is about as long. An eighth more spares it from doubling the array for a few bytes.
+        body.replaceArray(bodyArrays.take(length + (length >> 3)));
+        return page;
     }
 
     /// A copy of the `prefix` bytes of level streams a V2 page stores ahead of its values.

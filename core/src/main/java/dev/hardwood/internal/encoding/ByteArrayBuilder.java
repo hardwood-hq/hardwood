@@ -76,6 +76,13 @@ public final class ByteArrayBuilder {
         count = 0;
     }
 
+    /// Gives the backing array away and goes on, empty, in `replacement`. The caller takes the array
+    /// from [#array()] before.
+    public void replaceArray(byte[] replacement) {
+        buf = replacement;
+        count = 0;
+    }
+
     /// The backing array. Only the first [#length()] bytes are written data, and the array is
     /// replaced by any write that outgrows it.
     public byte[] array() {

@@ -18,6 +18,7 @@ import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.Validity;
 import dev.hardwood.internal.compression.CompressorFactory;
+import dev.hardwood.internal.util.ByteArrayPool;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.PageLocation;
 import dev.hardwood.metadata.PhysicalType;
@@ -109,7 +110,8 @@ class PageEntryLimitTest {
         ColumnChunkBuffer buffer = new ColumnChunkBuffer(schema.getColumn(0), 1 << 30, Integer.MAX_VALUE,
                 MAX_PAGE_ENTRIES, 1 << 20, RowGroupBuffer.MAX_ROWS, ColumnEncoding.AUTO, 64,
                 new CompressorFactory().getCompressor(CompressionCodec.UNCOMPRESSED), CompressionCodec.UNCOMPRESSED,
-                DataPageVersion.V1, RowGroupBuffer.MAX_STORE_CAPACITY, ColumnChunkBuffer.NO_BLOOM_FILTER);
+                DataPageVersion.V1, RowGroupBuffer.MAX_STORE_CAPACITY, ColumnChunkBuffer.NO_BLOOM_FILTER,
+                new ByteArrayPool());
         buffer.append(shredder, source, 0, 0, records);
         InMemoryOutputFile out = OutputFile.inMemory();
         out.create();
