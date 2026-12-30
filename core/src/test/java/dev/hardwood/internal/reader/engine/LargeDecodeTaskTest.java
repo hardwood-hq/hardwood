@@ -8,10 +8,15 @@
 package dev.hardwood.internal.reader.engine;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -25,9 +30,11 @@ import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.thrift.RleExpansionFile;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.reader.RowReader;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// A read's decodes, and the dictionary parses its dictionary pruning runs, whose buffers
 /// exceed the retention size run beside the one its consumer's next batch needs only within the
@@ -117,6 +124,31 @@ class LargeDecodeTaskTest {
         }
     }
 
+    /// Two row groups of the same nine columns. The fetch of the second fails while a decode of the
+    /// first holds its task's charge, with a failure whose report throws, which abandons the read:
+    /// its close does not wait for the decode, which returns the charge as its work ends.
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    void aDecodeInAnAbandonedReadReturnsItsCharge() throws Exception {
+        try (HardwoodContextImpl context = HardwoodContextImpl.create(2)) {
+            ReadAheadBuffer readAhead = context.readAheadBuffer();
+            FailingFetches file = new FailingFetches(
+                    RleExpansionFile.buildWide(COLUMNS, 2, Long.BYTES, PAGE_VALUES, false, PAGE_BYTES), readAhead);
+            try (ParquetFileReader reader = ParquetFileReader.open(file, context)) {
+                file.failing = true;
+                assertThatThrownBy(() -> {
+                    try (RowReader rows = reader.buildRowReader().build()) {
+                        rows.hasNext();
+                    }
+                }).isInstanceOf(UnreadableMessage.class);
+            }
+            assertThat(file.heldAtFailure).as("bytes charged as the fetch failed").isGreaterThanOrEqualTo(PAGE_BYTES);
+            while (readAhead.held() != 0) {
+                Thread.sleep(1);
+            }
+        }
+    }
+
     /// Six row groups whose one column's dictionary decompresses to 17 MiB of zeros, a few
     /// KiB on disk, read under a filter for a value none holds, with no read-ahead buffer on a
     /// pool of eight threads and on none: each row group's dictionary pruning parses its
@@ -198,6 +230,97 @@ class LargeDecodeTaskTest {
         @Override
         public ByteBuffer sliceHeld(long offset, int length) {
             return null;
+        }
+    }
+
+    /// A read failure whose message cannot be read, so that naming the file in it throws.
+    private static final class UnreportableFailure extends ParquetReadException {
+
+        UnreportableFailure() {
+            super("unreportable");
+        }
+
+        @Override
+        public String getMessage() {
+            throw new UnreadableMessage();
+        }
+    }
+
+    /// What reading the message throws, whose own cannot be read either, so that the read cannot
+    /// classify it as its failure and is abandoned with it.
+    private static final class UnreadableMessage extends RuntimeException {
+
+        @Override
+        public String getMessage() {
+            throw this;
+        }
+    }
+
+    /// A file of two row groups whose fetches of the second, once [#failing], wait until a decode has
+    /// charged its task and then fail.
+    private static final class FailingFetches implements InputFile {
+
+        private final InputFile delegate;
+        private final ReadAheadBuffer readAhead;
+        private volatile boolean failing;
+        private volatile long heldAtFailure;
+        /// the first row group's bytes arrive only once the second's fetch looks for the charge
+        private final CountDownLatch waiting = new CountDownLatch(1);
+
+        FailingFetches(byte[] bytes, ReadAheadBuffer readAhead) {
+            this.delegate = InputFile.of(ByteBuffer.wrap(bytes));
+            this.readAhead = readAhead;
+        }
+
+        @Override
+        public void open() throws IOException {
+            delegate.open();
+        }
+
+        @Override
+        public ByteBuffer readRange(long offset, int length) throws IOException {
+            // the first row group starts at the file's start, the second near its middle
+            if (failing && offset > length() / 3) {
+                waiting.countDown();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                long held = readAhead.held();
+                while (held < PAGE_BYTES && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                    held = readAhead.held();
+                }
+                heldAtFailure = held;
+                throw new UnreportableFailure();
+            }
+            if (failing) {
+                awaitSecondFetch();
+            }
+            return delegate.readRange(offset, length);
+        }
+
+        private void awaitSecondFetch() throws IOException {
+            try {
+                if (!waiting.await(10, TimeUnit.SECONDS)) {
+                    throw new IOException("The second row group is not fetched beside the first");
+                }
+            }
+            catch (InterruptedException e) {
+                throw new InterruptedIOException("Interrupted while waiting for the second fetch");
+            }
+        }
+
+        @Override
+        public long length() throws IOException {
+            return delegate.length();
+        }
+
+        @Override
+        public String name() {
+            return "failing";
+        }
+
+        @Override
+        public void close() throws IOException {
+            delegate.close();
         }
     }
 }

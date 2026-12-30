@@ -433,8 +433,8 @@ final class PageTracker {
     /// The job sizes its task from the page's header, which it parses on its own thread, never
     /// under the read's lock: for a memory-mapped file the parse is the page's first touch. A job
     /// added with `charged` bytes was charged them by the scheduler as it started; one added with
-    /// none charges R itself once it knows its size, recording the bytes on its [Charge], which
-    /// its end returns once the read's lock is let go of, as every charge is; where they do not
+    /// none charges R itself once it knows its size and returns the bytes as its work ends, on its
+    /// own thread and outside the read's lock, whatever becomes of the read; where they do not
     /// fit it ends without decoding and is added again, charged the bytes it needs and keeping the
     /// header it parsed, so that the scheduler starts it as room is released, or uncharged where
     /// need forces it. A header that does not parse charges nothing, and the decode fails on it.
@@ -443,18 +443,21 @@ final class PageTracker {
         ReadAheadBuffer readAhead = context.readAheadBuffer();
         ColumnSchema schema = columns.schema(tracked.column());
         BatchValueForm form = columns.form(tracked.column());
-        Charge charge = new Charge();
-        return new JobScheduler.Job<>(tracked.sequence(), charged, JobScheduler.Kind.DECODE, charge, buffers -> {
+        return new JobScheduler.Job<>(tracked.sequence(), charged, JobScheduler.Kind.DECODE, new Charge(), buffers -> {
                     PageSource page = new PageSource(tracked);
                     long own = charged > 0 ? 0 : taskBytes(tracked, schema, form, page);
-                    if (own > DecodeBuffers.RETAINED_BYTES) {
-                        if (!readAhead.tryCharge(own)) {
-                            return new Attempt<>(null, own, page.header());
-                        }
-                        // returned with the job's end, once the read's lock is let go of
-                        charge.tookItself(own);
+                    if (own <= DecodeBuffers.RETAINED_BYTES) {
+                        return new Attempt<>(work.run(page, buffers), 0, null);
                     }
-                    return new Attempt<>(work.run(page, buffers), 0, null);
+                    if (!readAhead.tryCharge(own)) {
+                        return new Attempt<>(null, own, page.header());
+                    }
+                    try {
+                        return new Attempt<>(work.run(page, buffers), 0, null);
+                    }
+                    finally {
+                        readAhead.release(own);
+                    }
                 }, attempt -> {
                     if (attempt.needs() > 0) {
                         tracked.headerRead(attempt.header());

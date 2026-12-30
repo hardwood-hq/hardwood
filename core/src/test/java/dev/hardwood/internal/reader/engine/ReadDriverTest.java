@@ -356,7 +356,7 @@ class ReadDriverTest {
     }
 
     /// The close of an abandoned read does not wait for its jobs. The end of one still in flight is
-    /// not applied, and returns only what the job took from R itself since the close returned the rest.
+    /// not applied, and returns nothing the close has returned already.
     @Test
     void aJobThatEndsAfterTheCloseOfAnAbandonedReadReturnsItsChargeOnce() {
         JobScheduler s = driver.scheduler();
@@ -370,8 +370,6 @@ class ReadDriverTest {
         driver.close(NOTHING);
         assertThat(context.readAheadBuffer().held()).isZero();
 
-        assertThat(context.readAheadBuffer().tryCharge(40)).isTrue();
-        charge.tookItself(40);
         assertThat(queue.runOne()).isTrue();
 
         assertThat(context.readAheadBuffer().held()).isZero();
