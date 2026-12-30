@@ -60,8 +60,8 @@ A row group holds a contiguous range of rows, stored column by column.
 ### Column chunk
 
 The data for one column within one row group, stored contiguously. Without an OffsetIndex,
-Hardwood reads a column chunk as a single in-memory region, which bounds its size; see
-[Limits](../reference/reader.md#limits).
+Hardwood finds a chunk's pages by reading their headers one after another, from the chunk's
+start.
 
 ### Page
 

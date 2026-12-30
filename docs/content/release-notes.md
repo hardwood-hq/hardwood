@@ -60,6 +60,7 @@ Highlights of this release:
 - With `RangeBacking.SPARSE_TEMPFILE`, an S3 file that fails to open no longer leaves a file descriptor open, and writing to a buffer `readRange` returned no longer changes what later reads return ([#2308](https://github.com/hardwood-hq/hardwood/issues/2308))
 - An empty file on a server that refuses its range with HTTP 416 opens, and reading it fails with a `ParquetReadException` as for a local file, an empty S3 bucket name, as in `s3:///key`, is refused with an `IllegalArgumentException`, and a request retried 64 times no longer fails with an `ArithmeticException` ([#2299](https://github.com/hardwood-hq/hardwood/issues/2299))
 - A page too large for the reader to decode no longer fails the rows before it, where it was reached first while reading ahead on several threads ([#2289](https://github.com/hardwood-hq/hardwood/issues/2289))
+- A column chunk of more than 2 GB without a page index is read, where a full read returned no rows and one with `head` or a filter reported the file as corrupt ([#2292](https://github.com/hardwood-hq/hardwood/issues/2292))
 
 ## 1.1
 

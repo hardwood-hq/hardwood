@@ -176,7 +176,7 @@ final class PagePlanner {
                 // a chunk a scan reads where the unit's rows end before its own: its first part,
                 // the scan fetching the rest as it reaches it
                 end = Math.min(end, extent.start() + CoalescingPolicy.computeChunkSize(
-                        Math.toIntExact(end - extent.start()), u.metaData().numRows(), rows.endRow(), maxSpan));
+                        end - extent.start(), u.metaData().numRows(), rows.endRow(), maxSpan));
             }
             for (long piece = extent.start(); piece < end; piece += maxSpan) {
                 needs.add(new CoalescingPolicy.Need(extent.column(), piece, Math.min(end, piece + maxSpan)));

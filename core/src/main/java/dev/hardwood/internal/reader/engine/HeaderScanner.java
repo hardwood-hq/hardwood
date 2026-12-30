@@ -286,8 +286,7 @@ final class HeaderScanner {
     private Scan open(Unit.Batched u, int column, CellWriter.ChunkPlacement placement, List<RangeFetch> ranges) {
         ColumnChunk meta = u.listing().chunks()[column];
         long start = scanStart(u, column);
-        long end = meta.chunkStartOffset()
-                + CoalescingPolicy.chunkLength(meta, u.listing().rowGroup(), u.listing().file().name(), columns.schema(column));
+        long end = meta.chunkStartOffset() + meta.metaData().totalCompressedSize();
         ChunkDictionary dictionary = u.plan().dictionaries()[column] instanceof DictionaryPlan.Preloaded preloaded
                 ? ChunkDictionary.preloaded(preloaded.values())
                 : null;

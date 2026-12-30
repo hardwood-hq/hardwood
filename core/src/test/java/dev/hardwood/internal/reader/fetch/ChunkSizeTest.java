@@ -7,27 +7,14 @@
  */
 package dev.hardwood.internal.reader.fetch;
 
-import java.util.List;
-import java.util.Map;
-
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
-
-import dev.hardwood.metadata.ColumnChunk;
-import dev.hardwood.metadata.ColumnMetaData;
-import dev.hardwood.metadata.CompressionCodec;
-import dev.hardwood.metadata.Encoding;
-import dev.hardwood.metadata.FieldPath;
-import dev.hardwood.metadata.PhysicalType;
-import dev.hardwood.metadata.RepetitionType;
-import dev.hardwood.schema.ColumnSchema;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// The first part of a column chunk without an OffsetIndex a read fetches
-/// ([CoalescingPolicy#computeChunkSize]), the whole column when it is small enough, and the length
-/// of a chunk this reader can address ([CoalescingPolicy#chunkLength]).
+/// ([CoalescingPolicy#computeChunkSize]), the whole column when it is small enough.
 @Isolated("sets system properties that every read takes its limits from")
 class ChunkSizeTest {
 
@@ -41,7 +28,7 @@ class ChunkSizeTest {
         // size would clamp to the 1 MB floor; with #382 it returns the
         // full column length so the column is coalesce-safe.
         int columnLength = 2 * ONE_MIB;
-        int chunk = CoalescingPolicy.computeChunkSize(
+        long chunk = CoalescingPolicy.computeChunkSize(
                 columnLength, 100_000, 30, 128 * ONE_MIB);
 
         assertThat(chunk).isEqualTo(columnLength);
@@ -51,7 +38,7 @@ class ChunkSizeTest {
     void columnAtThresholdBoundaryFetchesEntireChunk() {
         // Exactly 4 MB sits at the threshold — included.
         int columnLength = 4 * ONE_MIB;
-        int chunk = CoalescingPolicy.computeChunkSize(
+        long chunk = CoalescingPolicy.computeChunkSize(
                 columnLength, 100_000, 30, 128 * ONE_MIB);
 
         assertThat(chunk).isEqualTo(columnLength);
@@ -63,7 +50,7 @@ class ChunkSizeTest {
         // so the per-column truncation keeps a 50+ MB column from
         // pulling its full bytes for a 30-row preview.
         int columnLength = 5 * ONE_MIB;
-        int chunk = CoalescingPolicy.computeChunkSize(
+        long chunk = CoalescingPolicy.computeChunkSize(
                 columnLength, 100_000, 30, 128 * ONE_MIB);
 
         assertThat(chunk).isEqualTo(ONE_MIB);
@@ -79,7 +66,7 @@ class ChunkSizeTest {
         // dynamic path so a regression that breaks the interpolation
         // is observable.
         int columnLength = 50 * ONE_MIB;
-        int chunk = CoalescingPolicy.computeChunkSize(
+        long chunk = CoalescingPolicy.computeChunkSize(
                 columnLength, 100, 10, 128 * ONE_MIB);
 
         assertThat(chunk)
@@ -95,7 +82,7 @@ class ChunkSizeTest {
         // as concurrent requests of at most S; capping it at S would leave the rest to the
         // scan, one request after another.
         int columnLength = 100 * ONE_MIB;
-        int chunk = CoalescingPolicy.computeChunkSize(
+        long chunk = CoalescingPolicy.computeChunkSize(
                 columnLength, 100, 20, 16 * ONE_MIB);
 
         assertThat(chunk).isEqualTo(40 * ONE_MIB);
@@ -105,7 +92,7 @@ class ChunkSizeTest {
     void estimateBeyondTheChunkIsCappedAtItsLength() {
         // 50 MiB column of 100 rows under head(50): the estimate, 50 MiB × 2, passes the chunk.
         int columnLength = 50 * ONE_MIB;
-        int chunk = CoalescingPolicy.computeChunkSize(
+        long chunk = CoalescingPolicy.computeChunkSize(
                 columnLength, 100, 50, 16 * ONE_MIB);
 
         assertThat(chunk).isEqualTo(columnLength);
@@ -116,9 +103,17 @@ class ChunkSizeTest {
         // 40 MiB chunk of a repeated column in a row group of 1,000 rows, whatever the number of
         // values per row, under head(100): a tenth of the chunk, doubled, 8 MiB.
         int columnLength = 40 * ONE_MIB;
-        int chunk = CoalescingPolicy.computeChunkSize(columnLength, 1_000, 100, 16 * ONE_MIB);
+        long chunk = CoalescingPolicy.computeChunkSize(columnLength, 1_000, 100, 16 * ONE_MIB);
 
         assertThat(chunk).isEqualTo(8 * ONE_MIB);
+    }
+
+    @Test
+    void estimateOfALargeChunkDoesNotOverflow() {
+        // 1 TiB chunk in a row group of 2^30 rows under head(2^28): a quarter, doubled
+        long chunk = CoalescingPolicy.computeChunkSize(1L << 40, 1 << 30, 1 << 28, 16 * ONE_MIB);
+
+        assertThat(chunk).isEqualTo(1L << 39);
     }
 
     @Test
@@ -126,7 +121,7 @@ class ChunkSizeTest {
         // Without head(N), behavior is unchanged: full chunk size up to
         // the configured ceiling.
         int columnLength = 50 * ONE_MIB;
-        int chunk = CoalescingPolicy.computeChunkSize(
+        long chunk = CoalescingPolicy.computeChunkSize(
                 columnLength, 100_000, 0, 128 * ONE_MIB);
 
         // computeChunkSize returns the ceiling; the build() caller
@@ -174,46 +169,11 @@ class ChunkSizeTest {
         }
     }
 
-    /// A column chunk over 2 GB is a valid file this reader cannot fetch as one region. It
-    /// fails as the limit it is, naming the limit, rather than as a corrupt file.
-    @Test
-    void columnChunkLargerThanTheReaderAddressesIsUnsupported() {
-        long columnLength = Integer.MAX_VALUE + 1L;
-        ColumnSchema columnSchema = new ColumnSchema(FieldPath.of("col"), PhysicalType.INT64,
-                RepetitionType.REQUIRED, null, 0, 0, 0, null, null);
-        ColumnChunk columnChunk = new ColumnChunk(fakeMetaData(columnLength, 100), null, null, null, null, null);
-
-        assertThatThrownBy(() -> CoalescingPolicy.chunkLength(columnChunk, 3, "f.parquet", columnSchema))
-                .isExactlyInstanceOf(UnsupportedOperationException.class)
-                .hasMessage("[f.parquet: row group 3, column 'col'] Column chunk too large ("
-                        + columnLength + " bytes); the reader supports column chunks of up to "
-                        + Integer.MAX_VALUE + " bytes");
-    }
-
     /// The size of the first part a read without a row limit fetches of a 64 MiB chunk, capped at
     /// the span limit in effect, as a read caps it.
-    private static int chunkSizeWithoutRowLimit() {
+    private static long chunkSizeWithoutRowLimit() {
         int maxSpan = CoalescingPolicy.maxSpanBytes();
         return Math.min(maxSpan, CoalescingPolicy.computeChunkSize(
                 64 * ONE_MIB, 1_000_000, 0, maxSpan));
-    }
-
-    private static ColumnMetaData fakeMetaData(long totalCompressedSize, long numValues) {
-        return new ColumnMetaData(
-                PhysicalType.INT64,
-                List.of(Encoding.PLAIN),
-                FieldPath.of("col"),
-                CompressionCodec.UNCOMPRESSED,
-                numValues,
-                totalCompressedSize,
-                totalCompressedSize,
-                Map.of(),
-                0L,
-                null,
-                null,
-                null,
-                null,
-                null,
-                List.of(), null);
     }
 }

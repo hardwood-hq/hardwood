@@ -105,10 +105,9 @@ import dev.hardwood.schema.FileSchema;
 /// yet. A context the call creates is closed with them; a context passed in
 /// stays the caller's.
 ///
-/// **Limitation:** A column chunk read without an OffsetIndex must be at most
-/// 2 GB ([Integer#MAX_VALUE] bytes) of compressed data. Files larger than 2 GB
-/// are read locally and from S3, except by the in-memory backend and by an S3
-/// file with `RangeBacking.SPARSE_TEMPFILE`, which are limited to 2 GB per file.
+/// **Limitation:** Files larger than 2 GB ([Integer#MAX_VALUE] bytes) are read
+/// locally and from S3, except by the in-memory backend and by an S3 file with
+/// `RangeBacking.SPARSE_TEMPFILE`, which are limited to 2 GB per file.
 public class ParquetFileReader implements Closeable {
 
     /// Sentinel used by the column-reader builders to mean "no explicit batch
