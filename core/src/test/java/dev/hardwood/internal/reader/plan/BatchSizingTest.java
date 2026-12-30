@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InMemoryFiles;
 import dev.hardwood.InMemoryOutputFile;
@@ -28,6 +29,7 @@ import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.RowReader;
 import dev.hardwood.schema.ColumnProjection;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ColumnEncoding;
@@ -43,6 +45,7 @@ import static org.assertj.core.api.Assertions.withinPercentage;
 /// share: the size depends on the projected columns' physical widths scaled by
 /// their list fan-out, clamped so that no per-value array of a column exceeds `MAX_ARRAY_BYTES`,
 /// rather than being a fixed record count.
+@Isolated("sets the system property that replaces the batch size of every read")
 class BatchSizingTest {
 
     /// `int_col` (INT32), `long_col` (INT64), `float_col` (FLOAT),
@@ -267,6 +270,35 @@ class BatchSizingTest {
             assertThat(column.nextBatch()).isTrue();
             assertThat(column.getRecordCount()).isEqualTo(3);
             assertThat(column.getLongs()).hasSize(3);
+        }
+    }
+
+    /// The row readers share validity words sized for `MAX_BATCH` rows, so a larger batch would be
+    /// read past their end.
+    @Test
+    void aBatchSizeOverrideOutsideItsRangeIsRefused() throws Exception {
+        String property = "hardwood.internal.batchSize";
+        String previous = System.getProperty(property);
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(PRIMITIVES))) {
+            for (int size : new int[] { BatchSizing.MAX_BATCH + 1, 0 }) {
+                System.setProperty(property, Integer.toString(size));
+                assertThatThrownBy(reader::rowReader)
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessage("hardwood.internal.batchSize must be a record count from 1 to 131066, but was: "
+                                + size);
+            }
+            System.setProperty(property, Integer.toString(BatchSizing.MAX_BATCH));
+            try (RowReader rows = reader.rowReader()) {
+                assertThat(rows.hasNext()).isTrue();
+            }
+        }
+        finally {
+            if (previous == null) {
+                System.clearProperty(property);
+            }
+            else {
+                System.setProperty(property, previous);
+            }
         }
     }
 

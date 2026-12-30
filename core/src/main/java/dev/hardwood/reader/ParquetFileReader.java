@@ -974,23 +974,27 @@ public class ParquetFileReader implements Closeable {
         return BatchSizing.readAheadBudgetRows(projected, rowGroups);
     }
 
-    /// Parses the value of [#BATCH_SIZE_OVERRIDE_PROPERTY], rejecting one that is not a
-    /// positive record count rather than falling back to the auto size, which would run a
-    /// suite at the default capacity while it claims to run at a small one.
+    /// Parses the value of [#BATCH_SIZE_OVERRIDE_PROPERTY], rejecting one that is not a record
+    /// count from 1 to [BatchSizing#MAX_BATCH] rather than falling back to the auto size, which
+    /// would run a suite at the default capacity while it claims to run at a small one. The row
+    /// readers share validity words sized for `MAX_BATCH` rows, so no larger batch can be read.
     private static int parseBatchSizeOverride(String override) {
         int size;
         try {
             size = Integer.parseInt(override);
         }
         catch (NumberFormatException e) {
-            throw new IllegalArgumentException(
-                    BATCH_SIZE_OVERRIDE_PROPERTY + " must be a positive record count, but was: " + override, e);
+            throw new IllegalArgumentException(batchSizeOverrideMessage(override), e);
         }
-        if (size <= 0) {
-            throw new IllegalArgumentException(
-                    BATCH_SIZE_OVERRIDE_PROPERTY + " must be a positive record count, but was: " + override);
+        if (size <= 0 || size > BatchSizing.MAX_BATCH) {
+            throw new IllegalArgumentException(batchSizeOverrideMessage(override));
         }
         return size;
+    }
+
+    private static String batchSizeOverrideMessage(String override) {
+        return BATCH_SIZE_OVERRIDE_PROPERTY + " must be a record count from 1 to " + BatchSizing.MAX_BATCH
+                + ", but was: " + override;
     }
 
     /// An upper bound on the rows a read over `firstFileRowGroups` produces, or
