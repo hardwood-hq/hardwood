@@ -37,6 +37,7 @@ import dev.hardwood.cli.dive.internal.Theme;
 import dev.tamboui.buffer.Buffer;
 import dev.tamboui.layout.Rect;
 import dev.tamboui.terminal.Frame;
+import dev.tamboui.terminal.KeyboardProtocol;
 import dev.tamboui.tui.TuiConfig;
 import dev.tamboui.tui.TuiRunner;
 import dev.tamboui.tui.event.Event;
@@ -93,6 +94,8 @@ public final class DiveApp {
         TuiConfig config = TuiConfig.builder()
                 .pollTimeout(Duration.ofMillis(100))
                 .noTick()
+                // Dive's keys are defined on what terminals send without the Kitty protocol
+                .keyboardProtocol(KeyboardProtocol.LEGACY)
                 .build();
         try (TuiRunner runner = TuiRunner.create(config)) {
             runner.run(this::handleEvent, this::render);
