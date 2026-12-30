@@ -9,7 +9,6 @@ package dev.hardwood.internal.compression;
 
 import dev.hardwood.internal.compression.CodecLibraries.Library;
 import dev.hardwood.internal.compression.libdeflate.LibdeflateDecompressor;
-import dev.hardwood.internal.compression.libdeflate.LibdeflatePool;
 import dev.hardwood.internal.compression.lz4.Lz4Decompressor;
 import dev.hardwood.internal.compression.lz4.Lz4RawDecompressor;
 import dev.hardwood.metadata.CompressionCodec;
@@ -17,13 +16,12 @@ import dev.hardwood.metadata.CompressionCodec;
 /// Factory for creating decompressor instances based on compression codec.
 public class DecompressorFactory {
 
-    private final LibdeflatePool libdeflatePool;
+    private final boolean useLibdeflate;
 
-    /// Create a new factory with the given libdeflate pool.
-    ///
-    /// @param libdeflatePool pool for libdeflate decompressor handles
-    public DecompressorFactory(LibdeflatePool libdeflatePool) {
-        this.libdeflatePool = libdeflatePool;
+    /// @param useLibdeflate whether `GZIP` is decompressed through libdeflate, which has to be
+    ///        available, rather than through [java.util.zip.Inflater]
+    public DecompressorFactory(boolean useLibdeflate) {
+        this.useLibdeflate = useLibdeflate;
     }
 
     /// Get a decompressor for the given compression codec.
@@ -35,8 +33,8 @@ public class DecompressorFactory {
         return switch (codec) {
             case UNCOMPRESSED -> new UncompressedDecompressor();
             case GZIP -> {
-                if (libdeflatePool != null) {
-                    yield new LibdeflateDecompressor(libdeflatePool);
+                if (useLibdeflate) {
+                    yield new LibdeflateDecompressor();
                 }
                 yield new GzipDecompressor();
             }

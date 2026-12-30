@@ -15,7 +15,6 @@ import java.util.Arrays;
 import java.util.Random;
 import java.util.zip.GZIPOutputStream;
 
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -34,21 +33,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class LibdeflateDecompressorIT {
 
-    private static LibdeflatePool pool;
-
     @BeforeAll
     static void checkAvailability() {
         Assumptions.assumeTrue(
                 LibdeflateLoader.isAvailable(),
                 "libdeflate not available on this system");
-        pool = new LibdeflatePool();
-    }
-
-    @AfterAll
-    static void cleanup() {
-        if (pool != null) {
-            pool.clear();
-        }
     }
 
     /// Reads from position to limit and leaves both as they were, so the same buffer
@@ -64,7 +53,7 @@ class LibdeflateDecompressorIT {
         ByteBuffer buffer = kind.wrap(gzipCompress(original));
         int position = buffer.position();
         int limit = buffer.limit();
-        LibdeflateDecompressor decompressor = new LibdeflateDecompressor(pool);
+        LibdeflateDecompressor decompressor = new LibdeflateDecompressor();
 
         for (int attempt = 0; attempt < 2; attempt++) {
             byte[] result = decompressor.decompress(buffer, original.length, new byte[original.length], TestDecodeBuffers.create());
@@ -88,7 +77,7 @@ class LibdeflateDecompressorIT {
         ByteBuffer buffer = kind.wrap(LargePage.COMPRESSED);
         DecodeBuffers buffers = TestDecodeBuffers.create();
 
-        byte[] result = new LibdeflateDecompressor(pool).decompress(buffer, original.length,
+        byte[] result = new LibdeflateDecompressor().decompress(buffer, original.length,
                 new byte[original.length], buffers);
 
         assertThat(result).as("%s", kind).isEqualTo(original);
@@ -99,7 +88,7 @@ class LibdeflateDecompressorIT {
         byte[] original = "Hello, libdeflate!".getBytes();
         byte[] compressed = gzipCompress(original);
 
-        LibdeflateDecompressor decompressor = new LibdeflateDecompressor(pool);
+        LibdeflateDecompressor decompressor = new LibdeflateDecompressor();
         ByteBuffer buffer = createDirectBuffer(compressed);
 
         byte[] result = decompressor.decompress(buffer, original.length, new byte[original.length], TestDecodeBuffers.create());
@@ -114,7 +103,7 @@ class LibdeflateDecompressorIT {
         random.nextBytes(original);
         byte[] compressed = gzipCompress(original);
 
-        LibdeflateDecompressor decompressor = new LibdeflateDecompressor(pool);
+        LibdeflateDecompressor decompressor = new LibdeflateDecompressor();
         ByteBuffer buffer = createDirectBuffer(compressed);
 
         byte[] result = decompressor.decompress(buffer, original.length, new byte[original.length], TestDecodeBuffers.create());
@@ -130,7 +119,7 @@ class LibdeflateDecompressorIT {
         ByteBuffer buffer1 = createDirectBuffer(compressed);
         ByteBuffer buffer2 = createDirectBuffer(compressed);
 
-        byte[] libdeflateResult = new LibdeflateDecompressor(pool).decompress(buffer1, original.length, new byte[original.length], TestDecodeBuffers.create());
+        byte[] libdeflateResult = new LibdeflateDecompressor().decompress(buffer1, original.length, new byte[original.length], TestDecodeBuffers.create());
         byte[] javaResult = new GzipDecompressor().decompress(buffer2, original.length, new byte[original.length], TestDecodeBuffers.create());
 
         assertThat(libdeflateResult).startsWith(original);
@@ -142,7 +131,7 @@ class LibdeflateDecompressorIT {
         byte[] original = "Heap-backed input for libdeflate".getBytes();
         byte[] compressed = gzipCompress(original);
 
-        LibdeflateDecompressor decompressor = new LibdeflateDecompressor(pool);
+        LibdeflateDecompressor decompressor = new LibdeflateDecompressor();
         ByteBuffer buffer = createHeapBuffer(compressed);
 
         byte[] result = decompressor.decompress(buffer, original.length, new byte[original.length], TestDecodeBuffers.create());
@@ -165,7 +154,7 @@ class LibdeflateDecompressorIT {
         buffer.put(compressed);
         buffer.position(prefix);
 
-        LibdeflateDecompressor decompressor = new LibdeflateDecompressor(pool);
+        LibdeflateDecompressor decompressor = new LibdeflateDecompressor();
         byte[] result = decompressor.decompress(buffer, original.length, new byte[original.length], TestDecodeBuffers.create());
 
         assertThat(result).startsWith(original);
@@ -190,7 +179,7 @@ class LibdeflateDecompressorIT {
         System.arraycopy(part2, 0, expectedOutput, part1.length, part2.length);
 
         ByteBuffer buffer = createDirectBuffer(concatenated);
-        byte[] result = new LibdeflateDecompressor(pool).decompress(buffer, expectedOutput.length, new byte[expectedOutput.length], TestDecodeBuffers.create());
+        byte[] result = new LibdeflateDecompressor().decompress(buffer, expectedOutput.length, new byte[expectedOutput.length], TestDecodeBuffers.create());
 
         assertThat(result).startsWith(expectedOutput);
     }
@@ -201,7 +190,7 @@ class LibdeflateDecompressorIT {
         byte[] original = new byte[10_000];
         new Random(7).nextBytes(original);
         byte[] compressed = gzipCompress(original);
-        LibdeflateDecompressor decompressor = new LibdeflateDecompressor(pool);
+        LibdeflateDecompressor decompressor = new LibdeflateDecompressor();
 
         for (ByteBuffer buffer : new ByteBuffer[]{ createDirectBuffer(compressed), createHeapBuffer(compressed) }) {
             byte[] dest = new byte[original.length + 32];
@@ -217,7 +206,7 @@ class LibdeflateDecompressorIT {
 
     @Test
     void factorySelectsLibdeflateWhenAvailable() {
-        DecompressorFactory factory = new DecompressorFactory(pool);
+        DecompressorFactory factory = new DecompressorFactory(true);
         Decompressor decompressor = factory.getDecompressor(CompressionCodec.GZIP);
 
         assertThat(decompressor).isInstanceOf(LibdeflateDecompressor.class);

@@ -63,7 +63,7 @@ class DecompressorInputTest {
         }
         ByteBuffer compressed = buffer.wrap(compress(CompressionCodec.SNAPPY, body));
 
-        byte[] result = new DecompressorFactory(null).getDecompressor(CompressionCodec.SNAPPY)
+        byte[] result = new DecompressorFactory(false).getDecompressor(CompressionCodec.SNAPPY)
                 .decompress(compressed, body.length, new byte[body.length], TestDecodeBuffers.create());
 
         assertThat(result).as("%s", buffer).isEqualTo(body);
@@ -76,7 +76,7 @@ class DecompressorInputTest {
         ByteBuffer compressed = buffer.wrap(compress(codec, body));
         int position = compressed.position();
         int limit = compressed.limit();
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(codec);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(codec);
 
         for (int attempt = 0; attempt < 2; attempt++) {
             byte[] result = decompressor.decompress(compressed, body.length, new byte[body.length], TestDecodeBuffers.create());
@@ -95,7 +95,7 @@ class DecompressorInputTest {
         ByteBuffer compressed = buffer.wrap(compress(codec, body));
         int position = compressed.position();
         int limit = compressed.limit();
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(codec);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(codec);
 
         for (int attempt = 0; attempt < 2; attempt++) {
             byte[] dest = new byte[body.length];
@@ -116,7 +116,7 @@ class DecompressorInputTest {
         ByteBuffer compressed = buffer.wrap(Lz4HadoopFrames.frame(body, 1_500));
         int position = compressed.position();
         int limit = compressed.limit();
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(CompressionCodec.LZ4);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(CompressionCodec.LZ4);
 
         for (int attempt = 0; attempt < 2; attempt++) {
             byte[] result = decompressor.decompress(compressed, body.length, new byte[body.length], TestDecodeBuffers.create());
@@ -139,7 +139,7 @@ class DecompressorInputTest {
         byte[] large = body();
         byte[] small = Arrays.copyOf(body(), 1_000);
         DecodeBuffers buffers = TestDecodeBuffers.create();
-        Decompressor brotli = new DecompressorFactory(null).getDecompressor(CompressionCodec.BROTLI);
+        Decompressor brotli = new DecompressorFactory(false).getDecompressor(CompressionCodec.BROTLI);
 
         for (byte[] body : new byte[][] { large, small }) {
             ByteBuffer brotliPage = buffer.wrap(compress(CompressionCodec.BROTLI, body));

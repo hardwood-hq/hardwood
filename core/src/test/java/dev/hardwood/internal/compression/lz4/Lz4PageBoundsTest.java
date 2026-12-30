@@ -49,7 +49,7 @@ class Lz4PageBoundsTest {
         byte[] firstPage = compress(first);
         byte[] secondPage = compress(second);
         ByteBuffer chunk = ByteBuffer.allocate(firstPage.length + secondPage.length).put(firstPage).put(secondPage);
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(codec);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(codec);
 
         // The plain call returns the thread's buffer, so each result is copied before the next call
         byte[] decodedFirst = Arrays.copyOf(decompressor.decompress(
@@ -68,7 +68,7 @@ class Lz4PageBoundsTest {
         byte[] page = compress(body);
         // The block's last five bytes sit past the limit, where an unsliced chunk holds them
         ByteBuffer truncated = ByteBuffer.wrap(page).limit(page.length - 5);
-        Decompressor decompressor = new DecompressorFactory(null).getDecompressor(codec);
+        Decompressor decompressor = new DecompressorFactory(false).getDecompressor(codec);
 
         String message = codec == CompressionCodec.LZ4
                 ? "LZ4 decompression failed (tried both raw and Hadoop formats): raw: LZ4 raw block is malformed; "

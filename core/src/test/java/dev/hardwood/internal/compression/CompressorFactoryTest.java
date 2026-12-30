@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CompressorFactoryTest {
 
     private final CompressorFactory compressors = new CompressorFactory();
-    private final DecompressorFactory decompressors = new DecompressorFactory(null);
+    private final DecompressorFactory decompressors = new DecompressorFactory(false);
 
     /// Every codec [CompressorFactory] produces, derived by subtracting the two it refuses
     /// rather than listed, so a codec added to [CompressionCodec] joins this sweep instead of

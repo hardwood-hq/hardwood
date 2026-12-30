@@ -26,15 +26,13 @@ import dev.hardwood.HardwoodContext;
 import dev.hardwood.MetadataSource;
 import dev.hardwood.internal.compression.DecompressorFactory;
 import dev.hardwood.internal.compression.libdeflate.LibdeflateLoader;
-import dev.hardwood.internal.compression.libdeflate.LibdeflatePool;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader;
 import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 
 /// Internal implementation of [HardwoodContext].
 ///
 /// Holds the thread pool every decode of a read runs on ([DecodeExecutor]), the executor its
-/// I/O runs on ([#ioExecutor()]), the libdeflate decompressor pool for native GZIP decompression,
-/// and the decompressor factory.
+/// I/O runs on ([#ioExecutor()]), and the decompressor factory.
 ///
 /// A context of zero threads has no pool ([#hasPool()]): each read keeps its walk advances,
 /// decodes and planning jobs in a queue of its own
@@ -83,7 +81,6 @@ public class HardwoodContextImpl implements HardwoodContext {
     private final int threads;
     /// The pool's threads, which a read must not run on: it waits for work only they can run.
     private final Set<Thread> poolThreads;
-    private final LibdeflatePool libdeflatePool;
     private final DecompressorFactory decompressorFactory;
     /// The read-ahead its reads share.
     private final ReadAheadBuffer readAheadBuffer = new ReadAheadBuffer();
@@ -93,15 +90,14 @@ public class HardwoodContextImpl implements HardwoodContext {
     private volatile boolean closed;
 
     private HardwoodContextImpl(ExecutorService executor, int threads, Set<Thread> poolThreads,
-                                Executor ioExecutor, LibdeflatePool libdeflatePool, MetadataSource metadataSource) {
+                                Executor ioExecutor, MetadataSource metadataSource) {
         this.executor = executor;
         this.ioExecutor = ioExecutor;
         this.decodeExecutor = new DecodeExecutor(executor,
                 executor != null ? threads : Runtime.getRuntime().availableProcessors());
         this.threads = threads;
         this.poolThreads = poolThreads;
-        this.libdeflatePool = libdeflatePool;
-        this.decompressorFactory = new DecompressorFactory(libdeflatePool);
+        this.decompressorFactory = new DecompressorFactory(usesLibdeflate());
         this.metadataSource = metadataSource;
     }
 
@@ -167,8 +163,7 @@ public class HardwoodContextImpl implements HardwoodContext {
     /// on `ioExecutor`; for tests that wait until a read can make no progress.
     public static HardwoodContextImpl create(ExecutorService executor, int threads, Set<Thread> poolThreads,
                                              Executor ioExecutor) {
-        return new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, createLibdeflatePoolIfAvailable(),
-                ParquetMetadataReader.FROM_FILE);
+        return new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, ParquetMetadataReader.FROM_FILE);
     }
 
     /// Create a context with a pool of `threads` threads, or without a pool for zero, whose
@@ -179,9 +174,8 @@ public class HardwoodContextImpl implements HardwoodContext {
 
     private static HardwoodContextImpl create(String name, int threads, MetadataSource metadataSource,
                                               Executor ioExecutor) {
-        LibdeflatePool libdeflatePool = createLibdeflatePoolIfAvailable();
         if (threads == 0) {
-            return new HardwoodContextImpl(null, 0, Set.of(), ioExecutor, libdeflatePool, metadataSource);
+            return new HardwoodContextImpl(null, 0, Set.of(), ioExecutor, metadataSource);
         }
         AtomicInteger threadCounter = new AtomicInteger(0);
         Set<Thread> poolThreads = ConcurrentHashMap.newKeySet();
@@ -193,7 +187,8 @@ public class HardwoodContextImpl implements HardwoodContext {
         };
         ThreadPoolExecutor executor = new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
                 DecodeExecutor.newWorkQueue(), threadFactory);
-        HardwoodContextImpl context = new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, libdeflatePool, metadataSource);
+        HardwoodContextImpl context = new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor,
+                metadataSource);
         // A read's first decode, often its dictionary pruning on the calling thread, would
         // otherwise wait for the pool's first thread to start; it starts here, while the footer
         // is read, and last, so that a context that cannot be made leaves no thread behind
@@ -212,14 +207,9 @@ public class HardwoodContextImpl implements HardwoodContext {
         return metadataSource;
     }
 
-    private static LibdeflatePool createLibdeflatePoolIfAvailable() {
-        boolean useLibdeflate = !"false".equalsIgnoreCase(
-                System.getProperty(USE_LIBDEFLATE_PROPERTY));
-
-        if (!useLibdeflate || !LibdeflateLoader.isAvailable()) {
-            return null;
-        }
-        return new LibdeflatePool();
+    private static boolean usesLibdeflate() {
+        return !"false".equalsIgnoreCase(System.getProperty(USE_LIBDEFLATE_PROPERTY))
+                && LibdeflateLoader.isAvailable();
     }
 
     /// The pool that decodes pages and encodes column chunks. Stays as the internal accessor once
@@ -276,6 +266,7 @@ public class HardwoodContextImpl implements HardwoodContext {
     public <T> T decode(Function<DecodeBuffers, T> work) {
         Thread caller = Thread.currentThread();
         if (runsInPlace()) {
+            checkOpenInPlace();
             return decodeExecutor.decodeInPlace(buffers -> {
                 DecodeObserver observer = decodeObserver;
                 if (observer != null) {
@@ -309,6 +300,7 @@ public class HardwoodContextImpl implements HardwoodContext {
     public <T> T compute(String what, Supplier<T> work) {
         Thread caller = Thread.currentThread();
         if (runsInPlace()) {
+            checkOpenInPlace();
             ComputeObserver observer = computeObserver;
             if (observer != null) {
                 observer.computing(what, caller);
@@ -331,8 +323,32 @@ public class HardwoodContextImpl implements HardwoodContext {
 
     /// Whether [#compute] and [#decode] run in place on the calling thread: it is one of the
     /// context's pool, or the context has none.
-    public boolean runsInPlace() {
+    private boolean runsInPlace() {
         return executor == null || poolThreads.contains(Thread.currentThread());
+    }
+
+    /// Checks that work may run in place: on a closed context without a pool it may not. A thread
+    /// of a pool runs a task the pool accepted before the close, which it runs to its end.
+    ///
+    /// @throws IllegalStateException if it may not
+    private void checkOpenInPlace() {
+        if (executor == null) {
+            try {
+                checkOpen();
+            }
+            catch (RejectedExecutionException e) {
+                throw contextClosed(e);
+            }
+        }
+    }
+
+    /// Refuses work for a closed context as its pool would, where the context has none to do so.
+    ///
+    /// @throws RejectedExecutionException if the context is closed
+    public void checkOpen() {
+        if (isClosed()) {
+            throw new RejectedExecutionException("The HardwoodContext is closed");
+        }
     }
 
     /// Checks that the calling thread is not one of the context's pool: a read, and a decode it
@@ -368,7 +384,6 @@ public class HardwoodContextImpl implements HardwoodContext {
     public void close() {
         closed = true;
         if (executor == null) {
-            clearLibdeflatePool();
             return;
         }
         executor.shutdown();
@@ -377,13 +392,6 @@ public class HardwoodContextImpl implements HardwoodContext {
         }
         catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        }
-        clearLibdeflatePool();
-    }
-
-    private void clearLibdeflatePool() {
-        if (libdeflatePool != null) {
-            libdeflatePool.clear();
         }
     }
 

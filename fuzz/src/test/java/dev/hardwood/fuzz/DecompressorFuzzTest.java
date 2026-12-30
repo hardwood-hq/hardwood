@@ -20,7 +20,6 @@ import dev.hardwood.internal.TestDecodeBuffers;
 import dev.hardwood.internal.compression.Decompressor;
 import dev.hardwood.internal.compression.DecompressorFactory;
 import dev.hardwood.internal.compression.libdeflate.LibdeflateLoader;
-import dev.hardwood.internal.compression.libdeflate.LibdeflatePool;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.reader.ParquetReadException;
 
@@ -93,13 +92,13 @@ class DecompressorFuzzTest {
     /// libdeflate's `GZIP` decompressor at the `GZIP` ordinal with [#LIBDEFLATE_BIT].
     private static Decompressor[] decompressors() {
         Decompressor[] decompressors = new Decompressor[DIRECT_BIT];
-        DecompressorFactory java = new DecompressorFactory(null);
+        DecompressorFactory java = new DecompressorFactory(false);
         for (CompressionCodec codec : CompressionCodec.values()) {
             decompressors[codec.ordinal()] = decompressor(java, codec);
         }
         if (LibdeflateLoader.isAvailable()) {
             decompressors[LIBDEFLATE_BIT | CompressionCodec.GZIP.ordinal()] =
-                    decompressor(new DecompressorFactory(new LibdeflatePool()), CompressionCodec.GZIP);
+                    decompressor(new DecompressorFactory(true), CompressionCodec.GZIP);
         }
         return decompressors;
     }
