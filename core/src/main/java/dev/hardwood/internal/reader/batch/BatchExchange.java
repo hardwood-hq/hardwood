@@ -66,10 +66,10 @@ public class BatchExchange {
 
     static final int READY_QUEUE_CAPACITY = 2;
 
-    /// Handed to the consumer by [#finish()] so that a poll already waiting on the queue learns
-    /// of the end of the stream from the queue itself. See [#finish()] for why offering it can be
-    /// left to succeed or not. A batch of no column, which never leaves the exchange: every take
-    /// tells it apart by identity and hands out the end in its place.
+    /// Offered to the ready queue by every end of the stream ([#offerEnd]), so that a poll already
+    /// waiting on the queue learns of the end at once rather than after its bounded wait. A batch of
+    /// no column, which never leaves the exchange: every take tells it apart by identity and hands
+    /// out the end in its place.
     private static final DecodedColumnBatch END_OF_STREAM = new FlatColumnBatch();
 
     private final BlockingQueue<DecodedColumnBatch> readyQueue;
@@ -341,24 +341,27 @@ public class BatchExchange {
         return Math.max(1, batchRows.applyAsInt(batch));
     }
 
-    /// Marks the stream ended, and hands a waiting consumer the sentinel that says so.
-    ///
-    /// The state alone is not enough. A consumer inside [#poll()]'s wait is waiting on the queue,
-    /// not on the state, and reads the state only when the queue hands it something.
-    ///
-    /// The offer is deliberately non-blocking and its result deliberately ignored. A consumer is
-    /// only ever left waiting when it found the queue empty, and in that state the offer has room
-    /// and succeeds. It fails only when the queue is full, which only the recycling mode's bounded
-    /// queue can be, and a consumer with batches still to take is not waiting for anything: by the
-    /// time it has taken them, the stream has ended and [#poll()] returns without waiting at all.
-    ///
-    /// That makes the sentinel or a batch the element that releases every waiting consumer: the
-    /// state is set before the offer, a consumer waits only after reading it open, so a consumer
-    /// waiting when the offer fails is waiting on a full queue, and takes a batch.
+    /// Marks the stream ended, and hands a waiting consumer the sentinel that says so
+    /// ([#offerEnd]).
     public void finish() {
         toFinished();
-        readyQueue.offer(END_OF_STREAM);
+        offerEnd();
         signalQueue();
+    }
+
+    /// Offers the end-of-stream sentinel, once the state says the stream has ended, to wake a
+    /// consumer waiting in [#poll()] at once. Best effort, and never thrown out of: a consumer that
+    /// no sentinel reaches reads the end from the state after its bounded wait. The offer does not
+    /// wait and its result is ignored: a bounded queue that is full holds batches, which the
+    /// consumer takes before it would wait. It allocates on an unbounded queue, and fails where the
+    /// heap has no room.
+    private void offerEnd() {
+        try {
+            readyQueue.offer(END_OF_STREAM);
+        }
+        catch (Throwable ignored) {
+            // the state ends the stream; the sentinel only wakes a waiting poll sooner
+        }
     }
 
     /// Whether the stream has ended: finished, stopped, failed or abandoned.
@@ -370,7 +373,7 @@ public class BatchExchange {
     /// [#finish()] does; the consumer tells the two ends apart by [#isStopped()].
     public void stop() {
         toStopped();
-        readyQueue.offer(END_OF_STREAM);
+        offerEnd();
         signalQueue();
     }
 
@@ -382,16 +385,11 @@ public class BatchExchange {
     /// Fails the stream with `t` where the read cannot report it through [#signalError], as when
     /// reporting it threw with the heap exhausted: a transition of the stream's state, which
     /// allocates nothing, raised by [#poll()] and [#checkError()] ahead of every batch, in place of
-    /// a failure signalled before. The wake-up of a waiting poll is best effort, as it allocates; a
+    /// a failure signalled before. The wake-up of a waiting poll is best effort ([#offerEnd]); a
     /// waiting poll looks at the state at least every [ReadTasks#ABANDONED_CHECK_MILLIS].
     public void abandon(Throwable t) {
         toAbandoned(t);
-        try {
-            readyQueue.offer(END_OF_STREAM);
-        }
-        catch (Throwable ignored) {
-            // the state fails the stream; the offer only wakes a waiting poll sooner
-        }
+        offerEnd();
     }
 
     /// Ends the stream with a failure. Goes through [#finish()] so that a waiting consumer is
@@ -464,52 +462,54 @@ public class BatchExchange {
     ///
     /// This method handles the ordering between `readyQueue` and the stream's state
     /// correctly: a non-blocking poll is attempted first, and if the queue is
-    /// empty the method falls through to a waiting take. The state
+    /// empty the method falls through to bounded waits. The state
     /// is only checked **after** a poll returns null, guaranteeing that any
     /// batch published before `finish()` is visible.
     ///
     /// The end of the stream arrives twice over, and the ordering above is why that is safe. It
-    /// arrives as [#END_OF_STREAM] through the queue, which is what releases a poll already
-    /// waiting, and it arrives as the state, which is what a poll entering later reads before it
-    /// waits at all. Both are behind every batch: the sentinel by queue order, the state because
-    /// it is only read once a poll has come back empty.
+    /// arrives as [#END_OF_STREAM] through the queue, which releases a poll already waiting at
+    /// once, and it arrives as the state, which a poll reads after every poll of the queue that
+    /// comes back empty, a bounded wait's included. Both are behind every batch: the sentinel by
+    /// queue order, the state because it is only read once a poll has come back empty. The state
+    /// alone ends the stream: a sentinel whose offer found no room on the heap is never queued.
     public DecodedColumnBatch poll() throws InterruptedException, IOException {
-        throwIfAbandoned();
-        DecodedColumnBatch batch = taken(readyQueue.poll());
-        if (batch == END_OF_STREAM) {
-            checkError();
-            return null;
-        }
-        if (batch != null) {
-            return batch;
-        }
-        if (state != State.OPEN) {
-            return afterEnd();
-        }
-        if (queue != null) {
-            return drive();
-        }
-        // Past this point the consumer is stalled on the pipeline: the ready
-        // queue is empty and the column has not finished. The event's duration
-        // is the stall, so it spans every exit from the wait.
-        BatchWaitEvent event = new BatchWaitEvent();
-        event.begin();
+        // The event spans the stall: from the first wait on an empty queue of an open stream to
+        // every exit from it.
+        BatchWaitEvent event = null;
         try {
-            DecodedColumnBatch item;
-            while ((item = readyQueue.poll(ReadTasks.ABANDONED_CHECK_MILLIS, TimeUnit.MILLISECONDS)) == null) {
+            while (true) {
                 throwIfAbandoned();
-                progressCheck.check(waiting);
+                DecodedColumnBatch batch = taken(event == null ? readyQueue.poll()
+                        : readyQueue.poll(ReadTasks.ABANDONED_CHECK_MILLIS, TimeUnit.MILLISECONDS));
+                if (batch == END_OF_STREAM) {
+                    checkError();
+                    return null;
+                }
+                if (batch != null) {
+                    return batch;
+                }
+                // read on every pass, so that a consumer whose sentinel was never queued, its
+                // offer having found no room on the heap, still learns of the end
+                if (state != State.OPEN) {
+                    return afterEnd();
+                }
+                if (event != null) {
+                    progressCheck.check(waiting);
+                }
+                else if (queue != null) {
+                    return drive();
+                }
+                else {
+                    event = new BatchWaitEvent();
+                    event.begin();
+                }
             }
-            batch = taken(item);
-            if (batch == END_OF_STREAM) {
-                checkError();
-                return null;
-            }
-            return batch;
         }
         finally {
-            event.column = columnName;
-            event.commit();
+            if (event != null) {
+                event.column = columnName;
+                event.commit();
+            }
         }
     }
 

@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// What [BatchExchange#finish()] may and may not do to the batches already in flight.
 ///
 /// `finish()` hands the consumer an end-of-stream sentinel through the ready queue, so that a
-/// poll already waiting, which waits on the queue alone, learns of the end at all. That puts a
+/// poll already waiting learns of the end at once rather than after its bounded wait. That puts a
 /// non-batch into the same queue the batches travel through, and these are the ways that could go
 /// wrong: the sentinel overtaking a batch, the sentinel being recycled as if it were one, the
 /// queue reading as ended only once, and a drain taking the sentinel from a waiting consumer.
@@ -66,7 +66,7 @@ class BatchExchangeTest {
 
     /// A consumer that keeps asking past the end keeps being told the same thing. The sentinel
     /// is consumed by the poll that reports it, so every later poll has to reach the same
-    /// conclusion from the `finished` flag instead.
+    /// conclusion from the stream's state instead.
     @Test
     void staysEndedOnceItHasEnded() throws Exception {
         BatchExchange exchange = BatchExchange.detaching("c", FlatColumnBatch::new, batch -> 1, 1);
