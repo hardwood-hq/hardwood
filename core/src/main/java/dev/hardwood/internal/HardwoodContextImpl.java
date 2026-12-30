@@ -193,11 +193,12 @@ public class HardwoodContextImpl implements HardwoodContext {
         };
         ThreadPoolExecutor executor = new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
                 DecodeExecutor.newWorkQueue(), threadFactory);
+        HardwoodContextImpl context = new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, libdeflatePool, metadataSource);
         // A read's first decode, often its dictionary pruning on the calling thread, would
         // otherwise wait for the pool's first thread to start; it starts here, while the footer
-        // is read
+        // is read, and last, so that a context that cannot be made leaves no thread behind
         executor.prestartCoreThread();
-        return new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, libdeflatePool, metadataSource);
+        return context;
     }
 
     /// Start building a context.
