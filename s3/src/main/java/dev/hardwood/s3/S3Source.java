@@ -56,7 +56,7 @@ public final class S3Source implements Closeable {
     /// mmap-backed sparse temp file; the cache is an internal
     /// implementation detail and does not change the returned type.
     public S3InputFile inputFile(String bucket, String key) {
-        Objects.requireNonNull(bucket, "bucket must not be null");
+        requireBucket(bucket);
         Objects.requireNonNull(key, "key must not be null");
         return new S3InputFile(this, bucket, key);
     }
@@ -84,7 +84,7 @@ public final class S3Source implements Closeable {
     ///
     /// @throws IllegalStateException if the source sends requests unsigned ([Builder#anonymous(boolean)])
     public S3OutputFile outputFile(String bucket, String key) {
-        Objects.requireNonNull(bucket, "bucket must not be null");
+        requireBucket(bucket);
         Objects.requireNonNull(key, "key must not be null");
         if (api.anonymous()) {
             throw new IllegalStateException("Cannot write s3://" + bucket + "/" + key + " through an anonymous source");
@@ -143,6 +143,13 @@ public final class S3Source implements Closeable {
     /// Creates a new [Builder].
     public static Builder builder() {
         return new Builder();
+    }
+
+    private static void requireBucket(String bucket) {
+        Objects.requireNonNull(bucket, "bucket must not be null");
+        if (bucket.isEmpty()) {
+            throw new IllegalArgumentException("bucket must not be empty");
+        }
     }
 
     // ==================== URI parsing ====================

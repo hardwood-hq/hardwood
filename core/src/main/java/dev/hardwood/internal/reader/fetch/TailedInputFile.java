@@ -77,7 +77,7 @@ public final class TailedInputFile implements InputFile, HeldBytes {
     @Override
     public ByteBuffer sliceHeld(long offset, int length) {
         ByteBuffer held = tail;
-        if (held == null || length < 0 || offset < tailOffset || offset + length > tailOffset + held.limit()) {
+        if (held == null || length < 0 || offset < tailOffset || offset - tailOffset > held.limit() - length) {
             return null;
         }
         return held.slice(Math.toIntExact(offset - tailOffset), length);
