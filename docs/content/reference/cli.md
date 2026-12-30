@@ -582,3 +582,26 @@ A directory is used only if neither group nor others can write to it; a missing 
 To load the libraries from a directory of your own instead, set `HARDWOOD_LIB_PATH` to that directory. A codec whose library is not in it falls back to the one contained in the binary.
 
 The [Docker image](../getting-started.md#docker) sets `HARDWOOD_LIB_PATH` to libraries stored in the image, so it writes nothing at startup and runs with `--read-only`.
+
+## Bundled components
+
+The native binary contains the Java runtime it was built with and the libraries it uses. The [Docker image](../getting-started.md#docker) contains the same binary.
+
+| Component | Version in 1.1.0.Final |
+|-----------|------------------------|
+| GraalVM Community Edition | 25.6.5.1 |
+| JDK | 25.0.5.1 |
+| `snappy-java` | 1.1.10.12 (Snappy 1.1.10) |
+| `zstd-jni` | 1.6.0-2 (Zstandard 1.6.0) |
+| `lz4-java` | 1.15.0 (LZ4 1.11.1) |
+| `brotli4j` | 1.24.0 (Brotli 1.2.1) |
+| AWS SDK for Java | 2.60.3 |
+| Aesh | 3.19.4 (`readline-api` and `terminal-*`: 3.19.3) |
+| TamboUI | 0.6.0 |
+| JLine | 3.25.1 |
+| `ascii-table` | 1.13.0 |
+| SLF4J | 1.7.36 |
+| Reactive Streams | 1.0.4 |
+| JSpecify | 1.0.0 |
+
+`THIRD-PARTY.txt` in each [release archive](https://github.com/hardwood-hq/hardwood/releases/tag/v1.1.0.Final) lists the Maven artifacts of these libraries with their licenses.
