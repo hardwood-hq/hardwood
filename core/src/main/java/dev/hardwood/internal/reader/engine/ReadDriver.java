@@ -64,9 +64,9 @@ final class ReadDriver {
         }
     }
 
-    /// A result that ends `job`: counted as ended once the lock is let go, after what it returned
+    /// A result that ends a job: counted as ended once the lock is let go, after what it returned
     /// is released to R, so that a close that finds the read idle finds nothing on its way back to R.
-    private record JobEnd(JobScheduler.Job<?> job, Runnable apply) implements Runnable {
+    private record JobEnd(Runnable apply) implements Runnable {
         @Override
         public void run() {
             apply.run();
@@ -258,14 +258,10 @@ final class ReadDriver {
         return new IllegalStateException("The read of column '" + column.get() + "' stalled: " + scheduler.describeStall(at));
     }
 
-    /// Runs `result` under the lock; one that throws fails the read. A closed read takes no result:
-    /// the end of a job it did not wait for, as an abandoned read's, only returns what the job took
-    /// from R since.
+    /// Runs `result` under the lock; one that throws fails the read. A closed read takes no result,
+    /// as the end of a job an abandoned read did not wait for.
     private void apply(Runnable result) {
         if (state == State.CLOSED) {
-            if (result instanceof JobEnd end) {
-                scheduler.returnTookItself(end.job());
-            }
             return;
         }
         try {
@@ -411,7 +407,7 @@ final class ReadDriver {
             // a closed context refuses the job: it ends here, with its failure. The drain this
             // dispatch is part of applies the end next; draining here would nest one drain per
             // refused job, as many as a wide file has columns
-            results.add(new JobEnd(job, scheduler.refused(job, HardwoodContextImpl.contextClosed(e))));
+            results.add(new JobEnd(scheduler.refused(job, HardwoodContextImpl.contextClosed(e))));
         }
     }
 
@@ -423,7 +419,7 @@ final class ReadDriver {
         try {
             JobScheduler.Job<?> next = job;
             for (int continued = 0; next != null; continued++) {
-                results.add(new JobEnd(next, scheduler.run(next, buffers, this::running)));
+                results.add(new JobEnd(scheduler.run(next, buffers, this::running)));
                 next = lock.tryLock() ? drainAndUnlock(continued < CONTINUATIONS) : null;
             }
         }
@@ -436,7 +432,7 @@ final class ReadDriver {
     /// the result on: building it allocates too.
     private void runJob(JobScheduler.Job<?> job, DecodeBuffers buffers) {
         try {
-            submit(new JobEnd(job, scheduler.run(job, buffers, this::running)));
+            submit(new JobEnd(scheduler.run(job, buffers, this::running)));
         }
         catch (Throwable t) {
             abandon(t);

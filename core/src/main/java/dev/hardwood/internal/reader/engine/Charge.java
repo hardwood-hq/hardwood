@@ -9,16 +9,10 @@ package dev.hardwood.internal.reader.engine;
 
 /// The charge of something a read holds, such as a range's bytes or a file's tail: the bytes the
 /// scheduler charged as its job started, whether they count against F, and its readers, the last of
-/// which hands it back to the scheduler ([JobScheduler#release(Charge)]); and the bytes a job took
-/// from R itself as it ran ([#tookItself]), returned with the job's end or, for a job whose end is
-/// never applied, by the close of its read ([JobScheduler#releaseAll]), whichever comes first. Used
-/// under the read's lock, but for the bytes a job took itself, which its own thread records.
+/// which hands it back to the scheduler ([JobScheduler#release(Charge)]). Used under the read's lock.
 final class Charge {
 
     private long bytes;
-    /// the bytes the job took from R itself; set on the job's thread, taken back under the read's
-    /// lock by the job's end or the read's close, so taken and returned through the charge's monitor
-    private long tookItself;
     /// the bytes of it that count against F, which stay the read's where [#handOver] gives the rest away
     private long ahead;
     private int readers;
@@ -40,18 +34,6 @@ final class Charge {
     long takeBackAhead() {
         long returned = ahead;
         ahead = 0;
-        return returned;
-    }
-
-    /// The job took `bytes` from R itself, on its own thread, which its end returns.
-    synchronized void tookItself(long bytes) {
-        tookItself += bytes;
-    }
-
-    /// Hands back what the job took from R itself: returns it, and holds none from then on.
-    synchronized long takeBackItself() {
-        long returned = tookItself;
-        tookItself = 0;
         return returned;
     }
 

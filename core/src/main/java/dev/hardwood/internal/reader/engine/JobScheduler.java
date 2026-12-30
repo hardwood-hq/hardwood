@@ -417,9 +417,6 @@ final class JobScheduler {
 
     /// Returns the bytes `charge` holds to the bounds.
     void release(Charge charge) {
-        // what the job took from R itself, never counted as held, goes back to R as the rest does:
-        // once the read's lock is let go of
-        released += charge.takeBackItself();
         released += handOver(charge);
         fetchedAhead -= charge.takeBackAhead();
     }
@@ -499,21 +496,8 @@ final class JobScheduler {
     /// Returns every charge still held, once nothing is in flight, and stops waiting for R.
     void releaseAll() {
         budget.cancel(roomReleased);
-        // what a job took from R itself is returned with its end; one whose end was never applied,
-        // as where the read was abandoned before the end could be handed to it, still holds it
-        for (Job<?> job : running) {
-            returnTookItself(job);
-        }
         released += held;
         held = 0;
         fetchedAhead = 0;
-    }
-
-    /// Returns what `job` took from R itself and still holds, all that is left to return where the
-    /// job ends after [#releaseAll].
-    void returnTookItself(Job<?> job) {
-        if (job.charge() != null) {
-            released += job.charge().takeBackItself();
-        }
     }
 }
