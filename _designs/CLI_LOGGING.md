@@ -24,7 +24,7 @@ Every log record reaches `java.util.logging`, configured once by `CliLogging`:
 |---|---|---|
 | Hardwood | `System.Logger` | the JDK's default `LoggerFinder`, which logs to `java.util.logging` |
 | AWS SDK (`aws-auth`, S3 credentials) | SLF4J 1.7 | `slf4j-jdk14` |
-| Aesh, JLine | `java.util.logging` | direct |
+| Aesh | `java.util.logging` | direct |
 
 The native image is built with `-H:-UseServiceLoaderFeature`, so a provider found through `ServiceLoader` is not registered for it automatically. The SLF4J route is a 1.7 binding, a static class. Hardwood's route is the JDK's own `System.LoggerFinder` provider in `java.logging`, which the JDK looks up through `ServiceLoader`; `NativeBinarySmokeIT` checks that a Hardwood warning reaches the binary's stderr in the format below.
 

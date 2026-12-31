@@ -11,7 +11,7 @@ Related documents:
 
 ## Structure
 
-Dive is read-only and runs in one process against one file. It is built on TamboUI (`dev.tamboui`), an immediate-mode terminal UI library on a JLine backend that survives GraalVM native-image builds, so dive ships inside the native CLI binary.
+Dive is read-only and runs in one process against one file. It is built on TamboUI (`dev.tamboui`), an immediate-mode terminal UI library on its Aesh backend, which survives GraalVM native-image builds, so dive ships inside the native CLI binary.
 
 | Class | Package | Role |
 |---|---|---|
@@ -217,7 +217,7 @@ A position found in dive can be passed to `print` and `convert`: `--skip <n>` st
 - `--max-dict-bytes` sets the model's dictionary read cap.
 - The hidden `--smoke-render` renders one 120×40 frame into a memory buffer and exits 0, bypassing the console check, so the native binary can be checked for classes lost in the image build.
 
-Native-image metadata for TamboUI and JLine is under `cli/src/main/resources/META-INF/native-image/`.
+Native-image metadata for TamboUI and the terminal providers of Aesh is under `cli/src/main/resources/META-INF/native-image/`; Aesh's own JARs carry the rest.
 
 Tests: `DiveCommandTest`, `NativeBinarySmokeIT`, `RowLimitsTest`, `PrintCommandTest`, `ConvertCommandTest` (cli).
 

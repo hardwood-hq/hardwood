@@ -20,7 +20,7 @@ import java.util.logging.Logger;
 import java.util.logging.StreamHandler;
 
 /// Configures `java.util.logging`, which every log record in the CLI reaches: Hardwood's through
-/// `System.Logger`, the AWS SDK's through `slf4j-jdk14`, Aesh's and JLine's directly. See
+/// `System.Logger`, the AWS SDK's through `slf4j-jdk14`, Aesh's directly. See
 /// `_designs/CLI_LOGGING.md`.
 public final class CliLogging {
 
