@@ -76,7 +76,7 @@ try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(path), sc
 }
 ```
 
-A `PqVariant` is written as it is: its `metadata()` and `value()` bytes go into the two children unchanged, so a Variant read from a file can be written back losslessly. The output is unshredded; the writer never writes a `typed_value` column. A `VARIANT` group is set only through `setVariant` / `addVariant`, and `setStruct` / `addStruct` on one throws. See [Logical Types and Row Setters](../reference/writer.md#logical-types-and-row-setters).
+A `PqVariant` is written as it is: its `metadata()` and `value()` bytes go into the two children unchanged, so a Variant read from a file can be written back losslessly. The output is unshredded; the writer never writes a `typed_value` column. `setVariant` / `addVariant` write a `PqVariant`; the struct methods can also fill the two children directly, and the writer does not check those bytes. See [Logical Types and Row Setters](../reference/writer.md#logical-types-and-row-setters).
 
 ## Current limitations
 

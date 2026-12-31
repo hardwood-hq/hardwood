@@ -276,7 +276,7 @@ A `byte[]` handed to the row writer is referenced, not copied: do not modify it 
 
 A `FILE` group is set only through `setFile` / `addFile`. The columnar API writes its children as ordinary columns, addressed as `photo.uri`, `photo.offset` and so on. Both reject a value that is not valid under the rules in [FILE groups](accessors.md#file-groups).
 
-A `VARIANT` group is set only through `setVariant` / `addVariant`; `setStruct` / `addStruct` on one throws. The writer writes a Variant's `metadata` and `value` bytes as they are, so the output is unshredded: it never writes a `typed_value` column. The columnar API writes its children as ordinary columns, addressed as `payload.metadata` and `payload.value`.
+`setVariant` / `addVariant` write a `PqVariant`; the struct methods can also fill the two children directly, and the writer does not check those bytes. The writer writes a Variant's `metadata` and `value` bytes as they are, so the output is unshredded: it never writes a `typed_value` column. The columnar API writes its children as ordinary columns, addressed as `payload.metadata` and `payload.value`.
 
 A `FINITE_VECTOR(n)` is set like any `LIST`. A non-null vector must hold exactly `n` elements. The columnar API also takes it through `vector(...)` without offsets: every vector, a null one included, then takes `n` consecutive values of the element column, and the values of a null vector must be ones the column accepts, such as zeros.
 
