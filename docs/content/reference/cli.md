@@ -23,7 +23,7 @@ A command writes its result to standard output and any warning or error to stand
 | `hardwood schema` | Print the file schema, including logical-type annotations such as `VARIANT(1)` on Variant groups and field ids as `= <id>` |
 | `hardwood print` | Print rows as an ASCII table (head, tail, or all) |
 | `hardwood convert` | Convert a Parquet file to CSV or JSON (head, tail, or all) |
-| `hardwood footer` | Print decoded footer length, offset, and file structure |
+| `hardwood footer` | Print file layout, footer location, PAR1 magic, encodings, codecs, and index coverage |
 | `hardwood inspect pages` | List data and dictionary pages per column chunk; includes per-page min/max when the file has a page index |
 | `hardwood inspect dictionary` | Print dictionary entries for a column |
 | `hardwood inspect columns` | Rank columns by size, with each column's share of the file, its compression, its data-page encoding and dictionary cardinality, and its unencoded size |
@@ -31,6 +31,8 @@ A command writes its result to standard output and any warning or error to stand
 | `hardwood dive` | Interactively explore a file's structure in a TUI |
 
 Pass `--help` to any command (or `hardwood --help`) to print its usage.
+
+`hardwood footer` prints the same sections, labels and values as dive's Footer & indexes screen, plus the leading and trailing magic markers. It prints file size, footer offset, footer length and the magic markers from the trailer first, then parses the footer metadata. A corrupt footer still shows those first lines and then exits non-zero.
 
 ## Examples
 
@@ -372,7 +374,7 @@ and **Dictionary**. **Schema**, **Footer & indexes** and **Data preview** open f
 - **Row groups**, **Row group detail**, **Column chunks**: sizes, codecs and dictionary flags, from the file down to one chunk
 - **Column chunk detail**: the chunk's facts, including the page count per encoding and the size of its dictionary
 - **Pages**, **Column index**, **Offset index**, **Dictionary**: the structures of one chunk; `Enter` opens a full page header or dictionary entry
-- **Footer & indexes**: file size, combined size of footer and indexes, encoding and codec histograms, page-index coverage, and file-wide lists of every chunk's indexes and dictionary
+- **Footer & indexes**: file size, footer offset and length, combined size of footer and indexes, encoding and codec histograms, page-index coverage, bloom-filter coverage, and file-wide lists of every chunk's indexes and dictionary
 - **Data preview**: row values, with a `#` column giving each row's position in the file; `←` / `→` scrolls the columns, and `Enter` opens the row
 
 <figure markdown="span">[![Dictionary screen with inline search](../assets/cli/05-dict-search.svg){ width="720" }](../assets/cli/05-dict-search.svg)<figcaption>Dictionary with <code>/</code> inline search</figcaption></figure>

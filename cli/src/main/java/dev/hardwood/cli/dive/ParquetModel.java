@@ -9,6 +9,8 @@ package dev.hardwood.cli.dive;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -57,8 +59,11 @@ import dev.hardwood.schema.SchemaNode;
 /// (compressed/uncompressed totals, ratio) are computed once and cached in [Facts].
 public final class ParquetModel implements AutoCloseable {
 
+    private static final int TRAILER_SIZE = 8;
+
     private final String displayPath;
     private final long fileSizeBytes;
+    private final int footerLength;
     private final InputFile inputFile;
     private final ParquetFileReader reader;
     private final FileMetaData metadata;
@@ -113,9 +118,11 @@ public final class ParquetModel implements AutoCloseable {
                 }
             };
 
-    private ParquetModel(String displayPath, long fileSizeBytes, InputFile inputFile, ParquetFileReader reader) {
+    private ParquetModel(String displayPath, long fileSizeBytes, int footerLength, InputFile inputFile,
+                         ParquetFileReader reader) {
         this.displayPath = displayPath;
         this.fileSizeBytes = fileSizeBytes;
+        this.footerLength = footerLength;
         this.inputFile = inputFile;
         this.reader = reader;
         this.metadata = reader.getFileMetaData();
@@ -140,12 +147,22 @@ public final class ParquetModel implements AutoCloseable {
     public static ParquetModel open(InputFile inputFile, String displayPath) throws IOException {
         ParquetFileReader reader = ParquetFileReader.open(inputFile);
         try {
-            return new ParquetModel(displayPath, inputFile.length(), inputFile, reader);
+            long fileSize = inputFile.length();
+            return new ParquetModel(displayPath, fileSize, readFooterLength(inputFile, fileSize),
+                    inputFile, reader);
         }
-        catch (RuntimeException e) {
+        catch (IOException | RuntimeException e) {
             reader.close();
             throw e;
         }
+    }
+
+    /// Footer length from the trailer. The reader has already accepted the
+    /// file, so the four bytes are present and the length is in range.
+    private static int readFooterLength(InputFile inputFile, long fileSize) throws IOException {
+        ByteBuffer trailer = inputFile.readRange(fileSize - TRAILER_SIZE, Integer.BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        return trailer.getInt();
     }
 
     public String displayPath() {
@@ -154,6 +171,16 @@ public final class ParquetModel implements AutoCloseable {
 
     public long fileSizeBytes() {
         return fileSizeBytes;
+    }
+
+    /// Byte offset of the serialized footer, the start of the footer thrift.
+    public long footerOffset() {
+        return fileSizeBytes - TRAILER_SIZE - footerLength;
+    }
+
+    /// Length of the serialized footer, excluding the eight-byte trailer.
+    public int footerLength() {
+        return footerLength;
     }
 
     public FileMetaData metadata() {
