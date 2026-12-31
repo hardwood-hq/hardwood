@@ -7,8 +7,7 @@
  */
 package dev.hardwood.internal.reader.batch;
 
-import java.util.concurrent.BlockingDeque;
-import java.util.concurrent.LinkedBlockingDeque;
+import java.util.ArrayDeque;
 import java.util.function.Supplier;
 
 /// The holders of one decoded column's batches: where its cells take the batch they fill
@@ -20,19 +19,31 @@ import java.util.function.Supplier;
 /// enough; a nested cell allocates its arrays for every batch
 /// ([dev.hardwood.internal.reader.pipeline.NestedFill]), so nested holders are not returned at all.
 ///
-/// The free queue keeps every holder returned and hands out the one returned last, so that what a
-/// read holds never exceeds what it once had in flight. A burst of short batches leaves many small
-/// holders in it; only the holders in steady use are refilled, and grown where a later batch needs
-/// more room, while the others keep the size they had.
+/// The free queue hands out the holder returned last, and keeps no more holders than the column has
+/// batches left to take one for, which it knows once the read has planned its last row group
+/// ([#expect]); until then it keeps every holder returned. What a read holds so never exceeds what
+/// it once had in flight, and a holder no batch will fill is garbage as soon as the consumer is done
+/// with it. A burst of short batches leaves many small holders in the queue; only the holders in
+/// steady use are refilled, and grown where a later batch needs more room, while the others keep the
+/// size they had.
 public final class BatchHolders {
+
+    /// [#toTake] of a read whose last row group is not planned yet: more batches than a read has.
+    private static final long UNKNOWN = Long.MAX_VALUE;
 
     /// The holders the consumer returned, the last returned first; `null` for nested batches,
     /// which are not returned.
-    private final BlockingDeque<DecodedColumnBatch> freeQueue;
+    /// Guarded by itself, as [#toTake] is.
+    private final ArrayDeque<DecodedColumnBatch> freeQueue;
     private final Supplier<? extends DecodedColumnBatch> batchFactory;
     private final String columnName;
+    /// The batches yet to take a holder, never fewer than the holders in [#freeQueue]; counted down
+    /// from [#UNKNOWN] until [#expect].
+    private long toTake = UNKNOWN;
+    /// Whether every batch has taken its holder, so that one returned is let go of without the lock.
+    private volatile boolean allTaken;
 
-    private BatchHolders(String columnName, BlockingDeque<DecodedColumnBatch> freeQueue,
+    private BatchHolders(String columnName, ArrayDeque<DecodedColumnBatch> freeQueue,
                          Supplier<? extends DecodedColumnBatch> batchFactory) {
         this.columnName = columnName;
         this.freeQueue = freeQueue;
@@ -89,7 +100,7 @@ public final class BatchHolders {
             batch.keepsChunks = keepChunks;
             return batch;
         } : FlatColumnBatch::new;
-        return new BatchHolders(columnName, new LinkedBlockingDeque<>(), factory);
+        return new BatchHolders(columnName, new ArrayDeque<>(), factory);
     }
 
     /// Creates the holders of nested batches, which takes none back.
@@ -103,8 +114,46 @@ public final class BatchHolders {
     /// A batch for the column to fill and publish: the holder returned last when one
     /// is free, a new one otherwise. Its arrays are the returned holder's, or none.
     public DecodedColumnBatch newBatch() {
-        DecodedColumnBatch free = freeQueue != null ? freeQueue.pollFirst() : null;
+        DecodedColumnBatch free = freeQueue != null ? take() : null;
         return free != null ? free : batchFactory.get();
+    }
+
+    private DecodedColumnBatch take() {
+        synchronized (freeQueue) {
+            toTake--;
+            if (toTake <= 0) {
+                allTaken = true;
+            }
+            return freeQueue.pollFirst();
+        }
+    }
+
+    /// The read has planned its last row group: the column takes a holder for `batches` batches at
+    /// most over the whole read, those that have taken one already included. The returned holders
+    /// none of them will take are let go of, the ones returned first. Does nothing on the holders
+    /// of nested batches. Called once.
+    public void expect(long batches) {
+        if (freeQueue == null) {
+            return;
+        }
+        synchronized (freeQueue) {
+            long taken = UNKNOWN - toTake;
+            toTake = batches - taken;
+            allTaken = toTake <= 0;
+            while (!freeQueue.isEmpty() && freeQueue.size() > toTake) {
+                freeQueue.pollLast();
+            }
+        }
+    }
+
+    /// The holders returned and not taken again.
+    public int free() {
+        if (freeQueue == null) {
+            return 0;
+        }
+        synchronized (freeQueue) {
+            return freeQueue.size();
+        }
     }
 
     /// The column's name, as messages give it.
@@ -113,7 +162,7 @@ public final class BatchHolders {
     }
 
     /// Returns a consumed batch to the free pool so a later cell can reuse it: the next cell takes
-    /// it first. Not valid on the holders of nested batches. Neither the caller nor its consumers
+    /// it first. Lets go of it where no later cell needs it. Not valid on the holders of nested batches. Neither the caller nor its consumers
     /// may still depend on the batch or its arrays. A binary batch that keeps no chunks for its next
     /// fill ([FlatColumnBatch#keepsChunks]) lets go of its chunks and its dictionary here rather than
     /// when a later cell takes it, which may be never; one that keeps them holds them for that cell.
@@ -122,10 +171,17 @@ public final class BatchHolders {
             throw new IllegalStateException(
                     "recycle() is not valid for column '" + columnName + "'");
         }
+        if (allTaken) {
+            return;
+        }
         FlatColumnBatch flat = (FlatColumnBatch) batch;
         if (!flat.keepsChunks && flat.values instanceof BinaryBatchValues binary) {
             binary.prepareForFill();
         }
-        freeQueue.offerFirst(batch);
+        synchronized (freeQueue) {
+            if (freeQueue.size() < toTake) {
+                freeQueue.addFirst(batch);
+            }
+        }
     }
 }

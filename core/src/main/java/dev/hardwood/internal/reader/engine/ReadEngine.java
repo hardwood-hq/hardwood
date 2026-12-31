@@ -207,6 +207,9 @@ public final class ReadEngine implements Closeable {
         if (readFailure.failed() || cells.allPlacementEnded()) {
             footers.end();
         }
+        if (planner.allBatched()) {
+            cells.expectBatches();
+        }
         settleFailure(batchedTo);
         publisher.publish(batchedTo, planner.allBatched());
         JobScheduler.Position at = publisher.position(batchedTo, planner::sequencePastBatched);

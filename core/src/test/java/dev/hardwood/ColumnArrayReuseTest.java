@@ -9,6 +9,7 @@ package dev.hardwood;
 
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.IntStream;
 
@@ -33,6 +34,7 @@ import dev.hardwood.writer.RowWriter;
 import dev.hardwood.writer.WriterConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.fail;
 
 class ColumnArrayReuseTest {
 
@@ -112,6 +114,33 @@ class ColumnArrayReuseTest {
         }
     }
 
+    /// The wide column brings the read-ahead cap down to a fraction of the file, so the later
+    /// batches are decoded on the pool only after the first ones came back.
+    @Test
+    void valuesStayRightWhilePoolThreadsRefillReturnedBatches() throws Exception {
+        int rows = 120_000;
+        Set<int[]> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        boolean repeated = false;
+        int row = 0;
+        try (HardwoodContext context = HardwoodContext.create(4);
+             ParquetFileReader file = ParquetFileReader.open(wideInput(rows), context);
+             ColumnReaders columns = file.buildColumnReaders(ColumnProjection.all()).batchSize(1024).reuseArrays().build()) {
+            while (columns.nextBatch()) {
+                int[] ids = columns.getColumnReader("id").getInts();
+                String[] plain = columns.getColumnReader("plain").getStrings();
+                String[] coded = columns.getColumnReader("coded").getStrings();
+                repeated |= !seen.add(ids);
+                for (int i = 0; i < columns.getRecordCount(); i++, row++) {
+                    if (ids[i] != row || !Objects.equals(plain[i], label(row)) || !Objects.equals(coded[i], label(row % 50))) {
+                        fail("Row " + row + " read as " + ids[i] + ", " + plain[i] + ", " + coded[i]);
+                    }
+                }
+            }
+        }
+        assertThat(row).isEqualTo(rows);
+        assertThat(repeated).isTrue();
+    }
+
     @Test
     void wholeBatchesReusePlainBinaryChunksOnlyWhenRequested() throws Exception {
         try (HardwoodContext context = HardwoodContext.create(0);
@@ -155,6 +184,28 @@ class ColumnArrayReuseTest {
         }
         assertThat(row).isEqualTo(first + step * count);
         return repeated;
+    }
+
+    private static InputFile wideInput(int count) throws Exception {
+        byte[] wide = new byte[1000];
+        FileSchema schema = FileSchema.builder("test")
+                .primitive("id", PhysicalType.INT32, RepetitionType.REQUIRED)
+                .primitive("plain", LogicalType.string(), RepetitionType.OPTIONAL)
+                .primitive("coded", LogicalType.string(), RepetitionType.OPTIONAL)
+                .primitive("wide", PhysicalType.FIXED_LEN_BYTE_ARRAY, RepetitionType.REQUIRED, col -> col.typeLength(wide.length))
+                .build();
+        InMemoryOutputFile out = OutputFile.inMemory();
+        WriterConfig config = WriterConfig.builder().columnEncoding("plain", ColumnEncoding.PLAIN)
+                .compression(Compression.uncompressed()).rowGroupTargetRows(20_000).pageTargetRows(700).build();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema, config)) {
+            RowWriter rows = writer.rowWriter();
+            for (int i = 0; i < count; i++) {
+                int id = i;
+                rows.writeRow(row -> row.setInt("id", id).setString("plain", label(id))
+                        .setString("coded", label(id % 50)).setBinary("wide", wide));
+            }
+        }
+        return InputFile.of(out.buffer());
     }
 
     private static InputFile binaryInput() throws Exception {

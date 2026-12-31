@@ -54,12 +54,7 @@ import dev.hardwood.schema.ColumnSchema;
 /// distinguishes empty from null at REPEATED layers (validity carries the
 /// null bit).
 ///
-/// **Array ownership.** With `reuseArrays()` on either column builder, consume or copy arrays,
-/// validity, dictionary ids and binary views before advancing or closing. The reader may
-/// overwrite their storage on advance. You may keep the [BinaryDictionary] across batches
-/// because its entries never change.
-///
-/// By default every array and [Validity] handed back by an
+/// **Array ownership.** By default every array and [Validity] handed back by an
 /// accessor ([#getInts()], [#getLongs()], [#getLayerOffsets(int)],
 /// [#getLeafValidity()], and the rest) belongs to the current batch and is
 /// freshly allocated by the call that produced it — [#nextBatch()], or
@@ -76,6 +71,14 @@ import dev.hardwood.schema.ColumnSchema;
 /// arrays as read-only: the accessors of one batch share arrays (the dictionary ids,
 /// for instance, back [#getStrings()]'s reuse of `String`s), so changing one can
 /// change what another accessor of the batch returns.
+///
+/// **With `reuseArrays()`, do not keep a batch's arrays after advancing.** On a reader built with
+/// that option, the arrays, [Validity], dictionary ids, and [BinaryValues] with its buffers are
+/// valid only until the next advance or close. The reader can then overwrite them with values of
+/// later batches, from other threads and at any time, so code that still reads them, on this
+/// thread or another, can get wrong values **without an exception**. A [BinaryDictionary]
+/// is never overwritten and may be kept. Look up a batch's ids in the dictionary of the same
+/// batch, as a later batch can have a different one.
 ///
 /// **This API is [Experimental]:** the shape of the batch accessors and
 /// layer representation may change in future releases without prior

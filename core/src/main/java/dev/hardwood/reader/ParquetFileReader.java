@@ -1365,10 +1365,17 @@ public class ParquetFileReader implements Closeable {
             return this;
         }
 
-        /// Allow columns without a repeated layer to reuse their batch arrays. Consume or copy
-        /// arrays, validity, dictionary ids and binary views before the next [ColumnReader#nextBatch()]
-        /// or close. You can keep the [BinaryDictionary] across batches because its entries never
-        /// change. By default callers may keep arrays across advances.
+        /// An advanced option for scans that profiling shows to be limited by allocating batch
+        /// arrays: allows the reader to reuse the arrays of earlier batches. Leave it off
+        /// otherwise. By default each batch has arrays of its own, which the caller may keep.
+        ///
+        /// **Do not keep a batch's arrays after advancing.** With this option, the value arrays,
+        /// validity, dictionary ids, and [BinaryValues] with its buffers are valid only until the
+        /// next [ColumnReader#nextBatch()] or close. The reader can then overwrite them with values
+        /// of later batches, from other threads and at any time. Code that still reads them can get
+        /// wrong values, **without an exception**. Copy what you need before advancing. A
+        /// [BinaryDictionary] is never overwritten and may be kept. Look up a batch's ids in the
+        /// dictionary of the same batch, as a later batch can have a different one.
         public ColumnReaderBuilder reuseArrays() {
             mode = BatchCursor.Reader.REUSING_COLUMNS;
             return this;
@@ -1474,10 +1481,17 @@ public class ParquetFileReader implements Closeable {
             return this;
         }
 
-        /// Allow columns without a repeated layer to reuse their batch arrays. Consume or copy
-        /// arrays, validity, dictionary ids and binary views before the next [ColumnReaders#nextBatch()]
-        /// or close. You can keep the [BinaryDictionary] across batches because its entries never
-        /// change. By default callers may keep arrays across advances.
+        /// An advanced option for scans that profiling shows to be limited by allocating batch
+        /// arrays: allows the reader to reuse the arrays of earlier batches. Leave it off
+        /// otherwise. By default each batch has arrays of its own, which the caller may keep.
+        ///
+        /// **Do not keep a batch's arrays after advancing.** With this option, the value arrays,
+        /// validity, dictionary ids, and [BinaryValues] with its buffers are valid only until the
+        /// next [ColumnReaders#nextBatch()] or close. The reader can then overwrite them with values
+        /// of later batches, from other threads and at any time. Code that still reads them can get
+        /// wrong values, **without an exception**. Copy what you need before advancing. A
+        /// [BinaryDictionary] is never overwritten and may be kept. Look up a batch's ids in the
+        /// dictionary of the same batch, as a later batch can have a different one.
         public ColumnReadersBuilder reuseArrays() {
             mode = BatchCursor.Reader.REUSING_COLUMNS;
             return this;

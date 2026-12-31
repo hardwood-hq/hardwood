@@ -124,6 +124,8 @@ final class CellWriter {
     private final ReadFailure readFailure;
     private final ColumnContext columns;
     private final List<BatchHolders> holders;
+    /// whether the holders know how many batches take one
+    private boolean batchesExpected;
     private final boolean fixedListFastPathEnabled;
     private final DecompressorFactory decompressors;
     private final List<ColumnPlacer<? extends BatchCell<?>>> placers = new ArrayList<>();
@@ -277,6 +279,18 @@ final class CellWriter {
             placer.stop();
             readFailure.failAt(placer.nextSequence(), column, columns.withContext(column, e,
                     u.listing().file().name(), u.listing().rowGroup(), chunk.lastPlaced));
+        }
+    }
+
+    /// Tells each column's holders how many batches take one. Called once every unit is batched, and
+    /// again after that to no effect.
+    void expectBatches() {
+        if (batchesExpected) {
+            return;
+        }
+        batchesExpected = true;
+        for (int c = 0; c < columns.count(); c++) {
+            holders.get(c).expect(publisher.batches(c));
         }
     }
 

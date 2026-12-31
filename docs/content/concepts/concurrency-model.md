@@ -72,9 +72,11 @@ A read of local files, or of files in memory, starts no thread. A read of remote
 - **Drive one reader from one thread.** A `RowReader` / `ColumnReader` / `ColumnReaders` instance
   is a stateful cursor meant to be advanced by a single consumer thread. The concurrency is
   *internal*: do not call `next()` / `nextBatch()` on the same reader from
-  multiple threads. The batch arrays a `ColumnReader` returns may be handed to other threads while
-  the consumer moves on (see
+  multiple threads. By default, the batch arrays a `ColumnReader` returns may be handed to other
+  threads while the consumer moves on (see
   [Read Column by Column](../how-to/column-reader.md#retaining-and-handing-off-batch-arrays)).
+  On a reader built with `reuseArrays()`, no thread may use them after the next `nextBatch()` (see
+  [Array lifetime](../reference/column-reader.md#array-lifetime)).
   A `ParquetFileWriter` and its views are likewise used from one thread at a time.
 - **Close from any thread to cancel a read.** A reader, or the `ParquetFileReader` it came
   from, may be closed on another thread while the reader's thread waits in `hasNext()` or
