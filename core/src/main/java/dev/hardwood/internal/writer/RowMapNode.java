@@ -468,7 +468,7 @@ final class RowMapNode extends RowRepeatedNode implements MapBuilder, MapBuilder
     }
 
     private void fillStruct(RowNode node, String verb, Consumer<StructBuilder> filler) {
-        if (!(node instanceof RowStructNode struct) || struct.isFile() || struct.isVariant()) {
+        if (!(node instanceof RowStructNode struct) || struct.isFile()) {
             throw wrongVerb(node, verb, "a struct group");
         }
         inEntryFiller = true;

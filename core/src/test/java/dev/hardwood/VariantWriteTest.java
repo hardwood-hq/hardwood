@@ -126,19 +126,6 @@ public class VariantWriteTest {
     }
 
     @Test
-    void setStructOnAVariantGroupFails() throws IOException {
-        assertWriteFails(row -> row.setInt("id", 0).setStruct("payload", payload -> { }),
-                "Field payload is a VARIANT group; setStruct applies to a struct group");
-    }
-
-    @Test
-    void addStructOnAVariantListElementFails() throws IOException {
-        assertWriteFails(row -> row.setInt("id", 0)
-                        .setList("attachments", list -> list.addStruct(s -> { })),
-                "The element of list attachments is a VARIANT group; addStruct applies to a struct element");
-    }
-
-    @Test
     void addVariantWritesTheStoredBytesOfAListElement() throws IOException {
         PqVariant variant = new PqVariantImpl(EMPTY_METADATA, TRUE_VALUE);
 
@@ -158,14 +145,6 @@ public class VariantWriteTest {
             assertThat(back.get(0).metadata()).isEqualTo(EMPTY_METADATA);
             assertThat(back.get(0).value()).isEqualTo(TRUE_VALUE);
         }
-    }
-
-    @Test
-    void setStructOnAVariantMapValueFails() throws IOException {
-        assertWriteFails(row -> row.setInt("id", 0)
-                        .setMap("renditions", map -> map
-                                .addStringKey("a").setStructValue(v -> { })),
-                "Field renditions.key_value.value is a VARIANT group; setStructValue applies to a struct group");
     }
 
     @Test

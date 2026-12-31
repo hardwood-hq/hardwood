@@ -203,7 +203,7 @@ final class RowListNode extends RowRepeatedNode implements ListBuilder {
     @Override
     public ListBuilder addStruct(Consumer<StructBuilder> filler) {
         ensureActive();
-        if (!(element instanceof RowStructNode struct) || struct.isFile() || struct.isVariant()) {
+        if (!(element instanceof RowStructNode struct) || struct.isFile()) {
             throw wrongVerb("addStruct", "a struct element");
         }
         struct.stageInstance(filler);

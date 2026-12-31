@@ -68,7 +68,7 @@ final class RowStructNode extends RowNode implements StructBuilder {
     /// Whether this is a `FILE` group, which only [#setFile] fills.
     private final boolean file;
 
-    /// Whether this is a `VARIANT` group, which only [#setVariant] fills.
+    /// Whether this is a `VARIANT` group, which [#setVariant] also fills from a [PqVariant].
     private final boolean variant;
 
     private boolean active;
@@ -660,7 +660,7 @@ final class RowStructNode extends RowNode implements StructBuilder {
     // ==================== Nested scopes ====================
 
     private StructBuilder fillStruct(RowNode child, Consumer<StructBuilder> filler) {
-        if (!(child instanceof RowStructNode struct) || struct.file || struct.variant) {
+        if (!(child instanceof RowStructNode struct) || struct.file) {
             throw wrongVerb(child, "setStruct", "a struct group");
         }
         struct.stageInstance(filler);
