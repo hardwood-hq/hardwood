@@ -527,7 +527,6 @@ The native binary contains the Java runtime it was built with and the libraries 
 | AWS SDK for Java: `auth` module and its dependencies | 2.61.6 |
 | Aesh | 3.19.4 (`readline-api` and `terminal-*`: 3.19.3) |
 | TamboUI | 0.7.0 |
-| JLine | 3.30.17 |
 | `ascii-table` | 1.13.0 |
 | SLF4J | 1.7.36 |
 | Reactive Streams | 1.0.4 |

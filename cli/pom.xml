@@ -80,6 +80,12 @@
         <artifactId>readline-api</artifactId>
         <version>${aesh-readline.version}</version>
       </dependency>
+      <!-- Keeps the terminal library of tamboui-aesh-backend at the version of terminal-api -->
+      <dependency>
+        <groupId>org.aesh</groupId>
+        <artifactId>terminal-tty</artifactId>
+        <version>${aesh-readline.version}</version>
+      </dependency>
 
       <!-- ASCII table rendering for command output -->
       <dependency>
@@ -106,22 +112,10 @@
       </dependency>
       <dependency>
         <groupId>dev.tamboui</groupId>
-        <artifactId>tamboui-jline3-backend</artifactId>
+        <artifactId>tamboui-aesh-backend</artifactId>
         <version>0.7.0</version>
       </dependency>
 
-      <!-- JLine — sub-modules (not the fat bundle) so native-image doesn't try to
-           parse the JNA / Jansi provider factories that reference libs we don't ship. -->
-      <dependency>
-        <groupId>org.jline</groupId>
-        <artifactId>jline-terminal</artifactId>
-        <version>3.30.17</version>
-      </dependency>
-      <dependency>
-        <groupId>org.jline</groupId>
-        <artifactId>jline-terminal-jni</artifactId>
-        <version>3.30.17</version>
-      </dependency>
       <!-- Compares convert's JSON output as JSON in tests -->
       <dependency>
         <groupId>org.skyscreamer</groupId>
@@ -184,28 +178,7 @@
     </dependency>
     <dependency>
       <groupId>dev.tamboui</groupId>
-      <artifactId>tamboui-jline3-backend</artifactId>
-      <scope>runtime</scope>
-      <exclusions>
-        <!-- jline:jline is a fat bundle that also ships the JNA / Jansi / FFM
-             terminal providers. Their factory methods reference com.sun.jna.Platform
-             and org.fusesource.jansi.internal.Kernel32, which we don't depend on,
-             which breaks native-image static analysis. We swap it below for the
-             JNI-only sub-modules so those classes aren't reachable. -->
-        <exclusion>
-          <groupId>org.jline</groupId>
-          <artifactId>jline</artifactId>
-        </exclusion>
-      </exclusions>
-    </dependency>
-    <dependency>
-      <groupId>org.jline</groupId>
-      <artifactId>jline-terminal</artifactId>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.jline</groupId>
-      <artifactId>jline-terminal-jni</artifactId>
+      <artifactId>tamboui-aesh-backend</artifactId>
       <scope>runtime</scope>
     </dependency>
 
@@ -485,8 +458,6 @@
                 <arg>-march=compatibility</arg>
                 <arg>--gc=serial</arg>
                 <arg>-J--enable-native-access=ALL-UNNAMED</arg>
-                <arg>--initialize-at-run-time=org.jline.nativ</arg>
-                <arg>--initialize-at-run-time=org.jline.terminal.impl.jni</arg>
                 <arg>-H:-UseServiceLoaderFeature</arg>
                 <!-- zstd-jni's classes without META-INF/versions/, see unpack-zstd-jni-classes -->
                 <arg>-cp</arg>
