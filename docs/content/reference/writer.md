@@ -311,7 +311,7 @@ A value the column cannot represent at all, such as a decimal wider than the dec
 
 Every column chunk carries:
 
-- **`null_count`**, and **`min_value` / `max_value`** under the column's `ColumnOrder`. The bounds are omitted for an all-null chunk and for a type without a defined order: `INTERVAL`, `UNKNOWN`, `VARIANT`, `GEOMETRY`, `GEOGRAPHY`, `LIST` and `MAP`. A `BYTE_ARRAY` bound longer than `statisticsTruncationLength` is truncated, for text at a character boundary, and flagged inexact.
+- **`null_count`**, and **`min_value` / `max_value`** under the column's `ColumnOrder`. The bounds are omitted for an all-null chunk and for a type without a defined order: `INTERVAL`, `UNKNOWN`, `GEOMETRY`, `GEOGRAPHY`, `LIST` and `MAP`. The `metadata` and `value` children of a `VARIANT` group are unannotated binary columns and get byte-order bounds like any other. A `BYTE_ARRAY` bound longer than `statisticsTruncationLength` is truncated, for text at a character boundary, and flagged inexact.
 - **`nan_count`**, on `FLOAT`, `DOUBLE` and `FLOAT16` columns.
 - **`distinct_count`**, where the writer knows it exactly: for most chunks under `AUTO` and every `BOOLEAN` chunk.
 - **`encoding_stats`**, the page count per page type and encoding. With it a reader can prune a row group on a chunk's dictionary.

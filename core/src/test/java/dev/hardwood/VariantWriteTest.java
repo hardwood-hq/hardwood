@@ -16,9 +16,11 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.internal.variant.PqVariantImpl;
+import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.metadata.Statistics;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
 import dev.hardwood.row.PqVariant;
@@ -360,6 +362,36 @@ public class VariantWriteTest {
             PqVariant second = rows.getVariant("payload");
             assertThat(second.metadata()).isEqualTo(EMPTY_METADATA);
             assertThat(second.value()).isEqualTo(new byte[] { 0x0c, 0x2a });
+        }
+    }
+
+    @Test
+    void variantLeavesCarryByteOrderBounds() throws IOException {
+        byte[][] metadata = { EMPTY_METADATA, EMPTY_METADATA };
+        byte[][] values = { TRUE_VALUE, new byte[] { 0x0c, 0x2a } };
+
+        FileSchema schema = FileSchema.builder("schema")
+                .variant("payload", RepetitionType.REQUIRED)
+                .build();
+
+        InMemoryOutputFile out = OutputFile.inMemory();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
+            writer.columnWriter().writeBatch(batch -> batch
+                    .bytes("payload.metadata", metadata)
+                    .bytes("payload.value", values));
+        }
+
+
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(out.buffer()))) {
+            List<ColumnChunk> chunks = reader.getFileMetaData().rowGroups().get(0).columns();
+
+            Statistics metadataStats = chunks.get(0).metaData().statistics();
+            assertThat(metadataStats.minValue()).isEqualTo(EMPTY_METADATA);
+            assertThat(metadataStats.maxValue()).isEqualTo(EMPTY_METADATA);
+
+            Statistics valueStats = chunks.get(1).metaData().statistics();
+            assertThat(valueStats.minValue()).isEqualTo(TRUE_VALUE);
+            assertThat(valueStats.maxValue()).isEqualTo(new byte[] { 0x0c, 0x2a });
         }
     }
 
