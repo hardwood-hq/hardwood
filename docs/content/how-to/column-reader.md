@@ -140,27 +140,7 @@ while (columns.nextBatch()) {
 }
 ```
 
-Only the loop thread calls `nextBatch()`. Treat the arrays as read-only: some hold dictionary entries that [batches share](../reference/column-reader.md#batches).
-
-### Reusing Batch Arrays
-
-If you finish processing each batch before advancing, call `reuseArrays()` on either column builder.
-Read or copy arrays, validity, dictionary ids and binary views before `nextBatch()` or `close()`.
-You can keep the `BinaryDictionary` across batches because its entries never change.
-For the asynchronous hand-off above, keep the default.
-
-```java
-try (ColumnReader column = file.buildColumnReader("trip_distance").reuseArrays().build()) {
-    while (column.nextBatch()) {
-        double[] distances = column.getDoubles();
-        process(column.getRecordCount(), distances);
-    }
-}
-```
-
-Columns without a repeated layer can reuse arrays, including leaves of optional structs.
-Columns with a repeated layer still allocate their values per batch.
-A filtered batch may also allocate a compacted copy.
+Only the loop thread calls `nextBatch()`. Treat the arrays as read-only: some hold dictionary entries that [batches share](../reference/column-reader.md#array-lifetime).
 
 ### Dictionary-Encoded Columns
 
@@ -453,3 +433,33 @@ Validity metaValidity  = values.getLayerValidity(0);   // STRUCT layer for `meta
 Validity mapValidity   = values.getLayerValidity(1);   // REPEATED layer for the map
 int[]    entryOffsets  = values.getLayerOffsets(1);
 ```
+
+### Advanced: Reusing Batch Arrays
+
+By default, the reader allocates new arrays for each batch, and an array you hold never changes. Keep this default unless profiling shows that allocating batch arrays limits your scan, and you control all code that receives the arrays.
+
+For that case, `reuseArrays()` on either column builder allows the reader to reuse the arrays of earlier batches. This trades safety for fewer allocations: your code has to make sure that nothing uses a batch's arrays after the next advance.
+
+!!! warning "A mistake here silently produces wrong results"
+    With `reuseArrays()`, everything a batch returned is invalid once you call `nextBatch()` or `close()`: value arrays, `Validity`, dictionary ids, and `BinaryValues` with its buffers. The `BinaryDictionary` is the exception: you can still read it after advancing, for instance to turn tallies per entry into names once the dictionary changes, as [above](#dictionary-encoded-columns).
+
+    The reader can overwrite these arrays from other threads while you process later batches. An array you kept can then hold values of a later batch, or a mix of two batches. **There is usually no exception**, and whether an array is overwritten depends on the file and on timing, so a test can pass with code that breaks this rule.
+
+    Do not use the option when you [hand batches to other threads](#retaining-and-handing-off-batch-arrays) that may still run when you advance, or when you pass arrays to code that may keep them. [Array lifetime](../reference/column-reader.md#array-lifetime) lists what stays valid in each mode.
+
+```java
+try (ColumnReader column = file.buildColumnReader("trip_distance").reuseArrays().build()) {
+    double sum = 0;
+    while (column.nextBatch()) {
+        double[] distances = column.getDoubles(); // valid until the next nextBatch()
+        Validity validity = column.getLeafValidity();
+        for (int i = 0; i < column.getRecordCount(); i++) {
+            if (validity.isNotNull(i)) {
+                sum += distances[i];
+            }
+        }
+    }
+}
+```
+
+The option saves allocations on columns outside lists, maps and other repeated fields, and less so with a filter. Measure your scan with and without it: a short scan may gain nothing. The rule above applies to every column of the reader, whether or not its arrays are reused.

@@ -38,7 +38,25 @@ In `BinaryValues`, value `i` is the bytes `[start(i), end(i))` of the array `buf
 - When a read includes a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` column, filter columns included, every batch ends at a row-group boundary, so a batch can hold fewer records than the batch size.
 - A filtered reader returns the matching rows only, and no empty batches.
 
-By default, each batch has arrays of its own, which later batches do not overwrite. With `reuseArrays()`, read or copy arrays, validity, dictionary ids and binary views before `nextBatch()` or `close()`. You can keep the `BinaryDictionary` across batches because its entries never change. Three objects are shared between batches, and must not be written to: `Validity.NO_NULLS`, the `BinaryDictionary`, and the array `getBinaryValues().buffer(i)` returns for a dictionary-encoded value.
+### Array lifetime
+
+How long the objects a batch returns can be used depends on `reuseArrays()`, an option of both column builders for [scans limited by allocation](../how-to/column-reader.md#advanced-reusing-batch-arrays). It is off by default:
+
+| Returned object | By default | With `reuseArrays()` |
+|---|---|---|
+| Value arrays, layer offsets, dictionary ids | As long as you keep them | Until the next `nextBatch()` or `close()` |
+| `Validity` and its words | As long as you keep them | Until the next `nextBatch()` or `close()` |
+| `BinaryValues` and its buffers | As long as you keep them | Until the next `nextBatch()` or `close()` |
+| `BinaryDictionary` | As long as you keep it | As long as you keep it |
+
+!!! warning "With `reuseArrays()`, a batch's arrays must not be kept after advancing"
+    After `nextBatch()` or `close()`, the reader can overwrite them from other threads at any time. An array that was kept can hold values of a later batch, or a mix of two batches. The reader does not detect this, and there is usually no exception: code that still reads the array gets wrong values.
+
+    This applies to every column of the reader and to every thread that was handed an array. Copy the values that are needed after advancing.
+
+Look up a batch's dictionary ids in the `BinaryDictionary` of the same batch: a later batch can have a different one, in which the same id stands for another value. `getBinaryDictionary()` returns the same instance until the dictionary changes.
+
+In both modes, three objects are shared between batches and must not be written to: `Validity.NO_NULLS`, the `BinaryDictionary`, and the array `getBinaryValues().buffer(i)` returns for a dictionary-encoded value.
 
 ## Dictionary ids
 

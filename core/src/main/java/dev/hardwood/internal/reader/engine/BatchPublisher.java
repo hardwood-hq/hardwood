@@ -121,6 +121,8 @@ final class BatchPublisher {
     private Span lastStarting;
     /// the index past the last batch of every unit batched
     private long planned;
+    /// per column, the batches of the units batched that skip it, which it opens no cell in
+    private final long[] skippedBatches;
     /// the rows every unit batched keeps, from the read's first
     private long keptBatched;
     /// per column, the next batch its placement opens a cell in
@@ -138,6 +140,7 @@ final class BatchPublisher {
         this.capRows = capRows;
         this.columns = columns;
         this.opened = new long[columns];
+        this.skippedBatches = new long[columns];
     }
 
     /// A unit is batched: its parts are `parts`, its first row at sequence number `parts.base()`,
@@ -162,6 +165,14 @@ final class BatchPublisher {
             lastStarting = span;
         }
         planned = span.end();
+        for (int c = skipped.nextSetBit(0); c >= 0; c = skipped.nextSetBit(c + 1)) {
+            skippedBatches[c] += span.count();
+        }
+    }
+
+    /// The batches the column opens a cell in at most, over the units batched.
+    long batches(int column) {
+        return planned - skippedBatches[column];
     }
 
     /// Extends `owner`'s last batch by `span`'s first part.

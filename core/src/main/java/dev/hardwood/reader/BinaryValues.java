@@ -35,7 +35,9 @@ import dev.hardwood.Experimental;
 /// or may not share an array, within a batch or across batches, and nothing is promised about
 /// which array a value is read from or about bytes outside its range.
 ///
-/// With `reuseArrays()`, finish using these views and buffers before advancing or closing the reader.
+/// **With `reuseArrays()`, do not keep this object or its buffers after advancing or closing the
+/// reader.** The reader can overwrite them with values of later batches, so a kept view can return wrong
+/// bytes **without an exception**.
 ///
 /// **This API is [Experimental]:** it may change in future releases without prior
 /// deprecation.
