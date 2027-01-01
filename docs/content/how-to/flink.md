@@ -98,6 +98,16 @@ DataStream<RowData> trips = env.fromSource(source, WatermarkStrategy.noWatermark
 
 `builder` fails with an error for a row type that has a field of a type the format does not read.
 
+The row type selects what is read: only the columns it names, and of a `ROW` only the fields it names. To read only some of the rows, set a [`FilterPredicate`](query-controls.md), which also skips row groups and pages that cannot match:
+
+```java
+HardwoodParquetInputFormat format = HardwoodParquetInputFormat.builder(rowType, InternalTypeInfo.of(rowType))
+        .filter(FilterPredicate.gt("trip_distance", 10.0))
+        .build();
+```
+
+The filter can test a column that is not in the row type. The [Hardwood Flink reference](../reference/flink.md#filters-in-the-datastream-api) states how its literals compare.
+
 ## In SQL and the Table API
 
 Declare a filesystem table with the format `hardwood-parquet`:

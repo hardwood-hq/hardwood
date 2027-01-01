@@ -7,6 +7,7 @@
  */
 package dev.hardwood.reader;
 
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -28,6 +29,9 @@ import dev.hardwood.row.PqInterval;
 /// statistics, dictionary or Bloom filter prove that no row can match are skipped without being
 /// decoded. A literal is a value the column's accessors return; the Query Controls reference lists
 /// the literals and operators each column type takes.
+///
+/// A predicate is [Serializable], to be shipped to where a file is read. The serialized form is
+/// not kept compatible between releases.
 ///
 /// Usage examples:
 /// ```java
@@ -89,7 +93,7 @@ import dev.hardwood.row.PqInterval;
 /// a number, or `eq`, `ltEq` or `gtEq` against `NaN` — prunes a `FLOAT`,
 /// `DOUBLE` or `FLOAT16` column from its statistics only where the row group
 /// or page records a `nan_count` of zero.
-public sealed interface FilterPredicate
+public sealed interface FilterPredicate extends Serializable
         permits FilterPredicate.IntColumnPredicate,
                 FilterPredicate.LongColumnPredicate,
                 FilterPredicate.FloatColumnPredicate,

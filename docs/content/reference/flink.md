@@ -22,7 +22,7 @@ The format `hardwood-parquet` takes these options, set as `'hardwood-parquet.<op
 | `batch-size` | 2048 | Rows per batch the reader emits. |
 | `utc-timezone` | `false` | Converts timestamps between epoch time and `LocalDateTime` in UTC; with `false`, in the JVM's time zone. |
 
-`HardwoodParquetInputFormat.Builder` takes the same settings as `batchSize(int)` and `utcTimezone(boolean)`.
+`HardwoodParquetInputFormat.Builder` takes the same settings as `batchSize(int)` and `utcTimezone(boolean)`, and a filter as `filter(FilterPredicate)` ([Filters in the DataStream API](#filters-in-the-datastream-api)).
 
 ## Type mapping
 
@@ -79,6 +79,18 @@ A filter is used when it compares a top-level column of the table with a literal
 | `TIMESTAMP` | `=` and `<>` not with a literal finer than the column or out of its range; not on an `INT96` column; without `utc-timezone`, not with a literal before 1582-10-15, and `<>` and `NOT` not with a literal within 18 hours of a clock change in the JVM's time zone |
 
 A filter on another type, a partition key, a nested field, or a cast column is not used.
+
+## Filters in the DataStream API
+
+`HardwoodParquetInputFormat.Builder.filter(FilterPredicate)` makes the source return only the rows the predicate matches, as Hardwood's readers do; [Query Controls](query-controls.md) lists the operators and literals for each column type. The column names and literals are those of the file:
+
+- A nested field is named by its path, such as `address.city`.
+- The row type does not affect the filter, which can test a column the row type leaves out.
+- A literal is compared with the value stored in the file. `utcTimezone(boolean)` does not change which timestamps match.
+- Reading a file without a column the filter tests fails with an error.
+- `intersects` selects whole row groups, so the source also returns rows outside the box ([Read Geospatial Columns](../how-to/geospatial.md#spatial-filter-pushdown)).
+
+Without a filter, the source returns every row.
 
 ## Splits
 
