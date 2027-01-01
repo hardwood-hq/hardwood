@@ -117,7 +117,7 @@ final class FileRecords extends CloseableGroup implements CloseableIterable<Reco
             return () -> null;
         }
         RowGroupPredicate split = RowGroupPredicate.byteRange(task.start(), task.start() + task.length());
-        List<String> columns = fields.columnNames();
+        List<String> columns = fields.columnPaths();
         if (columns.isEmpty()) {
             return new RowCountBatches(fields, reader.getFileMetaData().rowGroups(), split, file.location());
         }

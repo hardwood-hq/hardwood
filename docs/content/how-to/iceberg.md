@@ -68,6 +68,8 @@ if (isOutlier(record)) {
 }
 ```
 
+The structs, lists and maps of a record cannot be changed. Those of a copy can.
+
 `equals` compares a record by its values only with other records this module made. A copy, and a record of a [file read by Iceberg](#files-read-by-iceberg), is a `GenericRecord` and never equal to one of them. Copy all records before you put them in a `Set` or compare them.
 
 ## Filter columns with nulls
@@ -109,8 +111,8 @@ Iceberg's own reader reads a data file, and the scan returns the same rows, if:
 
 - it is not a Parquet file, or is encrypted
 - its columns have no field ids
-- the scan reads a struct, list, map, Variant, geometry or geography
-- the scan reads a column stored in another form than Iceberg writes, such as a timestamp in milliseconds or as `INT96`
-- the scan reads a column the file lacks and that has a default value
+- the scan reads a Variant, geometry or geography
+- the scan reads a column stored in another form than Iceberg writes, such as a timestamp in milliseconds or as `INT96`, or a list without a group around each element
+- the scan reads a column, or a field of a struct, that the file lacks and that has a default value
 - the scan reads `_row_id`, `_last_updated_sequence_number`, `_partition` or `_deleted`
 - the path of a column, with its names joined by dots, is also that of another

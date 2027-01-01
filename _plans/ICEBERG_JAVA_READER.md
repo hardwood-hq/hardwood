@@ -17,6 +17,10 @@ leaves `FormatModelRegistry` alone.
   with dots can make it, takes the fallback.
 - **Records.** A view of (batch, row). A kept record keeps its batch, so the read never sets
   `reuseArrays()`. `set` turns a record into a copy of its row.
+- **Structs, lists and maps.** Resolved by field id at every level, in the form Iceberg writes them. A
+  struct is a view of (batch, index), as a record is; a list or map is built when asked for. All three are
+  read-only, since a changed one would be lost with the next `get`. Where a scan reads a struct but none of
+  the fields the file has in it, one of its columns is read to tell which structs are null.
 - **Fallback.** A file the module does not support is read by Iceberg's reader, with a log message that
   names the file and the reason.
 - **Threads.** A zero-thread context per scan by default, so that a scan decodes on its caller's thread
