@@ -1,0 +1,163 @@
+/*
+ *  SPDX-License-Identifier: Apache-2.0
+ *
+ *  Copyright The original authors
+ *
+ *  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
+ */
+package dev.hardwood.iceberg.generics;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.apache.iceberg.AppendFiles;
+import org.apache.iceberg.DataFile;
+import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.RowDelta;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.StructLike;
+import org.apache.iceberg.Table;
+import org.apache.iceberg.catalog.Namespace;
+import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.data.GenericFileWriterFactory;
+import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.data.Record;
+import org.apache.iceberg.deletes.BaseDVFileWriter;
+import org.apache.iceberg.deletes.DVFileWriter;
+import org.apache.iceberg.deletes.EqualityDeleteWriter;
+import org.apache.iceberg.deletes.PositionDelete;
+import org.apache.iceberg.deletes.PositionDeleteWriter;
+import org.apache.iceberg.inmemory.InMemoryCatalog;
+import org.apache.iceberg.io.DataWriter;
+import org.apache.iceberg.io.OutputFileFactory;
+
+/// Iceberg tables in memory, written by Iceberg.
+final class Tables implements Closeable {
+
+    /// Row groups of 200 rows in pages of 20, so that filters skip pages and a file has several splits.
+    static final Map<String, String> SMALL_ROW_GROUPS = Map.of(
+            "write.parquet.row-group-size-bytes", "1",
+            "write.parquet.row-group-check-min-record-count", "200",
+            "write.parquet.row-group-check-max-record-count", "200",
+            "write.parquet.page-row-limit", "20");
+
+    private final InMemoryCatalog catalog = new InMemoryCatalog();
+    private int tables;
+    private int files;
+
+    Tables() {
+        catalog.initialize("test", Map.of());
+        catalog.createNamespace(Namespace.of("db"));
+    }
+
+    Table create(Schema schema, int formatVersion) {
+        return create(schema, PartitionSpec.unpartitioned(), formatVersion, SMALL_ROW_GROUPS);
+    }
+
+    Table create(Schema schema, PartitionSpec spec, int formatVersion, Map<String, String> properties) {
+        Map<String, String> all = new HashMap<>(properties);
+        all.put("format-version", Integer.toString(formatVersion));
+        return catalog.createTable(TableIdentifier.of("db", "t" + tables++), schema, spec, all);
+    }
+
+    /// A record of `table`'s current schema.
+    static Record record(Table table, Object... values) {
+        GenericRecord record = GenericRecord.create(table.schema());
+        for (int i = 0; i < values.length; i++) {
+            record.set(i, values[i]);
+        }
+        return record;
+    }
+
+    DataFile append(Table table, List<Record> records) throws IOException {
+        return append(table, FileFormat.PARQUET, null, records);
+    }
+
+    DataFile append(Table table, FileFormat format, StructLike partition, List<Record> records) throws IOException {
+        DataWriter<Record> writer = new GenericFileWriterFactory.Builder(table).dataFileFormat(format).build()
+                .newDataWriter(files(table, format).newOutputFile(table.spec(), partition), table.spec(), partition);
+        try (writer) {
+            records.forEach(writer::write);
+        }
+        DataFile file = writer.toDataFile();
+        AppendFiles append = table.newAppend().appendFile(file);
+        append.commit();
+        return file;
+    }
+
+    void deletePositions(Table table, DataFile file, long... positions) throws IOException {
+        PositionDeleteWriter<Record> writer = new GenericFileWriterFactory.Builder(table).build()
+                .newPositionDeleteWriter(files(table, FileFormat.PARQUET).newOutputFile(), table.spec(), null);
+        try (writer) {
+            PositionDelete<Record> delete = PositionDelete.create();
+            for (long position : positions) {
+                writer.write(delete.set(file.location(), position));
+            }
+        }
+        commit(table, List.of(writer.toDeleteFile()));
+    }
+
+    /// Deletes the rows at `positions` by a deletion vector.
+    void deleteByVector(Table table, DataFile file, long... positions) throws IOException {
+        DVFileWriter writer = new BaseDVFileWriter(files(table, FileFormat.PUFFIN), path -> null);
+        try (writer) {
+            for (long position : positions) {
+                writer.delete(file.location(), position, table.spec(), null);
+            }
+        }
+        commit(table, writer.result().deleteFiles());
+    }
+
+    /// Deletes the rows that have one of `values` in `column`.
+    void deleteEqual(Table table, String column, Object... values) throws IOException {
+        Schema schema = table.schema().select(column);
+        EqualityDeleteWriter<Record> writer = new GenericFileWriterFactory.Builder(table)
+                .equalityFieldIds(new int[] { schema.columns().get(0).fieldId() })
+                .equalityDeleteRowSchema(schema).build()
+                .newEqualityDeleteWriter(files(table, FileFormat.PARQUET).newOutputFile(), table.spec(), null);
+        try (writer) {
+            for (Object value : values) {
+                GenericRecord record = GenericRecord.create(schema);
+                record.set(0, value);
+                writer.write(record);
+            }
+        }
+        commit(table, List.of(writer.toDeleteFile()));
+    }
+
+    private static void commit(Table table, List<DeleteFile> deletes) {
+        RowDelta delta = table.newRowDelta();
+        deletes.forEach(delta::addDeletes);
+        delta.commit();
+    }
+
+    private OutputFileFactory files(Table table, FileFormat format) {
+        return OutputFileFactory.builderFor(table, 0, files++).format(format).build();
+    }
+
+    /// Each record's values, as lists that compare arrays by content.
+    static List<List<Object>> values(Iterable<Record> records) {
+        List<List<Object>> rows = new ArrayList<>();
+        for (Record record : records) {
+            List<Object> row = new ArrayList<>();
+            for (int i = 0; i < record.size(); i++) {
+                Object value = record.get(i);
+                row.add(value instanceof byte[] bytes ? Arrays.toString(bytes) : value);
+            }
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    @Override
+    public void close() throws IOException {
+        catalog.close();
+    }
+}

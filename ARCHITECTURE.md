@@ -121,6 +121,7 @@ Each read, a `ReadEngine`, is built from parts that each own their state, under 
 | `s3` | Reading from and writing to S3-compatible object storage |
 | `aws-auth` | Bridges the AWS SDK credential chain to Hardwood's credential types |
 | `avro` | Reading rows as Avro `GenericRecord`s |
+| `iceberg-java` | Scans of Apache Iceberg tables through iceberg-java, with Hardwood reading the Parquet data files |
 | `cli` | The `hardwood` command-line tool, including the `dive` TUI |
 | `parquet-java-compat` | parquet-java API compatibility layer without parquet-java or Hadoop dependencies |
 | `integration-test` | Tests of `hardwood-core` consumed as a packaged dependency, on the Java 21 baseline |

@@ -110,7 +110,7 @@ The job that owns a module is the one that verifies it under `qa` and runs its t
 | Job | Owns |
 |---|---|
 | `build-core` | `error-prone-checks`, the BOMs, `test-support`, `core`, and in the PR build `core-tests`; the root module, and with it the license check of the whole tree |
-| `build-modules` | `fuzz`, `avro`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`; compiles `predicate-audit`, `build-timeline` and `performance-testing` (see below) |
+| `build-modules` | `fuzz`, `avro`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`, `iceberg-java`; compiles `predicate-audit`, `build-timeline` and `performance-testing` (see below) |
 | `javadoc-and-integration-tests` | `integration-test`; runs `javadoc:javadoc` over the reactor |
 | `native-build-check` | The native CLI binary and the `native`-tagged integration tests; in the PR build only when a change can affect them |
 | `predicate-audit` (PR only) | The predicate audit, run only when a change can move its findings |
