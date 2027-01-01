@@ -14,7 +14,7 @@ Related documents:
 
 ## Module surface
 
-`hardwood-flink` depends on `hardwood-core`, and on `flink-connector-files` and `flink-table-common` in `provided` scope: the Flink distribution supplies them. It is built against one Flink minor release, set in its POM, and needs Flink on Java 21 or later. Its public package `dev.hardwood.flink` holds two types:
+`hardwood-flink` depends on `hardwood-core`, and on `flink-connector-files` and `flink-table-common` in `provided` scope: the Flink distribution supplies them. It is built against one Flink minor release, set in its POM, and needs Flink on Java 21 or later. Its public package `dev.hardwood.flink` holds two types, both `@Experimental`:
 
 | Type | Role |
 |---|---|

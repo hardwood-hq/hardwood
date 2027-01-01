@@ -27,6 +27,7 @@ import org.apache.flink.table.factories.DynamicTableFactory;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.RowType;
 
+import dev.hardwood.Experimental;
 import dev.hardwood.flink.internal.Filter;
 import dev.hardwood.flink.internal.FilterExpressions;
 
@@ -40,6 +41,7 @@ import dev.hardwood.flink.internal.FilterExpressions;
 ///   'format' = 'hardwood-parquet'
 /// );
 /// ```
+@Experimental
 public final class HardwoodParquetFormatFactory implements BulkReaderFormatFactory {
 
     /// The format identifier.

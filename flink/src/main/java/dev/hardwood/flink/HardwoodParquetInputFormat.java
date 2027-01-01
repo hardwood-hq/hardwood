@@ -20,6 +20,7 @@ import org.apache.flink.connector.file.src.util.CheckpointedPosition;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
 
+import dev.hardwood.Experimental;
 import dev.hardwood.flink.internal.FieldReader;
 import dev.hardwood.flink.internal.Filter;
 import dev.hardwood.flink.internal.SplitReader;
@@ -36,6 +37,7 @@ import dev.hardwood.reader.FilterPredicate;
 /// HardwoodParquetInputFormat format = HardwoodParquetInputFormat.builder(rowType, InternalTypeInfo.of(rowType)).build();
 /// FileSource<RowData> source = FileSource.forBulkFileFormat(format, new Path("/data/events.parquet")).build();
 /// ```
+@Experimental
 public final class HardwoodParquetInputFormat implements BulkFormat<RowData, FileSourceSplit> {
 
     private static final long serialVersionUID = 1L;
