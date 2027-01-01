@@ -8,230 +8,48 @@
 package dev.hardwood.http;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.LongStream;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
-
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 
 import dev.hardwood.Hardwood;
-import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
-import dev.hardwood.OutputFile;
-import dev.hardwood.internal.reader.fetch.TailedInputFile;
-import dev.hardwood.metadata.PhysicalType;
-import dev.hardwood.metadata.RepetitionType;
 import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetReadException;
 import dev.hardwood.schema.ColumnProjection;
-import dev.hardwood.schema.FileSchema;
-import dev.hardwood.writer.ParquetFileWriter;
-import dev.hardwood.writer.RowWriter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// Checks that [HttpSource] reads files over HTTP with range requests, follows redirects at open,
 /// and keeps its headers to the origin of each file's URL, against local endpoints.
-@Isolated("sets system properties that every read takes its limits from")
-class HttpSourceTest {
+class HttpSourceTest extends AbstractHttpSourceTest {
 
     private static final int ROWS = 200_000;
-    private static final String TOKEN = "Bearer secret";
 
     /// A file several times the size of the tail [InputFile#open()] fetches, so a read takes
     /// range requests beyond it. Random values do not compress, which keeps it that size.
     private static byte[] file;
     private static long expectedSum;
-    /// A file smaller than the tail, served at `/small.parquet`.
-    private static byte[] smallFile;
-    private static long expectedSmallSum;
-
-    private HttpServer origin;
-    private HttpServer cdn;
-    private String originBase;
-    private String cdnBase;
-    private final List<Request> originRequests = new CopyOnWriteArrayList<>();
-    private final List<Request> cdnRequests = new CopyOnWriteArrayList<>();
-    /// Paths of the origin answered with a redirect, to the location they map to.
-    private final Map<String, String> redirects = new ConcurrentHashMap<>();
-    private HttpSource source;
-    private String tailBytes;
-    private volatile String etag;
-    /// Whether a suffix range longer than the file is refused with `416` rather than answered with
-    /// the whole file.
-    private volatile boolean refusesLongSuffix;
-    /// The signature the CDN no longer accepts, or `null`.
-    private volatile String expiredSignature;
-    /// The status the origin fails every request with, or 0 for none. The body names a signed URL.
-    private volatile int originFailure;
-
-    private record Request(String path, String query, String range, String authorization) {
-    }
 
     @BeforeAll
-    static void writeFiles() throws IOException {
-        Random random = new Random(42);
-        long[] values = random.longs(ROWS).toArray();
+    static void writeFile() throws IOException {
+        long[] values = new Random(42).longs(ROWS).toArray();
         file = write(values);
         expectedSum = LongStream.of(values).sum();
-        long[] smallValues = random.longs(10).toArray();
-        smallFile = write(smallValues);
-        expectedSmallSum = LongStream.of(smallValues).sum();
-    }
-
-    private static byte[] write(long[] values) throws IOException {
-        FileSchema schema = FileSchema.builder("values")
-                .primitive("value", PhysicalType.INT64, RepetitionType.REQUIRED)
-                .build();
-        InMemoryOutputFile out = OutputFile.inMemory();
-        try (ParquetFileWriter writer = ParquetFileWriter.create(out, schema)) {
-            RowWriter rows = writer.rowWriter();
-            for (long value : values) {
-                rows.writeRow(row -> row.setLong("value", value));
-            }
-        }
-        ByteBuffer buffer = out.buffer();
-        byte[] bytes = new byte[buffer.remaining()];
-        buffer.get(bytes);
-        return bytes;
     }
 
     @BeforeEach
-    void setUp() throws IOException {
-        tailBytes = System.getProperty(TailedInputFile.TAIL_BYTES_PROPERTY);
-        origin = start(originRequests);
-        cdn = start(cdnRequests);
-        originBase = "http://localhost:" + origin.getAddress().getPort();
-        cdnBase = "http://127.0.0.1:" + cdn.getAddress().getPort();
-        source = HttpSource.builder()
-                .requestTimeout(Duration.ofSeconds(10))
-                .maxRetries(0)
-                .header("Authorization", TOKEN)
-                .build();
-    }
-
-    @AfterEach
-    void tearDown() {
-        source.close();
-        origin.stop(0);
-        cdn.stop(0);
-        if (tailBytes == null) {
-            System.clearProperty(TailedInputFile.TAIL_BYTES_PROPERTY);
-        }
-        else {
-            System.setProperty(TailedInputFile.TAIL_BYTES_PROPERTY, tailBytes);
-        }
-    }
-
-    /// Reads tails of 256 KiB, in place of the eight bytes the build sets for test JVMs.
-    private static void useTailLongerThanSmallFile() {
-        System.setProperty(TailedInputFile.TAIL_BYTES_PROPERTY, Integer.toString(256 * 1024));
-    }
-
-    private HttpServer start(List<Request> requests) throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        server.createContext("/", exchange -> respond(exchange, requests));
-        server.start();
-        return server;
-    }
-
-    private void respond(HttpExchange exchange, List<Request> requests) throws IOException {
-        String path = exchange.getRequestURI().getPath();
-        String range = exchange.getRequestHeaders().getFirst("Range");
-        requests.add(new Request(path, exchange.getRequestURI().getRawQuery(), range,
-                exchange.getRequestHeaders().getFirst("Authorization")));
-        if (requests == cdnRequests && expiredSignature != null
-                && ("signature=" + expiredSignature).equals(exchange.getRequestURI().getRawQuery())) {
-            respondWithText(exchange, 403, "Request has expired");
-            return;
-        }
-        if (requests == originRequests && originFailure != 0) {
-            respondWithText(exchange, originFailure, "See " + cdnBase + "/data.parquet?signature=secret");
-            return;
-        }
-        String location = requests == originRequests ? redirects.get(path) : null;
-        if (location != null) {
-            exchange.getResponseHeaders().add("Location", location);
-            respondWithText(exchange, 302, "Redirecting to " + location);
-            return;
-        }
-        byte[] content = switch (path) {
-            case "/small.parquet" -> smallFile;
-            case "/empty.parquet" -> new byte[0];
-            default -> file;
-        };
-        if (content == file && !path.equals("/data.parquet")) {
-            respondWithText(exchange, 404, "not found");
-            return;
-        }
-        int from;
-        int to;
-        String spec = range.substring("bytes=".length());
-        if (spec.startsWith("-")) {
-            int suffix = Integer.parseInt(spec.substring(1));
-            if (refusesLongSuffix && suffix > content.length) {
-                exchange.getResponseHeaders().add("Content-Range", "bytes */" + content.length);
-                exchange.sendResponseHeaders(416, -1);
-                exchange.close();
-                return;
-            }
-            from = Math.max(0, content.length - suffix);
-            to = content.length - 1;
-        }
-        else {
-            int dash = spec.indexOf('-');
-            from = Integer.parseInt(spec.substring(0, dash));
-            to = Integer.parseInt(spec.substring(dash + 1));
-        }
-        if (etag != null) {
-            exchange.getResponseHeaders().add("ETag", etag);
-        }
-        exchange.getResponseHeaders().add("Content-Range", "bytes " + from + "-" + to + "/" + content.length);
-        exchange.sendResponseHeaders(206, to - from + 1);
-        try (OutputStream body = exchange.getResponseBody()) {
-            body.write(content, from, to - from + 1);
-        }
-    }
-
-    private static void respondWithText(HttpExchange exchange, int status, String text) throws IOException {
-        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        exchange.sendResponseHeaders(status, bytes.length);
-        try (OutputStream body = exchange.getResponseBody()) {
-            body.write(bytes);
-        }
-    }
-
-    private static long sum(InputFile inputFile) throws IOException {
-        try (ParquetFileReader reader = ParquetFileReader.open(inputFile);
-             ColumnReader values = reader.columnReader("value")) {
-            long sum = 0;
-            while (values.nextBatch()) {
-                long[] batch = values.getLongs();
-                for (int i = 0; i < values.getValueCount(); i++) {
-                    sum += batch[i];
-                }
-            }
-            return sum;
-        }
+    void serveFile() {
+        contents.put("/data.parquet", file);
     }
 
     @Test
@@ -379,41 +197,10 @@ class HttpSourceTest {
         assertThat(originRequests).hasSize(11);
     }
 
-    @Test
-    void readsFileShorterThanTailWithOneRequest() throws IOException {
-        useTailLongerThanSmallFile();
-
-        assertThat(sum(source.inputFile(originBase + "/small.parquet"))).isEqualTo(expectedSmallSum);
-
-        assertThat(originRequests).extracting(Request::range).containsExactly("bytes=-262144");
-    }
-
-    @Test
-    void readsFileShorterThanTailFromServerRefusingLongSuffix() throws IOException {
-        useTailLongerThanSmallFile();
-        refusesLongSuffix = true;
-
-        assertThat(sum(source.inputFile(originBase + "/small.parquet"))).isEqualTo(expectedSmallSum);
-
-        assertThat(originRequests).extracting(Request::range)
-                .containsExactly("bytes=-262144", "bytes=-" + smallFile.length);
-    }
-
-    @Test
-    void readsFileShorterThanTailBehindRedirectToServerRefusingLongSuffix() throws IOException {
-        useTailLongerThanSmallFile();
-        refusesLongSuffix = true;
-        redirects.put("/moved.parquet", cdnBase + "/small.parquet");
-
-        assertThat(sum(source.inputFile(originBase + "/moved.parquet"))).isEqualTo(expectedSmallSum);
-
-        assertThat(cdnRequests).extracting(Request::range)
-                .containsExactly("bytes=-262144", "bytes=-" + smallFile.length);
-    }
-
     /// No range of an empty file can be satisfied, so its `416` says all there is to know.
     @Test
     void opensEmptyFileFromServerRefusingItsSuffix() throws IOException {
+        contents.put("/empty.parquet", new byte[0]);
         refusesLongSuffix = true;
 
         try (InputFile inputFile = source.inputFile(originBase + "/empty.parquet")) {
@@ -427,7 +214,7 @@ class HttpSourceTest {
 
     @Test
     void tailKeptByTheFileCannotBeWritten() throws IOException {
-        try (InputFile inputFile = source.inputFile(originBase + "/small.parquet")) {
+        try (InputFile inputFile = source.inputFile(originBase + "/data.parquet")) {
             inputFile.open();
 
             assertThat(inputFile.readRange(inputFile.length() - 4, 4).isReadOnly()).isTrue();

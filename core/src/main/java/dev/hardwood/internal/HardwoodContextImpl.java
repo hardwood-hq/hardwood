@@ -83,14 +83,15 @@ public class HardwoodContextImpl implements HardwoodContext {
     private final Set<Thread> poolThreads;
     private final DecompressorFactory decompressorFactory;
     /// The read-ahead its reads share.
-    private final ReadAheadBuffer readAheadBuffer = new ReadAheadBuffer();
+    private final ReadAheadBuffer readAheadBuffer;
     private final MetadataSource metadataSource;
     /// Set by [#close()] on a context without a pool, whose closing the pool's shutdown cannot
     /// record.
     private volatile boolean closed;
 
     private HardwoodContextImpl(ExecutorService executor, int threads, Set<Thread> poolThreads,
-                                Executor ioExecutor, MetadataSource metadataSource) {
+                                Executor ioExecutor, MetadataSource metadataSource,
+                                ReadAheadBuffer readAheadBuffer) {
         this.executor = executor;
         this.ioExecutor = ioExecutor;
         this.decodeExecutor = new DecodeExecutor(executor,
@@ -99,6 +100,7 @@ public class HardwoodContextImpl implements HardwoodContext {
         this.poolThreads = poolThreads;
         this.decompressorFactory = new DecompressorFactory(usesLibdeflate());
         this.metadataSource = metadataSource;
+        this.readAheadBuffer = readAheadBuffer;
     }
 
     /// Returns `context` as the implementation every reader and writer runs on.
@@ -128,10 +130,21 @@ public class HardwoodContextImpl implements HardwoodContext {
         return create(threads, ParquetMetadataReader.FROM_FILE);
     }
 
+    /// Create a context as [#create(int)] does, whose reads share `readAheadBuffer`; for tests of
+    /// reads under a buffer of a set size.
+    public static HardwoodContextImpl create(int threads, ReadAheadBuffer readAheadBuffer) {
+        return create(threads, ParquetMetadataReader.FROM_FILE, readAheadBuffer);
+    }
+
     private static HardwoodContextImpl create(int threads, MetadataSource metadataSource) {
+        return create(threads, metadataSource, new ReadAheadBuffer());
+    }
+
+    private static HardwoodContextImpl create(int threads, MetadataSource metadataSource,
+                                              ReadAheadBuffer readAheadBuffer) {
         int checkedThreads = checkThreads(threads);
         String name = nextContextName();
-        return create(name, checkedThreads, metadataSource, newIoExecutor(name));
+        return create(name, checkedThreads, metadataSource, newIoExecutor(name), readAheadBuffer);
     }
 
     /// The prefix of the names of a new context's threads: `hardwood-<context>`.
@@ -163,19 +176,20 @@ public class HardwoodContextImpl implements HardwoodContext {
     /// on `ioExecutor`; for tests that wait until a read can make no progress.
     public static HardwoodContextImpl create(ExecutorService executor, int threads, Set<Thread> poolThreads,
                                              Executor ioExecutor) {
-        return new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, ParquetMetadataReader.FROM_FILE);
+        return new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor, ParquetMetadataReader.FROM_FILE,
+                new ReadAheadBuffer());
     }
 
     /// Create a context with a pool of `threads` threads, or without a pool for zero, whose
     /// I/O runs on `ioExecutor`; for tests that wait for or count its reads.
     public static HardwoodContextImpl withIoExecutor(int threads, Executor ioExecutor) {
-        return create(nextContextName(), threads, ParquetMetadataReader.FROM_FILE, ioExecutor);
+        return create(nextContextName(), threads, ParquetMetadataReader.FROM_FILE, ioExecutor, new ReadAheadBuffer());
     }
 
     private static HardwoodContextImpl create(String name, int threads, MetadataSource metadataSource,
-                                              Executor ioExecutor) {
+                                              Executor ioExecutor, ReadAheadBuffer readAheadBuffer) {
         if (threads == 0) {
-            return new HardwoodContextImpl(null, 0, Set.of(), ioExecutor, metadataSource);
+            return new HardwoodContextImpl(null, 0, Set.of(), ioExecutor, metadataSource, readAheadBuffer);
         }
         AtomicInteger threadCounter = new AtomicInteger(0);
         Set<Thread> poolThreads = ConcurrentHashMap.newKeySet();
@@ -188,7 +202,7 @@ public class HardwoodContextImpl implements HardwoodContext {
         ThreadPoolExecutor executor = new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
                 DecodeExecutor.newWorkQueue(), threadFactory);
         HardwoodContextImpl context = new HardwoodContextImpl(executor, threads, poolThreads, ioExecutor,
-                metadataSource);
+                metadataSource, readAheadBuffer);
         // A read's first decode, often its dictionary pruning on the calling thread, would
         // otherwise wait for the pool's first thread to start; it starts here, while the footer
         // is read, and last, so that a context that cannot be made leaves no thread behind
