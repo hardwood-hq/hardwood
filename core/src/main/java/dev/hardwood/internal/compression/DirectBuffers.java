@@ -10,7 +10,7 @@ package dev.hardwood.internal.compression;
 import java.nio.ByteBuffer;
 
 /// Utility for ensuring a [ByteBuffer] is direct, as required by JNI-based
-/// compression libraries (Snappy, ZSTD). If the source buffer is already
+/// compression libraries (ZSTD). If the source buffer is already
 /// direct, it is returned as-is. Otherwise, its contents are copied into
 /// a freshly allocated direct buffer, leaving the source's position where it was.
 final class DirectBuffers {

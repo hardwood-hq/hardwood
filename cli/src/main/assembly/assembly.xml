@@ -27,6 +27,10 @@
             <outputDirectory>./</outputDirectory>
         </file>
         <file>
+            <source>${maven.multiModuleProjectDirectory}/NOTICE.txt</source>
+            <outputDirectory>./</outputDirectory>
+        </file>
+        <file>
             <source>${project.build.directory}/THIRD-PARTY.txt</source>
             <outputDirectory>./</outputDirectory>
         </file>

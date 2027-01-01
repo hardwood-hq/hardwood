@@ -109,7 +109,7 @@ The public API (`PqIntList`, `getLong()`, `ColumnReader`'s typed arrays) avoids 
 Each read, a `ReadEngine`, is built from parts that each own their state, under one lock. Its plans, scans and decodes of each decoded column's pages (the projection plus any filter-only predicate columns) run as jobs on a fixed platform-thread pool owned by the `HardwoodContext`, and its fetches run on virtual threads. One priority, the first row a job serves, orders every job within a few bounds, so pages are decoded straight into batches in row order, with back-pressure towards the consumer ([READ_PIPELINE.md](_designs/READ_PIPELINE.md), [THREADING.md](_designs/THREADING.md)).
 
 ### Minimal Dependencies
-`hardwood-core` has no required runtime dependency. GZIP goes through the JDK; the other codecs use compression libraries that are optional, needed only for the codecs a file uses. LZO is not supported. `hardwood-s3` implements its S3 client and SigV4 signing without the AWS SDK.
+`hardwood-core` has no required runtime dependency. GZIP goes through the JDK, and Snappy pages are decoded in Java; writing Snappy and the other codecs use compression libraries that are optional, needed only for the codecs a file uses. LZO is not supported. `hardwood-s3` implements its S3 client and SigV4 signing without the AWS SDK.
 
 ## Module Overview
 

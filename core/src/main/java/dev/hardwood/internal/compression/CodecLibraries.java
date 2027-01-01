@@ -8,9 +8,9 @@
 package dev.hardwood.internal.compression;
 
 /// Probes for the optional per-codec libraries (zstd-jni, snappy-java, lz4-java, …) on the
-/// classpath. These are optional dependencies, so both the read and write paths must confirm
+/// classpath. These are optional dependencies, so the read and write paths confirm that
 /// a codec's library is present before handing work to it, and fail with an actionable message
-/// naming the missing dependency when it is not.
+/// naming the missing dependency when it is not. Reading Snappy takes no library.
 ///
 /// Each library is probed once, when [Library] is initialized: whether a class is on the
 /// classpath cannot change during a run, and the read path asks once per decompressed page.

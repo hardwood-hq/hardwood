@@ -38,10 +38,7 @@ public class DecompressorFactory {
                 }
                 yield new GzipDecompressor();
             }
-            case SNAPPY -> {
-                CodecLibraries.require(Library.SNAPPY, "SNAPPY", "read");
-                yield new SnappyDecompressor();
-            }
+            case SNAPPY -> new SnappyDecompressor();
             case ZSTD -> {
                 CodecLibraries.require(Library.ZSTD, "ZSTD", "read");
                 yield new ZstdDecompressor();

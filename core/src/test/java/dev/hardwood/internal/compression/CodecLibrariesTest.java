@@ -11,10 +11,13 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.ByteBuffer;
 
 import org.junit.jupiter.api.Test;
 
+import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.compression.CodecLibraries.Library;
+import dev.hardwood.metadata.CompressionCodec;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -43,8 +46,8 @@ class CodecLibrariesTest {
                 assertThat((boolean) isPresent.invoke(constant)).as(constant.toString()).isFalse();
             }
 
-            assertThat(refusal(require, library, "SNAPPY", "SNAPPY", "read")).hasMessage(
-                    "Cannot read SNAPPY-compressed Parquet file: required library not found. "
+            assertThat(refusal(require, library, "SNAPPY", "SNAPPY", "write")).hasMessage(
+                    "Cannot write SNAPPY-compressed Parquet file: required library not found. "
                             + "Add the following dependency to your project: org.xerial.snappy:snappy-java");
             assertThat(refusal(require, library, "ZSTD", "ZSTD", "write")).hasMessage(
                     "Cannot write ZSTD-compressed Parquet file: required library not found. "
@@ -55,6 +58,25 @@ class CodecLibrariesTest {
             assertThat(refusal(require, library, "BROTLI", "BROTLI", "write")).hasMessage(
                     "Cannot write BROTLI-compressed Parquet file: required library not found. "
                             + "Add the following dependency to your project: com.aayushatharva.brotli4j:brotli4j");
+        }
+    }
+
+    /// Snappy pages are decoded in Java, so reading them takes no library.
+    @Test
+    void snappyIsReadWithoutItsLibrary() throws Exception {
+        URL coreClasses = CodecLibraries.class.getProtectionDomain().getCodeSource().getLocation();
+        try (URLClassLoader isolated = new URLClassLoader(new URL[]{ coreClasses }, ClassLoader.getPlatformClassLoader())) {
+            Class<?> codec = isolated.loadClass(CompressionCodec.class.getName());
+            Object factory = isolated.loadClass(DecompressorFactory.class.getName())
+                    .getConstructor(boolean.class).newInstance(false);
+            Object decompressor = factory.getClass().getMethod("getDecompressor", codec)
+                    .invoke(factory, valueOf(codec, "SNAPPY"));
+            Method decompress = isolated.loadClass(Decompressor.class.getName()).getMethod("decompress",
+                    ByteBuffer.class, int.class, byte[].class, isolated.loadClass(DecodeBuffers.class.getName()));
+            ByteBuffer page = ByteBuffer.wrap(new byte[]{ 3, 2 << 2, 'a', 'b', 'c' });
+
+            assertThat(decompress.invoke(decompressor, page, 3, new byte[3], null))
+                    .isEqualTo(new byte[]{ 'a', 'b', 'c' });
         }
     }
 

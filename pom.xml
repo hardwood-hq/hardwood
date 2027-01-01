@@ -545,6 +545,7 @@
                     <exclude>**/license-merges.txt</exclude>
                     <exclude>.release-env</exclude>
                     <exclude>LICENSE.txt</exclude>
+                    <exclude>NOTICE.txt</exclude>
                     <exclude>etc/license-cc-by-sa.txt</exclude>
                     <exclude>docs/content/**</exclude>
                   </excludes>

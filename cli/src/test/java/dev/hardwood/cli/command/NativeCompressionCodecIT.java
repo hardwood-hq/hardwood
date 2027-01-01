@@ -24,7 +24,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 /// Native-binary read coverage for every supported compression codec.
 ///
 /// This has to run against the compiled binary, not the JVM. The compression
-/// libraries (`lz4-java`, `zstd-jni`, `snappy-java`, `brotli4j`) load native
+/// libraries (`lz4-java`, `zstd-jni`, `brotli4j`) load native
 /// code and resolve their implementation classes reflectively, so a codec can
 /// decode fine on the JVM yet crash in the native image when the reachability /
 /// JNI config is missing — exactly the LZ4 failure that motivated this. A
