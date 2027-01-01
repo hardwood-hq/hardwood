@@ -51,7 +51,7 @@ final class BatchIterator implements CloseableIterator<Record> {
         if (!hasNext()) {
             throw new NoSuchElementException();
         }
-        return new BatchRecord(batch, nextRow++);
+        return new BatchRecord(batch.rows(), nextRow++);
     }
 
     @Override

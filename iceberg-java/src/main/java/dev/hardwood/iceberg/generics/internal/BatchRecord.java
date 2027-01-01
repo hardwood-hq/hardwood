@@ -8,7 +8,11 @@
 package dev.hardwood.iceberg.generics.internal;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.apache.iceberg.data.GenericRecord;
@@ -16,20 +20,21 @@ import org.apache.iceberg.data.Record;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ByteBuffers;
 
-/// A record that is a row of a batch and converts a value when it is asked for. Setting a field first
-/// takes the row's values out of the batch.
+/// A record that is a row of a batch, or a struct in one, and converts a value when it is asked for.
+/// Setting a field of a row first takes the row's values out of the batch. A struct cannot be changed:
+/// the record it is a value of makes a new one each time it is asked.
 public final class BatchRecord implements Record {
 
-    private final RecordBatch.Layout layout;
+    private final StructValues.Layout layout;
     /// `null` once the record holds its `values` itself.
-    private RecordBatch batch;
-    private final int row;
+    private StructValues batch;
+    private final int index;
     private Object[] values;
 
-    BatchRecord(RecordBatch batch, int row) {
+    BatchRecord(StructValues batch, int index) {
         this.layout = batch.layout();
         this.batch = batch;
-        this.row = row;
+        this.index = index;
     }
 
     @Override
@@ -44,7 +49,7 @@ public final class BatchRecord implements Record {
 
     @Override
     public Object get(int position) {
-        return batch == null ? values[position] : batch.value(position, row);
+        return batch == null ? values[position] : batch.value(position, index);
     }
 
     @Override
@@ -73,6 +78,9 @@ public final class BatchRecord implements Record {
 
     @Override
     public <T> void set(int position, T value) {
+        if (layout.nested()) {
+            throw new UnsupportedOperationException("Cannot change a struct of a scan's record. Change a copy, from copy()");
+        }
         if (batch != null) {
             values = currentValues();
             batch = null;
@@ -84,10 +92,27 @@ public final class BatchRecord implements Record {
     public Record copy() {
         GenericRecord copy = GenericRecord.create(struct());
         for (int i = 0; i < size(); i++) {
-            Object value = get(i);
-            copy.set(i, value instanceof ByteBuffer buffer ? ByteBuffers.copy(buffer) : value);
+            copy.set(i, copyOf(get(i)));
         }
         return copy;
+    }
+
+    private static Object copyOf(Object value) {
+        return switch (value) {
+            case ByteBuffer buffer -> ByteBuffers.copy(buffer);
+            case Record struct -> struct.copy();
+            case List<?> list -> {
+                List<Object> copy = new ArrayList<>(list.size());
+                list.forEach(element -> copy.add(copyOf(element)));
+                yield copy;
+            }
+            case Map<?, ?> map -> {
+                Map<Object, Object> copy = LinkedHashMap.newLinkedHashMap(map.size());
+                map.forEach((key, mapped) -> copy.put(copyOf(key), copyOf(mapped)));
+                yield copy;
+            }
+            case null, default -> value;
+        };
     }
 
     @Override
@@ -102,12 +127,12 @@ public final class BatchRecord implements Record {
     @Override
     public boolean equals(Object other) {
         return this == other
-                || other instanceof BatchRecord that && Arrays.deepEquals(currentValues(), that.currentValues());
+                || other instanceof BatchRecord that && comparableValues().equals(that.comparableValues());
     }
 
     @Override
     public int hashCode() {
-        return Arrays.deepHashCode(currentValues());
+        return comparableValues().hashCode();
     }
 
     @Override
@@ -119,13 +144,31 @@ public final class BatchRecord implements Record {
         return result.append(")").toString();
     }
 
+    private List<Object> comparableValues() {
+        return Arrays.stream(currentValues()).map(BatchRecord::comparable).toList();
+    }
+
+    /// `value` with each `byte[]` in it replaced by an object that is equal to one of the same bytes.
+    private static Object comparable(Object value) {
+        return switch (value) {
+            case byte[] bytes -> ByteBuffer.wrap(bytes);
+            case List<?> list -> list.stream().map(BatchRecord::comparable).toList();
+            case Map<?, ?> map -> {
+                Map<Object, Object> comparable = new HashMap<>();
+                map.forEach((key, mapped) -> comparable.put(comparable(key), comparable(mapped)));
+                yield comparable;
+            }
+            case null, default -> value;
+        };
+    }
+
     private Object[] currentValues() {
         if (batch == null) {
             return values;
         }
         Object[] current = new Object[size()];
         for (int i = 0; i < current.length; i++) {
-            current[i] = batch.value(i, row);
+            current[i] = batch.value(i, index);
         }
         return current;
     }

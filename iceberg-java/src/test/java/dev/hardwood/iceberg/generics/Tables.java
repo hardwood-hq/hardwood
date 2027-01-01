@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -37,6 +38,8 @@ import org.apache.iceberg.deletes.PositionDeleteWriter;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.io.OutputFileFactory;
+import org.apache.iceberg.types.Type;
+import org.apache.iceberg.types.Types;
 
 /// Iceberg tables in memory, written by Iceberg.
 final class Tables implements Closeable {
@@ -119,17 +122,23 @@ final class Tables implements Closeable {
     void deleteEqual(Table table, String column, Object... values) throws IOException {
         Schema schema = table.schema().select(column);
         EqualityDeleteWriter<Record> writer = new GenericFileWriterFactory.Builder(table)
-                .equalityFieldIds(new int[] { schema.columns().get(0).fieldId() })
+                .equalityFieldIds(new int[] { table.schema().findField(column).fieldId() })
                 .equalityDeleteRowSchema(schema).build()
                 .newEqualityDeleteWriter(files(table, FileFormat.PARQUET).newOutputFile(), table.spec(), null);
         try (writer) {
             for (Object value : values) {
-                GenericRecord record = GenericRecord.create(schema);
-                record.set(0, value);
-                writer.write(record);
+                writer.write(nested(schema.asStruct(), value));
             }
         }
         commit(table, List.of(writer.toDeleteFile()));
+    }
+
+    /// The record of `struct`, of one field at each depth, whose innermost value is `value`.
+    private static Record nested(Types.StructType struct, Object value) {
+        GenericRecord record = GenericRecord.create(struct);
+        Type type = struct.fields().get(0).type();
+        record.set(0, type.isStructType() ? nested(type.asStructType(), value) : value);
+        return record;
     }
 
     private static void commit(Table table, List<DeleteFile> deletes) {
@@ -142,18 +151,35 @@ final class Tables implements Closeable {
         return OutputFileFactory.builderFor(table, 0, files++).format(format).build();
     }
 
-    /// Each record's values, as lists that compare arrays by content.
+    /// Each record's values, as lists that compare arrays and structs by content.
     static List<List<Object>> values(Iterable<Record> records) {
         List<List<Object>> rows = new ArrayList<>();
         for (Record record : records) {
             List<Object> row = new ArrayList<>();
             for (int i = 0; i < record.size(); i++) {
-                Object value = record.get(i);
-                row.add(value instanceof byte[] bytes ? Arrays.toString(bytes) : value);
+                row.add(comparable(record.get(i)));
             }
             rows.add(row);
         }
         return rows;
+    }
+
+    private static Object comparable(Object value) {
+        return switch (value) {
+            case byte[] bytes -> Arrays.toString(bytes);
+            case Record struct -> values(List.of(struct)).get(0);
+            case List<?> list -> {
+                List<Object> elements = new ArrayList<>();
+                list.forEach(element -> elements.add(comparable(element)));
+                yield elements;
+            }
+            case Map<?, ?> map -> {
+                Map<Object, Object> entries = new LinkedHashMap<>();
+                map.forEach((key, mapped) -> entries.put(comparable(key), comparable(mapped)));
+                yield entries;
+            }
+            case null, default -> value;
+        };
     }
 
     @Override

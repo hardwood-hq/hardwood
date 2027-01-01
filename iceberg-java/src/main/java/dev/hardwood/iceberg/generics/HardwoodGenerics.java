@@ -39,8 +39,9 @@ import dev.hardwood.iceberg.generics.internal.SqlFilter;
 /// ```
 ///
 /// A record converts a value when it is asked for, and keeps the values of the rows read along with
-/// it in memory for as long as it is referenced. `record.copy()` returns a record that holds its own
-/// values only.
+/// it in memory for as long as it is referenced. Its structs, lists and maps cannot be changed.
+/// `record.copy()` returns a record that holds its own values only, and whose structs, lists and maps
+/// can be changed.
 @Experimental
 public final class HardwoodGenerics {
 

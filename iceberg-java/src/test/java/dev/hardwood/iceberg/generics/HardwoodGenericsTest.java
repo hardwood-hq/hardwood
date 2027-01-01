@@ -35,6 +35,7 @@ import org.apache.iceberg.PartitionData;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.IcebergGenerics;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.expressions.Expression;
@@ -144,12 +145,12 @@ class HardwoodGenericsTest {
     }
 
     /// Scans with both, and asserts that the records are equal and were read by Hardwood.
-    private static List<List<Object>> assertSame(Table table, Expression filter, String... columns) throws IOException {
+    static List<List<Object>> assertSame(Table table, Expression filter, String... columns) throws IOException {
         return assertSame(table, filter, filter, columns);
     }
 
     /// @param icebergFilter the filter for which `IcebergGenerics` returns what `filter` does in SQL
-    private static List<List<Object>> assertSame(Table table, Expression filter, Expression icebergFilter,
+    static List<List<Object>> assertSame(Table table, Expression filter, Expression icebergFilter,
             String... columns) throws IOException {
         IcebergGenerics.ScanBuilder expected = IcebergGenerics.read(table).where(icebergFilter);
         ScanBuilder actual = HardwoodGenerics.read(table).where(filter);
@@ -160,7 +161,7 @@ class HardwoodGenericsTest {
         return assertSame(expected, actual, true);
     }
 
-    private static List<List<Object>> assertSame(IcebergGenerics.ScanBuilder iceberg, ScanBuilder hardwood,
+    static List<List<Object>> assertSame(IcebergGenerics.ScanBuilder iceberg, ScanBuilder hardwood,
             boolean byHardwood) throws IOException {
         try (CloseableIterable<Record> expected = iceberg.build(); CloseableIterable<Record> actual = hardwood.build()) {
             List<Record> records = new ArrayList<>();
@@ -388,6 +389,22 @@ class HardwoodGenericsTest {
                 .hasSize(2 * (ROWS - 3));
     }
 
+    /// The filter for planning has no condition left on a required `uuid`.
+    @Test
+    void aFilterOnARequiredUuidOutsideTheProjectionReadsIt() throws IOException {
+        Types.StructType struct = Types.StructType.of(required(4, "u", Types.UUIDType.get()));
+        Table table = tables.create(new Schema(required(1, "id", Types.LongType.get()),
+                required(2, "u", Types.UUIDType.get()), required(3, "s", struct)), 2);
+        tables.append(table, records(10, i -> {
+            Record nested = GenericRecord.create(table.schema().findType("s").asStructType());
+            nested.set(0, new UUID(i, 2));
+            return Tables.record(table, (long) i, new UUID(i, 1), nested);
+        }));
+
+        assertThat(assertSame(table, Expressions.equal("u", new UUID(7, 1)), "id")).hasSize(1);
+        assertThat(assertSame(table, Expressions.equal("s.u", new UUID(7, 2)), "id")).hasSize(1);
+    }
+
     @Test
     void aUuidIsNotComparedByOrder() {
         Table table = tables.create(new Schema(optional(1, "u", Types.UUIDType.get())), 2);
@@ -451,7 +468,7 @@ class HardwoodGenericsTest {
     }
 
     /// The row groups of `file` each read of `scan` skipped by their statistics.
-    private static List<String> skippedRowGroups(Path directory, String file, ThrowingCallable scan) throws IOException {
+    static List<String> skippedRowGroups(Path directory, String file, ThrowingCallable scan) throws IOException {
         Path events = directory.resolve("events.jfr");
         try (Recording recording = new Recording()) {
             recording.enable("dev.hardwood.RowGroupFilter");
@@ -591,20 +608,13 @@ class HardwoodGenericsTest {
                 HardwoodGenerics.read(table).appendsBetween(first, second), true)).hasSize(20);
     }
 
-    /// The files this module does not read: of another format, with a nested column, without a
-    /// column's default value, and with row lineage asked for.
+    /// The files this module does not read: of another format, without a column's default
+    /// value, and with row lineage asked for.
     @Test
     void unsupportedFilesAreReadByIceberg() throws IOException {
         Table avro = twoColumns(2);
         tables.append(avro, FileFormat.AVRO, null, records(ROWS, i -> twoColumns(avro, i)));
         assertByIceberg(avro, null);
-
-        Schema nested = new Schema(required(1, "id", Types.LongType.get()),
-                optional(2, "list", Types.ListType.ofOptional(3, Types.IntegerType.get())));
-        Table lists = tables.create(nested, 2);
-        tables.append(lists, records(ROWS, i -> Tables.record(lists, (long) i, List.of(i))));
-        assertByIceberg(lists, null);
-        assertThat(assertSame(lists, Expressions.alwaysTrue(), "id")).hasSize(ROWS);
 
         Table defaults = twoColumns(3);
         tables.append(defaults, records(ROWS, i -> twoColumns(defaults, i)));

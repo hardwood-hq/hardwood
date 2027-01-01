@@ -51,7 +51,8 @@ public final class ScanRecords extends CloseableGroup implements CloseableIterab
         this.filter = filter.rows();
         this.io = scan.table().io();
         this.tableSchema = scan.table().schema();
-        this.projection = scan.schema();
+        // planning may drop a condition on a column, which the rows are checked with all the same
+        this.projection = unfiltered.filter(filter.rows()).schema();
         this.caseSensitive = scan.isCaseSensitive();
         this.tasks = scan.planTasks();
         this.context = HardwoodContext.create(0);

@@ -108,17 +108,22 @@ record RowFilter(FilterPredicate predicate, boolean matchesNothing) {
             return in == null || predicate.op() == Operation.IN ? in : FilterPredicate.not(in);
         }
         return switch (predicate.op()) {
-            case IS_NULL -> FilterPredicate.isNull(column.name());
-            case NOT_NULL -> FilterPredicate.isNotNull(column.name());
+            case IS_NULL -> FilterPredicate.isNull(path(column));
+            case NOT_NULL -> FilterPredicate.isNotNull(path(column));
             case IS_NAN -> column.type() == PhysicalType.FLOAT
-                    ? FilterPredicate.eq(column.name(), Float.NaN) : FilterPredicate.eq(column.name(), Double.NaN);
+                    ? FilterPredicate.eq(path(column), Float.NaN) : FilterPredicate.eq(path(column), Double.NaN);
             default -> null;
         };
     }
 
+    /// The path by which Hardwood is asked for the column.
+    private static String path(ColumnSchema column) {
+        return column.fieldPath().toString();
+    }
+
     /// `null` if Hardwood has no predicate that keeps exactly the rows with one of `values`.
     private static FilterPredicate in(ColumnSchema column, Type type, Set<?> values) {
-        String name = column.name();
+        String name = path(column);
         return switch (type.typeId()) {
             case INTEGER, DATE -> FilterPredicate.in(name, values.stream().mapToInt(v -> (Integer) v).toArray());
             case LONG -> inLongs(column, values.stream().mapToLong(v -> (Long) v).toArray());
@@ -134,12 +139,12 @@ record RowFilter(FilterPredicate predicate, boolean matchesNothing) {
 
     private static FilterPredicate inLongs(ColumnSchema column, long[] values) {
         if (column.type() == PhysicalType.INT64) {
-            return FilterPredicate.in(column.name(), values);
+            return FilterPredicate.in(path(column), values);
         }
         // no row of an INT32 column has one of the other values
         int[] ints = LongStream.of(values).filter(value -> value == (int) value)
                 .mapToInt(Math::toIntExact).toArray();
-        return ints.length == 0 ? null : FilterPredicate.in(column.name(), ints);
+        return ints.length == 0 ? null : FilterPredicate.in(path(column), ints);
     }
 
     private static FilterPredicate inStrings(String name, String[] values) {
@@ -160,7 +165,7 @@ record RowFilter(FilterPredicate predicate, boolean matchesNothing) {
 
     /// `null` if Hardwood has no predicate that keeps every row the comparison matches.
     private static FilterPredicate comparison(ColumnSchema column, Type type, Operation op, Object value) {
-        String name = column.name();
+        String name = path(column);
         return switch (type.typeId()) {
             case BOOLEAN -> ofBoolean(name, op, (Boolean) value);
             case INTEGER, DATE -> ofInt(name, op, (Integer) value);
@@ -210,9 +215,9 @@ record RowFilter(FilterPredicate predicate, boolean matchesNothing) {
 
     private static FilterPredicate ofLong(ColumnSchema column, Operation op, long value) {
         if (column.type() == PhysicalType.INT64) {
-            return ofLong(column.name(), op, value);
+            return ofLong(path(column), op, value);
         }
-        return value == (int) value ? ofInt(column.name(), op, (int) value) : null;
+        return value == (int) value ? ofInt(path(column), op, (int) value) : null;
     }
 
     private static FilterPredicate ofFloat(String name, Operation op, float value) {
@@ -241,9 +246,9 @@ record RowFilter(FilterPredicate predicate, boolean matchesNothing) {
 
     private static FilterPredicate ofDouble(ColumnSchema column, Operation op, double value) {
         if (column.type() == PhysicalType.DOUBLE) {
-            return ofDouble(column.name(), op, value);
+            return ofDouble(path(column), op, value);
         }
-        return value == (float) value ? ofFloat(column.name(), op, (float) value) : null;
+        return value == (float) value ? ofFloat(path(column), op, (float) value) : null;
     }
 
     private static FilterPredicate ofText(String name, Operation op, String value) {
@@ -302,6 +307,6 @@ record RowFilter(FilterPredicate predicate, boolean matchesNothing) {
     /// A literal of more digits than the file's narrower decimal holds is not one of its values.
     private static FilterPredicate ofDecimal(ColumnSchema column, Operation op, BigDecimal value) {
         LogicalType.DecimalType decimal = (LogicalType.DecimalType) column.logicalType();
-        return value.precision() > decimal.precision() ? null : ofDecimal(column.name(), op, value);
+        return value.precision() > decimal.precision() ? null : ofDecimal(path(column), op, value);
     }
 }
