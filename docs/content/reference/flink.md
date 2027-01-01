@@ -50,9 +50,9 @@ Reading fails with an error for a column whose Parquet type the table does not p
 
 A local path (scheme `file`, or none) is read as Hardwood reads a local file. A path of any other scheme is read through the Flink file system serving it, which takes its settings (endpoint, credentials) from the Flink configuration. A Flink file system that no installed plugin serves fails the read with an error.
 
-Reading through a Flink file system opens one input stream per range read at the same time and reuses the streams for later ranges of the same file. The file's length and modification time come from the split, so opening a file makes no request of its own.
+Reading through a Flink file system opens one input stream per range read at the same time and reuses the streams for later ranges of the same file. If the Flink configuration limits the open streams of the file system (`fs.<scheme>.limit.input` or `fs.<scheme>.limit.total`) or closes idle ones (`fs.<scheme>.limit.stream-timeout`), a stream is opened for each range and closed after it. The splits a task manager reads at the same time share the limit, and under `fs.<scheme>.limit.total` the output streams count too; a split that waits for a free stream for longer than a configured `fs.<scheme>.limit.timeout` fails with an error. The file's length and modification time come from the split, so opening a file makes no request of its own.
 
-What a range read requests from S3 depends on the file system plugin:
+What a range read requests from S3 depends on the file system plugin. Without a limit on open streams:
 
 | Plugin | Request per range | Connection after the range |
 | --- | --- | --- |

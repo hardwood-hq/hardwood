@@ -18,6 +18,7 @@ import org.apache.flink.core.fs.FSDataOutputStream;
 import org.apache.flink.core.fs.FileStatus;
 import org.apache.flink.core.fs.FileSystem;
 import org.apache.flink.core.fs.FileSystemFactory;
+import org.apache.flink.core.fs.LimitedConnectionsFileSystem;
 import org.apache.flink.core.fs.Path;
 import org.apache.flink.core.fs.local.LocalFileSystem;
 
@@ -46,6 +47,33 @@ public final class StreamOnlyFileSystem extends FileSystem {
 
     static final int MAX_BYTES_PER_CALL = 1000;
 
+    /// The limits a Flink configuration sets on the open streams of a file system, each as
+    /// `fs.<scheme>.limit.<name>`; 0 sets none.
+    ///
+    /// @param total the most streams open at a time
+    /// @param output the most output streams open at a time
+    /// @param input the most input streams open at a time
+    /// @param timeout the milliseconds after which opening a stream fails without a free one
+    /// @param streamTimeout the milliseconds after which an idle stream may be closed by Flink
+    public record Limits(int total, int output, int input, long timeout, long streamTimeout) {
+
+        private static final String PREFIX = "limits-";
+
+        private String authority() {
+            return PREFIX + total + "-" + output + "-" + input + "-" + timeout + "-" + streamTimeout;
+        }
+
+        private static boolean isIn(String authority) {
+            return authority != null && authority.startsWith(PREFIX);
+        }
+
+        private static Limits parse(String authority) {
+            String[] values = authority.substring(PREFIX.length()).split("-");
+            return new Limits(Integer.parseInt(values[0]), Integer.parseInt(values[1]), Integer.parseInt(values[2]),
+                    Long.parseLong(values[3]), Long.parseLong(values[4]));
+        }
+    }
+
     /// `path` under this file system's scheme.
     static Path of(Path path) {
         return new Path(SCHEME, null, path.toUri().getPath());
@@ -56,11 +84,17 @@ public final class StreamOnlyFileSystem extends FileSystem {
         return new Path(SCHEME, streams.name().toLowerCase(), path.toUri().getPath());
     }
 
+    /// `path` under this file system's scheme, read through Flink's local streams under `limits`.
+    /// Paths of equal limits share them.
+    public static Path of(Path path, Limits limits) {
+        return new Path(SCHEME, limits.authority(), path.toUri().getPath());
+    }
+
     @Override
     public FSDataInputStream open(Path f) throws IOException {
         FSDataInputStream local = LocalFileSystem.getSharedInstance().open(new Path("file", null, f.toUri().getPath()));
         String authority = f.toUri().getAuthority();
-        if (authority == null) {
+        if (authority == null || Limits.isIn(authority)) {
             return local;
         }
         return switch (Streams.valueOf(authority.toUpperCase())) {
@@ -224,7 +258,12 @@ public final class StreamOnlyFileSystem extends FileSystem {
 
         @Override
         public FileSystem create(URI fsUri) {
-            return new StreamOnlyFileSystem();
+            if (!Limits.isIn(fsUri.getAuthority())) {
+                return new StreamOnlyFileSystem();
+            }
+            Limits limits = Limits.parse(fsUri.getAuthority());
+            return new LimitedConnectionsFileSystem(new StreamOnlyFileSystem(), limits.total(), limits.output(),
+                    limits.input(), limits.timeout(), limits.streamTimeout());
         }
     }
 }

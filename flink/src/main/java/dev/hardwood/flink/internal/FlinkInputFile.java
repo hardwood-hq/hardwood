@@ -9,16 +9,21 @@ package dev.hardwood.flink.internal;
 
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.Semaphore;
 
 import org.apache.flink.core.fs.ByteBufferReadable;
 import org.apache.flink.core.fs.FSDataInputStream;
 import org.apache.flink.core.fs.FileSystem;
+import org.apache.flink.core.fs.LimitedConnectionsFileSystem;
 import org.apache.flink.core.fs.Path;
+import org.apache.flink.util.WrappingProxy;
+import org.apache.flink.util.WrappingProxyUtil;
 
 import dev.hardwood.InputFile;
 
@@ -37,6 +42,15 @@ import dev.hardwood.InputFile;
 /// followed by a read opens a request that runs to the end of the object. Any other stream
 /// is seeked and read.
 ///
+/// Where the Flink configuration limits the open streams of the file system
+/// (`fs.<scheme>.limit.input`, `fs.<scheme>.limit.total`), no stream is pooled: each is closed
+/// once its range is read. Opening a stream waits for a free one then, and an idle stream kept
+/// open would hold up the other ranges of this file and of all files read at the same time. No
+/// more ranges of this file are read at once than the limit allows; the others wait here, where the
+/// timeout for opening a stream (`fs.<scheme>.limit.timeout`) does not apply. No stream is pooled
+/// either where Flink closes idle streams (`fs.<scheme>.limit.stream-timeout`), as a later range
+/// would fail on a closed one.
+///
 /// The length and modification time come from the split, so opening a file makes no
 /// request of its own.
 public final class FlinkInputFile implements InputFile {
@@ -46,6 +60,9 @@ public final class FlinkInputFile implements InputFile {
     private final long modificationTime;
     private final ConcurrentLinkedDeque<FSDataInputStream> idle = new ConcurrentLinkedDeque<>();
     private volatile FileSystem fileSystem;
+    /// A permit per stream this file may have open, or `null` if the open streams are not limited.
+    private volatile Semaphore permits;
+    private volatile boolean poolStreams;
     private volatile boolean closed;
 
     /// @param path the file
@@ -62,7 +79,25 @@ public final class FlinkInputFile implements InputFile {
 
     @Override
     public void open() throws IOException {
-        fileSystem = path.getFileSystem();
+        FileSystem opened = path.getFileSystem();
+        LimitedConnectionsFileSystem limited = limitedFileSystem(opened);
+        int limit = limited == null ? 0 : openStreamsLimit(limited);
+        permits = limit == 0 ? null : new Semaphore(limit, true);
+        poolStreams = limit == 0 && (limited == null || limited.getStreamInactivityTimeout() == 0);
+        fileSystem = opened;
+    }
+
+    /// `fileSystem` without Flink's safety net if it limits its streams, or `null` if it does not.
+    private static LimitedConnectionsFileSystem limitedFileSystem(FileSystem fileSystem) {
+        Object unwrapped = fileSystem instanceof WrappingProxy<?> proxy ? WrappingProxyUtil.stripProxy(proxy) : fileSystem;
+        return unwrapped instanceof LimitedConnectionsFileSystem limited ? limited : null;
+    }
+
+    /// The number of input streams `limited` allows to be open at a time, or 0 if it sets no limit.
+    private static int openStreamsLimit(LimitedConnectionsFileSystem limited) {
+        int input = limited.getMaxNumOpenInputStreams();
+        int total = limited.getMaxNumOpenStreamsTotal();
+        return input > 0 && total > 0 ? Math.min(input, total) : Math.max(input, total);
     }
 
     @Override
@@ -72,12 +107,33 @@ public final class FlinkInputFile implements InputFile {
             throw new IndexOutOfBoundsException(
                     "Range [" + offset + ", " + offset + " + " + length + ") outside " + path + " of length " + this.length);
         }
+        Semaphore limit = permits;
+        if (limit == null) {
+            return read(offset, length);
+        }
+        try {
+            limit.acquire();
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Interrupted while waiting to open a stream of " + path);
+        }
+        try {
+            return read(offset, length);
+        }
+        finally {
+            limit.release();
+        }
+    }
+
+    private ByteBuffer read(long offset, int length) throws IOException {
         FSDataInputStream stream = idle.pollFirst();
         if (stream == null) {
             stream = fileSystem.open(path);
         }
-        ByteBuffer buffer = ByteBuffer.allocate(length);
+        ByteBuffer buffer;
         try {
+            buffer = ByteBuffer.allocate(length);
             if (stream instanceof ByteBufferReadable positional) {
                 readPositionally(positional, offset, buffer);
             }
@@ -85,7 +141,7 @@ public final class FlinkInputFile implements InputFile {
                 readAfterSeek(stream, offset, buffer.array());
             }
         }
-        catch (IOException | RuntimeException e) {
+        catch (IOException | RuntimeException | Error e) {
             closeQuietly(stream, e);
             throw e;
         }
@@ -128,8 +184,13 @@ public final class FlinkInputFile implements InputFile {
                 + " bytes from " + offset);
     }
 
-    /// Returns `stream` to the pool, or closes it if the file was closed meanwhile.
+    /// Returns `stream` to the pool, or closes it if streams are not pooled or the file was
+    /// closed meanwhile.
     private void release(FSDataInputStream stream) throws IOException {
+        if (!poolStreams) {
+            stream.close();
+            return;
+        }
         idle.addFirst(stream);
         if (closed && idle.remove(stream)) {
             stream.close();
@@ -177,7 +238,7 @@ public final class FlinkInputFile implements InputFile {
         }
     }
 
-    private static void closeQuietly(FSDataInputStream stream, Exception primary) {
+    private static void closeQuietly(FSDataInputStream stream, Throwable primary) {
         try {
             stream.close();
         }
