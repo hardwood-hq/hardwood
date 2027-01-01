@@ -53,7 +53,8 @@ Hardwood may return a superset of the rows the filter matches, never fewer. Iceb
 | 4 | Structs, lists and maps | nested fixtures equal |
 | 5 | Core: a read leaves out the rows at given indexes of the file (#3); the module passes it Iceberg's position index in place of applying position deletes itself. Started only if stage 3 shows that deletes cost enough to matter, shipped only if it is faster | fixtures with deletes equal; measured against stage 3 |
 | 6 | Defaults, row lineage, name mapping, remaining types (Variant, geospatial, `INT96`, millisecond times); S3 through Iceberg's `S3FileIO` against s3proxy | the fallback serves only encrypted and non-Parquet files |
-| 7 | Design document | plan folded into `_designs/` and deleted |
+| 7 | A cursor over the rows of a scan, with typed getters as on `RowReader`, behind an entry point of its own: `Record.get` returns an object for every value, and creating those takes most of the time of a scan that reads all columns. Starts with a throwaway prototype; its API is settled together with that of the standalone reader (#1882), and says what happens to files that take the fallback, which yields only `Record`s. Built only if the prototype is clearly faster | prototype measured against `HardwoodGenerics` on the stage 3 tables; rows equal to `HardwoodGenerics` |
+| 8 | Design document | plan folded into `_designs/` and deleted |
 
 ## Tests
 
