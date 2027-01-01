@@ -32,8 +32,16 @@ public final class NumericPageValues {
     private final BatchValueForm form;
     /// The page's values, nulls included.
     private final int numValues;
-    /// The page's definition levels, `null` when every value is present.
-    private final int[] definitionLevels;
+    /// The page's definition levels from row [#firstLevelRow] on, `null` when every value is present:
+    /// all of them, or those of the rows [#window] decoded last.
+    private int[] definitionLevels;
+    private int firstLevelRow;
+    /// The page's encoded levels, which [#window] decodes the next rows of; `null` for a page whose
+    /// levels are decoded whole.
+    private final EncodedLevels encodedLevels;
+    /// The page row after the last [#window], and the non-null values in it.
+    private int windowEnd;
+    private int windowPresent;
     private final int maxDefinitionLevel;
     /// How many of the page's values are non-null.
     private final int pageNonNull;
@@ -45,7 +53,8 @@ public final class NumericPageValues {
     private int nonNull;
 
     private NumericPageValues(BatchValueForm form, int numValues, int[] definitionLevels, int maxDefinitionLevel,
-                           int pageNonNull, ValueDecoder decoder) {
+                           int pageNonNull, ValueDecoder decoder, EncodedLevels encodedLevels) {
+        this.encodedLevels = encodedLevels;
         this.form = form;
         this.numValues = numValues;
         this.definitionLevels = definitionLevels;
@@ -64,7 +73,39 @@ public final class NumericPageValues {
         if (form.isBinary()) {
             throw new IllegalArgumentException("Binary values are not read as numbers");
         }
-        return new NumericPageValues(form, numValues, definitionLevels, maxDefinitionLevel, nonNull, decoder);
+        return new NumericPageValues(form, numValues, definitionLevels, maxDefinitionLevel, nonNull, decoder, null);
+    }
+
+    /// The page's values as [#of] gives them, with the levels decoded by [#window], before the rows
+    /// they belong to are read.
+    ///
+    /// @param encodedLevels the page's definition levels, at their start
+    static NumericPageValues windowed(BatchValueForm form, EncodedLevels encodedLevels,
+                                      int maxDefinitionLevel, int numValues, int nonNull, ValueDecoder decoder) {
+        return new NumericPageValues(form, numValues, null, maxDefinitionLevel, nonNull, decoder, encodedLevels);
+    }
+
+    /// Makes the levels of page rows `[from, to)` the ones [#copy] and [#definitionLevels] see, for a
+    /// page whose levels are not decoded whole; does nothing for any other. Windows are asked for in
+    /// increasing order, and rows between two are passed over.
+    ///
+    /// @param scratch holds the window's levels until the next one
+    public void window(int from, int to, PageDecoder.LevelScratch scratch) {
+        if (encodedLevels == null) {
+            return;
+        }
+        int[] levels = scratch.definitionLevels(Math.max(to - from, EncodedLevels.CHUNK));
+        int present = encodedLevels.pass(from - row, levels);
+        if (present > 0) {
+            decoder.skip(present);
+            nonNull += present;
+        }
+        row = from;
+        firstLevelRow = from;
+        // a window without a null is one of a page without levels
+        windowEnd = to;
+        windowPresent = encodedLevels.read(levels, to - from);
+        definitionLevels = windowPresent == to - from ? null : levels;
     }
 
     /// The non-null values among a page's first `numValues`.
@@ -80,8 +121,11 @@ public final class NumericPageValues {
     /// A reader of the same values with a cursor of its own at the page's first row, so that two
     /// fills can read one page at once.
     public NumericPageValues cursor() {
+        if (encodedLevels != null) {
+            throw new IllegalStateException("A page whose levels are decoded in windows has one cursor");
+        }
         return new NumericPageValues(form, numValues, definitionLevels, maxDefinitionLevel, pageNonNull,
-                decoder.copy());
+                decoder.copy(), null);
     }
 
     /// The page row the cursor is at: the next read starts here or further on.
@@ -94,8 +138,14 @@ public final class NumericPageValues {
         return numValues;
     }
 
+    /// The page's definition levels from row [#firstLevelRow] on, `null` when every value is present.
     public int[] definitionLevels() {
         return definitionLevels;
+    }
+
+    /// The page row of the first of [#definitionLevels].
+    public int firstLevelRow() {
+        return firstLevelRow;
     }
 
     /// Writes page rows `[pageRow, pageRow + length)` to `out` from `destPos`, a null as zero
@@ -132,16 +182,19 @@ public final class NumericPageValues {
     ///
     /// @return the slots written
     private int copyPresent(int pageRow, Object out, int destPos, int length, int slotLevel) {
+        int first = pageRow - firstLevelRow;
         int present = pageRow + length == numValues
                 ? pageNonNull - nonNull
-                : countNonNull(definitionLevels, maxDefinitionLevel, pageRow, pageRow + length);
-        int slots = slotLevel == 0 ? length : countSlots(definitionLevels, pageRow, pageRow + length, slotLevel);
+                : first == 0 && pageRow + length == windowEnd
+                ? windowPresent
+                : countNonNull(definitionLevels, maxDefinitionLevel, first, first + length);
+        int slots = slotLevel == 0 ? length : countSlots(definitionLevels, first, first + length, slotLevel);
         if (present > 0) {
             copyDense(out, destPos, present);
         }
         nonNull += present;
         if (present < slots) {
-            spread(out, pageRow, length, destPos, present, slots, slotLevel);
+            spread(out, first, length, destPos, present, slots, slotLevel);
         }
         return slots;
     }
@@ -393,7 +446,8 @@ public final class NumericPageValues {
         if (pageRow < row) {
             throw new IllegalStateException("Page rows read out of order: row " + pageRow + " after " + row);
         }
-        int skipped = countNonNull(definitionLevels, maxDefinitionLevel, row, pageRow);
+        int skipped = countNonNull(definitionLevels, maxDefinitionLevel, row - firstLevelRow,
+                pageRow - firstLevelRow);
         if (skipped > 0) {
             decoder.skip(skipped);
         }

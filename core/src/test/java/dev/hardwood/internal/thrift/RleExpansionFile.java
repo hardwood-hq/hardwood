@@ -103,15 +103,27 @@ public final class RleExpansionFile {
     /// holds in a few KiB: each page's decode decompresses that many bytes more.
     public static byte[] buildWide(int columns, int rowGroups, int dictionaryBytes, int pageValues,
                                    boolean indexed, int pagePadding) {
+        return buildWide(columns, rowGroups, dictionaryBytes, pageValues, indexed, pagePadding, pageValues);
+    }
+
+    /// The file [#buildWide(int, int, int, int, boolean, int)] builds, whose data pages in the
+    /// last row group hold `lastIds` dictionary ids, fewer than they declare where that is below
+    /// `pageValues`.
+    public static byte[] buildWide(int columns, int rowGroups, int dictionaryBytes, int pageValues,
+                                   boolean indexed, int pagePadding, int lastIds) {
         byte[] dictionary = gzipZeros(dictionaryBytes);
-        byte[] values = dataPageBody(pageValues);
-        int bodyLength = Math.addExact(values.length, pagePadding);
-        byte[] compressedBody = gzipPadded(values, pagePadding);
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.writeBytes(MAGIC);
         List<RowGroup> groups = new ArrayList<>();
+        byte[] values = dataPageBody(pageValues);
+        byte[] compressedBody = gzipPadded(values, pagePadding);
         for (int g = 0; g < rowGroups; g++) {
+            if (g == rowGroups - 1 && lastIds != pageValues) {
+                values = dataPageBody(lastIds);
+                compressedBody = gzipPadded(values, pagePadding);
+            }
+            int bodyLength = Math.addExact(values.length, pagePadding);
             List<ColumnChunk> chunks = new ArrayList<>();
             long groupSize = 0;
             for (int c = 0; c < columns; c++) {

@@ -459,6 +459,68 @@ public final class DataPages {
         return out;
     }
 
+    /// The values of a page whose levels are decoded in windows, read in runs of `keep` entries with
+    /// `drop` entries passed over after each, `perWindow` runs to a window, which ends with its last
+    /// run; an entry passed over has its type's default.
+    static Object valuesInWindows(PageDecoder.DecodedPage page, ColumnSchema column, int keep, int drop,
+                                  int perWindow) {
+        boolean binary = page.binary() != null;
+        int size = page.size();
+        int stride = keep + drop;
+        PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
+        Object out = binary ? new byte[size][] : numericArray(column.type(), size);
+        for (int from = 0; from < size; from += perWindow * stride) {
+            int to = Math.min(size, from + perWindow * stride);
+            int end = Math.min(size, to - stride + keep);
+            if (to == size) {
+                int last = from + (size - 1 - from) / stride * stride;
+                end = Math.min(size, last + keep);
+            }
+            if (binary) {
+                page.binary().window(from, end, scratch);
+                copyWindow(page.binary(), column.maxDefinitionLevel(), from, end, keep, stride, (byte[][]) out);
+            }
+            else {
+                page.numeric().window(from, end, scratch);
+                for (int r = from; r < end; r += stride) {
+                    page.numeric().copy(r, out, r, Math.min(keep, end - r));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static void copyWindow(BinaryPageValues values, int maxDefinitionLevel, int from, int end, int keep,
+                                   int stride, byte[][] out) {
+        int[] starts = new int[out.length];
+        int[] ends = new int[out.length];
+        int[] bufferIds = new int[out.length];
+        int[] ids = new int[out.length];
+        boolean plain = values.dictionary() == null;
+        BinaryBatchValues chunks = new BinaryBatchValues(out.length);
+        long bytes = 0;
+        for (int r = from; r < end; r += stride) {
+            bytes += values.bytes(r, Math.min(r + keep, end));
+        }
+        PlainBytes dest = plain ? new PlainBytes(chunks, bytes) : null;
+        for (int r = from; r < end; r += stride) {
+            int length = Math.min(keep, end - r);
+            if (plain) {
+                values.copyPlain(r, length, starts, ends, bufferIds, r, dest);
+            }
+            else {
+                values.copyIds(r, length, ids, starts, ends, bufferIds, r);
+            }
+            for (int i = r; i < r + length; i++) {
+                int[] levels = values.definitionLevels();
+                if (levels == null || levels[i - values.firstLevelRow()] == maxDefinitionLevel) {
+                    out[i] = plain ? Arrays.copyOfRange(chunks.buffers()[bufferIds[i]], starts[i], ends[i])
+                            : values.dictionary().entry(ids[i]);
+                }
+            }
+        }
+    }
+
     /// The values of a binary page, one per entry, `null` at a null one, written by
     /// [BinaryPageValues#copyPlain] or [BinaryPageValues#copyIds].
     static byte[][] values(BinaryPageValues values, int maxDefinitionLevel) {

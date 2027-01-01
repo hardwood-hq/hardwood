@@ -142,17 +142,26 @@ public class RleBitPackingHybridDecoder {
             remainingInRun -= decoded;
             remaining -= decoded;
             if (decoded < toRead) {
-                throw new ParquetReadException("Insufficient RLE/Bit-Packing data: a bit-packed run declares "
-                        + runLength + " values, but the data ends after " + (runLength - remainingInRun)
-                        + " of them; decoded " + (count - remaining) + " of " + count + " requested values");
+                throw runEndsEarly(runLength - remainingInRun, count - remaining, count);
             }
         }
 
         if (remaining > 0) {
-            throw new ParquetReadException("Insufficient RLE/Bit-Packing data: decoded "
-                    + (count - remaining) + " of " + count + " requested values");
+            throw endsEarly(count - remaining, count);
         }
         return (trackMax ? (long) max << 32 : 0L) | (equal & 0xFFFFFFFFL);
+    }
+
+    private static ParquetReadException endsEarly(int decoded, int count) {
+        return new ParquetReadException("Insufficient RLE/Bit-Packing data: decoded " + decoded + " of " + count
+                + " requested values");
+    }
+
+    /// @param held the values of the current, bit-packed run the data holds
+    private ParquetReadException runEndsEarly(int held, int decoded, int count) {
+        return new ParquetReadException("Insufficient RLE/Bit-Packing data: a bit-packed run declares " + runLength
+                + " values, but the data ends after " + held + " of them; decoded " + decoded + " of " + count
+                + " requested values");
     }
 
     /// The largest of the `count` values in `buffer` from `from`, and how many equal `value`,
@@ -175,6 +184,57 @@ public class RleBitPackingHybridDecoder {
             max = Math.max(max, buffer[i]);
         }
         return max;
+    }
+
+    /// Counts the ones among the first `count` values of a stream of bit width 1 that no value has been
+    /// read from, without unpacking them: an RLE run by its length, a bit-packed run by its bits. The
+    /// decoder is spent afterwards.
+    ///
+    /// @throws ParquetReadException if the stream ends before `count` values, as decoding them would
+    /// @throws IllegalStateException for another bit width
+    public int countOnes(int count) {
+        if (bitWidth != 1) {
+            throw new IllegalStateException("Counts ones at bit width 1, not " + bitWidth);
+        }
+        int ones = 0;
+        int remaining = count;
+        while (remaining > 0) {
+            readNextRun();
+            if (remainingInRun == 0) {
+                throw endsEarly(count - remaining, count);
+            }
+            int n = Math.min(remaining, remainingInRun);
+            if (isRleRun) {
+                ones += currentValue * n;
+            }
+            else {
+                int bytes = (n + 7) >>> 3;
+                if (bytes > dataEnd - pos) {
+                    int held = (dataEnd - pos) * Byte.SIZE;
+                    throw runEndsEarly(held, count - remaining + held, count);
+                }
+                ones += countBits(pos, n);
+                pos += bytes;
+            }
+            remainingInRun = 0;
+            remaining -= n;
+        }
+        return ones;
+    }
+
+    /// The set bits among the `n` from byte `from` on, each byte's lowest bit first.
+    private int countBits(int from, int n) {
+        int ones = 0;
+        int at = from;
+        int left = n;
+        for (; left >= Long.SIZE; left -= Long.SIZE, at += Long.BYTES) {
+            ones += Long.bitCount((long) LONG_LE.get(data, at));
+        }
+        for (; left > 0; left -= Byte.SIZE, at++) {
+            int mask = left >= Byte.SIZE ? 0xFF : (1 << left) - 1;
+            ones += Integer.bitCount(data[at] & mask);
+        }
+        return ones;
     }
 
     /// The values left in the current run where it is an RLE run, the next run read where the

@@ -74,7 +74,7 @@ public final class FlatFill {
         }
         forEachRun(segment, runs, (pageRow, destPos, length) -> {
             values.copy(pageRow, out, destPos, length);
-            validity.mark(values.definitionLevels(), pageRow, destPos, length);
+            validity.mark(values.definitionLevels(), pageRow - values.firstLevelRow(), destPos, length);
             return destPos + length;
         });
     }
@@ -112,7 +112,7 @@ public final class FlatFill {
             else {
                 values.copy(row, out, dest, length);
             }
-            validity.mark(values.definitionLevels(), row, dest, length);
+            validity.mark(values.definitionLevels(), row - values.firstLevelRow(), dest, length);
             dest += length;
             kept += length;
             if (kept < to && runs.remaining(run, kept) == 0) {
@@ -147,10 +147,11 @@ public final class FlatFill {
     /// Copies `segment`'s definition levels from its page's `levels` into the cell's `out`, run by
     /// run as [#fill] writes its values. Segments of one cell write disjoint ranges of `out`.
     ///
+    /// @param firstLevelRow the page row of the first of `levels`
     /// @param levels the page's definition levels, or `null` for a page without any, every
     ///        value of which is at `maxDefinitionLevel`
     /// @param out the cell's levels, or `null` for a column that keeps none, which copies nothing
-    public static void copyDefinitionLevels(FlatSegment segment, KeptRuns runs, int[] levels, int[] out,
+    public static void copyDefinitionLevels(FlatSegment segment, KeptRuns runs, int[] levels, int firstLevelRow, int[] out,
                                             int maxDefinitionLevel) {
         if (out == null) {
             return;
@@ -160,7 +161,7 @@ public final class FlatFill {
                 Arrays.fill(out, destPos, destPos + length, maxDefinitionLevel);
             }
             else {
-                System.arraycopy(levels, pageRow, out, destPos, length);
+                System.arraycopy(levels, pageRow - firstLevelRow, out, destPos, length);
             }
             return destPos + length;
         });

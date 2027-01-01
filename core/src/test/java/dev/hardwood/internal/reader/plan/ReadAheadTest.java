@@ -29,6 +29,7 @@ import dev.hardwood.OutputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.ObservedPool;
 import dev.hardwood.internal.io.CountingInputFile;
+import dev.hardwood.internal.reader.engine.DecodeStepSizes;
 import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.reader.memory.WorkingSet;
@@ -179,10 +180,11 @@ class ReadAheadTest {
         System.setProperty(WorkingSet.MAX_WORKING_SET_BYTES_PROPERTY, "200000");
         ReadGate gate = new ReadGate(reason -> reason.startsWith("rg=0 col="));
         gate.arm();
-        // one thread, so that the second row group's pages are charged in column order
+        // one thread and a job per page, so that the second row group's pages are charged in column order
         ObservedPool pool = new ObservedPool(1, "read-ahead-test");
         QuiescentExecutor io = new QuiescentExecutor();
-        try (HardwoodContextImpl context = pool.context(io);
+        try (DecodeStepSizes steps = DecodeStepSizes.wholePages();
+             HardwoodContextImpl context = pool.context(io);
              ParquetFileReader reader = ParquetFileReader.open(
                      new GatedFile(InputFile.of(ByteBuffer.wrap(InMemoryFiles.toByteArray(out))), gate), context);
              ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.all()).batchSize(rows).build()) {

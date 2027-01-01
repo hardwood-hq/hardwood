@@ -10,6 +10,8 @@ needs do not fit fails with a `ParquetReadException` before it allocates. The ap
 keeps the rest of the heap: if its own use plus the quota fits the heap, no file, however
 crafted, and no number of concurrent reads can exhaust it through Hardwood.
 
+Decode steps (#2460) change what a flat page is charged: its buffers from its opening to its last step, and each step's batches, instead of the page's batches as its decode starts. The sections below still describe one charge per page; see [STREAMING_DECODE.md](STREAMING_DECODE.md#the-heap-quota-1859) before taking the prototype further.
+
 ## Threat model
 
 A service reads Parquet files it does not trust, possibly several at once on one context. A

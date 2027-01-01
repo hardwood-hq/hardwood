@@ -74,6 +74,12 @@ public final class KeptRuns {
         return pageStarts[run] + kept - keptStarts[run];
     }
 
+    /// The page position of kept position `kept` of a page trimmed to `runs`, or as decoded where
+    /// `runs` is `null`.
+    public static int pagePosition(KeptRuns runs, int kept) {
+        return runs == null ? kept : runs.pagePosition(runs.runOf(kept), kept);
+    }
+
     /// The kept positions run `run` has left from kept position `kept` on.
     public int remaining(int run, int kept) {
         return keptStarts[run] + lengths[run] - kept;

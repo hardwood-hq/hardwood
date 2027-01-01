@@ -26,9 +26,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// The reads run in a JVM of 64 MiB ([ForkedJvm]) with the working-set limit lifted, over 40
 /// `INT64` columns whose one data page each holds 400,000 values (3.2 MB of batches per column,
-/// 128 MB in all). Each test reads the file three times on one context, so that a read that leaves
+/// 128 MB in all), which it decodes whole. Each test reads the file three times on one context, so that a read that leaves
 /// the context's pool threads broken fails the reads after it.
-@ForkedJvm(jvmArgs = { "-Xmx64m", "-Dhardwood.internal.maxWorkingSetBytes=" + Long.MAX_VALUE }, timeoutSeconds = 60)
+@ForkedJvm(jvmArgs = { "-Xmx64m", "-Dhardwood.internal.maxWorkingSetBytes=" + Long.MAX_VALUE,
+        "-Dhardwood.internal.decodeStepMaxBytes=0" }, timeoutSeconds = 60)
 class HeapExhaustionTest {
 
     private static final int READS = 3;

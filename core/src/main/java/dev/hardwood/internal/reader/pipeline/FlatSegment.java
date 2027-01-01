@@ -38,7 +38,18 @@ public final class FlatSegment {
         this.cellOffset = cellOffset;
     }
 
-    int records() {
+    /// The first of the page's kept records it holds.
+    public int recordStart() {
+        return recordStart;
+    }
+
+    /// The page's kept record after its last.
+    public int recordEnd() {
+        return recordEnd;
+    }
+
+    /// The records it holds.
+    public int records() {
         return recordEnd - recordStart;
     }
 

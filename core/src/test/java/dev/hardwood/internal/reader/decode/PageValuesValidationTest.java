@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -512,9 +513,23 @@ class PageValuesValidationTest {
         PageDecoder decoder = DataPages.decoder(DataPages.optional(PhysicalType.FIXED_LEN_BYTE_ARRAY, 4),
                 CompressionCodec.UNCOMPRESSED);
 
-        PageDecoder.DecodedPage page = decoder.nulls(3, new PageDecoder.LevelScratch(), false);
+        PageDecoder.DecodedPage page = decoder.nulls(3, new PageDecoder.LevelScratch(), PageHold.TASK);
 
         assertThat(DataPages.values(page.binary(), 1)).isDeepEqualTo(new byte[3][]);
+    }
+
+    @Test
+    void readsAnOpenNullPlaceholderWithoutHoldingItsLevels() {
+        for (ColumnSchema column : List.of(DataPages.optional(PhysicalType.FIXED_LEN_BYTE_ARRAY, 4),
+                DataPages.optional(PhysicalType.BYTE_ARRAY, null))) {
+            PageDecoder.LevelScratch scratch = new PageDecoder.LevelScratch();
+
+            PageDecoder.DecodedPage page = DataPages.decoder(column, CompressionCodec.UNCOMPRESSED)
+                    .nulls(1_000_000, scratch, PageHold.open(300_000, 300_000));
+
+            assertThat(DataPages.valuesInWindows(page, column, 300_000, 0, 1)).isEqualTo(new byte[1_000_000][]);
+            assertThat(scratch.retainedBytes()).as("bytes the page holds").isLessThan(1024);
+        }
     }
 
     @Test
@@ -524,7 +539,7 @@ class PageValuesValidationTest {
                 new WorkingSet(1, 1024 * 1024).column(0, column, BatchValueForm.of(column)));
 
         // A placeholder of the most values a page may declare, from a page its statistics dropped
-        assertThatThrownBy(() -> decoder.nulls(Integer.MAX_VALUE - 9, new PageDecoder.LevelScratch(), false))
+        assertThatThrownBy(() -> decoder.nulls(Integer.MAX_VALUE - 9, new PageDecoder.LevelScratch(), PageHold.TASK))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("Data page needs 25769803656 bytes to decode, which takes the read's working set to "
                         + "25769803656 bytes, more than its limit of 1048576 (hardwood.internal.maxWorkingSetBytes)");
