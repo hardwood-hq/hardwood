@@ -17,6 +17,7 @@ import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
 import dev.hardwood.internal.reader.decode.PageDecoder;
+import dev.hardwood.internal.reader.decode.PageHold;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.plan.NeededPage;
 
@@ -76,7 +77,7 @@ public final class NestedPageTask extends PageTask {
     /// @throws dev.hardwood.reader.ParquetReadException if the page's records disagree with its
     ///         metadata
     public void decode(DataPage page, Dictionary dictionary, DecodeBuffers buffers) {
-        decoded = decode(() -> page, dictionary, scratch, buffers, true);
+        decoded = decode(() -> page, dictionary, scratch, buffers, PageHold.COLUMN);
     }
 
     /// A cursor over the page's binary values for a fill that reads from page row `row` on: the

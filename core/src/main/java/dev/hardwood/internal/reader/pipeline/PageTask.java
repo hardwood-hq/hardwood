@@ -12,9 +12,11 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import dev.hardwood.internal.DecodeBuffers;
+import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.PageDecoder;
+import dev.hardwood.internal.reader.decode.PageHold;
 import dev.hardwood.internal.reader.decode.PageTrimmer;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.plan.NeededPage;
@@ -124,21 +126,31 @@ public class PageTask {
     /// `scratch`: from `page` where it is read from its bytes, as nulls without them for a null
     /// placeholder. A masked page is trimmed to the records its mask keeps ([PageTrimmer]).
     ///
-    /// @param outlivesTask whether the page's values are filled after its task ends
+    /// @param hold how long the page is held
     /// @throws dev.hardwood.reader.ParquetReadException if the page is malformed, or its records
     ///         disagree with its metadata or its mask
     public PageDecoder.DecodedPage decode(Supplier<DataPage> page, Dictionary dictionary,
-                                          PageDecoder.LevelScratch scratch, DecodeBuffers buffers,
-                                          boolean outlivesTask) {
+                                          PageDecoder.LevelScratch scratch, DecodeBuffers buffers, PageHold hold) {
         PageDecoder.DecodedPage decoded = isNullPlaceholder()
-                ? decoder.nulls(placeholderNumValues, scratch, outlivesTask)
-                : decoder.decode(page.get(), dictionary, scratch, buffers, outlivesTask);
+                ? decoder.nulls(placeholderNumValues, scratch, hold)
+                : decoder.decode(page.get(), dictionary, scratch, buffers, hold);
         if (!mask.isAll()) {
-            // a page filled after its task, decoded through levels, is filled from its kept levels;
+            // a page its column keeps is filled from its kept levels;
             // a flat page's fill reads its definition levels from the page's own values
-            decoded = PageTrimmer.trim(decoded, mask, scratch, outlivesTask);
+            decoded = PageTrimmer.trim(decoded, mask, scratch, hold.outlivesTask() && hold.stepValues() == 0);
         }
         decoded.requireRecords(records);
         return decoded;
+    }
+
+    /// Whether the definition levels of the page `header` heads can be decoded as its rows are
+    /// filled ([dev.hardwood.internal.reader.decode.NumericPageValues#window]).
+    public boolean windowsLevels(PageHeader header) {
+        return decoder.windowsLevels(header);
+    }
+
+    /// Whether the page's mask keeps every record of it.
+    public boolean keepsAll() {
+        return mask.isAll();
     }
 }

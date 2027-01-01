@@ -77,7 +77,7 @@ public final class BinaryFill implements KeptRuns.Run {
         else {
             values.copyPlain(pageRow, length, starts, ends, bufferIds, destPos, dest);
         }
-        validity.mark(values.definitionLevels(), pageRow, destPos, length);
+        validity.mark(values.definitionLevels(), pageRow - values.firstLevelRow(), destPos, length);
         return destPos + length;
     }
 

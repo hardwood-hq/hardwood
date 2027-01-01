@@ -135,11 +135,10 @@ final class ValueDecoderFactory {
     /// The decoder of `page`'s values, which a batch holds in a primitive array: a `FLOAT16`'s
     /// widened to floats ([#float16Decoder]), any other column's as its physical type holds them.
     ///
-    /// @param outlivesTask whether the page's values are read after its task ends, which decides
-    ///        where reconstructed values are charged
-    ValueDecoder valueDecoder(ParsedPage page, Dictionary dictionary, LevelScratch scratch, boolean outlivesTask) {
+    /// @param hold how long the page is held, which decides where reconstructed values are charged
+    ValueDecoder valueDecoder(ParsedPage page, Dictionary dictionary, LevelScratch scratch, PageHold hold) {
         return widensFloat16
-                ? float16Decoder(page, dictionary, scratch, outlivesTask)
+                ? float16Decoder(page, dictionary, scratch, hold)
                 : numericDecoder(page, dictionary);
     }
 
@@ -154,7 +153,7 @@ final class ValueDecoderFactory {
     /// and widens each value to a float: a dictionary page's through the chunk's dictionary, which
     /// holds its entries widened once.
     private ValueDecoder float16Decoder(ParsedPage page, Dictionary dictionary, LevelScratch scratch,
-                                        boolean outlivesTask) {
+                                        PageHold hold) {
         return switch (page.encoding()) {
             case PLAIN -> Float16Decoder.plain(page.nonNull(), page.storedValues() != null
                     ? page.storedValues()
@@ -162,8 +161,8 @@ final class ValueDecoderFactory {
             case BYTE_STREAM_SPLIT -> Float16Decoder.byteStreamSplit(page.nonNull(), page.data(), page.valuesOffset(),
                     page.limit());
             case DELTA_BYTE_ARRAY -> Float16Decoder.deltaByteArray(page.nonNull(), page.data(), page.valuesOffset(),
-                    page.limit(), scratch, valueBytes -> workingSet.page(page.numValues(), page.uncompressedSize(),
-                            page.decodedBytes(), page.encoding(), outlivesTask, valueBytes));
+                    page.limit(), scratch, valueBytes -> hold.charge(workingSet, page.numValues(), page.uncompressedSize(),
+                            page.decodedBytes(), page.encoding(), valueBytes));
             default -> DictionaryDecoder.of(PhysicalType.FLOAT, page.nonNull(), page.data(), page.valuesOffset(),
                     page.limit(), dictionary);
         };
@@ -203,20 +202,20 @@ final class ValueDecoderFactory {
     /// The decoder of a binary page's encoding over its value section, which checks the section and
     /// measures the page's rows.
     BinaryDecoder binaryDecoder(ParsedPage page, Dictionary dictionary, LevelScratch scratch,
-                                        boolean outlivesTask) {
+                                        PageHold hold) {
         int maxDefLevel = column.maxDefinitionLevel();
         return switch (page.encoding()) {
-            case PLAIN -> plainBinaryDecoder(page.definitionLevels(), page.numValues(), page.nonNull(), page.data(),
+            case PLAIN -> plainBinaryDecoder(page.definitionLevels(), page.measuredValues(), page.nonNull(), page.data(),
                     page.valuesOffset(), page.limit(), scratch);
             case BYTE_STREAM_SPLIT -> FixedWidthBinaryDecoder.byteStreamSplit(binaryWidth, page.definitionLevels(),
-                    maxDefLevel, page.numValues(), page.nonNull(), page.data(), page.valuesOffset(), page.limit(),
+                    maxDefLevel, page.measuredValues(), page.nonNull(), page.data(), page.valuesOffset(), page.limit(),
                     scratch);
             case DELTA_LENGTH_BYTE_ARRAY -> VariableWidthDecoder.deltaLength(page.definitionLevels(), maxDefLevel,
-                    page.numValues(), page.nonNull(), page.data(), page.valuesOffset(), page.limit(), scratch);
+                    page.measuredValues(), page.nonNull(), page.data(), page.valuesOffset(), page.limit(), scratch);
             case DELTA_BYTE_ARRAY -> VariableWidthDecoder.deltaByteArray(binaryWidth, page.definitionLevels(),
-                    maxDefLevel, page.numValues(), page.nonNull(), page.data(), page.valuesOffset(), page.limit(),
-                    scratch, valueBytes -> workingSet.page(page.numValues(), page.uncompressedSize(),
-                            page.decodedBytes(), page.encoding(), outlivesTask, valueBytes));
+                    maxDefLevel, page.measuredValues(), page.nonNull(), page.data(), page.valuesOffset(), page.limit(),
+                    scratch, valueBytes -> hold.charge(workingSet, page.numValues(), page.uncompressedSize(),
+                            page.decodedBytes(), page.encoding(), valueBytes));
             default -> BinaryIdsDecoder.of(column.type(), page.nonNull(), page.data(), page.valuesOffset(),
                     page.limit(), dictionary);
         };

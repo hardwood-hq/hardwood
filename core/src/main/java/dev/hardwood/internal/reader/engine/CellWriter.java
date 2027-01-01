@@ -17,6 +17,7 @@ import java.util.function.Supplier;
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.compression.DecompressorFactory;
+import dev.hardwood.internal.metadata.PageHeader;
 import dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher;
 import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.BinaryBatchValues;
@@ -27,7 +28,10 @@ import dev.hardwood.internal.reader.decode.BinaryPageValues;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.KeptRuns;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
+import dev.hardwood.internal.reader.decode.OpenPageScratch;
 import dev.hardwood.internal.reader.decode.PageDecoder;
+import dev.hardwood.internal.reader.decode.PageHold;
+import dev.hardwood.internal.reader.memory.InternalProperty;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.reader.pipeline.BatchCell;
 import dev.hardwood.internal.reader.pipeline.BinaryFill;
@@ -41,7 +45,10 @@ import dev.hardwood.internal.reader.pipeline.PageTask;
 import dev.hardwood.internal.reader.pipeline.SegmentFillException;
 import dev.hardwood.metadata.ColumnMetaData;
 import dev.hardwood.metadata.Encoding;
+import dev.hardwood.metadata.PageType;
+import dev.hardwood.metadata.Statistics;
 import dev.hardwood.reader.ParquetReadException;
+import dev.hardwood.schema.ColumnSchema;
 
 /// Writes each column's pages into the cells of a read's batch plan: places them, decodes and fills
 /// them, and completes each cell into the column's batch it took from its holders. Pages are placed
@@ -56,6 +63,18 @@ import dev.hardwood.reader.ParquetReadException;
 /// not end: the column places nothing past it, and the read's failure ends the column.
 /// Used under the read's lock, except [#decode] and [#nestedTask].
 final class CellWriter {
+
+    /// The bytes of values a flat page's decode fills before it stops at the next batch and goes on in a
+    /// job of its own; `0` decodes every page whole. Overrides [#STEP_BYTES].
+    static final String STEP_MAX_BYTES_PROPERTY = "hardwood.internal.decodeStepMaxBytes";
+
+    /// The bytes of values of one decode job: what a large page is cut into and small pages are collected up to.
+    static final long STEP_BYTES = 512 * 1024;
+
+    /// The steps a page must hold more rows than to be decoded in steps. A page that stays open is
+    /// decompressed into a buffer of its own rather than the decode thread's, which is in the core's
+    /// cache, and a page of so few steps saves too little memory for that.
+    private static final int WHOLE_PAGE_STEPS = 8;
 
     /// Scratch a column decoded through levels keeps for its next pages.
     private static final int SCRATCH_POOL = 4;
@@ -131,6 +150,11 @@ final class CellWriter {
     private final List<ColumnPlacer<? extends BatchCell<?>>> placers = new ArrayList<>();
     private final List<ArrayDeque<ChunkPlacement>> placements = new ArrayList<>();
     private final List<ArrayBlockingQueue<PageDecoder.LevelScratch>> scratch = new ArrayList<>();
+    private final OpenPageScratch openPages;
+    /// the bytes of the length and run headers of a page's encoded levels, rounded up
+    private static final int ENCODED_LEVELS_OVERHEAD = 16;
+
+    private final long stepMaxBytes;
     private final BinaryBatchValues.ViewDemand[] views;
     /// per flat column, its filter fragment, which writes the matches of each of its batches as it completes;
     /// `null` for none
@@ -143,7 +167,8 @@ final class CellWriter {
 
     CellWriter(JobScheduler scheduler, BatchPublisher publisher, ReadFailure readFailure, ColumnContext columns,
                List<BatchHolders> holders, boolean fixedListFastPathEnabled, int batchCapacity,
-               DecompressorFactory decompressors, ColumnBatchMatcher[] filters) {
+               DecompressorFactory decompressors, OpenPageScratch openPages, ColumnBatchMatcher[] filters) {
+        this.openPages = openPages;
         this.scheduler = scheduler;
         this.filters = filters;
         this.publisher = publisher;
@@ -152,6 +177,8 @@ final class CellWriter {
         this.holders = holders;
         this.fixedListFastPathEnabled = fixedListFastPathEnabled;
         this.decompressors = decompressors;
+        this.stepMaxBytes = InternalProperty.longValue(STEP_MAX_BYTES_PROPERTY, STEP_BYTES, 0,
+                "a non-negative byte count");
         int n = columns.count();
         this.views = new BinaryBatchValues.ViewDemand[n];
         for (int c = 0; c < n; c++) {
@@ -336,43 +363,212 @@ final class CellWriter {
                 || next.lastPlaced == ExceptionContext.UNKNOWN_PAGE && next.unit().listing().base() >= failedAt;
     }
 
+    /// The bytes a row of `column` in `u` takes in a batch: its form's per value, and for a binary column
+    /// its chunk's uncompressed bytes per value.
+    long rowBytes(Unit.Batched u, int column) {
+        long bytes = Math.max(1, columns.form(column).bytesPerValue());
+        if (columns.form(column).isBinary()) {
+            ColumnMetaData meta = u.listing().chunks()[column].metaData();
+            bytes += meta.totalUncompressedSize() / Math.max(1, meta.numValues());
+        }
+        return bytes;
+    }
+
+    /// A flat page decoded in steps: its values, which the next step reads on from, and the first of
+    /// its segments not filled. Its levels and bytes live in scratch of its own until its last step.
+    /// Used by one job at a time.
+    static final class OpenPage {
+        private final int column;
+        private final PageTask task;
+        private final PageDecoder.DecodedPage decoded;
+        private final PageDecoder.LevelScratch levels;
+        /// the rows one step fills, `Long.MAX_VALUE` for a page decoded whole
+        private final long stepRows;
+        private int next;
+
+        private OpenPage(int column, PageTask task, PageDecoder.DecodedPage decoded, PageDecoder.LevelScratch levels,
+                         long stepRows) {
+            this.stepRows = stepRows;
+            this.column = column;
+            this.task = task;
+            this.decoded = decoded;
+            this.levels = levels;
+        }
+
+        /// The cell its next step starts at.
+        FlatCell nextCell() {
+            return task.segments().get(next).cell();
+        }
+    }
+
+    /// What one step of a page's decode did: the cells whose last fill it was, completed, and the page where
+    /// segments of it are left to fill, `null` otherwise.
+    record Step(List<FlatCell> completed, OpenPage open) {
+    }
+
     /// Decodes a placed flat page, `page` where it is read from its bytes, and fills its segments,
-    /// on a job; returns the cells whose last fill it was, completed.
-    List<FlatCell> decode(int column, PageTask task, Supplier<DataPage> page, Dictionary dictionary,
-                          DecodeBuffers buffers) throws Exception {
-        PageDecoder.LevelScratch levels = FlatFill.scratch(buffers);
+    /// on a job: all of them, or those of the page's first step where it holds more rows than one.
+    ///
+    /// @param u the unit the page belongs to
+    Step decode(int column, Unit.Batched u, PageTask task, Supplier<DataPage> page, Dictionary dictionary,
+                DecodeBuffers buffers) throws Exception {
+        PageHold hold;
+        try {
+            hold = hold(column, u, task, page);
+        }
+        catch (RuntimeException e) {
+            throw columns.withContext(column, e, task);
+        }
+        boolean steps = hold.stepValues() > 0;
+        PageDecoder.LevelScratch levels = steps ? openPages.take() : FlatFill.scratch(buffers);
+        try {
+            return fill(new OpenPage(column, task, decoded(column, task, page, dictionary, levels, buffers, hold), levels,
+                    steps ? stepRows(u, column) : Long.MAX_VALUE), buffers);
+        }
+        finally {
+            FlatFill.scratch(buffers).trim();
+        }
+    }
+
+    /// The rows after which a step of a page of `column` in `u` stops at the next batch.
+    private long stepRows(Unit.Batched u, int column) {
+        return Math.max(1, stepMaxBytes / rowBytes(u, column));
+    }
+
+    /// How long a flat page is held: open between its steps where it holds more rows than
+    /// [#WHOLE_PAGE_STEPS] and its buffers take no more than its decoded batches, as otherwise it would hold more than the batches
+    /// it saves; else for the task that decodes it.
+    ///
+    /// @throws dev.hardwood.reader.ParquetReadException if the page's header does not parse
+    PageHold hold(int column, Unit.Batched u, PageTask task, Supplier<DataPage> page) {
+        if (stepMaxBytes == 0 || task.segments().size() == 1
+                || Math.ceilDiv(task.records(), WHOLE_PAGE_STEPS) <= stepRows(u, column)) {
+            return PageHold.TASK;
+        }
+        if (task.isNullPlaceholder()) {
+            int stepValues = stepValues(u, column, task);
+            return PageHold.open(stepValues, stepValues);
+        }
+        ColumnSchema schema = columns.schema(column);
+        PageHeader header = page.get().header();
+        long values = DataPage.valuesOf(header);
+        if (values < task.records()) {
+            // no data page, or one short of its rows: its decode refuses it
+            return PageHold.TASK;
+        }
+        boolean windowsLevels = task.windowsLevels(header);
+        long open = DataPage.openBytes(header, schema, columns.form(column), windowsLevels);
+        long encodedLevels = 0;
+        if (schema.maxDefinitionLevel() > 0) {
+            if (!windowsLevels && (hasNoNulls(u, column) || hasNoNulls(header))) {
+                open -= values * Integer.BYTES;
+            }
+            // at most a bit a value, which does not decide it for PLAIN values without nulls
+            encodedLevels = values / Byte.SIZE + ENCODED_LEVELS_OVERHEAD;
+        }
+        int stepValues = stepValues(u, column, task);
+        return open - encodedLevels <= task.records() * rowBytes(u, column)
+                ? PageHold.open(windowValues(windowsLevels, task, values, stepValues), stepValues)
+                : PageHold.TASK;
+    }
+
+    /// The most levels decoded at once for a page of `values` rows: a segment's, which a step holds, or,
+    /// where a mask drops rows between those it keeps, as many as the page has.
+    private static int windowValues(boolean windowsLevels, PageTask task, long values, int stepValues) {
+        return !windowsLevels ? 0 : task.keepsAll() ? stepValues : Math.toIntExact(values);
+    }
+
+    /// The most values a step of `task`'s page fills: it stops with the segment that reaches its rows.
+    private int stepValues(Unit.Batched u, int column, PageTask task) {
+        int largest = 0;
+        for (FlatSegment segment : task.segments()) {
+            largest = Math.max(largest, segment.records());
+        }
+        return Math.toIntExact(Math.min(task.records(), stepRows(u, column) - 1 + largest));
+    }
+
+    /// Whether the footer gives `column`'s chunk in `u` a null count of zero.
+    private static boolean hasNoNulls(Unit.Batched u, int column) {
+        return hasNoNulls(u.listing().chunks()[column].metaData().statistics());
+    }
+
+    private static boolean hasNoNulls(PageHeader header) {
+        return hasNoNulls(header.type() == PageType.DATA_PAGE_V2
+                ? header.dataPageHeaderV2().statistics()
+                : header.dataPageHeader().statistics());
+    }
+
+    private static boolean hasNoNulls(Statistics statistics) {
+        return statistics != null && statistics.nullCount() != null && statistics.nullCount() == 0;
+    }
+
+    private PageDecoder.DecodedPage decoded(int column, PageTask task, Supplier<DataPage> page, Dictionary dictionary,
+                                            PageDecoder.LevelScratch levels, DecodeBuffers buffers, PageHold hold)
+            throws Exception {
+        try {
+            return task.decode(page, dictionary, levels, buffers, hold);
+        }
+        catch (RuntimeException e) {
+            throw columns.withContext(column, e, task);
+        }
+    }
+
+    /// Fills the next step of `open`, on a job.
+    Step resume(OpenPage open, DecodeBuffers buffers) throws Exception {
+        try {
+            return fill(open, buffers);
+        }
+        finally {
+            FlatFill.scratch(buffers).trim();
+        }
+    }
+
+    /// Fills segments of `open` from its next on until a step's rows are filled or none is left.
+    private Step fill(OpenPage open, DecodeBuffers buffers) throws Exception {
+        int column = open.column;
         try {
             boolean binary = columns.form(column).isBinary();
-            PageDecoder.DecodedPage decoded = task.decode(page, dictionary, levels, buffers, false);
-            NumericPageValues fixed = decoded.numeric();
-            BinaryPageValues bytes = decoded.binary();
-            KeptRuns runs = decoded.runs();
+            NumericPageValues fixed = open.decoded.numeric();
+            BinaryPageValues bytes = open.decoded.binary();
+            KeptRuns runs = open.decoded.runs();
             int maxDefinitionLevel = columns.schema(column).maxDefinitionLevel();
             List<FlatCell> completed = new ArrayList<>(1);
-            for (FlatSegment segment : task.segments()) {
+            List<FlatSegment> segments = open.task.segments();
+            long rows = 0;
+            while (open.next < segments.size() && rows < open.stepRows) {
+                FlatSegment segment = segments.get(open.next);
                 FlatCell cell = segment.cell();
                 FlatColumnBatch batch = cell.allocate(holders.get(column), columns.form(column));
+                int from = KeptRuns.pagePosition(runs, segment.recordStart());
+                int to = KeptRuns.pagePosition(runs, segment.recordEnd() - 1) + 1;
                 if (binary) {
+                    bytes.window(from, to, FlatFill.scratch(buffers));
                     BinaryFill.fill(segment, runs, bytes, (BinaryBatchValues) batch.values, maxDefinitionLevel);
                 }
                 else {
+                    fixed.window(from, to, FlatFill.scratch(buffers));
                     FlatFill.fill(segment, runs, fixed, batch.values, maxDefinitionLevel,
                             columns.form(column), buffers);
                 }
                 FlatFill.copyDefinitionLevels(segment, runs, binary ? bytes.definitionLevels() : fixed.definitionLevels(),
-                        batch.definitionLevels, maxDefinitionLevel);
+                        binary ? bytes.firstLevelRow() : fixed.firstLevelRow(), batch.definitionLevels, maxDefinitionLevel);
+                rows += segment.records();
+                open.next++;
                 if (cell.pending().decrementAndGet() == 0) {
                     complete(column, cell);
                     completed.add(cell);
                 }
             }
-            return completed;
+            if (open.next < segments.size()) {
+                return new Step(completed, open);
+            }
+            if (open.stepRows != Long.MAX_VALUE) {
+                openPages.give(open.levels);
+            }
+            return new Step(completed, null);
         }
         catch (RuntimeException e) {
-            throw columns.withContext(column, e, task);
-        }
-        finally {
-            levels.trim();
+            throw columns.withContext(column, e, open.task);
         }
     }
 

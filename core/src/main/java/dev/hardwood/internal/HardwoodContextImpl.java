@@ -26,6 +26,7 @@ import dev.hardwood.HardwoodContext;
 import dev.hardwood.MetadataSource;
 import dev.hardwood.internal.compression.DecompressorFactory;
 import dev.hardwood.internal.compression.libdeflate.LibdeflateLoader;
+import dev.hardwood.internal.reader.decode.OpenPageScratch;
 import dev.hardwood.internal.reader.footer.ParquetMetadataReader;
 import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 
@@ -84,6 +85,8 @@ public class HardwoodContextImpl implements HardwoodContext {
     private final DecompressorFactory decompressorFactory;
     /// The read-ahead its reads share.
     private final ReadAheadBuffer readAheadBuffer;
+    /// The scratch its reads decode pages in steps with.
+    private final OpenPageScratch openPageScratch;
     private final MetadataSource metadataSource;
     /// Set by [#close()] on a context without a pool, whose closing the pool's shutdown cannot
     /// record.
@@ -94,8 +97,9 @@ public class HardwoodContextImpl implements HardwoodContext {
                                 ReadAheadBuffer readAheadBuffer) {
         this.executor = executor;
         this.ioExecutor = ioExecutor;
-        this.decodeExecutor = new DecodeExecutor(executor,
-                executor != null ? threads : Runtime.getRuntime().availableProcessors());
+        int decoding = executor != null ? threads : Runtime.getRuntime().availableProcessors();
+        this.decodeExecutor = new DecodeExecutor(executor, decoding);
+        this.openPageScratch = OpenPageScratch.ofContext(decoding);
         this.threads = threads;
         this.poolThreads = poolThreads;
         this.decompressorFactory = new DecompressorFactory(usesLibdeflate());
@@ -248,6 +252,11 @@ public class HardwoodContextImpl implements HardwoodContext {
     /// Whether the context is closed.
     public boolean isClosed() {
         return executor != null ? executor.isShutdown() : closed;
+    }
+
+    /// The scratch the context's reads decode pages in steps with.
+    public OpenPageScratch openPageScratch() {
+        return openPageScratch;
     }
 
     /// The executor a read's fetches and footer reads run on, of files not in memory and of ranges
