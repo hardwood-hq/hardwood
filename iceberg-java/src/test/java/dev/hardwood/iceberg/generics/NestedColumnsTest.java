@@ -15,7 +15,6 @@ import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -30,7 +29,6 @@ import java.util.function.BiConsumer;
 import java.util.stream.IntStream;
 
 import org.apache.iceberg.DataFile;
-import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.PartitionData;
 import org.apache.iceberg.PartitionSpec;
@@ -47,14 +45,8 @@ import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.parquet.example.data.Group;
-import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.format.FileMetaData;
 import org.apache.parquet.format.Util;
-import org.apache.parquet.hadoop.ParquetWriter;
-import org.apache.parquet.hadoop.example.ExampleParquetWriter;
-import org.apache.parquet.io.LocalOutputFile;
-import org.apache.parquet.schema.MessageType;
-import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -322,11 +314,10 @@ class NestedColumnsTest {
     /// A list whose repeated field is its element, as older writers store it, one whose repeated group is
     /// annotated as a list too, and a Variant.
     @Test
-    void otherFormsOfNestedColumnsAreReadByIceberg(@TempDir Path directory) throws IOException {
-        assertListReadByIceberg(directory.resolve("two-level.parquet"), "repeated binary array (STRING) = 3;",
+    void otherFormsOfNestedColumnsAreReadByIceberg() throws IOException {
+        assertListReadByIceberg("repeated binary array (STRING) = 3;",
                 (tags, value) -> tags.append("array", value));
-        assertListReadByIceberg(directory.resolve("annotated.parquet"),
-                "repeated group list (LIST) { required binary element (STRING) = 3; }",
+        assertListReadByIceberg("repeated group list (LIST) { required binary element (STRING) = 3; }",
                 (tags, value) -> tags.addGroup("list").append("element", value));
 
         Table variants = tables.create(new Schema(required(1, "id", Types.LongType.get()),
@@ -336,27 +327,17 @@ class NestedColumnsTest {
         assertThat(assertSame(variants, Expressions.alwaysTrue(), "id")).hasSize(1);
     }
 
-    /// Writes `file` with a list that has `repeated` as its field, to which `add` adds an element.
-    private void assertListReadByIceberg(Path file, String repeated, BiConsumer<Group, String> add) throws IOException {
+    /// Appends a file with a list that has `repeated` as its field, to which `add` adds an element.
+    private void assertListReadByIceberg(String repeated, BiConsumer<Group, String> add) throws IOException {
         Table table = tables.create(new Schema(required(1, "id", Types.LongType.get()),
                 optional(2, "tags", Types.ListType.ofRequired(3, Types.StringType.get()))), 2);
-        MessageType legacy = MessageTypeParser.parseMessageType(
-                "message table { required int64 id = 1; optional group tags (LIST) = 2 { " + repeated + " } }");
-        try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(new LocalOutputFile(file)).withType(legacy).build()) {
-            SimpleGroupFactory rows = new SimpleGroupFactory(legacy);
-            writer.write(rows.newGroup().append("id", 1L));
-            Group row = rows.newGroup().append("id", 2L);
-            Group tags = row.addGroup("tags");
-            add.accept(tags, "a");
-            add.accept(tags, "b");
-            writer.write(row);
-        }
-        String location = table.location() + "/" + file.getFileName();
-        try (OutputStream out = table.io().newOutputFile(location).create()) {
-            Files.copy(file, out);
-        }
-        table.newAppend().appendFile(DataFiles.builder(table.spec()).withPath(location)
-                .withFileSizeInBytes(Files.size(file)).withRecordCount(2).build()).commit();
+        tables.appendForeign(table,
+                "message table { required int64 id = 1; optional group tags (LIST) = 2 { " + repeated + " } }",
+                List.of(row -> row.append("id", 1L), row -> {
+                    Group tags = row.append("id", 2L).addGroup("tags");
+                    add.accept(tags, "a");
+                    add.accept(tags, "b");
+                }));
 
         assertThat(assertSame(IcebergGenerics.read(table), HardwoodGenerics.read(table), false))
                 .containsExactly(Arrays.asList(1L, null), List.of(2L, List.of("a", "b")));

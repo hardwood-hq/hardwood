@@ -21,6 +21,10 @@ leaves `FormatModelRegistry` alone.
   struct is a view of (batch, index), as a record is; a list or map is built when asked for. All three are
   read-only, since a changed one would be lost with the next `get`. Where a scan reads a struct but none of
   the fields the file has in it, one of its columns is read to tell which structs are null.
+- **Files without field ids.** Get the ids the table's name mapping has for the names of their columns. In a
+  table without a mapping, top-level columns are matched by position, as by Iceberg, and a read of a struct
+  fails: its fields cannot be identified, and Iceberg returns null for them. `IcebergGenerics` ignores the
+  mapping. The mapping is also passed to the fallback.
 - **Fallback.** A file the module does not support is read by Iceberg's reader, with a log message that
   names the file and the reason.
 - **Threads.** A zero-thread context per scan by default, so that a scan decodes on its caller's thread
@@ -56,13 +60,24 @@ Hardwood may return a superset of the rows the filter matches, never fewer. Iceb
 | 3 | Benchmark of the module in hardwood-benchmarks against `IcebergGenerics`, tables with deletes included | numbers on both homelab boxes |
 | 4 | Structs, lists and maps | nested fixtures equal |
 | 5 | Core: a read leaves out the rows at given indexes of the file (#3); the module passes it Iceberg's position index in place of applying position deletes itself | fixtures with deletes equal; measured against stage 3 |
-| 6 | Defaults, row lineage, name mapping, remaining types (Variant, geospatial, `INT96`, millisecond times); S3 through Iceberg's `S3FileIO` against s3proxy | the fallback serves only encrypted and non-Parquet files |
+| 6 | Files and columns that take the fallback until now, in the parts below | the fallback serves only encrypted and non-Parquet files |
 | 7 | A cursor over the rows of a scan, with typed getters as on `RowReader`, behind an entry point of its own: `Record.get` returns an object for every value, and creating those takes most of the time of a scan that reads all columns. Starts with a throwaway prototype; its API is settled together with that of the standalone reader (#1882), and says what happens to files that take the fallback, which yields only `Record`s. Built only if the prototype is clearly faster | prototype measured against `HardwoodGenerics` on the stage 3 tables; rows equal to `HardwoodGenerics` |
 | 8 | Design document | plan folded into `_designs/` and deleted |
 
+Stage 6 in parts, one PR each. Those in which the fallback returns wrong rows come first.
+
+| # | Part | Notes |
+| --- | --- | --- |
+| 6.1 | Name mapping, files without field ids | `IcebergGenerics` takes the columns by position |
+| 6.2 | Times and timestamps in milliseconds, `INT96`, lists without a group around each element | Iceberg compares statistics in milliseconds with literals in microseconds, and so skips row groups that match (apache/iceberg#18173). Files that planning skips by such bounds in the manifest stay lost |
+| 6.3 | Column defaults, row lineage, `_partition`, `_deleted`, ambiguous paths, deleted rows where a list or map has no offset index | `_partition` holds the partition's values, where `IcebergGenerics` returns null. `_deleted` returns the deleted rows too, marked, where `IcebergGenerics` fails. Without an offset index the module leaves out deleted rows by row index itself |
+| 6.4 | Geometry, geography and Variant | Shredded Variants need reassembly from column batches in core, in lists and maps too (#467) |
+| 6.5 | S3 through Iceberg's `S3FileIO` against s3proxy | tests only, unless they find a defect |
+
 ## Tests
 
-Differential against `IcebergGenerics`, as the Flink module does against Flink's `parquet`. Tables are
+Differential against `IcebergGenerics`, as the Flink module does against Flink's `parquet`, and against the
+values written where the two differ on purpose. Tables are
 written by Iceberg in the test, one per feature. Each test asserts that Hardwood served the files, so a
 silent fallback cannot pass for support. Each stage updates the user docs with what it adds.
 
