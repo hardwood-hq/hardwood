@@ -16,7 +16,9 @@ import java.nio.file.Paths;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -71,6 +73,8 @@ class RowReaderNoCurrentRowTest {
             .build();
 
     private static final String FILE = "[<memory>] ";
+    /// the files [#written] returned, by their number of rows
+    private static final Map<Integer, ByteBuffer> FILES = new HashMap<>();
     private static final Path VARIANT_FILE = Paths.get("src/test/resources/variant_test.parquet");
 
     static Stream<Arguments> accessors() {
@@ -329,7 +333,17 @@ class RowReaderNoCurrentRowTest {
         return Arguments.of(accessor, field, false, call);
     }
 
-    private static ByteBuffer written(int rowCount) throws IOException {
+    /// A file of `rowCount` rows, written once for the tests that read it.
+    private static synchronized ByteBuffer written(int rowCount) throws IOException {
+        ByteBuffer file = FILES.get(rowCount);
+        if (file == null) {
+            file = write(rowCount);
+            FILES.put(rowCount, file);
+        }
+        return file.duplicate();
+    }
+
+    private static ByteBuffer write(int rowCount) throws IOException {
         InMemoryOutputFile out = OutputFile.inMemory();
         try (ParquetFileWriter writer = ParquetFileWriter.create(out, SCHEMA)) {
             for (int i = 0; i < rowCount; i++) {

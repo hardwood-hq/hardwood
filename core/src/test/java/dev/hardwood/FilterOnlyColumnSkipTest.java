@@ -751,7 +751,7 @@ class FilterOnlyColumnSkipTest {
             while (columns.nextBatch()) {
                 long[] values = columns.getColumnReader("value").getLongs();
                 for (int i = 0; i < columns.getRecordCount(); i++) {
-                    assertThat(values[i]).as("row " + next).isEqualTo(value(next));
+                    assertValue(next, values[i]);
                     next++;
                 }
             }
@@ -786,11 +786,18 @@ class FilterOnlyColumnSkipTest {
                      .build()) {
             while (rows.hasNext()) {
                 rows.next();
-                assertThat(rows.getLong("value")).as("row " + next).isEqualTo(value(next));
+                assertValue(next, rows.getLong("value"));
                 next++;
             }
         }
         assertThat(next).isEqualTo(to);
+    }
+
+    /// Describes the assertion only for a value that fails it, as the reads return millions of rows.
+    private static void assertValue(long row, long actual) {
+        if (actual != value(row)) {
+            assertThat(actual).as("row " + row).isEqualTo(value(row));
+        }
     }
 
     /// Writes [#longFixture] on first use, so that the tests not reading it do not pay for it.
