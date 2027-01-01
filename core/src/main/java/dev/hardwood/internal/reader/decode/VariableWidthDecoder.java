@@ -28,6 +28,10 @@ import dev.hardwood.reader.ParquetReadException;
 public final class VariableWidthDecoder implements BinaryDecoder {
 
     private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+
+    /// The longest `DELTA_BYTE_ARRAY` value [#reconstructInWords] builds, two words.
+    private static final int WORDS_BYTES = 2 * Long.BYTES;
 
     private final byte[] data;
     /// Where the first value starts in `data`.
@@ -92,8 +96,7 @@ public final class VariableWidthDecoder implements BinaryDecoder {
     /// `DELTA_BYTE_ARRAY` values from `offset` in `data`: prefix lengths, then suffixes encoded as
     /// `DELTA_LENGTH_BYTE_ARRAY`. A value is the first prefix-length bytes of the value before it
     /// and its suffix, so the values exist nowhere whole: they are reconstructed one after another
-    /// into `scratch`'s value buffer, each prefix copied from the previous value there, and read
-    /// from it.
+    /// into `scratch`'s value buffer and read from it.
     ///
     /// @param width the width of a `FIXED_LEN_BYTE_ARRAY` column's values, which every value must
     ///        have; `0` for a `BYTE_ARRAY` column
@@ -131,13 +134,18 @@ public final class VariableWidthDecoder implements BinaryDecoder {
         DeltaBinaryPackedDecoder suffixDecoder = new DeltaBinaryPackedDecoder(data, prefixDecoder.getPos(), limit);
         suffixDecoder.readInts(suffixLengths, 0, nonNull);
         int suffixStart = suffixDecoder.getPos();
-        long total = checkDeltaByteArrayLengths(width, prefixLengths, suffixLengths, nonNull, limit - suffixStart);
-        chargeValues.accept(total);
-        byte[] values = scratch.valueBytes((int) total);
-        int suffixPos = suffixStart;
-        int pos = 0;
-        int previousStart = 0;
-        for (int i = 0; i < nonNull; i++) {
+        ValueSizes sizes = checkDeltaByteArrayLengths(width, prefixLengths, suffixLengths, nonNull,
+                limit - suffixStart);
+        chargeValues.accept(sizes.total());
+        byte[] values = scratch.valueBytes((int) sizes.total());
+        Position start = sizes.longest() <= WORDS_BYTES
+                ? reconstructInWords(prefixLengths, suffixLengths, nonNull, data, suffixStart, values)
+                : new Position(0, suffixStart, 0);
+        // Copies the values left. In a method of its own, C2 compiles this loop to a slower one
+        int suffixPos = start.suffixPos();
+        int pos = start.pos();
+        int previousStart = start.value() == 0 ? 0 : pos - suffixLengths[start.value() - 1];
+        for (int i = start.value(); i < nonNull; i++) {
             int prefixLength = prefixLengths[i];
             int suffixLength = suffixLengths[i];
             System.arraycopy(values, previousStart, values, pos, prefixLength);
@@ -150,14 +158,71 @@ public final class VariableWidthDecoder implements BinaryDecoder {
         return values;
     }
 
+    /// Reconstructs a page's values, none longer than [#WORDS_BYTES], as two words each and replaces
+    /// each suffix length by its value's length.
+    ///
+    /// The previous value's words stay in locals, and a value's prefix is taken from them: reading it
+    /// back from `values` would wait for the store that has just written it. The suffix is read from
+    /// `prefixLength` bytes before its start in the page, which puts each byte at its place in the
+    /// value, so one mask joins the two and no branch depends on the prefix length. That position is
+    /// never before the value section, because a prefix is no longer than the suffixes already
+    /// passed.
+    ///
+    /// Both words are read and written whatever a value's length. The bytes past its end are never
+    /// used: the next prefix stops short of them, and later values overwrite them.
+    ///
+    /// The loop has no path for a longer value: it would add work to every short one, and x86 copies
+    /// longer values faster than it builds them.
+    ///
+    /// @return where it stopped: at the first value whose words would run past the end of either
+    ///         array, or after the last value
+    private static Position reconstructInWords(int[] prefixLengths, int[] suffixLengths, int nonNull, byte[] data,
+                                           int suffixStart, byte[] values) {
+        int lastRead = data.length - WORDS_BYTES;
+        int lastWrite = values.length - WORDS_BYTES;
+        int suffixPos = suffixStart;
+        int pos = 0;
+        long word0 = 0;
+        long word1 = 0;
+        for (int i = 0; i < nonNull; i++) {
+            int prefixLength = prefixLengths[i];
+            int length = prefixLength + suffixLengths[i];
+            int aligned = suffixPos - prefixLength;
+            if (pos > lastWrite || aligned > lastRead) {
+                return new Position(i, suffixPos, pos);
+            }
+            word0 = join(word0, (long) LONG.get(data, aligned), Math.min(prefixLength, Long.BYTES));
+            word1 = join(word1, (long) LONG.get(data, aligned + 8), Math.max(prefixLength - Long.BYTES, 0));
+            LONG.set(values, pos, word0);
+            LONG.set(values, pos + 8, word1);
+            suffixPos = aligned + length;
+            pos += length;
+            suffixLengths[i] = length;
+        }
+        return new Position(nonNull, suffixPos, pos);
+    }
+
+    /// The next value to reconstruct, where its suffix starts in the page and where it goes.
+    private record Position(int value, int suffixPos, int pos) {
+    }
+
+    /// The first `prefixBytes` bytes of `previous`, zero to eight, and the rest of `page`, both
+    /// little-endian words.
+    private static long join(long previous, long page, int prefixBytes) {
+        // Half the shift at a time: a shift by all 64 bits at once would leave the word as it was
+        int halfShift = prefixBytes * (Byte.SIZE / 2);
+        return previous ^ ((previous ^ page) & (-1L << halfShift << halfShift));
+    }
+
     /// Checks a `DELTA_BYTE_ARRAY` page's lengths before its values are charged and allocated:
     /// each prefix within the value before it, the suffixes exactly the bytes left, each value of
     /// a fixed-length column of its width.
     ///
-    /// @return the bytes the values take once reconstructed, at most what one array holds
-    private static long checkDeltaByteArrayLengths(int width, int[] prefixLengths, int[] suffixLengths, int nonNull,
-                                                   int suffixBytes) {
+    /// @return the sizes of the values once reconstructed, in all at most what one array holds
+    private static ValueSizes checkDeltaByteArrayLengths(int width, int[] prefixLengths, int[] suffixLengths,
+                                                         int nonNull, int suffixBytes) {
         long total = 0;
+        int longest = 0;
         int remaining = suffixBytes;
         int previousLength = 0;
         for (int i = 0; i < nonNull; i++) {
@@ -183,6 +248,7 @@ public final class VariableWidthDecoder implements BinaryDecoder {
                         + " bytes long, not the " + width + " of its FIXED_LEN_BYTE_ARRAY column");
             }
             total += previousLength;
+            longest = Math.max(longest, previousLength);
         }
         if (remaining != 0) {
             throw new ParquetReadException("DELTA_BYTE_ARRAY value section does not end with its " + nonNull
@@ -192,7 +258,11 @@ public final class VariableWidthDecoder implements BinaryDecoder {
             throw new ParquetReadException("DELTA_BYTE_ARRAY values of a page take " + total
                     + " bytes, more than one array holds");
         }
-        return total;
+        return new ValueSizes(total, longest);
+    }
+
+    /// The bytes a page's values take in all, and those of its longest value.
+    private record ValueSizes(long total, int longest) {
     }
 
     /// The byte prefix of a page's rows from the lengths of its non-null values, into `scratch`.
