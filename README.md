@@ -209,7 +209,7 @@ See [RELEASING.md](RELEASING.md).
 
 ### API Change Report
 
-To generate an API change report across all published modules (`hardwood-core`, `hardwood-avro`, `hardwood-s3`, `hardwood-aws-auth`):
+To generate an API change report across all published modules (`hardwood-core`, `hardwood-avro`, `hardwood-s3`, `hardwood-aws-auth`, `hardwood-iceberg-java`, `hardwood-flink`):
 
 ```shell
 tools/api-report.sh <PREVIOUS_VERSION>                  # HEAD (snapshot) vs <PREVIOUS_VERSION>
@@ -218,7 +218,7 @@ tools/api-report.sh <PREVIOUS_VERSION> <LATER_VERSION>  # compare two published 
 
 In the default (single-argument) form the script installs the snapshot JARs and compares HEAD against `<PREVIOUS_VERSION>`. With both arguments the build step is skipped and both sides are resolved from the Maven repository — useful to diff arbitrary released pairs (e.g. `Beta2` against `CR1`).
 
-The script writes a unified `target/japicmp/api-report.diff` (text) and `target/japicmp/api-report.html` (one document with a TOC linking to per-module sections). Per-module reports also land under `target/japicmp/<artifactId>/` (HTML / Markdown / XML / diff). Internal packages (`dev.hardwood.internal`) are excluded.
+The script writes a unified `target/japicmp/api-report.diff` (text) and `target/japicmp/api-report.html` (one document with a TOC linking to per-module sections). Per-module reports also land under `target/japicmp/<artifactId>/` (HTML / Markdown / XML / diff). Internal packages (`dev.hardwood.internal`) are excluded. A module that `<PREVIOUS_VERSION>` does not have yet is listed as new, without a comparison.
 
 ## Performance
 

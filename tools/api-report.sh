@@ -7,8 +7,9 @@
 #  Licensed under the Apache Software License version 2.0, available at http://www.apache.org/licenses/LICENSE-2.0
 #
 
-# Run japicmp across the four published modules and concatenate the per-module
-# reports into a unified text diff and a unified HTML.
+# Run japicmp across the published library modules and concatenate the per-module
+# reports into a unified text diff and a unified HTML. A module that only the new
+# side has is listed as new, one that neither side has is left out.
 #
 # Usage: tools/api-report.sh <oldVersion> [<newVersion>]
 #   e.g. tools/api-report.sh 1.0.0.CR1               # HEAD (snapshot) vs 1.0.0.CR1
@@ -39,8 +40,55 @@ NEW="${2:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-MODULES=":hardwood-core,:hardwood-avro,:hardwood-s3,:hardwood-aws-auth"
-ARTIFACTS=(hardwood-core hardwood-avro hardwood-s3 hardwood-aws-auth)
+ARTIFACTS=(hardwood-core hardwood-avro hardwood-s3 hardwood-aws-auth hardwood-iceberg-java hardwood-flink)
+CENTRAL_URL="https://repo1.maven.org/maven2/dev/hardwood"
+
+# Whether Maven Central has <artifactId> in <version>. Any answer but yes or no ends
+# the script: a failed request must not turn a module into a new one.
+is_published() { # <artifactId> <version>
+  local status
+  status="$(curl -sSL --retry 3 -o /dev/null -w '%{http_code}' "$CENTRAL_URL/$1/$2/$1-$2.pom")" || status="no response"
+  case "$status" in
+    200) return 0 ;;
+    404) return 1 ;;
+    *) echo "Cannot tell whether $1 $2 is published: $status from $CENTRAL_URL" >&2; exit 1 ;;
+  esac
+}
+
+for version in "$OLD" ${NEW:+"$NEW"}; do
+  if ! is_published hardwood-core "$version"; then
+    echo "No published version $version of hardwood-core" >&2
+    exit 1
+  fi
+done
+
+# The modules both sides have are compared. For the others, a note stands in for the report.
+MODULES=""
+REPORTED=()
+ADDED=" "
+REMOVED=" "
+for artifact in "${ARTIFACTS[@]}"; do
+  in_old=true
+  in_new=true
+  is_published "$artifact" "$OLD" || in_old=false
+  [ -z "$NEW" ] || is_published "$artifact" "$NEW" || in_new=false
+  if $in_old && $in_new; then
+    MODULES="${MODULES:+$MODULES,}:$artifact"
+  elif $in_new; then
+    ADDED+="$artifact "
+  elif $in_old; then
+    REMOVED+="$artifact "
+  else
+    continue
+  fi
+  REPORTED+=("$artifact")
+done
+
+# What stands in for the report of a module only one side has, empty for a compared one.
+note_for() { # <artifactId>
+  case "$ADDED" in *" $1 "*) echo "New module: not part of $OLD." ;; esac
+  case "$REMOVED" in *" $1 "*) echo "Removed module: part of $OLD only." ;; esac
+}
 
 REPO_URL="https://github.com/hardwood-hq/hardwood"
 
@@ -91,7 +139,7 @@ CAPTION_HTML="$(link_commit "$NEW_LABEL" "$NEW_SHA") vs $(link_commit "$OLD" "$O
 #
 # error-prone-checks is wired as an annotationProcessorPath, not a project
 # dependency, so it stays invisible to the reactor and must be installed into
-# the local repo first. The four modules are then installed (not just packaged)
+# the local repo first. The compared modules are then installed (not just packaged)
 # so japicmp can resolve their snapshot dependencies cross-invocation.
 echo "Installing error-prone-checks and module JARs..."
 ./mvnw -ntp -pl :hardwood-error-prone-checks -Dquick install -q
@@ -122,12 +170,17 @@ html_for() { ls "$REPORT_DIR/$1"/*.html 2>/dev/null | head -1; }
   echo "Hardwood API report"
   echo "  $CAPTION"
   echo "  generated $GENERATED"
-  for artifact in "${ARTIFACTS[@]}"; do
-    diff_file=$(diff_for "$artifact")
+  for artifact in "${REPORTED[@]}"; do
     echo
     echo "=================================================="
     echo " $artifact"
     echo "=================================================="
+    note=$(note_for "$artifact")
+    if [ -n "$note" ]; then
+      echo "$note"
+      continue
+    fi
+    diff_file=$(diff_for "$artifact")
     if [ -n "$diff_file" ] && [ -f "$diff_file" ]; then
       cat "$diff_file"
     else
@@ -149,14 +202,19 @@ if [ -n "$template" ] && [ -f "$template" ]; then
     echo "<h1>Hardwood API report</h1>"
     echo "<p>$CAPTION_HTML &mdash; generated $GENERATED</p>"
     echo "<ul>"
-    for artifact in "${ARTIFACTS[@]}"; do
+    for artifact in "${REPORTED[@]}"; do
       echo "  <li><a href=\"#$artifact\">$artifact</a></li>"
     done
     echo "</ul>"
-    for artifact in "${ARTIFACTS[@]}"; do
-      html_file=$(html_for "$artifact")
+    for artifact in "${REPORTED[@]}"; do
       echo "<hr>"
       echo "<h1 id=\"$artifact\">$artifact</h1>"
+      note=$(note_for "$artifact")
+      if [ -n "$note" ]; then
+        echo "<p>$note</p>"
+        continue
+      fi
+      html_file=$(html_for "$artifact")
       if [ -n "$html_file" ] && [ -f "$html_file" ]; then
         # Body content, without the wrapping <body>/</body> tags.
         sed -n '/<body>/,/<\/body>/p' "$html_file" | sed '1d;$d'
