@@ -14,13 +14,23 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.List;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
+import dev.hardwood.OutputFile;
+import dev.hardwood.metadata.PhysicalType;
+import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.reader.ColumnReaders;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
+import dev.hardwood.schema.ColumnProjection;
+import dev.hardwood.schema.FileSchema;
+import dev.hardwood.writer.ParquetFileWriter;
+import dev.hardwood.writer.WriterConfig;
 import jdk.jfr.consumer.RecordedEvent;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -174,6 +184,34 @@ public class JfrEventTest extends AbstractJfrRecorderTest {
         @Override
         public void close() throws IOException {
             delegate.close();
+        }
+    }
+
+    /// All 160 pages fit in one decode step. The first batch needs only four.
+    @Test
+    void groupsSmallPagesWithinOneBatchWithoutAPool(@TempDir Path tmpDir) throws Exception {
+        int rows = 16_000;
+        Path path = tmpDir.resolve("pages.parquet");
+        FileSchema schema = FileSchema.builder("schema")
+                .primitive("id", PhysicalType.INT64, RepetitionType.REQUIRED)
+                .build();
+        WriterConfig config = WriterConfig.builder().pageTargetRows(100).build();
+        try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(path), schema, config)) {
+            writer.columnWriter().writeBatch(batch -> batch.longs("id", LongStream.range(0, rows).toArray()));
+        }
+
+        try (HardwoodContext context = HardwoodContext.create(0);
+                ParquetFileReader reader = ParquetFileReader.open(InputFile.of(path), context);
+                ColumnReaders columns = reader.buildColumnReaders(ColumnProjection.all()).batchSize(400).build()) {
+            assertThat(columns.nextBatch()).isTrue();
+            assertThat(columns.getRecordCount()).isEqualTo(400);
+
+            // The caller decodes synchronously. Stop recording before close drains any queued work.
+            awaitEvents();
+            long caller = Thread.currentThread().threadId();
+            assertThat(events("dev.hardwood.PageDecoded")
+                    .filter(event -> event.getThread().getJavaThreadId() == caller)
+                    .count()).isEqualTo(4);
         }
     }
 }

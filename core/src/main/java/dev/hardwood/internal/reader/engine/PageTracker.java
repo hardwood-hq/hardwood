@@ -458,11 +458,14 @@ final class PageTracker {
     }
 
     /// Adds `tracked`, ready to decode, to its column's run, which becomes a job once it holds a
-    /// step's bytes, or as the read is reconciled ([#flush]).
+    /// step's bytes, or as the read is reconciled ([#flush]). Without a pool the caller runs the
+    /// whole job before it can take a batch. Flush when the next page starts in another batch so
+    /// the caller need not decode pages it may never consume.
     private void collect(TrackedPage tracked) {
         int column = tracked.column();
         Run run = runs[column];
-        if (run != null && run.pages.getLast().sequence() > tracked.sequence()) {
+        if (run != null && (run.pages.getLast().sequence() > tracked.sequence()
+                || !context.hasPool() && firstCell(run.pages.getFirst()) != firstCell(tracked))) {
             flush(column);
             run = null;
         }
@@ -476,6 +479,10 @@ final class PageTracker {
         if (run.bytes >= stepMinBytes) {
             flush(column);
         }
+    }
+
+    private static FlatCell firstCell(TrackedPage tracked) {
+        return tracked.task().segments().getFirst().cell();
     }
 
     /// Makes a job of every column's run.
