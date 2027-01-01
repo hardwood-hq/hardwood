@@ -7,10 +7,14 @@
  */
 package dev.hardwood.iceberg.generics;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -38,11 +42,14 @@ import org.apache.iceberg.data.Record;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.expressions.UnboundPredicate;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
+import org.apache.parquet.format.FileMetaData;
+import org.apache.parquet.format.Util;
 import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.io.LocalOutputFile;
@@ -176,6 +183,44 @@ class NestedColumnsTest {
 
         assertThat(assertSame(table, Expressions.alwaysTrue())).hasSize(ROWS - 5);
         assertThat(assertSame(table, Expressions.alwaysTrue(), "points.x", "point.x")).hasSize(ROWS - 5);
+    }
+
+    /// Hardwood reads such a file, but cannot leave out rows of its lists.
+    @Test
+    void deletesOfAFileWithoutOffsetIndexAreAppliedByIceberg() throws IOException {
+        Table table = table(Tables.SMALL_ROW_GROUPS);
+        DataFile file = table.currentSnapshot().addedDataFiles(table.io()).iterator().next();
+        dropOffsetIndexes(table.io(), file.location());
+        assertThat(assertSame(table, Expressions.alwaysTrue())).hasSize(ROWS);
+
+        tables.deleteByVector(table, file, 1, 501, 999);
+        assertThat(assertSame(IcebergGenerics.read(table), HardwoodGenerics.read(table), false)).hasSize(ROWS - 3);
+        assertThat(assertSame(table, Expressions.alwaysTrue(), "point.x")).hasSize(ROWS - 3);
+    }
+
+    /// Rewrites the footer of the file at `location` without the locations of the offset indexes,
+    /// with the file's length unchanged.
+    private static void dropOffsetIndexes(FileIO io, String location) throws IOException {
+        byte[] bytes;
+        try (InputStream in = io.newInputFile(location).newStream()) {
+            bytes = in.readAllBytes();
+        }
+        int footerEnd = bytes.length - 8;
+        int footerStart = footerEnd - ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(footerEnd);
+        FileMetaData metadata = Util.readFileMetaData(
+                new ByteArrayInputStream(bytes, footerStart, footerEnd - footerStart));
+        metadata.getRow_groups().forEach(rowGroup -> rowGroup.getColumns().forEach(chunk -> {
+            chunk.unsetOffset_index_offset();
+            chunk.unsetOffset_index_length();
+        }));
+        ByteArrayOutputStream footer = new ByteArrayOutputStream();
+        Util.writeFileMetaData(metadata, footer);
+        Arrays.fill(bytes, footerStart, footerEnd, (byte) 0);
+        System.arraycopy(footer.toByteArray(), 0, bytes, footerEnd - footer.size(), footer.size());
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(footerEnd, footer.size());
+        try (OutputStream out = io.newOutputFile(location).createOrOverwrite()) {
+            out.write(bytes);
+        }
     }
 
     /// The last projections read no column the file has a value of, so that it takes another column of

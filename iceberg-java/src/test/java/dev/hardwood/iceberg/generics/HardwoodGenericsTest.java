@@ -169,9 +169,24 @@ class HardwoodGenericsTest {
             assertThat(records).allMatch(record -> record instanceof BatchRecord == byHardwood);
             List<List<Object>> values = Tables.values(records);
             // Iceberg plans the manifests of a scan in parallel, so the order of the files varies
-            assertThat(sorted(values)).isEqualTo(sorted(Tables.values(expected)));
+            assertThat(sorted(values)).isEqualTo(sorted(Tables.values(
+                    byHardwood ? CloseableIterable.transform(expected, r -> withoutAddedPosition(r, records)) : expected)));
             return values;
         }
+    }
+
+    /// Iceberg leaves the row index it reads to apply deletes in the records, as their last field.
+    private static Record withoutAddedPosition(Record record, List<Record> records) {
+        List<Types.NestedField> fields = record.struct().fields();
+        if (records.isEmpty() || records.get(0).size() != fields.size() - 1
+                || fields.getLast().fieldId() != MetadataColumns.ROW_POSITION.fieldId()) {
+            return record;
+        }
+        Record cut = GenericRecord.create(Types.StructType.of(fields.subList(0, fields.size() - 1)));
+        for (int i = 0; i < cut.size(); i++) {
+            cut.set(i, record.get(i));
+        }
+        return cut;
     }
 
     private static List<List<Object>> sorted(List<List<Object>> rows) {
@@ -525,6 +540,41 @@ class HardwoodGenericsTest {
 
         assertThat(assertSame(table, Expressions.alwaysTrue())).hasSize(ROWS - 3);
         assertThat(assertSame(table, Expressions.equal("x", 42))).hasSize(8);
+    }
+
+    /// Every scan reads no column of the file, so the footer and the deletes decide the rows, the
+    /// first selecting only what has one value in the file.
+    @Test
+    void positionDeletesApplyToScansWithoutColumnsOfTheFile() throws IOException {
+        PartitionSpec spec = PartitionSpec.builderFor(TWO_COLUMNS).identity("x").build();
+        Table table = tables.create(TWO_COLUMNS, spec, 3, Tables.SMALL_ROW_GROUPS);
+        PartitionData partition = new PartitionData(table.spec().partitionType());
+        partition.set(0, 1);
+        DataFile file = tables.append(table, FileFormat.PARQUET, partition,
+                records(ROWS, i -> Tables.record(table, (long) i, 1)));
+        tables.deleteByVector(table, file, LongStream.range(0, ROWS)
+                .filter(i -> i % 20 == 0 || i >= 190 && i < 410 || i == 999).toArray());
+        table.updateProperties().set("read.split.target-size", "1").set("read.split.open-file-cost", "1").commit();
+        int left = ROWS - 50 - 209 - 1;
+
+        assertThat(assertSame(table, Expressions.alwaysTrue(), "x")).hasSize(left);
+        Schema metadata = new Schema(MetadataColumns.ROW_POSITION, TWO_COLUMNS.findField("x"));
+        assertThat(assertSame(IcebergGenerics.read(table).project(metadata),
+                HardwoodGenerics.read(table).project(metadata), true)).hasSize(left);
+    }
+
+    @Test
+    void positionAndEqualityDeletesApplyTogether() throws IOException {
+        Table table = twoColumns(2);
+        DataFile file = tables.append(table, records(ROWS, i -> twoColumns(table, i)));
+        tables.deletePositions(table, file, 42, 142, 500);
+        tables.deleteEqual(table, "x", 42, 43);
+
+        // 42 and 142 have the x 42, 500 does not
+        assertThat(assertSame(table, Expressions.alwaysTrue(), "id")).hasSize(ROWS - 20 - 1);
+        Schema position = new Schema(MetadataColumns.ROW_POSITION, TWO_COLUMNS.findField("id"));
+        assertThat(assertSame(IcebergGenerics.read(table).project(position),
+                HardwoodGenerics.read(table).project(position), true)).hasSize(ROWS - 20 - 1);
     }
 
     /// The deleted column is not selected, so the scan reads it for the deletes only.

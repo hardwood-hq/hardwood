@@ -112,7 +112,7 @@ final class Tables implements Closeable {
         DVFileWriter writer = new BaseDVFileWriter(files(table, FileFormat.PUFFIN), path -> null);
         try (writer) {
             for (long position : positions) {
-                writer.delete(file.location(), position, table.spec(), null);
+                writer.delete(file.location(), position, table.spec(), file.partition());
             }
         }
         commit(table, writer.result().deleteFiles());

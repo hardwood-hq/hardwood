@@ -75,9 +75,9 @@ public final class ScanRecords extends CloseableGroup implements CloseableIterab
         // not the task's own, which is that of the filter for planning
         Expression residual = ResidualEvaluator.of(task.spec(), filter, caseSensitive)
                 .residualFor(task.file().partition());
-        CloseableIterable<Record> rows = new FileRecords(io.newInputFile(task.file()), task, residual, readSchema,
+        CloseableIterable<Record> rows = new FileRecords(io.newInputFile(task.file()), task, residual, deletes,
                 constants, caseSensitive, context);
-        return matching(deletes.filter(rows), readSchema, residual);
+        return matching(rows, readSchema, residual);
     }
 
     private CloseableIterable<Record> matching(CloseableIterable<Record> records, Schema readSchema,
