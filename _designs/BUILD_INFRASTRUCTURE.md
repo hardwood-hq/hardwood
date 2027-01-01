@@ -110,8 +110,8 @@ The job that owns a module is the one that verifies it under `qa` and runs its t
 | Job | Owns |
 |---|---|
 | `build-core` | `error-prone-checks`, the BOMs, `test-support`, `core`, and in the PR build `core-tests`; the root module, and with it the license check of the whole tree |
-| `build-modules` | `fuzz`, `avro`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`, `iceberg-java`; compiles `predicate-audit`, `build-timeline` and `performance-testing` (see below) |
-| `javadoc-and-integration-tests` | `integration-test`; runs `javadoc:javadoc` over the reactor |
+| `build-modules` | `fuzz`, `avro`, `parquet-testing-runner`, `s3`, `aws-auth`, `cli`, `parquet-java-compat`, `iceberg-java`, `flink`; compiles `predicate-audit`, `build-timeline` and `performance-testing` (see below) |
+| `javadoc-and-integration-tests` | `integration-test`; runs `javadoc:javadoc` over the reactor, builds the Javadoc JAR of `flink` as the release does, and runs the tests of `flink` a second time on Java 21, on which its S3A integration test runs; on `main` once more against the latest Flink release, whose version the workflow names |
 | `native-build-check` | The native CLI binary and the `native`-tagged integration tests; in the PR build only when a change can affect them |
 | `predicate-audit` (PR only) | The predicate audit, run only when a change can move its findings |
 
@@ -158,7 +158,7 @@ Every input the build downloads is pinned. The JDKs are pinned by major version,
 | UMLDoclet | As the other Maven artifacts; its version is in the `docletArtifact` of `maven-javadoc-plugin` in the parent POM | Hand |
 | Python packages | `requirements.txt` (fixture generation) and `docs/requirements.txt` (documentation site); an exact version for PyArrow and thriftpy2, which write the checked-in fixtures, and for the MkDocs packages, a lower bound or none for the others | Dependabot, weekly, all in one pull request; PyArrow and thriftpy2 by hand, together with the regenerated fixtures |
 | Container base images | A Fedora release tag (`fedora-minimal:<release>`) rather than a digest, so each build of the CLI image picks up that release's package updates | Dependabot, weekly, for the CLI image and the dev container |
-| Build JDKs | Temurin by major version through `actions/setup-java` (`java-version: '25'`, and `'21'` for the Java 21 integration tests), resolved to the runner image's preinstalled JDK or, if it has none of that major version, to a download of the latest update; `verify-signature: true` fails the job unless the download carries a valid signature from Adoptium's release key, which setup-java bundles | Floats with the releases |
+| Build JDKs | Temurin by major version through `actions/setup-java` (`java-version: '25'`, and `'21'` for the Java 21 runs of the integration tests and the Flink tests), resolved to the runner image's preinstalled JDK or, if it has none of that major version, to a download of the latest update; `verify-signature: true` fails the job unless the download carries a valid signature from Adoptium's release key, which setup-java bundles | Floats with the releases |
 | Native toolchain | GraalVM CE, the latest JDK 25 Innovation release (`version: '25i-latest'`), whose SHA-256 setup-graalvm checks against the download service's metadata | Floats with the releases |
 
 The oldest glibc the Linux binary runs on, its highest `GLIBC_` symbol version in `objdump -T`, comes from the GraalVM release rather than from the runner image: a build on a glibc 2.43 host requires glibc 2.34, as one on Ubuntu 24.04 does. A GraalVM update can raise it. Untested: no job checks it.

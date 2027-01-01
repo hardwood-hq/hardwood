@@ -198,15 +198,15 @@ jobs:
 
       - name: 'Build the dependencies'
         id: deps
-        run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat,:hardwood-iceberg-java -am
+        run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat,:hardwood-iceberg-java,:hardwood-flink -am
 
-      - name: 'Build and install fuzz, avro, parquet-testing-runner, s3, aws-auth, cli, parquet-java-compat and iceberg-java'
+      - name: 'Build and install fuzz, avro, parquet-testing-runner, s3, aws-auth, cli, parquet-java-compat, iceberg-java and flink'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         # The limit is below that of the job, so that the timeline of a build that hangs is drawn.
         timeout-minutes: 12
         env:
           BUILD_TIMELINE_NAME: timeline-build-modules
-        run: tools/build-timeline/run.sh -B -fae clean install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat,:hardwood-iceberg-java
+        run: tools/build-timeline/run.sh -B -fae clean install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat,:hardwood-iceberg-java,:hardwood-flink
 
       - name: 'Draw the timeline'
         # Again, as `run.sh` does not get to it in a build that exceeded its time limit
@@ -358,6 +358,12 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: ./mvnw -B javadoc:javadoc
 
+      - name: 'Build the Javadoc JAR of the Flink module'
+        # As the release does: with the module's jar built, the plugin resolves the dependencies
+        # differently from `javadoc:javadoc`, which some of Flink's do not allow without configuration.
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ./mvnw -B -Dquick -Pdeployment package -pl :hardwood-flink
+
       - name: 'Run integration tests (Java 25, libdeflate)'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: ./mvnw -B clean verify -pl :hardwood-integration-test -Dlibdeflate.required=true -Dtest.argLine="--enable-native-access=ALL-UNNAMED"
@@ -379,6 +385,13 @@ jobs:
         # installed on the runner does not change what this run exercises.
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: ./mvnw -B clean verify -pl :hardwood-integration-test
+
+      - name: 'Run the Flink tests (Java 21)'
+        # `build-modules` runs them on Java 25, apart from FlinkHadoopS3IT: the start scripts and the
+        # flink-s3-fs-hadoop plugin of Flink 2.3 work on Java 21 to 23 only.
+        # The enforcer's Java 25 rule guards the multi-release JAR of core, which this module does not build.
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ./mvnw -B clean verify -pl :hardwood-flink -Denforcer.skip=true
 
   # Verify the native CLI build on PRs
   native-build-check:
