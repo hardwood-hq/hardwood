@@ -51,8 +51,8 @@ class DecompressorInputTest {
         return new CompressorFactory().getCompressor(writeCodec).compress(body, 0, body.length);
     }
 
-    /// A Snappy page above what a set of buffers keeps decompresses heap to heap, whichever kind
-    /// of buffer holds it.
+    /// A Snappy page above what a set of buffers keeps decompresses, whichever kind of buffer holds
+    /// it.
     @ParameterizedTest
     @EnumSource(PageBuffer.class)
     void snappyPageAboveTheRetainedSizeDecompresses(PageBuffer buffer) {

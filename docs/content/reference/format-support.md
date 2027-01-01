@@ -61,7 +61,7 @@ The format specification marks `ALP` as Preview: its layout is final, and reader
 | `LZ4`, Hadoop-framed or as raw blocks (legacy) | Yes | No |
 | `LZO` | No | No |
 
-Codecs other than `UNCOMPRESSED` and `GZIP` need their library on the classpath; see [Compression Codecs](writer.md#compression-codecs).
+Codecs other than `UNCOMPRESSED` and `GZIP` need their library on the classpath, `SNAPPY` for writing only; see [Compression Codecs](writer.md#compression-codecs).
 
 ## Pages
 

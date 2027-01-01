@@ -86,13 +86,13 @@ Bindings are available for all popular logger implementations, for instance for 
 
 ### Compression Libraries
 
-The compression libraries are optional dependencies; add only the ones you need. The [Writer Reference](reference/writer.md#compression-codecs) lists what each codec needs. Snappy and ZSTD are the codecs most commonly seen in the wild; LZ4 and Brotli are rarer.
+The compression libraries are optional dependencies; add only the ones you need. The [Writer Reference](reference/writer.md#compression-codecs) lists what each codec needs for writing. Reading needs the same library, except that Snappy files are read without one. Snappy and ZSTD are the codecs most commonly seen in the wild; LZ4 and Brotli are rarer.
 
 Writing compresses with ZSTD where `zstd-jni` is on the classpath, and writes uncompressed pages where it is not, so add that dependency to get compressed output under the default configuration.
 
 | Codec | Group ID | Artifact ID |
 |-------|----------|-------------|
-| Snappy | `org.xerial.snappy` | `snappy-java` |
+| Snappy (writing only) | `org.xerial.snappy` | `snappy-java` |
 | ZSTD | `com.github.luben` | `zstd-jni` |
 | LZ4 (`LZ4_RAW` and Hadoop-framed `LZ4`) | `at.yawk.lz4` | `lz4-java` |
 | Brotli | `com.aayushatharva.brotli4j` | `brotli4j` |

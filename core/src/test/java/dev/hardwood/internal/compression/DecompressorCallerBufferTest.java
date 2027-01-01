@@ -233,9 +233,8 @@ class DecompressorCallerBufferTest {
                 .containsOnly(SENTINEL);
     }
 
-    /// Snappy decompresses a page natively, into the caller's buffer from the heap and into a
-    /// direct buffer otherwise, and neither bounds the write; the stream's declared length is
-    /// checked first, so a stream longer than the page declares fails without a byte written.
+    /// The stream's declared length is checked first, so a stream longer than the page declares fails
+    /// without a byte written.
     @ParameterizedTest
     @EnumSource(PageBuffer.class)
     void refusesASnappyStreamLongerThanThePageDeclares(PageBuffer pageBuffer) throws Exception {
