@@ -49,10 +49,11 @@ Hardwood may return a superset of the rows the filter matches, never fewer. Iceb
 | --- | --- | --- |
 | 1 | Core: a public, experimental accessor for the index in the file of each row a read returns, filtered reads included, on the row and column readers | core tests over pruned pages, skipped row groups and byte ranges |
 | 2 | Module with flat columns, view records, filters, position and equality deletes, deletion vectors | equal to `IcebergGenerics` on every fixture, null and `NaN` in filters aside |
-| 3 | Core: a read leaves out the rows at given indexes of the file (#3); the module passes it Iceberg's position index in place of applying position deletes itself. Shipped only if it is faster than stage 2 | fixtures with deletes equal; measured against stage 2 |
+| 3 | Benchmark of the module in hardwood-benchmarks against `IcebergGenerics`, tables with deletes included | numbers on both homelab boxes |
 | 4 | Structs, lists and maps | nested fixtures equal |
-| 5 | Defaults, row lineage, name mapping, remaining types (Variant, geospatial, `INT96`, millisecond times); S3 through Iceberg's `S3FileIO` against s3proxy | the fallback serves only encrypted and non-Parquet files |
-| 6 | Benchmark in hardwood-benchmarks against `IcebergGenerics`; design document | numbers on both homelab boxes; plan folded into `_designs/` and deleted |
+| 5 | Core: a read leaves out the rows at given indexes of the file (#3); the module passes it Iceberg's position index in place of applying position deletes itself. Started only if stage 3 shows that deletes cost enough to matter, shipped only if it is faster | fixtures with deletes equal; measured against stage 3 |
+| 6 | Defaults, row lineage, name mapping, remaining types (Variant, geospatial, `INT96`, millisecond times); S3 through Iceberg's `S3FileIO` against s3proxy | the fallback serves only encrypted and non-Parquet files |
+| 7 | Design document | plan folded into `_designs/` and deleted |
 
 ## Tests
 
