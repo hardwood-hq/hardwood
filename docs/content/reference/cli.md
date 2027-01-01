@@ -520,7 +520,7 @@ The native binary contains the Java runtime it was built with and the libraries 
 |-----------|-----------------------------|
 | GraalVM Community Edition | 25.6.5.1 |
 | JDK | 25.0.5.1 |
-| `snappy-java` | 1.1.10.12 (Snappy 1.1.10) |
+| `snappy-java` | 1.1.10.13 (Snappy 1.1.10) |
 | `zstd-jni` | 1.6.0-2 (Zstandard 1.6.0) |
 | `lz4-java` | 1.15.0 (LZ4 1.11.1) |
 | `brotli4j` | 1.24.0 (Brotli 1.2.1) |
