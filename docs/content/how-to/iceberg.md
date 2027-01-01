@@ -114,5 +114,6 @@ Iceberg's own reader reads a data file, and the scan returns the same rows, if:
 - the scan reads a Variant, geometry or geography
 - the scan reads a column stored in another form than Iceberg writes, such as a timestamp in milliseconds or as `INT96`, or a list without a group around each element
 - the scan reads a column, or a field of a struct, that the file lacks and that has a default value
+- the file has position deletes or a deletion vector, and the scan reads a list or map for which the file has no offset index
 - the scan reads `_row_id`, `_last_updated_sequence_number`, `_partition` or `_deleted`
 - the path of a column, with its names joined by dots, is also that of another
