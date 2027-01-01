@@ -62,12 +62,15 @@ public final class PreparedRead {
     private final RowGroupPruning.FilteredRowGroups firstKept;
     /// where the skip lands
     private final SkipLanding landing;
+    /// whether the read reports the index of each row in its file
+    private final boolean rowIndexes;
     private boolean started;
 
     private PreparedRead(FileMetadataCache files, HardwoodContextImpl context, Tracking tracking, FileSchema schema,
                          InputFile file, ReadProjection projection, ResolvedPredicate filter, long limit,
                          RowGroupPruning pruning, SchemaCompatibility compatibility, FileColumnOrdinals firstOrdinals,
-                         List<RowGroup> sizingGroups, RowGroupPruning.FilteredRowGroups firstKept, SkipLanding landing) {
+                         List<RowGroup> sizingGroups, RowGroupPruning.FilteredRowGroups firstKept, SkipLanding landing,
+                         boolean rowIndexes) {
         this.files = files;
         this.context = context;
         this.tracking = tracking;
@@ -82,6 +85,7 @@ public final class PreparedRead {
         this.sizingGroups = sizingGroups;
         this.firstKept = firstKept;
         this.landing = landing;
+        this.rowIndexes = rowIndexes;
     }
 
     /// Prepares a read over the files of `files`.
@@ -94,13 +98,15 @@ public final class PreparedRead {
     ///        bounds the listing only over row groups statistics prove to match
     /// @param skip the read's leading rows it does not return, `0` for none; a read with a filter
     ///        skips none, its reader skipping matching rows
+    /// @param rowIndexes whether the read reports the index of each row in its file
     /// @throws IOException the failure of a footer of a file the skip reaches, read on the caller's
     ///         thread
     /// @throws IllegalStateException on a thread of `context`'s own pool, whose read would wait for
     ///         the jobs it holds up
     public static PreparedRead prepare(FileMetadataCache files, HardwoodContextImpl context, Tracking tracking,
                                        FileSchema schema, List<RowGroup> rowGroups, ReadProjection projection,
-                                       ResolvedPredicate filter, boolean metadataFiltering, long limit, long skip)
+                                       ResolvedPredicate filter, boolean metadataFiltering, long limit, long skip,
+                                       boolean rowIndexes)
             throws IOException {
         context.requireOffPool();
         List<RowGroup> first = rowGroups != null ? rowGroups : files.getFileMetaData(0).rowGroups();
@@ -133,7 +139,7 @@ public final class PreparedRead {
         RowGroupPruning.FilteredRowGroups firstKept = pruning.filterRowGroups(first, file, firstOrdinals, start);
         return new PreparedRead(files, context, tracking, schema, file, projection, filter, limit, pruning,
                 compatibility, firstOrdinals, first, firstKept,
-                land(files, schema, first, projection.decoded(), skip, start));
+                land(files, schema, first, projection.decoded(), skip, start), rowIndexes);
     }
 
     /// Where `skip` lands: the row group holding the first row it leaves, past the row groups it
@@ -237,6 +243,11 @@ public final class PreparedRead {
 
     long limit() {
         return limit;
+    }
+
+    /// Whether the read reports the index of each row in its file.
+    public boolean rowIndexes() {
+        return rowIndexes;
     }
 
     SkipLanding landing() {

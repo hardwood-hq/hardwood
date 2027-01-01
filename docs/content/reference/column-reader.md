@@ -37,6 +37,7 @@ In `BinaryValues`, value `i` is the bytes `[start(i), end(i))` of the array `buf
 - Without `batchSize(int)`, the size is chosen from the widths of the projected columns.
 - When a read includes a `BYTE_ARRAY`, `FIXED_LEN_BYTE_ARRAY` or `INT96` column, filter columns included, every batch ends at a row-group boundary, so a batch can hold fewer records than the batch size.
 - A filtered reader returns the matching rows only, and no empty batches.
+- With `rowIndexes()` on the builder, `getRowIndexes()` returns the [index in the file](query-controls.md#row-indexes) of each record of the batch.
 
 ### Array lifetime
 
@@ -48,9 +49,10 @@ How long the objects a batch returns can be used depends on `reuseArrays()`, an 
 | `Validity` and its words | As long as you keep them | Until the next `nextBatch()` or `close()` |
 | `BinaryValues` and its buffers | As long as you keep them | Until the next `nextBatch()` or `close()` |
 | `BinaryDictionary` | As long as you keep it | As long as you keep it |
+| Row indexes | As long as you keep them | As long as you keep them |
 
 !!! warning "With `reuseArrays()`, a batch's arrays must not be kept after advancing"
-    After `nextBatch()` or `close()`, the reader can overwrite them from other threads at any time. An array that was kept can hold values of a later batch, or a mix of two batches. The reader does not detect this, and there is usually no exception: code that still reads the array gets wrong values.
+    After `nextBatch()` or `close()`, the reader can overwrite every array but the row indexes from other threads at any time. An array that was kept can hold values of a later batch, or a mix of two batches. The reader does not detect this, and there is usually no exception: code that still reads the array gets wrong values.
 
     This applies to every column of the reader and to every thread that was handed an array. Copy the values that are needed after advancing.
 

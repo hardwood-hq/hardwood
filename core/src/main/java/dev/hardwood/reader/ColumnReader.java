@@ -77,8 +77,8 @@ import dev.hardwood.schema.ColumnSchema;
 /// valid only until the next advance or close. The reader can then overwrite them with values of
 /// later batches, from other threads and at any time, so code that still reads them, on this
 /// thread or another, can get wrong values **without an exception**. A [BinaryDictionary]
-/// is never overwritten and may be kept. Look up a batch's ids in the dictionary of the same
-/// batch, as a later batch can have a different one.
+/// and the array of [#getRowIndexes()] are never overwritten and may be kept. Look up a batch's
+/// ids in the dictionary of the same batch, as a later batch can have a different one.
 ///
 /// **This API is [Experimental]:** the shape of the batch accessors and
 /// layer representation may change in future releases without prior
@@ -218,6 +218,18 @@ public class ColumnReader implements Closeable {
     public int getRecordCount() {
         checkBatchAvailable();
         return recordCount;
+    }
+
+    /// The index in its file of each record of the current batch: the rows of the file before
+    /// it, counted from zero in file order, whether or not the read returns them. Ascending, with
+    /// [#getRecordCount()] entries. The array belongs to the batch, also with `reuseArrays()`: the
+    /// caller may keep it.
+    ///
+    /// @throws IllegalStateException if the reader was built without `rowIndexes()`, or no batch
+    ///         is available
+    public long[] getRowIndexes() {
+        checkBatchAvailable();
+        return cursor.rowIndexes();
     }
 
     /// Total number of leaf values in the current batch — sized to real items

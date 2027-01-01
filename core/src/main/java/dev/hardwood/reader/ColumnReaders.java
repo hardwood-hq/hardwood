@@ -35,7 +35,7 @@ import dev.hardwood.schema.FileSchema;
 ///
 /// [#nextBatch()] advances every underlying reader in lockstep: a single call drives
 /// every reader, returns false when the readers are exhausted, and validates that the
-/// readers report matching record counts. The readers show the group's current batch;
+/// readers report matching record counts. The readers show the current batch;
 /// they do not advance or close on their own.
 ///
 /// ```java
@@ -190,7 +190,7 @@ public class ColumnReaders implements Closeable {
         return true;
     }
 
-    /// Number of records in the group's current batch.
+    /// Number of records in the current batch.
     ///
     /// Equal to every underlying reader's [ColumnReader#getRecordCount()] — alignment is
     /// validated when the group advances.
@@ -198,11 +198,43 @@ public class ColumnReaders implements Closeable {
     /// @throws IllegalStateException if no batch is currently available — call
     ///         [#nextBatch()] first
     public int getRecordCount() {
+        return requireBatch().selectedCount();
+    }
+
+    /// The index in its file of each record of the current batch: the rows of the file before it,
+    /// counted from zero in file order, whether or not the read returns them. Ascending,
+    /// with [#getRecordCount()] entries. The array belongs to the batch, also with `reuseArrays()`:
+    /// the caller may keep it.
+    ///
+    /// The count starts from zero in each file, so over several files a row is identified by its
+    /// index and [#getFileIndex()].
+    ///
+    /// @throws IllegalStateException if the readers were built without
+    ///         [ParquetFileReader.ColumnReadersBuilder#rowIndexes()], or no batch is available
+    public long[] getRowIndexes() {
+        requireBatch();
+        return cursor.rowIndexes();
+    }
+
+    /// The index of the file the current batch is in, in the order the files were supplied to
+    /// [ParquetFileReader#openAll(java.util.List)], as [ParquetFileReader#getFileMetaData(int)]
+    /// numbers them; `0` on a reader over one file. A batch never spans files.
+    ///
+    /// @throws IllegalStateException if no batch is available
+    public int getFileIndex() {
+        requireBatch();
+        return cursor.fileIndex();
+    }
+
+    /// The current batch.
+    ///
+    /// @throws IllegalStateException if no batch is available
+    private ColumnBatches requireBatch() {
         ColumnBatches batch = cursor.batch();
         if (batch == null) {
             throw new IllegalStateException(prefix() + "No batch available. Call nextBatch() first.");
         }
-        return batch.selectedCount();
+        return batch;
     }
 
     private String prefix() {

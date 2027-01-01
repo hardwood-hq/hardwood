@@ -64,7 +64,7 @@ public final class BatchExchange {
     /// The batches the exchange holds.
     private static final int READY_BATCHES = 2;
 
-    private final ArrayBlockingQueue<DecodedColumnBatch[]> ready = new ArrayBlockingQueue<>(READY_BATCHES);
+    private final ArrayBlockingQueue<DecodedBatch> ready = new ArrayBlockingQueue<>(READY_BATCHES);
     private final Read read;
     /// The read's jobs in flight, on whose signal the consumer waits.
     private final ReadTasks tasks;
@@ -98,7 +98,7 @@ public final class BatchExchange {
     /// Hands `batch` to the consumer, without waiting.
     ///
     /// @throws IllegalStateException if the exchange has no room ([#hasRoom])
-    public void publish(DecodedColumnBatch[] batch) {
+    public void publish(DecodedBatch batch) {
         if (!ready.offer(batch)) {
             throw new IllegalStateException("A batch is published to an exchange without room");
         }
@@ -214,14 +214,14 @@ public final class BatchExchange {
     /// count of signals is read first, so that no signal is lost between the look and the park. An
     /// interrupt ends the wait before the next item runs: an item may read a file, whose channel an
     /// interrupted thread would close.
-    public DecodedColumnBatch[] poll() throws InterruptedException, IOException {
+    public DecodedBatch poll() throws InterruptedException, IOException {
         while (true) {
             long seen = tasks.signals();
             State at = state;
             if (at == State.ABANDONED) {
                 throw raised(cause);
             }
-            DecodedColumnBatch[] batch = ready.poll();
+            DecodedBatch batch = ready.poll();
             if (batch != null) {
                 read.roomMade();
                 return batch;

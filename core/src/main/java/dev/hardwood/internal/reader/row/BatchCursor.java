@@ -11,6 +11,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 
@@ -24,8 +25,10 @@ import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
+import dev.hardwood.internal.reader.batch.DecodedBatch;
 import dev.hardwood.internal.reader.batch.NestedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
+import dev.hardwood.internal.reader.batch.RowIndexes;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -69,6 +72,7 @@ public final class BatchCursor implements Closeable {
     /// The name of the file the current batch, or else the last one, was read from; the read's
     /// first file before the first batch. What a caller's mistake names.
     private String fileName;
+    private int fileIndex;
     /// How the reader consumes and returns batches.
     private final Reader reader;
     /// The records after the filter still to drop, and still to return.
@@ -82,6 +86,11 @@ public final class BatchCursor implements Closeable {
     /// passes through the selection, so the counts cover those batches: all of the read's, but
     /// where a limit ends the cursor before the read's end.
     private final RecordFilterTally tally = new RecordFilterTally();
+    /// Whether the reader reports row indexes; those of the current batch's decoded rows, reused
+    /// across batches, and of a column read's records.
+    private final boolean reportsIndexes;
+    private long[] decodedIndexes = new long[0];
+    private long[] rowIndexes;
 
     /// The current batch, served by one instance.
     private final ColumnBatches batch;
@@ -103,8 +112,10 @@ public final class BatchCursor implements Closeable {
     /// @param drop the records after the filter the cursor drops before the first it returns
     /// @param limit the records after the filter the cursor returns at most, `Long.MAX_VALUE` for
     ///        no limit
+    /// @param reportsIndexes whether the reader reports the index of each row in its file
     BatchCursor(BatchExchange exchange, ColumnCursor[] cursors, int payloadCount, SelectionEngine engine,
-                Closeable read, String referenceFileName, Reader reader, long drop, long limit) {
+                Closeable read, String referenceFileName, Reader reader, long drop, long limit,
+                boolean reportsIndexes) {
         this.exchange = exchange;
         this.cursors = cursors;
         this.batch = new ColumnBatches(cursors);
@@ -115,6 +126,7 @@ public final class BatchCursor implements Closeable {
         this.reader = reader;
         this.dropLeft = drop;
         this.limitLeft = limit;
+        this.reportsIndexes = reportsIndexes;
     }
 
     /// The reader a cursor is opened for, which decides how it takes the cursor's batches. A
@@ -210,7 +222,7 @@ public final class BatchCursor implements Closeable {
             cursors[i] = ColumnCursor.of(holders.get(i), nestedLayers.get(i) != null);
         }
         return new BatchCursor(engine.exchange(), cursors, projection.payloadColumnCount(), selection, engine,
-                read.referenceFileName(), reader, drop, limit);
+                read.referenceFileName(), reader, drop, limit, read.rowIndexes());
     }
 
     /// The holders of the column batches of `column`. A flat batch carries a
@@ -264,6 +276,11 @@ public final class BatchCursor implements Closeable {
     /// names.
     public String fileName() {
         return fileName;
+    }
+
+    /// The index in the read of the file the current batch's records are in.
+    public int fileIndex() {
+        return fileIndex;
     }
 
     /// Advances to the next batch, which ends the current one: a reader drops what it holds of it
@@ -336,22 +353,71 @@ public final class BatchCursor implements Closeable {
                     cursor.recycle();
                 }
             }
-            int decodedCount = ColumnCursor.advance(exchange, cursors);
-            if (decodedCount < 0) {
+            DecodedBatch decoded = ColumnCursor.advance(exchange, cursors);
+            if (decoded == null) {
                 return false;
             }
+            int decodedCount = decoded.recordCount();
+            fileIndex = decoded.fileIndex();
             int selected = engine == null ? -1 : select(decodedCount);
             // After the selection counted the batch: a close not claimed by now reports it, and one
             // claimed earlier may have reported without it, so the batch is not returned. Checked
             // for a batch without a match too, or the next file's would report this one's again.
             requireOpen();
             recordCount = trim(decodedCount, selected);
+            if (reportsIndexes) {
+                takeIndexes(decoded.rowIndexes(), decodedCount, recordCount);
+            }
             if (reader != Reader.ROWS) {
                 recycleUnseen(recordCount);
             }
         }
         fileName = batch.fileName();
         return true;
+    }
+
+    /// Takes the indexes in their file of the batch's `decodedCount` decoded rows, none where it
+    /// returns no record. A row read reads them in place; a column read keeps those of the
+    /// `recordCount` records [#trim] left the batch, whose places it left in [#kept] where it
+    /// dropped any.
+    ///
+    /// @throws IllegalStateException if the plan gave the batch another number of rows
+    private void takeIndexes(RowIndexes indexes, int decodedCount, int recordCount) {
+        if (indexes.count() != decodedCount) {
+            throw new IllegalStateException(ExceptionContext.filePrefix(batch.fileName()) + "The batch holds "
+                    + decodedCount + " rows, the plan gives it " + indexes.count());
+        }
+        if (recordCount == 0) {
+            return;
+        }
+        if (decodedIndexes.length < decodedCount) {
+            decodedIndexes = new long[decodedCount];
+        }
+        indexes.write(decodedIndexes);
+        if (reader == Reader.ROWS) {
+            return;
+        }
+        if (recordCount == decodedCount) {
+            rowIndexes = Arrays.copyOf(decodedIndexes, recordCount);
+            return;
+        }
+        rowIndexes = new long[recordCount];
+        for (int i = 0; i < recordCount; i++) {
+            rowIndexes[i] = decodedIndexes[kept[i]];
+        }
+    }
+
+    /// The indexes of the current batch's records in their file. For a column read, one per
+    /// record the batch returns, in an array of the batch's own; for a row read, one per decoded
+    /// record, at its place in the column batches, in an array valid until the next [#advance()].
+    ///
+    /// @throws IllegalStateException if the read was built without row indexes
+    public long[] rowIndexes() {
+        if (!reportsIndexes) {
+            throw new IllegalStateException(ExceptionContext.filePrefix(fileName)
+                    + "The reader was built without row indexes; request them with rowIndexes() on its builder");
+        }
+        return reader == Reader.ROWS ? decodedIndexes : rowIndexes;
     }
 
     /// Hands back the flat column batches of a column read's batch that no reader sees: those

@@ -46,6 +46,7 @@ The parts pass items between them, each holding the state of one thing the read 
 | `ChunkDictionary` | a column chunk's dictionary: its values, the output of its dictionary page's decode |
 | `Batch` | one batch of the batch plan, across every decoded column and holding no values: each column's cell for it, and the ranges it holds until it is published |
 | `FlatCell`, `NestedCell` | a column's batch under construction: one column's work for one `Batch`, the segments of the pages placed into it, and the column's batch it fills (a `DecodedColumnBatch`: a `FlatColumnBatch` or a `NestedColumnBatch`), which outlives the cell once published |
+| `DecodedBatch` | a `Batch` every column has completed, as the consumer takes it: the `DecodedColumnBatch` of each column and, in a read that reports them, the indexes of its rows in their file |
 | `Charge` | the bytes something the read holds was charged and its readers; the scheduler takes it back once the last reader is done |
 | `ReadFailure` | the read's failure: the first row the failed work served, the column it was met in, and whether it has settled; every part that can fail reports to it |
 | `BatchExchange` | the bounded hand-off of the read's published batches to the consumer, and how the read ended |
@@ -71,9 +72,10 @@ Two cuts divide the read's rows, and their boundaries do not line up. The file c
 | read | read rows: the rows the batch plan takes, dense from `0`; matched rows and returned rows filter them | the row cap; the drop and limit that a filtered `skip` and `head` set | read row → batch and batch record | `BatchPlan`, each unit's `RowGroupParts`; `BatchCursor` for matched and returned rows |
 | batch | batch records; real items, a layer's present items | the `matches` bitmap, and the selection a filter makes of it, which `BitmapWords` walks for every reader | record → its items at each layer (the real view's offsets) | `FlatColumnBatch` / `NestedColumnBatch`, `NestedLevelComputer.RealView` |
 
-The two cuts meet in two places, each converted in one place:
+The numberings below are converted in one place each:
 
 - **Per unit: unit row → sequence number → read row.** A row's sequence number is its unit's base, the rows of every row group listed before it, plus the rows its unit keeps before it. It is monotone, has gaps where a filter drops rows, and is known from the unit's listing on, while a read row exists only once the unit's parts are planned. The scheduler, the fetches and `ReadFailure` order work by sequence number alone. `Unit.Batched.sequence` converts a unit row, and `RowGroupParts.sequence` and `readRow` convert a kept row; nothing else converts one numbering into the other.
+- **Per batch: read row → file row**, only for a read that reports row indexes. A file row counts every row of its file from the first, those of row groups and pages the read skips included: `RowIndexes` ([COLUMN_READER.md](COLUMN_READER.md#row-indexes)).
 - **Per column: kept page records → batch records**, as segments: `ColumnPlacer`, which also gives a column's progress as a sequence number (`nextSequence`).
 
 For example, a read over two row groups of 100 rows each, with a page filter keeping rows 0–49 of the first and every row of the second, pages of 25 rows and batches of 32. The 11th row of the second row group has these numbers:
@@ -85,8 +87,9 @@ For example, a read over two row groups of 100 rows each, with a page filter kee
 | sequence number | 110 | its row group's base, 100, plus the 10 rows its row group keeps before it |
 | read row | 60 | the 50 rows the read takes from the first row group, plus 10 |
 | batch record | 28 | read row 60 lies in batch 1, read rows 32–63 |
+| file row | 110 | from its file's first row |
 
-The sequence number and the read row number the same row, and diverge as soon as a filter drops one. A column without repetition holds one value per row, so its page records, page positions and batch records are its values, and a mask over it indexes its values.
+The sequence number and the read row number the same row, and diverge as soon as a filter drops one. The sequence number and the file row part where the read leaves out a row group of the file at its listing, and in every file after the first. A column without repetition holds one value per row, so its page records, page positions and batch records are its values, and a mask over it indexes its values.
 
 ## Scheduling
 
@@ -225,7 +228,7 @@ Tests: `BatchPlanTest`, `ColumnPlacerTest`, `RecordFilterEventTest`, `FileNameIn
 
 ### BatchExchange
 
-A read has one exchange, which hands its batches to the consumer whole: a batch is an array with the column batch of every decoded column, in decoded order, `null` for a filter-only column of a batch statistics proved. The stream's end and its failure belong to the read, not to a column. Each column has its holders beside it (`BatchHolders`): where its cells take the batch they fill, and for a flat column the free queue the consumer returns it to (`recycle`). Row reads and column reads differ only in what the consumer hands back:
+A read has one exchange, which hands its batches to the consumer whole: a `DecodedBatch` holds the column batch of every decoded column, in decoded order, `null` for a filter-only column of a batch statistics proved, and the indexes of its rows in their file where the read reports them. The stream's end and its failure belong to the read, not to a column. Each column has its holders beside it (`BatchHolders`): where its cells take the batch they fill, and for a flat column the free queue the consumer returns it to (`recycle`). Row reads and column reads differ only in what the consumer hands back:
 
 | Reader | Hands back | Arrays of a batch it takes |
 |---|---|---|

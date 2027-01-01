@@ -10,7 +10,9 @@ package dev.hardwood.internal.reader.engine;
 import java.util.ArrayList;
 import java.util.List;
 
+import dev.hardwood.internal.reader.batch.DecodedBatch;
 import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
+import dev.hardwood.internal.reader.batch.RowIndexes;
 import dev.hardwood.internal.reader.pipeline.BatchCell;
 
 /// One batch of a read's batch plan, which may span row groups: per column, the cell its
@@ -19,6 +21,8 @@ import dev.hardwood.internal.reader.pipeline.BatchCell;
 /// `NestedColumnBatch`), which the batch hands to the consumer once every column has completed it. Written under the read's lock.
 final class Batch {
 
+    /// the index in the read of the file its rows are in
+    private final int fileIndex;
     /// the sequence number of its first row, and the sequence number past its last row of the row
     /// groups batched so far
     private final long sequence;
@@ -31,8 +35,11 @@ final class Batch {
     private int incomplete;
     /// the ranges its pages were decoded from, held until it is published
     private final List<RangeFetch> held = new ArrayList<>(0);
+    /// the indexes of its rows in their file; `null` in a read that reports none
+    private RowIndexes rowIndexes;
 
-    Batch(long sequence, long readRow, int columns) {
+    Batch(int fileIndex, long sequence, long readRow, int columns) {
+        this.fileIndex = fileIndex;
         this.sequence = sequence;
         this.readRow = readRow;
         this.endSequence = sequence;
@@ -54,6 +61,14 @@ final class Batch {
     /// A row group the plan continues it in extends it to `endSequence`.
     void extendTo(long endSequence) {
         this.endSequence = endSequence;
+    }
+
+    /// It takes `count` rows of `unit`, from the one `from` rows are taken before.
+    void takeRows(RowIndexes.UnitRows unit, long from, int count) {
+        if (rowIndexes == null) {
+            rowIndexes = new RowIndexes();
+        }
+        rowIndexes.add(unit, from, count);
     }
 
     /// The read's row it starts at.
@@ -94,9 +109,9 @@ final class Batch {
         held.addAll(ranges);
     }
 
-    /// The column batch of each column, `null` for one not read in it, letting go of the cells that
-    /// filled them; once every column has completed it.
-    DecodedColumnBatch[] take() {
+    /// The batch as the consumer takes it, letting go of the cells that filled its column batches; once
+    /// every column has completed it.
+    DecodedBatch take() {
         DecodedColumnBatch[] batches = new DecodedColumnBatch[cells.length];
         for (int c = 0; c < cells.length; c++) {
             BatchCell<?> cell = cells[c];
@@ -105,7 +120,7 @@ final class Batch {
                 cell.release();
             }
         }
-        return batches;
+        return new DecodedBatch(batches, fileIndex, rowIndexes);
     }
 
     /// The ranges it holds.

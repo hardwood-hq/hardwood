@@ -133,7 +133,8 @@ public final class ReadEngine implements Closeable {
         planner = new RowGroupPlanner(scheduler, fetcher, publisher, readFailure, tracker, scanner, columns,
                 new BatchPlan(batchSize, BatchPlan.endsBatchesAtRowGroupBoundaries(forms),
                         filter != null, BatchPlan.raiseCap(limit, read.leadingRows())), filterOnly,
-                read.pruning(), limit > 0 ? limit : Long.MAX_VALUE, filter != null, read.landing());
+                read.pruning(), limit > 0 ? limit : Long.MAX_VALUE, filter != null, read.landing(),
+                read.rowIndexes());
         footers = new FooterReader(read.files(), scheduler, planner, readFailure, read.compatibility(), filter,
                 read.pruning(), limit > 0, driver::submitOrAbandon);
         try {

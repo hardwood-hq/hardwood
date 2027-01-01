@@ -27,6 +27,8 @@ import dev.hardwood.schema.FileSchema;
 /// @param index its position among the read's units
 /// @param rowGroup its index in its file, which pruning makes differ from its position
 /// @param base the sequence number of its first row: the rows of the units before it
+/// @param firstRow the index of its first row in its file, for a read that reports row
+///        indexes; 0 for any other
 /// @param alwaysMatches whether statistics proved every row of it matches the filter
 /// @param leafDecisions what statistics decided for each leaf of the filter, for its Bloom filters
 ///        and dictionaries to sharpen once the read reaches it; `null` without metadata filtering
@@ -37,7 +39,8 @@ import dev.hardwood.schema.FileSchema;
 ///        skip's mask leaves to the last its row limit reaches, leading skipped rows the plan
 ///        cannot mask included; [RowRanges#ALL] where that is every row
 public record UnitListing(InputFile file, int fileIndex, FileSchema fileSchema, FileColumnOrdinals columnOrdinals,
-                   RowGroup metaData, int rowGroup, int index, long base, boolean alwaysMatches,
+                   RowGroup metaData, int rowGroup, int index, long base, long firstRow,
+                   boolean alwaysMatches,
                    RowGroupFilterEvaluator.LeafDecisions leafDecisions, BitSet bloomFilterColumns,
                    ColumnChunk[] chunks, RowRanges rows) {
 

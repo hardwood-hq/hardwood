@@ -70,6 +70,12 @@ public final class RowMistakes {
                 + "No current row; call next() before reading field '" + path + "'");
     }
 
+    /// `accessor`, which reads no field, called with no current row; as [#noCurrentRow(String, String)].
+    static IllegalStateException noCurrentRowFor(String fileName, String accessor) {
+        return new IllegalStateException(ExceptionContext.filePrefix(fileName)
+                + "No current row; call next() before " + accessor);
+    }
+
     /// A primitive accessor on the null value of the field at `path`.
     static NullPointerException nullField(String fileName, String path) {
         return new NullPointerException(ExceptionContext.filePrefix(fileName) + "Field '" + path + "' is null");

@@ -34,8 +34,8 @@ class BatchExchangeTest {
     @Test
     void deliversEveryQueuedBatchBeforeTheEnd() throws Exception {
         BatchExchange exchange = new StubRead().exchange();
-        DecodedColumnBatch[] first = batch();
-        DecodedColumnBatch[] second = batch();
+        DecodedBatch first = batch();
+        DecodedBatch second = batch();
 
         exchange.publish(first);
         exchange.publish(second);
@@ -176,7 +176,7 @@ class BatchExchangeTest {
         BatchExchange exchange = read.exchange();
         List<String> events = new ArrayList<>();
         read.onRoom(() -> events.add("room"));
-        DecodedColumnBatch[] first = batch();
+        DecodedBatch first = batch();
 
         exchange.publish(first);
         assertThat(exchange.hasRoom()).isTrue();
@@ -339,7 +339,7 @@ class BatchExchangeTest {
         StubRead read = new StubRead();
         BatchExchange exchange = read.exchange();
         int[] checks = { 0 };
-        DecodedColumnBatch[] published = batch();
+        DecodedBatch published = batch();
         read.check(waiting -> {
             if (++checks[0] == 2) {
                 exchange.publish(published);
@@ -384,7 +384,7 @@ class BatchExchangeTest {
     }
 
     /// A batch of one column.
-    private static DecodedColumnBatch[] batch() {
-        return new DecodedColumnBatch[]{ new FlatColumnBatch() };
+    private static DecodedBatch batch() {
+        return new DecodedBatch(new DecodedColumnBatch[]{ new FlatColumnBatch() }, 0, null);
     }
 }

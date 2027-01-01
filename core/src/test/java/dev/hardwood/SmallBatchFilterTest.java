@@ -23,7 +23,8 @@ import dev.hardwood.batch.SevenRowBatches;
         ColumnReaderExactFilterTest.class,
         MultiFileRowReaderTest.class,
         LaterFileFailureTest.class,
-        InlineNullPageDropTest.class
+        InlineNullPageDropTest.class,
+        RowIndexesReadTest.class
 })
 class SmallBatchFilterTest extends SevenRowBatches {
 }

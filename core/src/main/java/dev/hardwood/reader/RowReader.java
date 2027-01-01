@@ -10,6 +10,7 @@ package dev.hardwood.reader;
 import java.io.Closeable;
 import java.io.IOException;
 
+import dev.hardwood.Experimental;
 import dev.hardwood.row.StructAccessor;
 
 /// Provides row-oriented iteration over a Parquet file.
@@ -85,6 +86,26 @@ public interface RowReader extends StructAccessor, Closeable {
     ///         them. In a multi-file read this covers a later file that is not Parquet at
     ///         all, or whose schema cannot be reconciled with the first file's
     void next() throws IOException;
+
+    /// The index in its file of the current row: the rows of the file before it, counted from
+    /// zero in file order, whether or not the read returns them. A filter, a projection, `skip`,
+    /// `head`, `tail` and a row-group selection leave a row's index as it is.
+    ///
+    /// The count starts from zero in each file, so over several files a row is identified by its
+    /// index and [#getFileIndex()].
+    ///
+    /// @throws IllegalStateException if the reader was built without
+    ///         [ParquetFileReader.RowReaderBuilder#rowIndexes()], or has no current row
+    @Experimental
+    long getRowIndex();
+
+    /// The index of the file the current row is in, in the order the files were supplied to
+    /// [ParquetFileReader#openAll(java.util.List)], as [ParquetFileReader#getFileMetaData(int)]
+    /// numbers them; `0` on a reader over one file.
+    ///
+    /// @throws IllegalStateException if the reader has no current row
+    @Experimental
+    int getFileIndex();
 
     /// Releases the resources held by this reader. Idempotent: calling it more
     /// than once has no further effect, and a call on another thread while a close runs, such

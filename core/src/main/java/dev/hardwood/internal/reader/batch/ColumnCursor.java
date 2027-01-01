@@ -68,12 +68,12 @@ public final class ColumnCursor {
     /// batch publishes none of, a filter-only one of a batch statistics proved, holds none; the
     /// first column always publishes one. Every column batch must hold as many records as the first.
     ///
-    /// @return the records of the batch, `-1` once the read has ended
+    /// @return the batch, `null` once the read has ended
     /// @throws IOException if the read failed, or [InterruptedIOException] if the thread
     ///         was interrupted while it waited for a batch
     /// @throws IllegalStateException if the read is closed, or the column batches differ in records
-    public static int advance(BatchExchange exchange, ColumnCursor[] cursors) throws IOException {
-        DecodedColumnBatch[] next;
+    public static DecodedBatch advance(BatchExchange exchange, ColumnCursor[] cursors) throws IOException {
+        DecodedBatch next;
         try {
             next = exchange.poll();
         }
@@ -85,20 +85,21 @@ public final class ColumnCursor {
         }
         for (int i = 0; i < cursors.length; i++) {
             cursors[i].compacted = false;
-            cursors[i].batch = next == null ? null : next[i];
+            cursors[i].batch = next == null ? null : next.columns()[i];
         }
         if (next == null) {
-            return -1;
+            return null;
         }
-        int records = next[0].recordCount;
-        for (int i = 1; i < next.length; i++) {
-            if (next[i] != null && next[i].recordCount != records) {
+        int records = next.recordCount();
+        for (int i = 1; i < cursors.length; i++) {
+            DecodedColumnBatch column = next.columns()[i];
+            if (column != null && column.recordCount != records) {
                 throw new IllegalStateException(cursors[0].prefix() + "Column '" + cursors[i].name()
-                        + "' has a column batch of " + next[i].recordCount + " records where column '"
+                        + "' has a column batch of " + column.recordCount + " records where column '"
                         + cursors[0].name() + "' has one of " + records);
             }
         }
-        return records;
+        return next;
     }
 
     /// The file of the current column batch, as a message prefix; empty when none is current.

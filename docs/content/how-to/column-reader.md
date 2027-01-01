@@ -441,7 +441,7 @@ By default, the reader allocates new arrays for each batch, and an array you hol
 For that case, `reuseArrays()` on either column builder allows the reader to reuse the arrays of earlier batches. This trades safety for fewer allocations: your code has to make sure that nothing uses a batch's arrays after the next advance.
 
 !!! warning "A mistake here silently produces wrong results"
-    With `reuseArrays()`, everything a batch returned is invalid once you call `nextBatch()` or `close()`: value arrays, `Validity`, dictionary ids, and `BinaryValues` with its buffers. The `BinaryDictionary` is the exception: you can still read it after advancing, for instance to turn tallies per entry into names once the dictionary changes, as [above](#dictionary-encoded-columns).
+    With `reuseArrays()`, everything a batch returned is invalid once you call `nextBatch()` or `close()`: value arrays, `Validity`, dictionary ids, and `BinaryValues` with its buffers. The `BinaryDictionary` and the [row indexes](query-controls.md#getting-each-rows-index) are the exceptions. You can still read the dictionary after advancing, for instance to turn tallies per entry into names once the dictionary changes, as [above](#dictionary-encoded-columns).
 
     The reader can overwrite these arrays from other threads while you process later batches. An array you kept can then hold values of a later batch, or a mix of two batches. **There is usually no exception**, and whether an array is overwritten depends on the file and on timing, so a test can pass with code that breaks this rule.
 

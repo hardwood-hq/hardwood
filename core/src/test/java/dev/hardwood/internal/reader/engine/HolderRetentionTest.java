@@ -24,6 +24,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.batch.BatchHolders;
+import dev.hardwood.internal.reader.batch.DecodedBatch;
 import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.plan.ReadEngines;
@@ -93,11 +94,11 @@ class HolderRetentionTest {
             engine.awaitQuiescent();
             int taken = 0;
             int withoutT = 0;
-            DecodedColumnBatch[] batch;
+            DecodedBatch batch;
             while ((batch = engine.exchange().poll()) != null) {
-                recycle(batch, holders);
+                recycle(batch.columns(), holders);
                 taken++;
-                withoutT += batch[1] == null ? 1 : 0;
+                withoutT += batch.columns()[1] == null ? 1 : 0;
                 engine.awaitQuiescent();
             }
             assertThat(taken).isEqualTo(batches);
@@ -115,10 +116,10 @@ class HolderRetentionTest {
              ReadEngine engine = ReadEngines.prepared(List.of(file()), context, ColumnProjection.columns("v", "t"), null, 0)
                      .start(flat(), false, BATCH_SIZE, BATCH_SIZE, holders, null)) {
             int taken = 0;
-            DecodedColumnBatch[] batch;
+            DecodedBatch batch;
             while ((batch = engine.exchange().poll()) != null) {
-                seen.add(batch[0]);
-                recycle(batch, holders);
+                seen.add(batch.columns()[0]);
+                recycle(batch.columns(), holders);
                 taken++;
                 engine.awaitQuiescent();
                 assertThat(holders.getFirst().free()).isLessThanOrEqualTo(ROW_GROUPS * 4 - taken);
