@@ -127,7 +127,7 @@ Every prose page of a release older than the latest one, hidden or not, opens wi
 
 The site repository's `publish.yml` checks out the site repository, checks out Hardwood at `SOURCE_REF` into `source/` with full history, and then:
 
-1. Builds the aggregated JavaDoc for the four published library modules (`hardwood-core`, `hardwood-avro`, `hardwood-s3`, `hardwood-aws-auth`) and strips non-deterministic metadata from its SVG diagrams with `tools/strip-svg-metadata.sh`.
+1. Builds the aggregated JavaDoc for the published library modules (`hardwood-core`, `hardwood-avro`, `hardwood-s3`, `hardwood-aws-auth`, `hardwood-iceberg-java`, `hardwood-flink`), which the workflow names itself, so a new module is added there, and strips non-deterministic metadata from its SVG diagrams with `tools/strip-svg-metadata.sh`.
 2. Generates the API change report (next section).
 3. Rewrites `/api/latest/` and `/api-changes/latest/` in the config and pages to the version being published, so each versioned site links its own JavaDoc and report.
 4. Deploys the prose docs with mike under the version label; for a release with `update_latest`, it also moves the `latest` alias and sets it as the site default. `dev` never claims `latest`.
@@ -150,7 +150,7 @@ The resulting URL space:
 
 ## API change reports
 
-Each report compares the public API of two builds of the four published library modules with japicmp. `tools/api-report.sh <old> [<new>]` runs the comparison; `tools/publish-api-report.sh <version> <outputDir>` resolves the two sides for a site version and stages the result.
+Each report compares the public API of two builds of the published library modules with japicmp. `tools/api-report.sh <old> [<new>]` runs the comparison; `tools/publish-api-report.sh <version> <outputDir>` resolves the two sides for a site version and stages the result.
 
 | Version | New side | Old side |
 |---|---|---|
@@ -165,6 +165,8 @@ The order comes from `sort -V`, which is lexical and matches Maven's version ord
 For a release both sides are published artifacts, so the report is correct from any checkout and the publish workflow never builds old code. `api-report.sh` installs the local modules first in either case, because japicmp's shared classpath resolves the current project's own artifact; the installed snapshot backs the classpath only and does not enter the diff.
 
 The japicmp configuration in the parent `pom.xml` reports only modified elements and excludes `dev.hardwood.internal` and `dev.hardwood.*.internal`, matching the public/internal split. `api-report.sh` writes per-module reports, a concatenated text diff and a unified HTML page that splices every module's report inline under a table of contents. Only the unified HTML is published, as `index.html`; it is self-contained and nothing on the site links the other files.
+
+A module that only one side has cannot be compared: the report lists it as new or removed, and leaves out a module neither side has. Maven Central decides what a release has, and a request it answers with neither yes nor no fails the run rather than pass for a missing module.
 
 The caption names both sides: `HEAD (<short-sha>) vs <old>` for `dev`, `<new> vs <old>` for a release. In the HTML each side links to its GitHub commit (the release tag's commit, or for `dev` the source commit, resolved from `SOURCE_REF` before `GITHUB_SHA` and `HEAD` per the stamping rule above); a side whose commit cannot be resolved is plain text.
 
@@ -184,5 +186,5 @@ No PR-build step builds the site. `docs/mkdocs.yml` sets `strict: true` and rais
 
 - The site runs on MkDocs 1.x; its future under MkDocs 2.0 and the alternatives are tracked in #181.
 - Normative claims in `docs/content/` are not all pinned by tests that enforce them (#573).
-- The published reports cover the four library modules. The `parquet-java-compat` module's own japicmp report, a shim-completeness check outside this pipeline, fails to run (#932).
+- The published reports cover the library modules. The `parquet-java-compat` module's own japicmp report, a shim-completeness check outside this pipeline, fails to run (#932).
 - The `dive` screenshot gallery can drift from the TUI without failing any build (#892).
