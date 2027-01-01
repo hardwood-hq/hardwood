@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import dev.hardwood.OutputFile;
+import dev.hardwood.flink.StreamOnlyFileSystem.Limits;
 import dev.hardwood.flink.internal.Filter;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
@@ -292,6 +293,46 @@ class HardwoodParquetInputFormatTest {
                         .containsExactlyEntriesOf(remaining);
             }
         }
+    }
+
+    /// Flink waits for a free stream where the open streams of a file system are limited, which the
+    /// splits read at the same time share: a split holding a stream it does not read from would keep
+    /// the others, and its own further ranges, waiting.
+    @Test
+    void readsSplitsInTurnsUnderALimitOfOneOpenStream() throws Exception {
+        String fixture = "bloom_filter_multi_rg_test.parquet";
+        RowType rowType = rowType(DataTypes.FIELD("id", DataTypes.BIGINT()));
+        FileSourceSplit local = Rows.splits(new File(RESOURCES, fixture), 1).get(0);
+        FileSourceSplit split = new FileSourceSplit(local.splitId(), StreamOnlyFileSystem.of(local.path(), new Limits(0, 0, 1, 10_000, 0)),
+                local.offset(), local.length(), local.fileModificationTime(), local.fileSize());
+        int expected = read(rowType, fixture).size();
+        try (BulkFormat.Reader<RowData> first = format(rowType).createReader(new Configuration(), split);
+                BulkFormat.Reader<RowData> second = format(rowType).createReader(new Configuration(), split)) {
+            int firstRows = 0;
+            int secondRows = 0;
+            for (int read = -1; read != 0;) {
+                int ofFirst = rowsOfNextBatch(first);
+                int ofSecond = rowsOfNextBatch(second);
+                firstRows += ofFirst;
+                secondRows += ofSecond;
+                read = ofFirst + ofSecond;
+            }
+            assertThat(firstRows).isEqualTo(expected);
+            assertThat(secondRows).isEqualTo(expected);
+        }
+    }
+
+    private static int rowsOfNextBatch(BulkFormat.Reader<RowData> reader) throws IOException {
+        BulkFormat.RecordIterator<RowData> batch = reader.readBatch();
+        if (batch == null) {
+            return 0;
+        }
+        int rows = 0;
+        while (batch.next() != null) {
+            rows++;
+        }
+        batch.releaseBatch();
+        return rows;
     }
 
     /// The position after each row `reader` returns, by the row's first field.

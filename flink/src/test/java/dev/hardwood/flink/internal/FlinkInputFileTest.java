@@ -18,12 +18,17 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import org.apache.flink.core.fs.FileSystem;
+import org.apache.flink.core.fs.FileSystemSafetyNet;
+import org.apache.flink.core.fs.LimitedConnectionsFileSystem;
 import org.apache.flink.core.fs.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import dev.hardwood.flink.StreamOnlyFileSystem;
+import dev.hardwood.flink.StreamOnlyFileSystem.Limits;
 import dev.hardwood.flink.StreamOnlyFileSystem.Streams;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +48,63 @@ class FlinkInputFileTest {
     @EnumSource(Streams.class)
     void readsRangesConcurrentlyThroughEachKindOfStream(Streams streams) throws Exception {
         readsRangesConcurrently(StreamOnlyFileSystem.of(path(), streams));
+    }
+
+    /// The ranges of one file must not compete for the streams: with `fs.<scheme>.limit.timeout`
+    /// set, one waiting for the others would fail.
+    @ParameterizedTest
+    @CsvSource({ "0, 1", "0, 2", "1, 0", "2, 0", "1, 2" })
+    void readsRangesConcurrentlyUnderALimitOfOpenStreams(int total, int input) throws Exception {
+        readsRangesConcurrently(StreamOnlyFileSystem.of(path(), new Limits(total, 0, input, 1, 0)));
+    }
+
+    @Test
+    void holdsNoStreamBetweenRangesUnderALimitOfOpenStreams() throws Exception {
+        assertThat(openStreamsAfterARange(StreamOnlyFileSystem.of(path(), new Limits(0, 0, 3, 10_000, 0)))).isZero();
+    }
+
+    /// As on a thread of a Flink task, where the safety net wraps the file system and its streams.
+    @Test
+    void holdsNoStreamBetweenRangesUnderALimitBeneathTheSafetyNet() throws Exception {
+        FileSystemSafetyNet.initializeSafetyNetForThread();
+        try {
+            assertThat(openStreamsAfterARange(StreamOnlyFileSystem.of(path(), new Limits(0, 0, 4, 10_000, 0)))).isZero();
+        }
+        finally {
+            FileSystemSafetyNet.closeSafetyNetAndGuardedResourcesForThread();
+        }
+    }
+
+    @Test
+    void keepsAStreamForLaterRangesUnderALimitOfOutputStreamsOnly() throws Exception {
+        assertThat(openStreamsAfterARange(StreamOnlyFileSystem.of(path(), new Limits(0, 1, 0, 10_000, 0)))).isEqualTo(1);
+    }
+
+    /// Flink closes idle streams then, which a later range would fail on.
+    @Test
+    void holdsNoStreamBetweenRangesWhereFlinkClosesIdleStreams() throws Exception {
+        assertThat(openStreamsAfterARange(StreamOnlyFileSystem.of(path(), new Limits(0, 1, 0, 10_000, 10_000)))).isZero();
+    }
+
+    /// A range too long for an array fails to allocate on any heap.
+    @Test
+    void closesTheStreamOfARangeThatFailsToAllocate() throws Exception {
+        Path path = StreamOnlyFileSystem.of(path(), new Limits(0, 0, 5, 10_000, 0));
+        try (FlinkInputFile file = open(path, Integer.MAX_VALUE)) {
+            assertThatThrownBy(() -> file.readRange(0, Integer.MAX_VALUE)).isInstanceOf(OutOfMemoryError.class);
+        }
+        assertThat(openStreams(path)).isZero();
+    }
+
+    private static int openStreamsAfterARange(Path path) throws Exception {
+        try (FlinkInputFile file = open(path, FIXTURE.length())) {
+            file.readRange(0, 4);
+            return openStreams(path);
+        }
+    }
+
+    private static int openStreams(Path path) throws Exception {
+        return ((LimitedConnectionsFileSystem) FileSystem.getUnguardedFileSystem(path.toUri())).getNumberOfOpenInputStreams();
     }
 
     private static void readsRangesConcurrently(Path path) throws Exception {
