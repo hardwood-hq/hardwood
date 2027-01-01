@@ -8,7 +8,6 @@
 package dev.hardwood.internal.reader.batch;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 import dev.hardwood.internal.reader.select.RowRanges;
@@ -23,18 +22,12 @@ public final class RowIndexes {
 
         private final long firstRow;
         private final RowRanges rows;
-        /// per interval of `rows`, the rows taken before it
-        private final long[] before;
 
         /// @param firstRow the index in the file of the row group's first row
         /// @param rows the rows of the row group the read decodes
         public UnitRows(long firstRow, RowRanges rows) {
             this.firstRow = firstRow;
             this.rows = rows;
-            this.before = new long[rows.intervalCount()];
-            for (int i = 1; i < before.length; i++) {
-                before[i] = before[i - 1] + rows.intervalEnd(i - 1) - rows.intervalStart(i - 1);
-            }
         }
 
         /// Writes the indexes of `count` rows, from the one `from` rows are taken before, to
@@ -44,11 +37,8 @@ public final class RowIndexes {
                 fill(firstRow + from, count, indexes, at);
                 return;
             }
-            int interval = Arrays.binarySearch(before, from);
-            if (interval < 0) {
-                interval = -interval - 2;
-            }
-            long row = rows.intervalStart(interval) + from - before[interval];
+            int interval = rows.intervalOf(from);
+            long row = rows.intervalStart(interval) + from - rows.rowsBefore(interval);
             int written = 0;
             while (true) {
                 int run = (int) Math.min(rows.intervalEnd(interval) - row, count - written);

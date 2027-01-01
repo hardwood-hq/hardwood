@@ -8,6 +8,7 @@
 package dev.hardwood.internal.reader.select;
 
 import java.util.List;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
 
@@ -522,5 +523,49 @@ class RowRangesTest {
         assertThatThrownBy(() -> ranges.maskForPage(0, 10, -1))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Interval -1 of 2 cannot start the mask of a page from row 0");
+    }
+
+    /// Counted over every row of a row group, among them those of several intervals.
+    @Test
+    void rowCountFollowsEveryInterval() {
+        RowRanges ranges = RowRanges.range(2, 5).union(RowRanges.range(6, 7)).union(RowRanges.range(10, 20));
+        long expected = 0;
+        for (int row = 0; row < 25; row++) {
+            assertEquals(expected, ranges.rowCount(row), "rows before " + row);
+            if (row >= 2 && row < 5 || row == 6 || row >= 10 && row < 20) {
+                expected++;
+            }
+        }
+    }
+
+    @Test
+    void withoutLeavesTheRowsBetweenTheExcludedOnes() {
+        RowRanges ranges = without(1_000, 50, 1_000, 1_003, 1_004, 1_020, 1_049);
+        assertEquals(3, ranges.intervalCount());
+        assertEquals(1, ranges.intervalStart(0));
+        assertEquals(3, ranges.intervalEnd(0));
+        assertEquals(5, ranges.intervalStart(1));
+        assertEquals(20, ranges.intervalEnd(1));
+        assertEquals(21, ranges.intervalStart(2));
+        assertEquals(49, ranges.intervalEnd(2));
+    }
+
+    @Test
+    void withoutEveryRowIsEmptyAndWithoutNoneIsAll() {
+        assertTrue(without(7, 2, 7, 8).isEmpty());
+        assertTrue(without(7, 2).isAll());
+    }
+
+    @Test
+    void withoutRejectsIndexesOutOfOrderOrRange() {
+        for (long[] indexes : new long[][] { { 7, 7 }, { 8, 7 }, { 6 }, { 10 } }) {
+            assertThatThrownBy(() -> without(7, 3, indexes)).isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("The set of excluded rows passed index " + indexes[indexes.length - 1]
+                            + " out of order or outside [7, 10)");
+        }
+    }
+
+    private static RowRanges without(long firstRow, long rowCount, long... indexes) {
+        return RowRanges.without((from, to, action) -> LongStream.of(indexes).forEach(action), firstRow, rowCount);
     }
 }

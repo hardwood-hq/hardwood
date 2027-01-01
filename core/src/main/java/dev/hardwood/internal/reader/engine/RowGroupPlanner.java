@@ -27,6 +27,7 @@ import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.plan.DictionaryPlan;
 import dev.hardwood.internal.reader.plan.IndexWindow;
 import dev.hardwood.internal.reader.plan.RowGroupPruning;
+import dev.hardwood.internal.reader.plan.RowOptions;
 import dev.hardwood.internal.reader.plan.UnitListing;
 import dev.hardwood.internal.reader.plan.UnitPlan;
 import dev.hardwood.internal.reader.select.RowRanges;
@@ -122,18 +123,18 @@ final class RowGroupPlanner {
     private final boolean filteredRead;
     /// where the read's skip lands: the units before it are not listed
     private final PreparedRead.SkipLanding landing;
-    /// whether the read reports the index of each row in its file
-    private final boolean rowIndexes;
+    /// what the read does with the indexes of the rows in their file
+    private final RowOptions rowOptions;
 
     RowGroupPlanner(JobScheduler scheduler, RangeFetcher fetcher, BatchPublisher publisher, ReadFailure readFailure,
                     PageTracker tracker, HeaderScanner scanner, ColumnContext columns, BatchPlan batchPlan, boolean[] filterOnly, RowGroupPruning pruning,
-                    long budget, boolean filteredRead, PreparedRead.SkipLanding landing, boolean rowIndexes) {
+                    long budget, boolean filteredRead, PreparedRead.SkipLanding landing, RowOptions rowOptions) {
         this.budget = budget;
         this.keptEstimate = new KeptRowsEstimate(batchPlan.capacity());
         this.filteredRead = filteredRead;
         this.landing = landing;
-        this.rowIndexes = rowIndexes;
-        this.pages = new PagePlanner(columns, filterOnly);
+        this.rowOptions = rowOptions;
+        this.pages = new PagePlanner(columns, filterOnly, rowOptions.excluded());
         this.pruning = pruning;
         this.scheduler = scheduler;
         this.publisher = publisher;
@@ -162,7 +163,7 @@ final class RowGroupPlanner {
         List<IndexWindow.Member> members = new ArrayList<>();
         long budget = this.budget;
         long sequence = endSequence;
-        FirstRows firstRows = rowIndexes ? new FirstRows(file.name(), rowGroups) : null;
+        FirstRows firstRows = rowOptions.needsIndexes() ? new FirstRows(file.name(), rowGroups) : null;
         for (RowGroupPruning.FilteredRowGroup kept : filtered.rowGroups()) {
             RowGroup rg = kept.rowGroup();
             if (budget <= 0) {
@@ -416,8 +417,11 @@ final class RowGroupPlanner {
     /// at its first row, with the row group as the failure's context where it has none of its own.
     private void fail(UnitListing u, Throwable t) {
         set(new Unit.Failed(u));
-        readFailure.failAt(u.base(), t instanceof Exception e
-                ? columns.withContext(e, u.file().name(), u.rowGroup()) : t);
+        readFailure.failAt(u.base(), switch (t) {
+            case PagePlanner.ExcludedRowsException e -> e.withContext(u);
+            case Exception e -> columns.withContext(e, u.file().name(), u.rowGroup());
+            default -> t;
+        });
     }
 
     /// Whether the read's row limit leaves rows to list.
@@ -581,7 +585,7 @@ final class RowGroupPlanner {
                 skipped.set(c);
             }
         }
-        publisher.add(parts, skipped, rowIndexes
+        publisher.add(parts, skipped, rowOptions.reported()
                 ? new RowIndexes.UnitRows(u.firstRow(), planned.plan().rows()) : null);
         for (int c = 0; c < columns.count(); c++) {
             if (p.plan().dictionaries()[c] instanceof DictionaryPlan.Preloaded preloaded) {

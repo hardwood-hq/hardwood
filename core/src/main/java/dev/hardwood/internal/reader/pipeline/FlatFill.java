@@ -14,6 +14,7 @@ import java.util.Arrays;
 import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.encoding.simd.SimdOperations;
 import dev.hardwood.internal.encoding.simd.VectorSupport;
+import dev.hardwood.internal.reader.batch.BatchValueForm;
 import dev.hardwood.internal.reader.batch.BitmapWords;
 import dev.hardwood.internal.reader.decode.KeptRuns;
 import dev.hardwood.internal.reader.decode.NumericPageValues;
@@ -42,6 +43,10 @@ public final class FlatFill {
     private static final SimdOperations SIMD = VectorSupport.operations();
     private static final VarHandle WORDS = MethodHandles.arrayElementVarHandle(long[].class);
     private static final DecodeBuffers.Slot<PageDecoder.LevelScratch> SCRATCH = DecodeBuffers.slot();
+    private static final DecodeBuffers.Slot<Object[]> SPANS = DecodeBuffers.slot();
+    /// The page rows a span holds at most, and the rows between two runs up to which it covers both.
+    private static final int SPAN_ROWS = 1024;
+    private static final int SPAN_GAP = 16;
 
     private FlatFill() {
     }
@@ -61,13 +66,82 @@ public final class FlatFill {
     /// @param runs where a trimmed page's kept values lie in the page, `null` for a page as decoded
     /// @param maxDefinitionLevel the column's, below which a value is null
     public static void fill(FlatSegment segment, KeptRuns runs, NumericPageValues values, Object out,
-                            int maxDefinitionLevel) {
+                            int maxDefinitionLevel, BatchValueForm form, DecodeBuffers buffers) {
         ValidityWriter validity = new ValidityWriter(segment, maxDefinitionLevel);
+        if (runs != null) {
+            fillTrimmed(segment, runs, values, out, validity, form, buffers);
+            return;
+        }
         forEachRun(segment, runs, (pageRow, destPos, length) -> {
             values.copy(pageRow, out, destPos, length);
             validity.mark(values.definitionLevels(), pageRow, destPos, length);
             return destPos + length;
         });
+    }
+
+    /// [#fill] from a trimmed page. Runs close to each other are read as one span of the page into a
+    /// buffer, from which each is copied, since each read of the page's decoder has a cost of its own.
+    private static void fillTrimmed(FlatSegment segment, KeptRuns runs, NumericPageValues values, Object out,
+                                    ValidityWriter validity, BatchValueForm form, DecodeBuffers buffers) {
+        int kept = segment.recordStart;
+        int to = segment.recordEnd;
+        if (kept >= to) {
+            return;
+        }
+        int dest = segment.cellOffset;
+        Object span = null;
+        int spanStart = 0;
+        int spanEnd = 0;
+        int run = runs.runOf(kept);
+        while (kept < to) {
+            int length = Math.min(to - kept, runs.remaining(run, kept));
+            int row = runs.pagePosition(run, kept);
+            if (row >= spanEnd) {
+                int end = runs.spanEnd(run, kept, to, SPAN_GAP, SPAN_ROWS);
+                if (end > row + length) {
+                    span = span == null ? span(form, buffers) : span;
+                    values.copy(row, span, 0, end - row);
+                    spanStart = row;
+                    spanEnd = end;
+                }
+            }
+            if (row < spanEnd) {
+                length = Math.min(length, spanEnd - row);
+                copy(form, span, row - spanStart, out, dest, length);
+            }
+            else {
+                values.copy(row, out, dest, length);
+            }
+            validity.mark(values.definitionLevels(), row, dest, length);
+            dest += length;
+            kept += length;
+            if (kept < to && runs.remaining(run, kept) == 0) {
+                run++;
+            }
+        }
+    }
+
+    private static Object span(BatchValueForm form, DecodeBuffers buffers) {
+        Object[] spans = buffers.get(SPANS);
+        if (spans == null) {
+            spans = new Object[BatchValueForm.values().length];
+            buffers.set(SPANS, spans);
+        }
+        if (spans[form.ordinal()] == null) {
+            spans[form.ordinal()] = form.allocate(SPAN_ROWS);
+        }
+        return spans[form.ordinal()];
+    }
+
+    private static void copy(BatchValueForm form, Object from, int start, Object to, int dest, int length) {
+        switch (form) {
+            case BOOLEAN -> System.arraycopy((boolean[]) from, start, (boolean[]) to, dest, length);
+            case INT -> System.arraycopy((int[]) from, start, (int[]) to, dest, length);
+            case LONG -> System.arraycopy((long[]) from, start, (long[]) to, dest, length);
+            case FLOAT -> System.arraycopy((float[]) from, start, (float[]) to, dest, length);
+            case DOUBLE -> System.arraycopy((double[]) from, start, (double[]) to, dest, length);
+            default -> throw new IllegalStateException("Not held in a primitive array: " + form);
+        }
     }
 
     /// Copies `segment`'s definition levels from its page's `levels` into the cell's `out`, run by

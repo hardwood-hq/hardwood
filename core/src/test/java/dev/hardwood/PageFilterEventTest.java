@@ -10,10 +10,12 @@ package dev.hardwood;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
 
 import dev.hardwood.jfr.AbstractJfrRecorderTest;
+import dev.hardwood.reader.ColumnReader;
 import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.RowReader;
@@ -67,6 +69,23 @@ class PageFilterEventTest extends AbstractJfrRecorderTest {
             assertThat(event.getInt("pagesKept")).isEqualTo(1);
             assertThat(event.getInt("pagesSkipped")).isEqualTo(PAGES_PER_COLUMN - 1);
         }
+    }
+
+    /// The filter keeps three pages, of which the excluded rows drop two.
+    @Test
+    void excludedRowsDoNotCountAsFiltered() throws Exception {
+        try (ParquetFileReader reader = ParquetFileReader.open(InputFile.of(SORTED_FILE));
+             ColumnReader id = reader.buildColumnReader("id").filter(FilterPredicate.lt("id", 3_000L))
+                     .excludeRows((from, to, action) -> LongStream.range(0, 2_048).forEach(action)).build()) {
+            while (id.nextBatch()) {
+                assertThat(id.getLongs()).isEqualTo(LongStream.range(2_048, 3_000).toArray());
+            }
+        }
+        awaitEvents();
+
+        RecordedEvent event = events(PAGE_FILTER_EVENT).findFirst().orElseThrow();
+        assertThat(event.getInt("pagesKept")).isEqualTo(3);
+        assertThat(event.getInt("pagesSkipped")).isEqualTo(PAGES_PER_COLUMN - 3);
     }
 
     @Test

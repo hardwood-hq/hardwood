@@ -189,6 +189,22 @@ A read row says nothing of the rows dropped before it, so the indexes come from 
 
 Tests: `RowIndexesReadTest`.
 
+### Excluded rows
+
+A reader built with `excludeRows(RowIndexSet)` leaves out the rows at the given indexes of its file. The set is a callback over a range of indexes, so Parquet's lack of a notion of deleted rows stays the caller's matter and no bitmap format enters core.
+
+**Exclusion is part of the unit's plan.** `PagePlanner` asks the set for the indexes within a row group once, as it plans the unit, and takes them out of the unit's rows (`RowRanges.without`, `UnitPlan.rows`). From there they are rows the plan does not read, as those a page filter drops: page masks trim them, batches come out dense, row indexes and the filter's selection see only the rows left, and a page without a row left is skipped ([FETCH_PLANNING.md](FETCH_PLANNING.md#page-masking)). No stage after the plan knows of excluded rows. A row group whose filter leaves no row does not ask the set.
+
+**What cannot be planned is refused at build time**, never in the middle of a read:
+
+- A repeated column without an OffsetIndex takes no page mask ([the mask-capability gate](FETCH_PLANNING.md#the-mask-capability-gate)), and a filter's fallback, reading all rows, would return excluded ones. `PreparedRead.prepare` checks every row group the read lists.
+- `head`, `skip` and `tail` land by the row counts of the footer, before any excluded row is known.
+- Over several files an index does not name a row.
+
+A failure of the set is the caller's and not the file's, so it reaches the consumer with its own type and the file and row group added, and is not restated as a `ParquetReadException`.
+
+Tests: `ExcludeRowsTest`, `RowRangesTest`.
+
 ## Lifetime and ownership of batch buffers
 
 By default a column-reader cursor hands back to its `BatchHolders` only the batches no reader sees, so a batch a reader hands out is never refilled ([READ_PIPELINE.md](READ_PIPELINE.md#batchexchange)). Every array and `Validity` a `ColumnReader` accessor returns belongs to the current batch and is never reused or overwritten by a later `nextBatch()`, except `Validity.NO_NULLS`; the `BinaryDictionary` from `getBinaryDictionary()`, and the array `BinaryValues.buffer(i)` returns for a dictionary-encoded value, are shared by the batches of one dictionary, whose entries never change ([Dictionary ids](#dictionary-ids)). A consumer may keep a returned array after advancing and hand it to another thread. The public contract is stated in the `ColumnReader` JavaDoc and the how-to.

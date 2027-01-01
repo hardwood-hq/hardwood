@@ -11,17 +11,17 @@
 -->
 # Row Selection
 
-Hardwood gives a `RowReader` five controls for
-narrowing what comes back: `filter`, `head`, `tail`, `skip`, and the `byteRange` row-group
-predicate. The column readers take the same controls except `tail`. **Row selection counts over
+Hardwood gives a `RowReader` six controls for
+narrowing what comes back: `filter`, `excludeRows`, `head`, `tail`, `skip`, and the `byteRange`
+row-group predicate. The column readers take the same controls except `tail`. **Row selection counts over
 the result set, not over the file.**
 
 ## Two questions: which rows, and where they live
 
 Selection has two independent axes, and each control belongs to exactly one of them.
 
-- **Which rows you want: the logical result.** A `FilterPredicate` (`WHERE`), and the
-  positional controls `head`, `tail`, and `skip`.
+- **Which rows you want: the logical result.** A `FilterPredicate` (`WHERE`), the rows
+  `excludeRows` takes out, and the positional controls `head`, `tail`, and `skip`.
 - **Where data lives in the file: the physical layout.** `RowGroupPredicate.byteRange(...)`,
   at row-group granularity. This is the lever for splitting a file across parallel readers.
 
@@ -41,6 +41,11 @@ So `skip(n).head(k)` is `OFFSET n LIMIT k`: it returns at most `k` matching rows
 the first `n` matches. None of these count physical rows, so a matching row sitting deep in the
 file is the first row `head(1)` returns. (`tail` is not in this table because it cannot
 combine with a filter; see [Supported combinations](#supported-combinations).)
+
+`excludeRows` takes rows out of the file before the filter defines the result set: a row it leaves
+out is as good as absent, whether it matches or not. It names rows by their index in the file, so it
+is the one logical control that depends on where a row lies. Table formats use such indexes to delete
+rows without rewriting the file.
 
 ## The no-filter coincidence
 
@@ -65,7 +70,8 @@ intersection: under `byteRange(...).filter(p).skip(n).head(k)`, the result set i
 
 `head`, `skip`, and `byteRange` each compose with a `FilterPredicate`. `tail` does not: statistics
 do not say how many rows match, so finding the *last* `n` matching rows would take a reverse scan over the
-whole file. [Row selection](../reference/query-controls.md#row-selection) lists every combination.
+whole file. `excludeRows` composes with a filter and `byteRange`, but not with `head`, `skip` or
+`tail`. [Row selection](../reference/query-controls.md#row-selection) lists every combination.
 
 ## Further reading
 

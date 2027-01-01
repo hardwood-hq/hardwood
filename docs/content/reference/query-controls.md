@@ -222,6 +222,22 @@ A reader built with `rowIndexes()` reports the index in the file of each row it 
 - Over several files, row indexes start at 0 in each file. `getFileIndex()` on `RowReader` and `ColumnReaders` returns the index of the file the current row or batch is in, in the order passed to `openAll`. It needs no option, and throws `IllegalStateException` without a current row or batch.
 - On a repeated column, a record has one index, whatever number of values it holds.
 
+## Excluded rows
+
+`excludeRows(RowIndexSet)`, on the builders of `RowReader`, `ColumnReader` and `ColumnReaders`, leaves out the rows whose [index](#row-indexes) the set holds. The option is [experimental](compatibility.md#experimental-api).
+
+- A filter and a row-group predicate select among the rows left. Row indexes do not change.
+- On a repeated column, an excluded record goes with all its values.
+- A page whose rows are all excluded is not decoded. Consecutive pages of this kind are not fetched either if they are larger than 1 MiB together and their column has an offset index.
+- `RowIndexSet.forEachInRange(from, to, action)` calls `action` with each index of the set in the range, once and in ascending order. A read may call it for any range of the file's rows, any number of times, on any thread and on several at once.
+- An exception the set throws fails the read. So does an index out of order or outside the range, with an `IllegalArgumentException`.
+
+`build()` throws `UnsupportedOperationException` when `excludeRows` is used:
+
+- with `head`, `skip` or `tail`
+- on a reader over several files
+- on a repeated column without an offset index
+
 ## Column projection forms
 
 | Form | Description |

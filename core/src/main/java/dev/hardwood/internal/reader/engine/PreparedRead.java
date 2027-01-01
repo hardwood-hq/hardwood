@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.util.List;
 
 import dev.hardwood.InputFile;
+import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.predicate.matcher.ColumnBatchMatcher;
@@ -19,6 +20,7 @@ import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
 import dev.hardwood.internal.reader.plan.FileMetadataCache;
 import dev.hardwood.internal.reader.plan.RowGroupPruning;
+import dev.hardwood.internal.reader.plan.RowOptions;
 import dev.hardwood.internal.reader.plan.SchemaCompatibility;
 import dev.hardwood.internal.reader.plan.UnitPlan;
 import dev.hardwood.internal.schema.ProjectedSchema;
@@ -63,14 +65,14 @@ public final class PreparedRead {
     /// where the skip lands
     private final SkipLanding landing;
     /// whether the read reports the index of each row in its file
-    private final boolean rowIndexes;
+    private final RowOptions rowOptions;
     private boolean started;
 
     private PreparedRead(FileMetadataCache files, HardwoodContextImpl context, Tracking tracking, FileSchema schema,
                          InputFile file, ReadProjection projection, ResolvedPredicate filter, long limit,
                          RowGroupPruning pruning, SchemaCompatibility compatibility, FileColumnOrdinals firstOrdinals,
                          List<RowGroup> sizingGroups, RowGroupPruning.FilteredRowGroups firstKept, SkipLanding landing,
-                         boolean rowIndexes) {
+                         RowOptions rowOptions) {
         this.files = files;
         this.context = context;
         this.tracking = tracking;
@@ -85,7 +87,7 @@ public final class PreparedRead {
         this.sizingGroups = sizingGroups;
         this.firstKept = firstKept;
         this.landing = landing;
-        this.rowIndexes = rowIndexes;
+        this.rowOptions = rowOptions;
     }
 
     /// Prepares a read over the files of `files`.
@@ -98,15 +100,17 @@ public final class PreparedRead {
     ///        bounds the listing only over row groups statistics prove to match
     /// @param skip the read's leading rows it does not return, `0` for none; a read with a filter
     ///        skips none, its reader skipping matching rows
-    /// @param rowIndexes whether the read reports the index of each row in its file
+    /// @param rowOptions what the read does with the indexes of the rows in their file
     /// @throws IOException the failure of a footer of a file the skip reaches, read on the caller's
     ///         thread
+    /// @throws UnsupportedOperationException if the read leaves rows out of a repeated column without
+    ///         an OffsetIndex
     /// @throws IllegalStateException on a thread of `context`'s own pool, whose read would wait for
     ///         the jobs it holds up
     public static PreparedRead prepare(FileMetadataCache files, HardwoodContextImpl context, Tracking tracking,
                                        FileSchema schema, List<RowGroup> rowGroups, ReadProjection projection,
                                        ResolvedPredicate filter, boolean metadataFiltering, long limit, long skip,
-                                       boolean rowIndexes)
+                                       RowOptions rowOptions)
             throws IOException {
         context.requireOffPool();
         List<RowGroup> first = rowGroups != null ? rowGroups : files.getFileMetaData(0).rowGroups();
@@ -132,6 +136,12 @@ public final class PreparedRead {
         }
         SchemaCompatibility.validateFirstFile(file, schema, firstFile.unreadableGroups(),
                 projection.decoded(), first, start);
+        if (rowOptions.excluded() != null) {
+            if (!takesMasks(schema, projection.decoded(), first)) {
+                throw new UnsupportedOperationException(ExceptionContext.filePrefix(file.name())
+                        + "excludeRows needs an offset index for every repeated column it reads");
+            }
+        }
         RowGroupPruning pruning = new RowGroupPruning(context, filter, metadataFiltering);
         SchemaCompatibility compatibility = new SchemaCompatibility(projection.decoded(), filter);
         FileColumnOrdinals firstOrdinals = FileColumnOrdinals.identity(schema.getColumnCount(), filter,
@@ -139,7 +149,7 @@ public final class PreparedRead {
         RowGroupPruning.FilteredRowGroups firstKept = pruning.filterRowGroups(first, file, firstOrdinals, start);
         return new PreparedRead(files, context, tracking, schema, file, projection, filter, limit, pruning,
                 compatibility, firstOrdinals, first, firstKept,
-                land(files, schema, first, projection.decoded(), skip, start), rowIndexes);
+                land(files, schema, first, projection.decoded(), skip, start), rowOptions);
     }
 
     /// Where `skip` lands: the row group holding the first row it leaves, past the row groups it
@@ -162,8 +172,8 @@ public final class PreparedRead {
         return new SkipLanding(file, start, 0, false);
     }
 
-    /// Whether the plan of `rg`, a row group of the first file, can mask out the rows before the
-    /// skip's end ([UnitPlan#takesMask]).
+    /// Whether the plan of `rg`, a row group of the first file, can mask out rows
+    /// ([UnitPlan#takesMask]).
     private static boolean takesMask(FileSchema schema, ProjectedSchema decoded, RowGroup rg) {
         ColumnSchema[] columns = new ColumnSchema[decoded.getProjectedColumnCount()];
         ColumnChunk[] chunks = new ColumnChunk[columns.length];
@@ -172,6 +182,17 @@ public final class PreparedRead {
             chunks[c] = rg.columns().get(columns[c].columnIndex());
         }
         return UnitPlan.takesMask(columns, chunks);
+    }
+
+    /// Whether the plan of each of `rowGroups`, of the first file, can mask out rows, as a read that
+    /// leaves rows out needs. A row group without rows is not planned.
+    public static boolean takesMasks(FileSchema schema, ProjectedSchema decoded, List<RowGroup> rowGroups) {
+        for (RowGroup rowGroup : rowGroups) {
+            if (rowGroup.numRows() > 0 && !takesMask(schema, decoded, rowGroup)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// The leading rows the reader drops itself before it returns a row: those of the row group the
@@ -247,7 +268,11 @@ public final class PreparedRead {
 
     /// Whether the read reports the index of each row in its file.
     public boolean rowIndexes() {
-        return rowIndexes;
+        return rowOptions.reported();
+    }
+
+    RowOptions rowOptions() {
+        return rowOptions;
     }
 
     SkipLanding landing() {
