@@ -24,11 +24,22 @@ leaves `FormatModelRegistry` alone.
 
 ## Rules for filters
 
-Hardwood may return a superset of the matching rows, never fewer. Iceberg evaluates the residual again.
+Hardwood may return a superset of the rows the filter matches, never fewer. Iceberg evaluates the residual again.
 
-- Iceberg orders nulls first, so `lt`, `ltEq`, `notEq` and `notIn` keep null rows. They translate to
-  `isNull or ...`, unless the filter also demands `notNull`.
-- A comparison with a zero `float` or `double` is not pushed down.
+- Nulls follow SQL: no predicate but `isNull` matches one. Iceberg's evaluator orders nulls first and so
+  lets them match `lt`, `ltEq`, `notEq` and `notIn`, while its planning and its reader skip files and row
+  groups for `lt` and `ltEq` as if they did not, which makes its result depend on the file layout. The
+  entry point adds `notNull` to these predicates before planning, so planning, Hardwood, Iceberg's
+  evaluator and the fallback agree. An option for the semantics of `IcebergGenerics` waits for demand.
+- `NaN` is larger than every other value, as in Spark SQL, Hardwood and Iceberg's evaluator. Iceberg's
+  planning and its reader skip files and row groups for `gt` and `gtEq` by bounds that leave `NaN` out
+  (apache/iceberg#19264), so the entry point adds `isNaN` to these on `float` and `double` columns.
+- Iceberg binds a comparison with a literal outside the range of the column's type to true or false
+  for every row. The conditions added for null and `NaN`, with `notNaN` for `lt` and `ltEq`, hold there too.
+- Iceberg compares a `uuid` as two signed numbers, and with bounds in the order of its bytes, so it skips
+  files that hold the value looked for (apache/iceberg#14216). Planning gets only `notNull` of a comparison
+  with a `uuid`, and the rows are checked with the residual of the whole filter. Partitions by `uuid`,
+  `bucket` included, are not skipped either. Order comparisons are rejected.
 - An expression without an exact counterpart is dropped from a conjunction and makes a disjunction
   untranslatable.
 
@@ -37,17 +48,17 @@ Hardwood may return a superset of the matching rows, never fewer. Iceberg evalua
 | # | Stage | Done when |
 | --- | --- | --- |
 | 1 | Core: a public, experimental accessor for the index in the file of each row a read returns, filtered reads included, on the row and column readers | core tests over pruned pages, skipped row groups and byte ranges |
-| 2 | Module with flat columns, view records, filters, position and equality deletes, deletion vectors | equal to `IcebergGenerics` on every fixture |
+| 2 | Module with flat columns, view records, filters, position and equality deletes, deletion vectors | equal to `IcebergGenerics` on every fixture, null and `NaN` in filters aside |
 | 3 | Core: a read leaves out the rows at given indexes of the file (#3); the module passes it Iceberg's position index in place of applying position deletes itself. Shipped only if it is faster than stage 2 | fixtures with deletes equal; measured against stage 2 |
 | 4 | Structs, lists and maps | nested fixtures equal |
-| 5 | Defaults, row lineage, name mapping, remaining types; S3 through Iceberg's `S3FileIO` against s3proxy | the fallback serves only encrypted and non-Parquet files |
-| 6 | Benchmark in hardwood-benchmarks against `IcebergGenerics`; user docs, design document | numbers on both homelab boxes; plan folded into `_designs/` and deleted |
+| 5 | Defaults, row lineage, name mapping, remaining types (Variant, geospatial, `INT96`, millisecond times); S3 through Iceberg's `S3FileIO` against s3proxy | the fallback serves only encrypted and non-Parquet files |
+| 6 | Benchmark in hardwood-benchmarks against `IcebergGenerics`; design document | numbers on both homelab boxes; plan folded into `_designs/` and deleted |
 
 ## Tests
 
 Differential against `IcebergGenerics`, as the Flink module does against Flink's `parquet`. Tables are
 written by Iceberg in the test, one per feature. Each test asserts that Hardwood served the files, so a
-silent fallback cannot pass for support.
+silent fallback cannot pass for support. Each stage updates the user docs with what it adds.
 
 ## Not in this plan
 

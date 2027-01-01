@@ -33,7 +33,6 @@ import dev.hardwood.internal.FetchReason;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.InputFileCloser;
 import dev.hardwood.internal.io.ReadRanges;
-import dev.hardwood.internal.metadata.ColumnChunks;
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
 import dev.hardwood.internal.predicate.PageFilterEvaluator;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
@@ -46,6 +45,7 @@ import dev.hardwood.internal.reader.footer.ParquetMetadataReader.FooterRead;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 import dev.hardwood.internal.reader.plan.BatchSizing;
 import dev.hardwood.internal.reader.plan.FileMetadataCache;
+import dev.hardwood.internal.reader.plan.RowGroupSplits;
 import dev.hardwood.internal.reader.row.BatchCursor;
 import dev.hardwood.internal.reader.row.PredicateView;
 import dev.hardwood.internal.reader.row.RowReaderImpl;
@@ -1063,7 +1063,7 @@ public class ParquetFileReader implements Closeable {
         String fileName = inputFiles.get(0).name();
         List<RowGroup> kept = new ArrayList<>(all.size());
         for (int i = 0; i < all.size(); i++) {
-            if (matches(all.get(i), i, fileName, rowGroupFilter)) {
+            if (RowGroupSplits.contains(rowGroupFilter, all.get(i), i, fileName)) {
                 kept.add(all.get(i));
             }
         }
@@ -1076,46 +1076,6 @@ public class ParquetFileReader implements Closeable {
         event.commit();
 
         return kept;
-    }
-
-    /// Evaluate a [RowGroupPredicate] against row group `index` of `fileName`.
-    private static boolean matches(RowGroup rg, int index, String fileName, RowGroupPredicate p) {
-        return switch (p) {
-            case RowGroupPredicate.ByteRange b -> {
-                long mid = rowGroupMidpoint(rg, index, fileName);
-                yield mid >= b.startInclusive() && mid < b.endExclusive();
-            }
-            case RowGroupPredicate.And a -> {
-                for (RowGroupPredicate child : a.children()) {
-                    if (!matches(rg, index, fileName, child)) {
-                        yield false;
-                    }
-                }
-                yield true;
-            }
-        };
-    }
-
-    /// The midpoint of the row group's chunks in the file, by which a byte range places it. Every
-    /// chunk's extent counts, so a chunk stored in another file, whose offsets address that file,
-    /// leaves the row group without a position in this one.
-    ///
-    /// @throws UnsupportedOperationException if a chunk of the row group names another file
-    private static long rowGroupMidpoint(RowGroup rg, int index, String fileName) {
-        List<ColumnChunk> columns = rg.columns();
-        long start = columns.get(0).chunkStartOffset();
-        long compressed = 0;
-        for (ColumnChunk chunk : columns) {
-            try {
-                ColumnChunks.requireSameFile(chunk);
-            }
-            catch (UnsupportedOperationException e) {
-                throw new UnsupportedOperationException(ExceptionContext.filePrefix(fileName)
-                        + "Cannot place row group " + index + " in a byte range: " + e.getMessage(), e);
-            }
-            compressed += chunk.metaData().totalCompressedSize();
-        }
-        return start + compressed / 2;
     }
 
     // ============================================================

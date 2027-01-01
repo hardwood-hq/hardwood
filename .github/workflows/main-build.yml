@@ -169,15 +169,15 @@ jobs:
 
       - name: 'Build the dependencies'
         id: deps
-        run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat -am
+        run: ./mvnw -ntp -B -Dquick -Dmaven.test.skip=true install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat,:hardwood-iceberg-java -am
 
-      - name: 'Build and install fuzz, avro, parquet-testing-runner, s3, aws-auth, cli and parquet-java-compat'
+      - name: 'Build and install fuzz, avro, parquet-testing-runner, s3, aws-auth, cli, parquet-java-compat and iceberg-java'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         # The limit is below that of the job, so that the timeline of a build that hangs is drawn.
         timeout-minutes: 12
         env:
           BUILD_TIMELINE_NAME: timeline-build-modules
-        run: tools/build-timeline/run.sh -B -fae clean install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat
+        run: tools/build-timeline/run.sh -B -fae clean install -pl :hardwood-fuzz,:hardwood-avro,:hardwood-parquet-testing-runner,:hardwood-s3,:hardwood-aws-auth,:hardwood-cli,:hardwood-parquet-java-compat,:hardwood-iceberg-java
 
       - name: 'Draw the timeline'
         # Again, as `run.sh` does not get to it in a build that exceeded its time limit
