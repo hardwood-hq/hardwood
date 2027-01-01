@@ -58,23 +58,32 @@ Before checking whether the change is correct, check whether it should exist in 
 
 A premise that does not hold is the most expensive finding a review can make, because every line below it is spent on the wrong change. Report it under `## Premise`.
 
-### 4. Run the checklist
+### 4. Challenge each new mechanism
+
+List every queue, cache, map, shared mutable field, callback and lifecycle hook the diff adds, and answer for each:
+
+- **Is it needed?** What breaks if it is removed and its data attached to an object that already makes the same trip?
+- **What keeps it in step with the state it belongs to?** If that is order, a count or an index, what happens on a mismatch: does the read fail, or does it go on with wrong data?
+
+A mechanism without a good answer to both is a finding even where the code is correct today. Name the object that would carry the data instead. Where both forms are defensible, raise it under `## Decisions`.
+
+### 5. Run the checklist
 
 Walk every item in [references/checklist.md](references/checklist.md). Each item has a brief rationale and the failure mode it catches. Skip items that don't apply to the diff (e.g. Dive TUI rules on a core-only change). Do not skip items just because they look unlikely — the checklist exists because each one has been missed at least once.
 
-### 5. Cross-check tests
+### 6. Cross-check tests
 
 For every new behaviour or matcher, check that test coverage is breadth-first across the type/op axes, not just the one the author exercised. Common gap: an oracle test that proves parity for two types when the implementation supports six. List explicitly which `(type, op)` pairs are *not* covered.
 
-### 6. Check doc/code drift
+### 7. Check doc/code drift
 
 When a PR adds a design doc, JavaDoc, or user-facing `docs/content/*.md`, read at least the load-bearing claims (gate descriptions, eligibility rules, supported types) and grep the code to confirm the wording matches. Mismatches between "≥ 2 distinct columns" in the doc and `leaves.size() < 2` in the code are the dominant doc-bug class.
 
-### 7. Prune to signal
+### 8. Prune to signal
 
 Before writing the file, walk every candidate finding and apply the **inclusion bar**:
 
-> A finding describes something that is *wrong*: code that breaks, will regress under a plausible future change, violates a stated CLAUDE.md / design rule, has a missing safety property the project relies on elsewhere, or rests on a premise that does not hold (step 3).
+> A finding describes something that is *wrong*: code that breaks, will regress under a plausible future change, violates a stated CLAUDE.md / design rule, has a missing safety property the project relies on elsewhere, rests on a premise that does not hold (step 3), or adds a mechanism that is not needed or that only convention keeps in step (step 4).
 
 Cut anything that fails this bar. Common cuts:
 
@@ -84,7 +93,7 @@ Cut anything that fails this bar. Common cuts:
 - **Test-style polish when the test is correct.** A brittle-but-correct assertion is not a finding; a *missing* test for a real edge case is. **Worked cut:** a test that asserts exact substrings depending on a width / indent constant. The test passes today. "It will break if anyone touches the constant" is not a defect, it's a property of every assertion. Don't flag. (A *missing* test that would catch the height-overflow bug at a different breakpoint *is* a defect — that survives.)
 - **PR-process / description hygiene.** "The 'docs updated' checkbox is unchecked, please confirm." That belongs in a PR comment, not the review file.
 
-Self-edit prompt for each candidate: *"If the author shipped this exact line tomorrow, what specifically breaks, regresses, or fails a CI check / convention?"* If you can't answer concretely in one sentence, delete the finding.
+Self-edit prompt for each candidate: *"If the author shipped this exact line tomorrow, what specifically breaks, regresses, or fails a CI check / convention?"* If you can't answer concretely in one sentence, delete the finding. For a mechanism of step 4 the answer is what it costs to keep: the mismatch that would go unnoticed, or the state a reader has to follow for nothing.
 
 **Lift decisions out of the findings.** Some surviving items aren't pure fix-it work — they're forks the maintainer needs to answer. Move these to the `## Decisions` section instead of leaving them mixed in with defects. The tell-tale shapes:
 
@@ -138,7 +147,7 @@ If lifting a finding to Decisions would make the underlying defect disappear (be
 
 Better to ship a short review with 5 real defects than a long one where the maintainer has to filter the signal out.
 
-### 8. Write the findings file
+### 9. Write the findings file
 
 Write to `_reviews/pr-<N>-review.md` (or `_reviews/branch-<name>-review.md` for non-PR runs). The `_reviews/` directory already exists; do not write findings to the repo root.
 
@@ -194,7 +203,7 @@ Session: <session-id>
 
 Use `[ ]` not `[x]` — the maintainer checks items off as they're addressed (per CLAUDE.md "Code Reviews" section).
 
-### 9. Hand over to addressing
+### 10. Hand over to addressing
 
 A review runs straight into addressing its findings. After writing the file:
 
