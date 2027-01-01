@@ -18,6 +18,7 @@
 - [**Read Multiple Files as One Dataset**](multi-file.md): `Hardwood.openAll(...)` with cross-file prefetching and a shared thread pool.
 - [**Read into Avro GenericRecords**](avro.md): `AvroRowReader` and schema conversion (`hardwood-avro` module).
 - [**Read Iceberg Tables**](iceberg.md): `HardwoodGenerics`, scans of Apache Iceberg tables through iceberg-java (`hardwood-iceberg-java` module, experimental).
+- [**Read Parquet in Apache Flink**](flink.md): the `hardwood-parquet` table format and a `FileSource` format (`hardwood-flink` module).
 - [**Read from S3**](s3.md): object-store reading without Hadoop (`hardwood-s3` module).
 - [**Read over HTTP(S)**](http.md): range reads from `http://` and `https://` URLs, presigned URLs included.
 - [**Read with the parquet-java API**](compat.md): drop-in `org.apache.parquet.*` replacement (experimental).

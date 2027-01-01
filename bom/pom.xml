@@ -76,6 +76,11 @@
         <artifactId>hardwood-iceberg-java</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <dependency>
+        <groupId>dev.hardwood</groupId>
+        <artifactId>hardwood-flink</artifactId>
+        <version>${project.version}</version>
+      </dependency>
 
       <!-- Optional compression libraries used by hardwood-core -->
       <dependency>

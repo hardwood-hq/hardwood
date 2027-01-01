@@ -26,6 +26,7 @@ Application code should import only from the packages marked **Public API**.
 | [`dev.hardwood.avro`](/api/latest/dev/hardwood/avro/package-summary.html) | **Public API** | Avro GenericRecord support: schema conversion and row materialization (`hardwood-avro` module). |
 | `dev.hardwood.iceberg.generics` | **Public API** | Scans of Apache Iceberg tables as Iceberg `Record`s: `HardwoodGenerics` (`hardwood-iceberg-java` module, experimental). |
 | [`dev.hardwood.http`](/api/latest/dev/hardwood/http/package-summary.html) | **Public API** | Reading files over plain HTTP(S): `HttpSource` (`hardwood-core`). |
+| [`dev.hardwood.flink`](/api/latest/dev/hardwood/flink/package-summary.html) | **Public API** | Apache Flink integration: the `hardwood-parquet` table format and `HardwoodParquetInputFormat` (`hardwood-flink` module). |
 | [`dev.hardwood.s3`](/api/latest/dev/hardwood/s3/package-summary.html) | **Public API** | S3 object storage support: `S3Source`, `S3InputFile`, `S3OutputFile`, `S3Credentials`, `S3CredentialsProvider`, `RangeBacking` (`hardwood-s3` module, zero external dependencies). |
 | [`dev.hardwood.aws.auth`](/api/latest/dev/hardwood/aws/auth/package-summary.html) | **Public API** | Bridges the AWS SDK credential chain to Hardwood's `S3CredentialsProvider` (`hardwood-aws-auth` module, optional). |
 | [`dev.hardwood.jfr`](/api/latest/dev/hardwood/jfr/package-summary.html) | **Public API** | JFR event types emitted during file reading, decoding, and pipeline operations. |
