@@ -99,6 +99,7 @@ A split of a file reads the row groups whose midpoint lies in the split's byte r
 ## Limitations
 
 - **Writing**: the format only reads. `INSERT INTO` a `hardwood-parquet` table fails with an error from Flink that it finds no format factory for the identifier. To write the same files, declare a second table of the same path with `'format' = 'parquet'`. Write support is tracked in [#2445](https://github.com/hardwood-hq/hardwood/issues/2445).
+- **Avro and Protobuf**: in the DataStream API, `HardwoodParquetInputFormat` returns `RowData` only. To read or write Avro records, or to write Protobuf messages, use `AvroParquetReaders`, `AvroParquetWriters` and `ParquetProtoWriters` of Flink's `flink-parquet` module.
 - **Partition columns**: `HardwoodParquetInputFormat` reads only the columns in the file, so a partition key in its row type reads as null. In SQL and the Table API, Flink adds the partition columns.
 - **Column names**: top-level names match case-sensitively. A column whose name differs from the file's in case only is one the file does not have.
 - **Type conversions**: a column is read only as a type the [type mapping](#type-mapping) pairs it with. An `INT32` column is not read as `BIGINT`, nor a `FLOAT` column as `DOUBLE`; declare the file's type and cast in the query.
