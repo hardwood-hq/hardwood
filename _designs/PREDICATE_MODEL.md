@@ -35,6 +35,8 @@ The factories check what is independent of any schema:
 
 Array-valued records (`byte[]`, `int[]`, `byte[][]`, ...) copy the arrays they are built from and the arrays their accessors return, and compare by content. List-valued set records hold an immutable copy.
 
+A predicate is `Serializable`, so that an engine can ship it to where a file is read ([FLINK_FORMAT.md](FLINK_FORMAT.md#filters)). Every literal a record holds must be serializable, and the serialized form carries no compatibility between releases.
+
 Tests: `FilterPredicateTest`.
 
 ## The literal rule

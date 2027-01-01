@@ -23,6 +23,7 @@ import org.apache.flink.table.types.logical.RowType;
 import dev.hardwood.flink.internal.FieldReader;
 import dev.hardwood.flink.internal.Filter;
 import dev.hardwood.flink.internal.SplitReader;
+import dev.hardwood.reader.FilterPredicate;
 
 /// A Flink [BulkFormat] reading Parquet files into [RowData] with Hardwood.
 ///
@@ -44,6 +45,7 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
     private final int batchSize;
     private final boolean utcTimezone;
     private final List<Filter> filters;
+    private final FilterPredicate filter;
 
     private HardwoodParquetInputFormat(Builder builder) {
         this.rowType = builder.rowType;
@@ -51,6 +53,7 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
         this.batchSize = builder.batchSize;
         this.utcTimezone = builder.utcTimezone;
         this.filters = builder.filters;
+        this.filter = builder.filter;
     }
 
     /// Starts building a format producing rows of `rowType`, described to Flink by `producedType`.
@@ -67,7 +70,7 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
 
     @Override
     public Reader<RowData> createReader(Configuration config, FileSourceSplit split) throws IOException {
-        return SplitReader.open(split, rowType, filters, batchSize, utcTimezone, poolSize(config), 0);
+        return SplitReader.open(split, rowType, filters, filter, batchSize, utcTimezone, poolSize(config), 0);
     }
 
     @Override
@@ -77,7 +80,7 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
         if (position.getOffset() != CheckpointedPosition.NO_OFFSET) {
             throw new IllegalArgumentException("Split " + split.splitId() + " has a reader position with an offset: " + position);
         }
-        return SplitReader.open(split, rowType, filters, batchSize, utcTimezone, poolSize(config),
+        return SplitReader.open(split, rowType, filters, filter, batchSize, utcTimezone, poolSize(config),
                 position.getRecordsAfterOffset());
     }
 
@@ -103,6 +106,7 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
         private int batchSize = 2048;
         private boolean utcTimezone;
         private List<Filter> filters = List.of();
+        private FilterPredicate filter;
 
         private Builder(RowType rowType, TypeInformation<RowData> producedType) {
             this.rowType = rowType;
@@ -124,6 +128,19 @@ public final class HardwoodParquetInputFormat implements BulkFormat<RowData, Fil
         /// or in the JVM's time zone (`false`, the default).
         public Builder utcTimezone(boolean utcTimezone) {
             this.utcTimezone = utcTimezone;
+            return this;
+        }
+
+        /// Sets the filter of the rows to read: the source returns exactly the rows a Hardwood reader
+        /// returns under `filter`. Replaces a filter set before. By default, every row is returned.
+        ///
+        /// Column names and literals are those of the file, whatever the row type and
+        /// [#utcTimezone(boolean)]; a column need not be in the row type. Reading a file without one
+        /// of the columns fails.
+        ///
+        /// @throws NullPointerException if `filter` is `null`
+        public Builder filter(FilterPredicate filter) {
+            this.filter = Objects.requireNonNull(filter, "filter");
             return this;
         }
 

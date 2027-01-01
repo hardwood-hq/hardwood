@@ -45,6 +45,7 @@ import dev.hardwood.OutputFile;
 import dev.hardwood.flink.internal.Filter;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ParquetFileWriter;
 import dev.hardwood.writer.RowWriter;
@@ -109,9 +110,9 @@ class SavepointTest {
     }
 
     @Test
-    void resumesUnderOtherFilters() throws Exception {
+    void resumesUnderAnotherFilter() throws Exception {
         assertResumes(hardwood(List.of(new Filter.Comparison("cat", Filter.Op.LT, 2))),
-                hardwood(List.of(new Filter.Comparison("cat", Filter.Op.EQ, 0))));
+                HardwoodParquetInputFormat.builder(ROW_TYPE, ROW_INFO).batchSize(500).filter(FilterPredicate.eq("cat", 0)).build());
     }
 
     private void assertResumes(BulkFormat<RowData, FileSourceSplit> first, BulkFormat<RowData, FileSourceSplit> second)

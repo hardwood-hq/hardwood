@@ -7,6 +7,8 @@
  */
 package dev.hardwood.row;
 
+import java.io.Serializable;
+
 /// Value type for the Parquet `INTERVAL` logical type.
 ///
 /// The three components are stored independently — they are **not** normalized
@@ -18,10 +20,12 @@ package dev.hardwood.row;
 /// Each component is exposed as a `long` holding its unsigned 32-bit value,
 /// so all values are in the range `[0, 4_294_967_295]`.
 ///
+/// The serialized form is not kept compatible between releases.
+///
 /// @param months       number of months (unsigned 32-bit, range 0–4,294,967,295)
 /// @param days         number of days (unsigned 32-bit, range 0–4,294,967,295)
 /// @param milliseconds number of milliseconds (unsigned 32-bit, range 0–4,294,967,295)
-public record PqInterval(long months, long days, long milliseconds) {
+public record PqInterval(long months, long days, long milliseconds) implements Serializable {
 
     /// Creates an interval, such as a value for `setInterval` or a filter literal for an
     /// `INTERVAL` column.

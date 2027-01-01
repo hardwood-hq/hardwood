@@ -7,7 +7,11 @@
  */
 package dev.hardwood;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -717,6 +721,38 @@ class FilterPredicateTest {
                 .isInstanceOf(NullPointerException.class).hasMessage("filters[2] must not be null");
         assertThatThrownBy(() -> FilterPredicate.or((FilterPredicate[]) null))
                 .isInstanceOf(NullPointerException.class).hasMessage("filters must not be null");
+    }
+
+    @Test
+    void everyPredicateIsEqualToItselfSerialized() throws Exception {
+        UUID uuid = new UUID(1L, 2L);
+        PqInterval interval = new PqInterval(1, 2, 3);
+        List<FilterPredicate> predicates = List.of(
+                FilterPredicate.eq("c", 1), FilterPredicate.notEq("c", 1L), FilterPredicate.lt("c", 1.5f),
+                FilterPredicate.ltEq("c", 1.5), FilterPredicate.gt("c", false), FilterPredicate.gtEq("c", new byte[] { 1 }),
+                FilterPredicate.eq("c", "a"), FilterPredicate.eq("c", uuid), FilterPredicate.eq("c", LocalDate.EPOCH),
+                FilterPredicate.eq("c", Instant.EPOCH), FilterPredicate.eq("c", LocalDateTime.MIN),
+                FilterPredicate.eq("c", LocalTime.NOON), FilterPredicate.eq("c", BigDecimal.ONE), FilterPredicate.eq("c", interval),
+                FilterPredicate.in("c", 1, 2), FilterPredicate.in("c", 1L, 2L), FilterPredicate.in("c", 1.5f, 2.5f),
+                FilterPredicate.in("c", 1.5, 2.5), FilterPredicate.in("c", new byte[] { 1 }, new byte[] { 2 }),
+                FilterPredicate.in("c", "a", "b"), FilterPredicate.in("c", uuid), FilterPredicate.in("c", LocalDate.EPOCH),
+                FilterPredicate.in("c", Instant.EPOCH), FilterPredicate.in("c", LocalDateTime.MIN),
+                FilterPredicate.in("c", LocalTime.NOON), FilterPredicate.in("c", BigDecimal.ONE, BigDecimal.TEN),
+                FilterPredicate.in("c", interval), FilterPredicate.isNull("c"), FilterPredicate.isNotNull("c"),
+                FilterPredicate.and(FilterPredicate.eq("a", 1), FilterPredicate.eq("b", 2)),
+                FilterPredicate.or(FilterPredicate.eq("a", 1), FilterPredicate.eq("b", 2)),
+                FilterPredicate.not(FilterPredicate.eq("a", 1)), FilterPredicate.intersects("c", 1, 2, 3, 4));
+        assertThat(predicates).extracting(Object::getClass)
+                .containsExactlyInAnyOrder(FilterPredicate.class.getPermittedSubclasses());
+        for (FilterPredicate predicate : predicates) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+                out.writeObject(predicate);
+            }
+            try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+                assertThat(in.readObject()).isEqualTo(predicate);
+            }
+        }
     }
 
     @Test

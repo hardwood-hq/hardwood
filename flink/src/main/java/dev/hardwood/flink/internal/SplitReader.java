@@ -13,6 +13,7 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 import java.util.TimeZone;
 
@@ -28,6 +29,8 @@ import org.apache.flink.table.types.logical.RowType;
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.ExceptionContext;
+import dev.hardwood.internal.predicate.FilterPredicateResolver;
+import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.plan.RowGroupSplits;
 import dev.hardwood.metadata.RowGroup;
 import dev.hardwood.reader.ColumnReaders;
@@ -36,6 +39,7 @@ import dev.hardwood.reader.ParquetFileReader;
 import dev.hardwood.reader.ParquetFileReader.ColumnReadersBuilder;
 import dev.hardwood.reader.RowGroupPredicate;
 import dev.hardwood.schema.ColumnProjection;
+import dev.hardwood.schema.FileSchema;
 import dev.hardwood.schema.SchemaNode;
 import dev.hardwood.schema.SchemaNode.GroupNode;
 
@@ -75,10 +79,10 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
     }
 
     /// Opens the split and positions the reader after the first `rowsToSkip` rows of its row
-    /// groups. The read skips rows by the part of `filters` the file allows ([FilterPredicates]);
-    /// `rowsToSkip` counts the rows so skipped too, whatever filters the read that counted had.
-    public static SplitReader open(FileSourceSplit split, RowType rowType, List<Filter> filters, int batchSize,
-                                   boolean utcTimestamps, int poolSize, long rowsToSkip)
+    /// groups. The read skips rows by the part of `filters` the file allows ([FilterPredicates])
+    /// and returns only the rows `filter` matches, unless it is `null`; `rowsToSkip` counts the rows so skipped too, whatever filters the read that counted had.
+    public static SplitReader open(FileSourceSplit split, RowType rowType, List<Filter> filters, FilterPredicate filter,
+                                   int batchSize, boolean utcTimestamps, int poolSize, long rowsToSkip)
             throws IOException {
         String file = split.path().toString();
         HardwoodContext context = HardwoodContext.create(0);
@@ -93,16 +97,19 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
                 nodes[i] = FieldReader.child(root, rowType.getFieldNames().get(i));
                 anyColumn |= nodes[i] != null;
             }
-            FilterPredicate predicate = FilterPredicates.toPredicate(filters, root, rowType, utcTimestamps, TimeZone.getDefault());
+            FilterPredicate predicate = and(filter,
+                    FilterPredicates.toPredicate(filters, root, rowType, utcTimestamps, TimeZone.getDefault()));
             long start = split.offset();
             long end = split.length() > Long.MAX_VALUE - start ? Long.MAX_VALUE : start + split.length();
             RowGroupPredicate range = RowGroupPredicate.byteRange(start, end);
             ColumnReaders columns = null;
-            if (!anyColumn) {
+            if (!anyColumn && predicate == null) {
                 rows = new SplitRows.Counted(rowGroups(fileReader, range, file), batchSize);
             }
             else {
-                ColumnReadersBuilder builder = fileReader.buildColumnReaders(projection(rowType, nodes)).filter(range).batchSize(batchSize);
+                ColumnReadersBuilder builder = fileReader
+                        .buildColumnReaders(anyColumn ? projection(rowType, nodes) : tested(predicate, fileReader.getFileSchema()))
+                        .filter(range).batchSize(batchSize);
                 if (predicate == null) {
                     columns = builder.build();
                     rows = new SplitRows.All(columns);
@@ -139,6 +146,22 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
             }
         }
         return kept;
+    }
+
+    /// Both predicates, either of which may be `null`.
+    private static FilterPredicate and(FilterPredicate a, FilterPredicate b) {
+        if (a == null || b == null) {
+            return a == null ? b : a;
+        }
+        return FilterPredicate.and(a, b);
+    }
+
+    /// A column `predicate` tests, for a filtered read of no column of the row type: a read
+    /// projects at least one, and this one is read for the filter anyway.
+    private static ColumnProjection tested(FilterPredicate predicate, FileSchema schema) {
+        BitSet columns = new BitSet(schema.getColumnCount());
+        ResolvedPredicate.collectColumnIndices(FilterPredicateResolver.resolve(predicate, schema), columns);
+        return ColumnProjection.columns(schema.getColumn(columns.nextSetBit(0)).fieldPath().toString());
     }
 
     /// The columns beneath `nodes` that `rowType` reads.

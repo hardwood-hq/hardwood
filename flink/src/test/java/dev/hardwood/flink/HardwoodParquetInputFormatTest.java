@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.stream.LongStream;
 
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.connector.file.src.FileSourceSplit;
@@ -34,6 +35,7 @@ import dev.hardwood.flink.internal.Filter;
 import dev.hardwood.metadata.LogicalType;
 import dev.hardwood.metadata.PhysicalType;
 import dev.hardwood.metadata.RepetitionType;
+import dev.hardwood.reader.FilterPredicate;
 import dev.hardwood.schema.FileSchema;
 import dev.hardwood.writer.ParquetFileWriter;
 import dev.hardwood.writer.RowWriter;
@@ -195,6 +197,74 @@ class HardwoodParquetInputFormatTest {
         assertThat(Rows.read(format, rowType, Rows.splits(file.toFile(), 3))).isEqualTo(expected);
     }
 
+    @Test
+    void returnsExactlyTheRowsOfAFilterOnAColumnNotRead(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("filters.parquet");
+        FilterFixture.write(file);
+        FilterPredicate filter = FilterPredicate.gt("i", 50);
+        List<Long> expected = LongStream.range(0, FilterFixture.ROWS).filter(id -> id % 17 != 0 && id / 10 > 50).boxed().toList();
+
+        RowType id = rowType(DataTypes.FIELD("id", DataTypes.BIGINT()));
+        HardwoodParquetInputFormat format = HardwoodParquetInputFormat.builder(id, InternalTypeInfo.of(id)).filter(filter).build();
+        assertThat(Rows.read(format, id, Rows.splits(file.toFile(), 3)))
+                .isEqualTo(expected.stream().map(value -> "(" + value + ")").toList());
+
+        RowType absent = rowType(DataTypes.FIELD("absent", DataTypes.INT()));
+        format = HardwoodParquetInputFormat.builder(absent, InternalTypeInfo.of(absent)).filter(filter).build();
+        assertThat(Rows.read(format, absent, Rows.splits(file.toFile(), 3)))
+                .hasSameSizeAs(expected)
+                .containsOnly("(null)");
+    }
+
+    /// Of a file with no column of the row type, only the columns the filter tests are read: here
+    /// the first column could not be, as its name is also the path of another.
+    @Test
+    void readsOnlyTheFiltersColumnsOfAFileWithNoneOfTheRowType(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("ambiguous.parquet");
+        List<Consumer<StructBuilder>> values = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            int k = i;
+            values.add(row -> row.setInt("a.b", k).setStruct("a", a -> a.setInt("b", k)).setInt("k", k));
+        }
+        write(file, FileSchema.builder("t").primitive("a.b", PhysicalType.INT32, RepetitionType.REQUIRED)
+                .struct("a", RepetitionType.REQUIRED, a -> a.primitive("b", PhysicalType.INT32, RepetitionType.REQUIRED))
+                .primitive("k", PhysicalType.INT32, RepetitionType.REQUIRED).build(), values);
+        RowType absent = rowType(DataTypes.FIELD("absent", DataTypes.INT()));
+        HardwoodParquetInputFormat format = HardwoodParquetInputFormat.builder(absent, InternalTypeInfo.of(absent))
+                .filter(FilterPredicate.gt("k", 3))
+                .build();
+        FileSourceSplit split = Rows.splits(file.toFile(), 1).get(0);
+        assertThat(skipCounts(format.createReader(new Configuration(), split))).containsExactly(5L, 6L, 7L, 8L, 9L, 10L);
+        assertThat(skipCounts(format.restoreReader(new Configuration(), split.updateWithCheckpointedPosition(
+                new CheckpointedPosition(CheckpointedPosition.NO_OFFSET, 7))))).containsExactly(8L, 9L, 10L);
+    }
+
+    /// The position after each row `reader` returns.
+    private static List<Long> skipCounts(BulkFormat.Reader<RowData> reader) throws IOException {
+        List<Long> counts = new ArrayList<>();
+        try (reader) {
+            for (BulkFormat.RecordIterator<RowData> batch = reader.readBatch(); batch != null; batch = reader.readBatch()) {
+                for (RecordAndPosition<RowData> record = batch.next(); record != null; record = batch.next()) {
+                    counts.add(record.getRecordSkipCount());
+                }
+                batch.releaseBatch();
+            }
+        }
+        return counts;
+    }
+
+    @Test
+    void rejectsAFilterOnAColumnTheFileDoesNotHave() {
+        RowType rowType = rowType(DataTypes.FIELD("id", DataTypes.BIGINT()));
+        Path file = RESOURCES.toPath().resolve("bloom_filter_multi_rg_test.parquet");
+        HardwoodParquetInputFormat format = HardwoodParquetInputFormat.builder(rowType, InternalTypeInfo.of(rowType))
+                .filter(FilterPredicate.eq("absent", 1))
+                .build();
+        assertThatThrownBy(() -> Rows.read(format, rowType, Rows.splits(file.toFile(), 1)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(inFile(file) + "Column 'absent' not found in schema");
+    }
+
     /// A savepoint can be resumed with other filters, or by `hardwood-parquet` after `parquet`, so a
     /// position counts the split's rows whether or not the filters skipped them.
     @Test
@@ -262,6 +332,10 @@ class HardwoodParquetInputFormatTest {
 
     @SafeVarargs
     private static void write(Path file, FileSchema schema, Consumer<StructBuilder>... values) throws IOException {
+        write(file, schema, List.of(values));
+    }
+
+    private static void write(Path file, FileSchema schema, List<Consumer<StructBuilder>> values) throws IOException {
         try (ParquetFileWriter writer = ParquetFileWriter.create(OutputFile.of(file), schema)) {
             RowWriter rows = writer.rowWriter();
             for (Consumer<StructBuilder> value : values) {
