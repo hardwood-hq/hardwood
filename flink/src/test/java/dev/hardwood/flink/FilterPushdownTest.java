@@ -9,8 +9,12 @@ package dev.hardwood.flink;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -53,6 +57,10 @@ class FilterPushdownTest {
             "tsu = TIMESTAMP '2025-01-01 00:10:00.0005'",
             "b", "NOT b", "b = false", "b IS NULL", "u > 0", "u < 0");
 
+    /// The filters under which Flink returns the literal for the column it equals, and so loses the
+    /// sign of a stored zero.
+    private static final Set<String> ZERO_EQUALITIES = Set.of("d = 0.0", "d = -0.0", "f = CAST(0.0 AS FLOAT)", "f = 0.0");
+
     @RegisterExtension
     static final MiniClusterExtension CLUSTER = new MiniClusterExtension();
 
@@ -82,8 +90,8 @@ class FilterPushdownTest {
     @Test
     void returnsTheRowsOfFlinkParquet() throws Exception {
         for (boolean utc : List.of(true, false)) {
-            Map<Integer, List<Row>> expected = queryAll("parquet-" + utc);
-            Map<Integer, List<Row>> actual = queryAll("hardwood-parquet-" + utc);
+            Map<Integer, List<Row>> expected = expectedRows("parquet-" + utc);
+            Map<Integer, List<Row>> actual = queryAll("hardwood-parquet-" + utc, filter -> true);
             SoftAssertions.assertSoftly(softly -> {
                 for (int i = 0; i < FILTERS.size(); i++) {
                     softly.assertThat(actual.getOrDefault(i, List.of()))
@@ -103,11 +111,35 @@ class FilterPushdownTest {
                 .containsExactlyInAnyOrderElementsOf(query(sql.formatted("parquet-true")));
     }
 
-    /// The rows of `table` each of [#FILTERS] keeps, by the filter's index, which is also each
+    /// What [#queryAll] returns for `table` and all of [#FILTERS], from one scan without a filter that
+    /// returns the value of each filter beside the row: planning a scan per filter takes Flink's
+    /// `parquet` several times as long. Only [#ZERO_EQUALITIES] take a scan each.
+    private Map<Integer, List<Row>> expectedRows(String table) throws Exception {
+        String values = FILTERS.stream().map(filter -> ", (" + filter + ")").collect(Collectors.joining());
+        Map<Integer, List<Row>> expected = new HashMap<>();
+        for (Row row : query("SELECT *" + values + " FROM `" + table + "`")) {
+            int columns = row.getArity() - FILTERS.size();
+            for (int i = 0; i < FILTERS.size(); i++) {
+                if (Boolean.TRUE.equals(row.getField(columns + i))) {
+                    Row kept = new Row(columns + 1);
+                    kept.setField(0, i);
+                    for (int column = 0; column < columns; column++) {
+                        kept.setField(column + 1, row.getField(column));
+                    }
+                    expected.computeIfAbsent(i, filter -> new ArrayList<>()).add(kept);
+                }
+            }
+        }
+        expected.putAll(queryAll(table, ZERO_EQUALITIES::contains));
+        return expected;
+    }
+
+    /// The rows of `table` each of the `selected` [#FILTERS] keeps, by the filter's index, which is also each
     /// row's first field. One job reads them all, each filter through a source of its own, as
     /// starting a job takes far longer than reading the file.
-    private Map<Integer, List<Row>> queryAll(String table) throws Exception {
+    private Map<Integer, List<Row>> queryAll(String table, Predicate<String> selected) throws Exception {
         String sql = IntStream.range(0, FILTERS.size())
+                .filter(i -> selected.test(FILTERS.get(i)))
                 .mapToObj(i -> "SELECT " + i + " AS filter_index, * FROM `" + table + "` WHERE " + FILTERS.get(i))
                 .collect(Collectors.joining(" UNION ALL "));
         return query(sql).stream().collect(Collectors.groupingBy(row -> (Integer) row.getField(0)));
