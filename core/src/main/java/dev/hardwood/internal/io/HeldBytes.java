@@ -14,7 +14,8 @@ import dev.hardwood.InputFile;
 /// An [InputFile] some of whose bytes the reader slices without a request: a file in memory all
 /// of them, for as long as it is open, and a file whose tail the reader took the tail, until the
 /// read is done with the file. The reader asks a file what it holds through here, never by its
-/// class; a file that is no `HeldBytes` holds nothing.
+/// class; a caller's own `InputFile` that declares [InputFile#supportsNonBlockingSlices()] is treated as holding
+/// all of its bytes from offset `0`.
 public interface HeldBytes {
 
     /// A slice of `[offset, offset + length)` where the file holds all of it and slicing it takes
@@ -41,19 +42,34 @@ public interface HeldBytes {
     default void dropHeld() {
     }
 
-    /// Whether `inputFile` holds every byte for as long as it is open ([#holdsAll]).
+    /// Whether `inputFile` holds every byte for as long as it is open ([#holdsAll] or
+    /// [InputFile#supportsNonBlockingSlices()]).
     static boolean inMemory(InputFile inputFile) {
+        if (inputFile instanceof HeldBytes held) {
+            return held.holdsAll();
+        }
+        return inputFile.supportsNonBlockingSlices();
+    }
+
+    /// Whether opening `inputFile` and reading its footer waits for nothing, so that a CPU job may do
+    /// both: a built-in file held in memory. A caller's own file declares only its slices to be
+    /// free of I/O ([InputFile#supportsNonBlockingSlices()]), and its [InputFile#open()] may fetch the bytes it
+    /// then holds.
+    static boolean opensInPlace(InputFile inputFile) {
         return inputFile instanceof HeldBytes held && held.holdsAll();
     }
 
-    /// The offset from which `inputFile` holds every byte to its end ([#heldFrom]), [Long#MAX_VALUE]
-    /// for a file that holds none.
+    /// The offset from which `inputFile` holds every byte to its end ([#heldFrom]), `0` for a
+    /// caller-supplied [InputFile#supportsNonBlockingSlices()] file, or [Long#MAX_VALUE] for a file that holds none.
     static long heldFrom(InputFile inputFile) {
-        return inputFile instanceof HeldBytes held ? held.heldFrom() : Long.MAX_VALUE;
+        if (inputFile instanceof HeldBytes held) {
+            return held.heldFrom();
+        }
+        return inputFile.supportsNonBlockingSlices() ? 0 : Long.MAX_VALUE;
     }
 
-    /// A slice of `[offset, offset + length)` of `inputFile` where it holds all of it
-    /// ([#sliceHeld]), `null` otherwise.
+    /// A slice a backend already holds, or `null` if a fetch is needed. Caller-provided
+    /// in-memory inputs are read by RangeFetcher so a failed read follows the usual failure path.
     static ByteBuffer slice(InputFile inputFile, long offset, int length) {
         return inputFile instanceof HeldBytes held ? held.sliceHeld(offset, length) : null;
     }

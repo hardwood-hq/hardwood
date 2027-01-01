@@ -99,6 +99,27 @@ public interface InputFile extends Closeable {
         return Optional.empty();
     }
 
+    /// Whether [#readRange(long, int)] can slice every valid range up to
+    /// `Integer.MAX_VALUE - 8` bytes without blocking while this file is open.
+    ///
+    /// The reader may ask before [#open()]. Return a constant for this instance and never throw.
+    ///
+    /// Returning `true` lets the reader call [#readRange(long, int)] under its planning lock.
+    /// Within that limit each call must be thread-safe and return a slice without issuing an I/O request.
+    /// The reader schedules longer ranges outside the lock so an input backed by a memory segment
+    /// can remap a range too large for `MemorySegment.asByteBuffer()`.
+    /// [#open()] may perform I/O. Accessing the bytes of a returned slice may fault in mapped pages.
+    ///
+    /// Leave the default if any range within the limit can miss a cache or require reopening a file.
+    /// [#of(ByteBuffer)] returns `true`. [#of(Path)] keeps the default. The reader handles
+    /// built-in mappings internally, including ranges too large to slice.
+    ///
+    /// @return whether ranges up to that limit can be sliced without blocking
+    @Experimental
+    default boolean supportsNonBlockingSlices() {
+        return false;
+    }
+
     /// Creates an [InputFile] backed by an in-memory [ByteBuffer].
     ///
     /// The file is the buffer's remaining content, from its position to its limit,
@@ -111,6 +132,21 @@ public interface InputFile extends Closeable {
     /// @return a new InputFile backed by the buffer
     static InputFile of(ByteBuffer buffer) {
         return new ByteBufferInputFile(buffer);
+    }
+
+    /// Creates an [InputFile] backed by an in-memory [ByteBuffer] with an explicit content
+    /// [#identity()], for example so a [MetadataSource] can key cached footers on it.
+    ///
+    /// The file is the buffer's remaining content, as described in [#of(ByteBuffer)].
+    ///
+    /// @param buffer the buffer containing Parquet file data between its position and limit
+    /// @param identity non-empty identifier of the buffer's content, returned by [#identity()]
+    /// @return a new InputFile backed by the buffer
+    /// @throws NullPointerException if `buffer` or `identity` is `null`
+    /// @throws IllegalArgumentException if `identity` is empty
+    @Experimental
+    static InputFile of(ByteBuffer buffer, String identity) {
+        return new ByteBufferInputFile(buffer, identity);
     }
 
     /// Creates an unopened [InputFile] for a local file path.

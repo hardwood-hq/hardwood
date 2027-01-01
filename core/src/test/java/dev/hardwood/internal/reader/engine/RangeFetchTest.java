@@ -19,6 +19,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import dev.hardwood.InputFile;
 import dev.hardwood.internal.reader.fetch.FileRange;
+import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,6 +27,51 @@ class RangeFetchTest {
 
     private static final byte[] MARKER = "BEYOND-2GB-MARK!".getBytes(StandardCharsets.US_ASCII);
     private static final long OFFSET = (long) Integer.MAX_VALUE + 4096;
+
+    /// A mapped input can need a fresh mapping for the eight lengths above the segment slice limit.
+    /// Fail the inline read deliberately so the boundary can be tested without allocating a huge buffer.
+    @Test
+    void oversizedSlicesAreScheduledOutsideThePlanningLock() throws Exception {
+        JobScheduler scheduler = new JobScheduler(new ReadAheadBuffer(1024), () -> {}, 1, 1024);
+        RangeFetcher fetcher = new RangeFetcher(scheduler);
+        try (InputFile file = new InputFile() {
+            @Override
+            public boolean supportsNonBlockingSlices() {
+                return true;
+            }
+
+            @Override
+            public ByteBuffer readRange(long offset, int length) throws IOException {
+                throw new IOException("inline");
+            }
+
+            @Override
+            public long length() {
+                return Integer.MAX_VALUE;
+            }
+
+            @Override
+            public String name() {
+                return "mapped";
+            }
+
+            @Override
+            public void open() {
+            }
+
+            @Override
+            public void close() {
+            }
+        }) {
+            file.open();
+            for (int n = 0; n <= 8; n++) {
+                RangeFetch range = RangeFetch.of(file, new FileRange(0, Integer.MAX_VALUE - n, "boundary"));
+                fetcher.fetch(file, range, n);
+                assertThat(range.output().ended()).isEqualTo(n == 8);
+                assertThat(range.fetch() != null).isEqualTo(n < 8);
+            }
+        }
+    }
 
     /// A range of a local file larger than 2 GB is a slice of its mapping, with no fetch job to wait
     /// for; one the file gives no slice of is left to its fetch, neither arrived nor failed.

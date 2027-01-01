@@ -167,11 +167,11 @@ public final class FileMetadataCache {
     }
 
     /// Whether the footer of `fileIndex` is read in place by its load, since the read waits for
-    /// nothing: the file's bytes are in memory, and the footer is read from the file or the
-    /// context has no pool.
+    /// nothing: the file is opened in place ([HeldBytes#opensInPlace]), and the footer is read from
+    /// the file or the context has no pool.
     private boolean readsInPlace(int fileIndex) {
         return fileIndex >= 0 && fileIndex < inputFiles.size()
-                && HeldBytes.inMemory(inputFiles.get(fileIndex))
+                && HeldBytes.opensInPlace(inputFiles.get(fileIndex))
                 && (!footersSupplied() || !context.hasPool());
     }
 
