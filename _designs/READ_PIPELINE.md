@@ -393,7 +393,7 @@ Tests: `ReadFailureTypingTest`, `ReadFailurePositionTest`, `SpeculativeErrorTest
 
 The close returns only once the read is quiescent, so the caller can release what the `InputFile` owns (mapped buffers, direct buffers, connections) without a job reading freed memory. It interrupts no thread. A file is therefore never closed under a read in flight, whichever reader closes it. A row reader and a column read's scan each close their read and leave the held and queued batches to the reader's thread, which may still be reading them. Each reader's close is claimed by one thread (`CloseClaim`), and a closer on another thread, such as the parent reader's, waits until the claimed close has completed.
 
-Tests: `ReaderCloseMidReadTest`, `ReadAheadTest`, `ReadDriverTest`, `RowReaderCloseIdempotencyTest`, `ReadYieldTest`, `FilesAheadTest`, `EngineTrackingTest`, `ParentCloseTest`, `ParquetFileReaderCloseTest`, `S3SelectiveReadJfrIT` (s3).
+Tests: `ReaderCloseMidReadTest`, `ReadAheadTest`, `ReadDriverTest`, `RowReaderCloseIdempotencyTest`, `ReadYieldCloseTest`, `FilesAheadTest`, `EngineTrackingTest`, `ParentCloseTest`, `ParquetFileReaderCloseTest`, `S3SelectiveReadJfrIT` (s3).
 
 ## Configuration (`ReaderConfig`)
 

@@ -30,6 +30,7 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.ObservedPool;
 import dev.hardwood.internal.io.CountingInputFile;
 import dev.hardwood.internal.reader.engine.ReadEngine;
+import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.reader.plan.GatedReads.GatedFile;
 import dev.hardwood.internal.reader.plan.GatedReads.ReadGate;
@@ -68,6 +69,7 @@ class ReadAheadTest {
     void clearProperties() {
         System.clearProperty(ReadEngine.FETCH_AHEAD_BYTES_PROPERTY);
         System.clearProperty(WorkingSet.MAX_WORKING_SET_BYTES_PROPERTY);
+        System.clearProperty(ReadAheadBuffer.READ_AHEAD_BYTES_PROPERTY);
     }
 
     /// Four row groups of 50 rows, with a page index.
@@ -80,6 +82,15 @@ class ReadAheadTest {
     private static final int ROWS_PER_ROW_GROUP = 400_000;
     private static final int BATCH = 50_000;
     private static final long FETCH_AHEAD = 1024;
+
+    @Test
+    void aReadAheadBufferThatIsNotAByteCountIsRejected() {
+        System.setProperty(ReadAheadBuffer.READ_AHEAD_BYTES_PROPERTY, "-1");
+
+        assertThatThrownBy(ReadAheadBuffer::new)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("hardwood.internal.readAheadBytes must be a non-negative byte count, but was: -1");
+    }
 
     /// A consumer that takes one batch and stops: the read settles with every row group it fetched
     /// within the cap of the consumer's first unpublished row, the next unit, and F. Its close
