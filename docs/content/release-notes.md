@@ -20,9 +20,9 @@ See [GitHub Releases](https://github.com/hardwood-hq/hardwood/releases) for down
 Highlights of this release:
 
 - New API
-    - The `hardwood-iceberg-java` module scans Apache Iceberg tables, reading their Parquet data files with Hardwood ([#2452](https://github.com/hardwood-hq/hardwood/issues/2452))
+    - The experimental `hardwood-iceberg-java` module scans Apache Iceberg tables, reading their Parquet data files with Hardwood ([#2452](https://github.com/hardwood-hq/hardwood/issues/2452))
     - Row and column readers report the index in the file of each row they return, and which file of several it is in ([#2452](https://github.com/hardwood-hq/hardwood/issues/2452))
-    - Flink jobs read Parquet through the `hardwood-flink` module: the table format `hardwood-parquet` and a `BulkFormat` for `FileSource`, with filter pushdown and nesting to any depth ([Flink](how-to/flink.md), [#2237](https://github.com/hardwood-hq/hardwood/issues/2237), [#2464](https://github.com/hardwood-hq/hardwood/issues/2464))
+    - Flink jobs read Parquet through the experimental `hardwood-flink` module: the table format `hardwood-parquet` and a `BulkFormat` for `FileSource`, with filter pushdown and nesting to any depth ([Flink](how-to/flink.md), [#2237](https://github.com/hardwood-hq/hardwood/issues/2237), [#2464](https://github.com/hardwood-hq/hardwood/issues/2464))
     - `FilterPredicate` and `PqInterval` are `Serializable` ([#2464](https://github.com/hardwood-hq/hardwood/issues/2464))
 - Faster reads
     - Snappy-compressed files are read without `snappy-java` on the classpath; writing them still needs it. On x86-64, columns whose decoding is mostly decompression are read in up to 40% less time; on ARM, some string columns are read more slowly ([#1563](https://github.com/hardwood-hq/hardwood/issues/1563))
