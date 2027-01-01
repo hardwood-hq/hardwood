@@ -10,7 +10,9 @@ package dev.hardwood.flink.internal;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.net.URI;
 import java.nio.ByteBuffer;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -77,6 +79,15 @@ public final class FlinkInputFile implements InputFile {
         this.modificationTime = modificationTime;
     }
 
+    /// The file at `path` as Hardwood maps it, or `null` if `path` is not local.
+    static InputFile local(Path path) {
+        URI uri = path.toUri();
+        if (uri.getScheme() == null) {
+            return InputFile.of(Paths.get(uri.getPath()));
+        }
+        return "file".equals(uri.getScheme()) ? InputFile.of(Paths.get(uri)) : null;
+    }
+
     @Override
     public void open() throws IOException {
         FileSystem opened = path.getFileSystem();
@@ -91,6 +102,16 @@ public final class FlinkInputFile implements InputFile {
     private static LimitedConnectionsFileSystem limitedFileSystem(FileSystem fileSystem) {
         Object unwrapped = fileSystem instanceof WrappingProxy<?> proxy ? WrappingProxyUtil.stripProxy(proxy) : fileSystem;
         return unwrapped instanceof LimitedConnectionsFileSystem limited ? limited : null;
+    }
+
+    /// The number of input streams the file system of `path` allows to be open at a time, or 0 if
+    /// it sets no limit or `path` is local.
+    static int openStreamsLimit(Path path) throws IOException {
+        if (local(path) != null) {
+            return 0;
+        }
+        LimitedConnectionsFileSystem limited = limitedFileSystem(path.getFileSystem());
+        return limited == null ? 0 : openStreamsLimit(limited);
     }
 
     /// The number of input streams `limited` allows to be open at a time, or 0 if it sets no limit.

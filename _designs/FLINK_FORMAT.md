@@ -1,6 +1,6 @@
 # Flink format
 
-Describes how the `hardwood-flink` module reads Parquet files in Apache Flink: its public surface, how a split becomes a Hardwood read, how a query's filters become a Hardwood predicate, how Hardwood's column batches fill Flink's vectors, and which pairings of Flink and Parquet types it accepts.
+Describes how the `hardwood-flink` module reads Parquet files in Apache Flink: its public surface, how a split becomes a Hardwood read, how a query's filters become a Hardwood predicate, which statistics the planner gets, how Hardwood's column batches fill Flink's vectors, and which pairings of Flink and Parquet types it accepts.
 
 Related documents:
 
@@ -23,7 +23,7 @@ Related documents:
 
 Everything else lives in `dev.hardwood.flink.internal`: `SplitReader` (one split's read), `SplitRows` (its rows and their positions), `RowIterator` (a batch's rows for Flink), `FlinkInputFile` (a file read through a Flink file system), `Filter`, `FilterExpressions` and `FilterPredicates` (a query's filters), `FieldReader` (one field, at any depth), `Leaf` (one Parquet column into one Flink vector) and `DecimalVector`.
 
-The factory implements no write side and no statistics reporting. Partition columns and metadata columns are added by the filesystem connector, so the format reads only the file's own fields.
+The factory implements no write side. Partition columns and metadata columns are added by the filesystem connector, so the format reads only the file's own fields.
 
 **Unsupported types fail before a job runs.** `HardwoodParquetInputFormat.builder` checks every field of the row type against the types the format reads and throws `UnsupportedOperationException` for the others, so a table of an unsupported type fails when its source is planned. A pairing of Flink and Parquet types fails when a split opens, as only the file says which Parquet type a column has.
 
@@ -72,6 +72,18 @@ Hardwood rejects an equality with a literal the column cannot store (finer than 
 
 **A filter set on `HardwoodParquetInputFormat.Builder` is exact.** A `FileSource` hands a format no filters, so a DataStream job sets a Hardwood `FilterPredicate` on the builder, and nothing evaluates it again after the source. It is passed unconverted to `ColumnReadersBuilder.filter`, which returns exactly the matching rows (`intersects` excepted, which decides whole row groups, [PREDICATE_MODEL.md](PREDICATE_MODEL.md#surface)), and compares the values stored in the file, not the ones produced. It may test a column the row type leaves out; a file without the column fails the split, since dropping the filter would return rows it does not match.
 
+## Table statistics
+
+In batch mode, `FileSystemTableSource` asks the decoding format for the statistics of a scan's files (`FileBasedStatisticsReportableInputFormat`) while the query is planned, after partitions are pruned. `TableStatistics` reads every file's footer, through the file system that reads the splits, and merges the row counts, null counts and bounds of their row groups. The planner waits for the footers, so they are read on threads of the call's own, a bounded number at a time and no more than the file system may have open streams, since a reader waiting for a stream fails after `fs.<scheme>.limit.timeout`. The threads end with the call; after a footer that cannot be read, reads under way are interrupted but not waited for.
+
+**A reported statistic covers every row of the files, or is left out.** A null count is missing if one chunk records none. Bounds are missing if a chunk that holds a value has no usable ones: none recorded, deprecated ones, an order Hardwood does not read (`BoundsReadability`), `NaN`, a string cut within a character, or a minimum above the maximum. A column that one file does not have gets no statistics, as the format cannot tell a partition key, which Flink fills in, from a column the file lacks. Nor does a column whose type in a file cannot be read as the table's; the row count and the other columns keep theirs, as a query may not read that column.
+
+A bound is the value the format produces, as an object the planner turns into the number it compares a literal with: a `DATE` counts days in UTC, and a timestamp carries the milliseconds of the produced `TimestampData`, the wall clock taken as UTC. Unsigned integers, which the format reads as signed, `CHAR`, `BOOLEAN`, binary strings and `INT96` have no bounds.
+
+**Right bounds are left out where the planner's arithmetic fails on them.** `SelectivityEstimator` divides by the difference of the bounds as `double`s, so two that are one `double` make the estimate of a range `NaN`, after which the planner may join by nested loops. `FlinkRelMdColumnInterval` converts bounds to `BigDecimal`, which fails the query for an infinite one. Strings are not converted, and keep equal bounds.
+
+Statistics only steer estimates, so their failure does not fail the query: a footer that cannot be read makes the table's statistics unknown with a warning, and the split that reads the file reports the error.
+
 ## Filling vectors
 
 `FieldReader` is a sealed hierarchy built once per split from the Flink type and the Parquet node, recursively, so any tree of the readers below nests in any other:
@@ -97,4 +109,4 @@ A collection's child vector holds the batch's element values; it is reused while
 
 `DecimalVector` holds a decimal's unscaled value in the heap vector of its physical type (`INT32`, `INT64` or bytes) and serves Flink's `getDecimal` from it, at any level of a row.
 
-Tests: `DifferentialTest`, `NestingTest`, `FilterPushdownTest`, `FilterPredicatesTest`, `TimestampFilterTest`, `SavepointTest`, `FlinkInputFileTest`, `FlinkNativeS3IT`, `FlinkHadoopS3IT`.
+Tests: `DifferentialTest`, `NestingTest`, `TableStatisticsTest`, `FilterPushdownTest`, `FilterPredicatesTest`, `TimestampFilterTest`, `SavepointTest`, `FlinkInputFileTest`, `FlinkNativeS3IT`, `FlinkHadoopS3IT`.

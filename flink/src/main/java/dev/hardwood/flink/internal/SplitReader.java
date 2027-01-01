@@ -9,8 +9,6 @@ package dev.hardwood.flink.internal;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.net.URI;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -177,12 +175,9 @@ public final class SplitReader implements BulkFormat.Reader<RowData> {
 
     /// The split's file: a local file as Hardwood maps it, any other through Flink's file system.
     private static InputFile inputFile(FileSourceSplit split) {
-        URI uri = split.path().toUri();
-        if (uri.getScheme() == null) {
-            return InputFile.of(Path.of(uri.getPath()));
-        }
-        if ("file".equals(uri.getScheme())) {
-            return InputFile.of(Path.of(uri));
+        InputFile local = FlinkInputFile.local(split.path());
+        if (local != null) {
+            return local;
         }
         return new FlinkInputFile(split.path(), split.fileSize(), split.fileModificationTime());
     }

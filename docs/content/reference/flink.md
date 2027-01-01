@@ -80,6 +80,18 @@ A filter is used when it compares a top-level column of the table with a literal
 
 A filter on another type, a partition key, a nested field, or a cast column is not used.
 
+## Table statistics
+
+In batch mode of SQL and the Table API, the format reports statistics of a table's files to Flink's planner, which estimates with them how many rows a query reads, and so decides which table of a join to broadcast. They come from the footers of all files the query reads, which are read while it is planned:
+
+- the number of rows
+- for each column of a primitive type, the number of nulls
+- for each column of type `TINYINT`, `SMALLINT`, `INT`, `BIGINT`, `FLOAT`, `DOUBLE`, `DECIMAL`, `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMP_LTZ`, `VARCHAR` or `STRING`, the minimum and maximum; not for a timestamp stored as `INT96` or an unsigned integer
+
+A column's statistic is left out if one of the files does not record it, does not have the column or has it in a type that cannot be read as the table's. The minimum and maximum of a column are also left out if they are equal or infinite, except for equal strings: Flink's planner cannot compute an estimate with them. If a footer cannot be read, the query is planned without statistics.
+
+To plan without reading the footers, set the table option `'source.report-statistics' = 'none'`, or `table.optimizer.source.report-statistics-enabled` to `false` for all tables. Flink does not ask for the statistics of a table whose catalog has them.
+
 ## Filters in the DataStream API
 
 `HardwoodParquetInputFormat.Builder.filter(FilterPredicate)` makes the source return only the rows the predicate matches, as Hardwood's readers do; [Query Controls](query-controls.md) lists the operators and literals for each column type. The column names and literals are those of the file:
@@ -109,7 +121,6 @@ A split of a file reads the row groups whose midpoint lies in the split's byte r
 - **Encrypted files**: they cannot be read ([#128](https://github.com/hardwood-hq/hardwood/issues/128)).
 - **LZO compression**: columns compressed with LZO cannot be read. [Format Support](format-support.md) lists what Hardwood reads.
 - **Nested fields**: a query that uses one field of a `ROW` column reads all the fields the table declares for it, as Flink's filesystem connector does not tell a format which of them a query uses. Fields of the file that the table's `ROW` type leaves out are not read.
-- **Table statistics**: the format reports no statistics of the files to Flink's planner, which can affect the join order it picks ([#2446](https://github.com/hardwood-hq/hardwood/issues/2446)).
 
 ## Differences from Flink's `parquet` format
 
@@ -131,6 +142,11 @@ Beyond the [limitations](#limitations), a table changed from `'format' = 'parque
 | Timestamps stored as `INT64` within an `ARRAY`, `MAP` or `ROW` | fails with an error | reads the value |
 | Timestamps stored as `INT64`, before 1970 and with a fraction of a second, without `utc-timezone` | fails with an error | reads the value |
 | Delta-encoded columns | fails with an error | reads the value |
+| Table statistics of `DECIMAL` columns stored as `INT32` or `INT64`, of timestamps stored as `INT64` in microseconds or nanoseconds, and of columns after a nested one | wrong minimum and maximum | minimum and maximum of the values |
+| Table statistics of `DATE` columns, in a JVM whose time zone is ahead of UTC | a day early | the dates of the values |
+| Table statistics of a column the file records none for | null count -1, minimum and maximum 0 | none |
+| Infinite minimum or maximum in the table statistics | reported; planning a join on the column fails | left out |
+| Equal minimum and maximum in the table statistics, except of strings | reported; the estimate for a range of the column is not a number | left out |
 | Options of parquet-java, set as `'parquet.<option>'` | passed on | fail with an error |
 | Hadoop classes | needed | not needed |
 

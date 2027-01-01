@@ -130,8 +130,8 @@ public final class StreamOnlyFileSystem extends FileSystem {
     }
 
     @Override
-    public FileStatus getFileStatus(Path f) {
-        throw new UnsupportedOperationException();
+    public FileStatus getFileStatus(Path f) throws IOException {
+        return LocalFileSystem.getSharedInstance().getFileStatus(new Path("file", null, f.toUri().getPath()));
     }
 
     @Override
