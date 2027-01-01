@@ -25,7 +25,7 @@ import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 /// sized exactly, as the reader hands them out.
 final class BatchCompaction {
 
-    /// The leaf values of a range are copied in chunks of this many, the last of which may run past
+    /// The offsets and the leaf values of a range are copied in chunks of this many, the last of which may run past
     /// the range into slots the next range overwrites, so that a range of up to a chunk takes one
     /// copy whatever its length. A range whose chunks would run past either array is copied value
     /// by value.
@@ -251,9 +251,20 @@ final class BatchCompaction {
             int end = ends[i];
             int base = src[start];
             int shift = next - base;
-            for (int j = start; j < end; j++) {
-                out[pos++] = src[j] + shift;
+            int length = end - start;
+            if (pos + length + CHUNK <= out.length && start + length + CHUNK <= src.length) {
+                for (int c = 0; c < length; c += CHUNK) {
+                    for (int t = 0; t < CHUNK; t++) {
+                        out[pos + c + t] = src[start + c + t] + shift;
+                    }
+                }
             }
+            else {
+                for (int j = 0; j < length; j++) {
+                    out[pos + j] = src[start + j] + shift;
+                }
+            }
+            pos += length;
             int to = src[end];
             next += to - base;
             starts[i] = base;

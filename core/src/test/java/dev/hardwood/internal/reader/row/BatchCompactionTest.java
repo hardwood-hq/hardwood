@@ -17,11 +17,14 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedColumnBatch;
+import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// The validity a flat batch keeps through compaction, over selections of every density and of
-/// the shapes at the edges of the selection's words, against the validity read a bit at a time.
+/// The validity a flat batch and the lists a nested one keep through compaction, over selections
+/// of every density and of the shapes at the edges of the selection's words, against the records
+/// read one at a time.
 class BatchCompactionTest {
 
     private static final int RECORDS = 192;
@@ -85,6 +88,35 @@ class BatchCompactionTest {
             assertThat(bit(compacted.layerValidity[0], j)).as("layer validity of record %d", kept[j])
                     .isEqualTo(bit(layer, kept[j]));
         }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("selections")
+    void keepsTheListsOfTheKeptRecords(String name, long[] words, int from, int to) {
+        Random random = new Random(7);
+        int[] offsets = new int[RECORDS + 1];
+        for (int i = 0; i < RECORDS; i++) {
+            offsets[i + 1] = offsets[i] + random.nextInt(4);
+        }
+        int[] values = IntStream.range(0, offsets[RECORDS]).toArray();
+        int[] kept = IntStream.range(from, to).filter(i -> bit(words, i)).toArray();
+        NestedColumnBatch batch = new NestedColumnBatch();
+        batch.values = values;
+        batch.recordCount = RECORDS;
+        batch.realView = new NestedLevelComputer.RealView(new int[][]{ offsets }, new long[1][], null, values.length);
+
+        new BatchCompaction().compact(batch, kept, kept.length, words);
+
+        int[] expectedOffsets = new int[kept.length + 1];
+        for (int j = 0; j < kept.length; j++) {
+            expectedOffsets[j + 1] = expectedOffsets[j] + offsets[kept[j] + 1] - offsets[kept[j]];
+        }
+        assertThat(batch.recordCount).isEqualTo(kept.length);
+        assertThat(batch.realView.layerOffsets()[0]).isEqualTo(expectedOffsets);
+        assertThat(batch.realView.valueCount()).isEqualTo(expectedOffsets[kept.length]);
+        assertThat((int[]) batch.values).isEqualTo(IntStream.of(kept)
+                .flatMap(i -> IntStream.range(offsets[i], offsets[i + 1]))
+                .toArray());
     }
 
     private static long[] bitmap(IntPredicate selected) {
