@@ -11,7 +11,7 @@
 -->
 # Read Parquet in Apache Flink
 
-The `hardwood-flink` module reads Parquet files in jobs of Apache Flink 2.2 or later with Hardwood. It needs Flink running on Java 21 or later; the start scripts of Flink 2.3 fail on Java 24 and later. The module is [experimental](../reference/compatibility.md#experimental-api).
+The `hardwood-flink` module reads Parquet files in jobs of Apache Flink 2.3 or later with Hardwood. It needs Flink running on Java 21 or later; the start scripts of Flink 2.3 fail on Java 24 and later. The module is [experimental](../reference/compatibility.md#experimental-api).
 
 ## Install
 
