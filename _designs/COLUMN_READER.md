@@ -1,6 +1,6 @@
 # Column reader
 
-Describes what `ColumnReader` exposes and how a batch reaches it: the layer model of a column's schema chain, sentinel-suffixed layer offsets, the `Validity` bitmap, fixed-width and variable-length leaf values and dictionary ids, the real-items view that turns the pipeline's raw batches into that shape, and the cursor, batch and view split that advances one or several readers over one decode pipeline, and how a column read takes `head` and `skip`.
+Describes what `ColumnReader` exposes and how a batch reaches it: the layer model of a column's schema chain, sentinel-suffixed layer offsets, the `Validity` bitmap, fixed-width and variable-length leaf values and dictionary ids, the real-items view that turns the pipeline's raw batches into that shape, the cursor, batch and view split that advances one or several readers over one decode pipeline, how a column read takes `head` and `skip`, and how the column and row readers report the index of each row in its file.
 
 Related documents:
 
@@ -180,6 +180,14 @@ Tests: `ColumnReadersTest`, `EngineTrackingTest`, `PrunedToEmptyReadTest`. The l
 Each batch, after the selection, the cursor drops the first selected records the drop still covers, then the selected records past the limit. Each removes selected records at one end of the selection, so what remains are the selected records of one range of the batch: from the first kept one to the first past the limit, or the batch's end. The cursor compacts the payload column batches to them as it does to a filter's selection. A cursor compacts a nested column's column batches through their real-items view ([RECORD_FILTERING.md](RECORD_FILTERING.md#selection)); an unfiltered read whose skip the plan masks out, or with a `head` alone, compacts nothing, since the read itself ends at its limit. Once the limit is reached the cursor returns `false` without polling again, and the read's close stops it. A count is of records, so on a repeated column a record is kept or dropped with all its leaf values.
 
 Tests: `DifferentialColumnReadTest`, `ColumnReaderRowSelectionTest`, `BuilderCombinationTest`.
+
+### Row indexes
+
+A reader built with `rowIndexes()` reports the zero-based index of each row in its file: `getRowIndexes()` per batch on the column readers, `getRowIndex()` for the current row on `RowReader`. An index counts every row of the file, those of row groups and pages the read skips included, and starts from zero in each file; `getFileIndex()`, on `RowReader` and `ColumnReaders`, tells the file, which the batch plan gives every batch, so it takes no option. It is an accessor rather than a column of the schema, so that no name is taken from the file's own columns and `ColumnProjection.all()` stays the file's columns.
+
+A read row says nothing of the rows dropped before it, so the indexes come from the plan. The listing of a file gives each unit the index of its first row, so that no row group is held for it past the file. As the publisher makes a batch, the batch takes from each row group it spans the run of rows it covers (`RowIndexes`, `internal.reader.batch`), and it is published with its column batches, so that indexes and values cannot come apart. `BatchCursor` turns them into indexes, and fails the read where their number is not that of the rows decoded. A row read looks them up by batch record; a column read compacts them with the batch's selection into an array of the batch's own, which `reuseArrays()` does not recycle. The option is set at build time because the batches take their rows from the first unit on; a read without it records nothing, and its accessors throw.
+
+Tests: `RowIndexesReadTest`.
 
 ## Lifetime and ownership of batch buffers
 

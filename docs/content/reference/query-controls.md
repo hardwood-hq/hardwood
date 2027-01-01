@@ -208,6 +208,20 @@ predicate. Some predicates use one or neither:
   chunk plus half its compressed size. A range whose end lies before its start is empty.
 - `RowGroupPredicate.and(...)` intersects several row-group conditions.
 
+## Row indexes
+
+A reader built with `rowIndexes()` reports the index in the file of each row it returns. Without it, the accessors throw `IllegalStateException`. The option and the accessors are [experimental](compatibility.md#experimental-api).
+
+| Reader | Accessor | Returns |
+|---|---|---|
+| `RowReader` | `getRowIndex()` | `long`, the index of the current row |
+| `ColumnReader`, `ColumnReaders` | `getRowIndexes()` | `long[]`, one index per record of the batch, ascending |
+
+- A row's index is the number of rows before it in its file, so the first row has index 0.
+- Rows the read leaves out count: a filter, `skip`, `head`, `tail` or a row-group predicate does not change a row's index.
+- Over several files, row indexes start at 0 in each file. `getFileIndex()` on `RowReader` and `ColumnReaders` returns the index of the file the current row or batch is in, in the order passed to `openAll`. It needs no option, and throws `IllegalStateException` without a current row or batch.
+- On a repeated column, a record has one index, whatever number of values it holds.
+
 ## Column projection forms
 
 | Form | Description |

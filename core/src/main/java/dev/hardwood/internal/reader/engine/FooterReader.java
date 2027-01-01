@@ -148,7 +148,7 @@ final class FooterReader {
     void start(InputFile file, FileSchema schema, RowGroupPruning.FilteredRowGroups kept, FileColumnOrdinals ordinals)
             throws IOException {
         try {
-            planner.addFile(0, file, schema, kept, ordinals);
+            planner.addFile(0, file, schema, files.getFile(0).rowGroups(), kept, ordinals);
         }
         catch (IOException e) {
             throw listingFailure(file, e);
@@ -304,7 +304,7 @@ final class FooterReader {
             for (int rg = 0; rg < file.rowGroups().size(); rg++) {
                 paths.verify(file.rowGroups().get(rg), rg, file.inputFile());
             }
-            planner.addFile(nextList, file.inputFile(), file.schema(),
+            planner.addFile(nextList, file.inputFile(), file.schema(), file.rowGroups(),
                     pruning.filterRowGroups(file.rowGroups(), file.inputFile(), ordinals), ordinals);
             return new Listed(l.footer(), l.charge());
         }

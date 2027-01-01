@@ -1067,6 +1067,8 @@ class BatchMatcherOracleTest {
         // Defaults for everything else — the predicate paths under test should not call them.
         @Override public boolean hasNext() { throw new UnsupportedOperationException(); }
         @Override public void next() { throw new UnsupportedOperationException(); }
+        @Override public long getRowIndex() { throw new UnsupportedOperationException(); }
+        @Override public int getFileIndex() { throw new UnsupportedOperationException(); }
         @Override public void close() {}
         @Override public String getString(int idx) { throw new UnsupportedOperationException(); }
         @Override public String getString(String name) { throw new UnsupportedOperationException(); }

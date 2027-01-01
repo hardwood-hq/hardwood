@@ -59,6 +59,16 @@ file is returned. Other columns are not
 checked, so files may carry extra columns or omit unused ones. With no explicit projection, every
 column of the first file is projected and therefore required.
 
+To learn which file a row came from, call `getFileIndex()` on the `RowReader`, or on `ColumnReaders` for the current batch. It returns the file's index in the list passed to `openAll`:
+
+```java
+while (reader.hasNext()) {
+    reader.next();
+    InputFile file = files.get(reader.getFileIndex());
+    // ...
+}
+```
+
 Do not modify an input file while a reader over it is open.
 
 By default, `Hardwood.create()` sizes the thread pool to the number of available processors. To control the decode parallelism, create a `HardwoodContext` of the desired size and pass it to `Hardwood.create(HardwoodContext)`:

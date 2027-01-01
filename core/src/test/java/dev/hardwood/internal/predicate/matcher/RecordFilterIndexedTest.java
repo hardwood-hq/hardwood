@@ -281,6 +281,8 @@ class RecordFilterIndexedTest {
 
         @Override public boolean hasNext() { throw new UnsupportedOperationException(); }
         @Override public void next() { throw new UnsupportedOperationException(); }
+        @Override public long getRowIndex() { throw new UnsupportedOperationException(); }
+        @Override public int getFileIndex() { throw new UnsupportedOperationException(); }
         @Override public void close() { }
 
         @Override public int getInt(String name) { throw new UnsupportedOperationException(name); }

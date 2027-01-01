@@ -20,6 +20,7 @@ import dev.hardwood.internal.DecodeBuffers;
 import dev.hardwood.internal.ExceptionContext;
 import dev.hardwood.internal.io.HeldBytes;
 import dev.hardwood.internal.reader.batch.Dictionary;
+import dev.hardwood.internal.reader.batch.RowIndexes;
 import dev.hardwood.internal.reader.fetch.FileRange;
 import dev.hardwood.internal.reader.footer.FileColumnOrdinals;
 import dev.hardwood.internal.reader.plan.BatchPlan;
@@ -121,14 +122,17 @@ final class RowGroupPlanner {
     private final boolean filteredRead;
     /// where the read's skip lands: the units before it are not listed
     private final PreparedRead.SkipLanding landing;
+    /// whether the read reports the index of each row in its file
+    private final boolean rowIndexes;
 
     RowGroupPlanner(JobScheduler scheduler, RangeFetcher fetcher, BatchPublisher publisher, ReadFailure readFailure,
                     PageTracker tracker, HeaderScanner scanner, ColumnContext columns, BatchPlan batchPlan, boolean[] filterOnly, RowGroupPruning pruning,
-                    long budget, boolean filteredRead, PreparedRead.SkipLanding landing) {
+                    long budget, boolean filteredRead, PreparedRead.SkipLanding landing, boolean rowIndexes) {
         this.budget = budget;
         this.keptEstimate = new KeptRowsEstimate(batchPlan.capacity());
         this.filteredRead = filteredRead;
         this.landing = landing;
+        this.rowIndexes = rowIndexes;
         this.pages = new PagePlanner(columns, filterOnly);
         this.pruning = pruning;
         this.scheduler = scheduler;
@@ -146,9 +150,10 @@ final class RowGroupPlanner {
     /// their Bloom filters and page indexes, a window of units at a time ([IndexWindow]). What
     /// reads the file's length runs before anything is listed, so a file that fails lists nothing.
     ///
+    /// @param rowGroups every row group of the file, in file order
     /// @throws IOException if the file's length cannot be read
-    void addFile(int fileIndex, InputFile file, FileSchema fileSchema, RowGroupPruning.FilteredRowGroups filtered,
-                 FileColumnOrdinals ordinals) throws IOException {
+    void addFile(int fileIndex, InputFile file, FileSchema fileSchema, List<RowGroup> rowGroups,
+                 RowGroupPruning.FilteredRowGroups filtered, FileColumnOrdinals ordinals) throws IOException {
         if (listed) {
             throw new IllegalStateException("A file is listed after the read's listing ended");
         }
@@ -157,6 +162,7 @@ final class RowGroupPlanner {
         List<IndexWindow.Member> members = new ArrayList<>();
         long budget = this.budget;
         long sequence = endSequence;
+        FirstRows firstRows = rowIndexes ? new FirstRows(file.name(), rowGroups) : null;
         for (RowGroupPruning.FilteredRowGroup kept : filtered.rowGroups()) {
             RowGroup rg = kept.rowGroup();
             if (budget <= 0) {
@@ -180,7 +186,7 @@ final class RowGroupPlanner {
                 chunks[c] = rg.columns().get(ordinals.fileOrdinal(columns.schema(c).columnIndex()));
             }
             UnitListing u = new UnitListing(file, fileIndex, fileSchema, ordinals, rg, kept.fileRowGroupIndex(),
-                    from + listings.size(), sequence, kept.alwaysMatches(), kept.leafDecisions(), kept.bloomFilterColumns(),
+                    from + listings.size(), sequence, firstRows == null ? 0 : firstRows.of(rg), kept.alwaysMatches(), kept.leafDecisions(), kept.bloomFilterColumns(),
                     chunks, first == 0 && end == rg.numRows() ? RowRanges.ALL : RowRanges.range(first, end));
             budget -= end - leading;
             sequence += rg.numRows();
@@ -575,12 +581,50 @@ final class RowGroupPlanner {
                 skipped.set(c);
             }
         }
-        publisher.add(parts, skipped);
+        publisher.add(parts, skipped, rowIndexes
+                ? new RowIndexes.UnitRows(u.firstRow(), planned.plan().rows()) : null);
         for (int c = 0; c < columns.count(); c++) {
             if (p.plan().dictionaries()[c] instanceof DictionaryPlan.Preloaded preloaded) {
                 chargePreloaded(p, c, preloaded.values());
             }
         }
         scanner.scan(p, tracker.track(p, skipped));
+    }
+
+    /// The index of the first row of each row group of a file, asked for in file order. A row
+    /// group is found by its identity, since two of a file can be equal.
+    static final class FirstRows {
+
+        private final String fileName;
+        private final List<RowGroup> rowGroups;
+        private int index;
+        private long firstRow;
+
+        /// @param rowGroups every row group of the file, in file order
+        FirstRows(String fileName, List<RowGroup> rowGroups) {
+            this.fileName = fileName;
+            this.rowGroups = rowGroups;
+        }
+
+        /// The index of the first row of `rowGroup`.
+        ///
+        /// @throws IllegalArgumentException if `rowGroup` is not one of the file's, or lies before
+        ///         one asked for earlier
+        /// @throws ParquetReadException if the row groups before it hold more rows than a `long` counts
+        long of(RowGroup rowGroup) {
+            while (index < rowGroups.size() && rowGroups.get(index) != rowGroup) {
+                long rows = rowGroups.get(index).numRows();
+                if (rows > Long.MAX_VALUE - firstRow) {
+                    throw new ParquetReadException(ExceptionContext.filePrefix(fileName) + "Malformed Parquet metadata: "
+                            + "the row counts of the file's row groups overflow a long at row group " + index);
+                }
+                firstRow += rows;
+                index++;
+            }
+            if (index == rowGroups.size()) {
+                throw new IllegalArgumentException("The row group is not one of the file's from the last asked for on");
+            }
+            return firstRow;
+        }
     }
 }

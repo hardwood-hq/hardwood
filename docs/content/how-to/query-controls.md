@@ -257,4 +257,39 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
 }
 ```
 
+## Getting Each Row's Index
+
+Request row indexes with `rowIndexes()` to learn where in the file each returned row lies, for example to look a row up again or to apply a list of deleted rows:
+
+```java
+try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
+     RowReader rowReader = fileReader.buildRowReader()
+             .filter(FilterPredicate.gt("age", 21))
+             .rowIndexes()
+             .build()) {
+
+    while (rowReader.hasNext()) {
+        rowReader.next();
+        long rowIndex = rowReader.getRowIndex();
+        // ...
+    }
+}
+```
+
+Column readers return the row indexes of a batch as a `long[]`:
+
+```java
+try (ColumnReaders columns = fileReader.buildColumnReaders(ColumnProjection.columns("id", "age"))
+        .filter(FilterPredicate.gt("age", 21))
+        .rowIndexes()
+        .build()) {
+    while (columns.nextBatch()) {
+        long[] rowIndexes = columns.getRowIndexes();
+        // ...
+    }
+}
+```
+
+[Row indexes](../reference/query-controls.md#row-indexes) states what an index counts.
+
 [Row Selection](../concepts/row-selection.md) explains how the controls relate, and [the reference](../reference/query-controls.md#row-selection) states what each one combines with.

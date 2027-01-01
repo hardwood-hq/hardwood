@@ -17,6 +17,7 @@ import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.io.InputFileCloser;
 import dev.hardwood.internal.predicate.FilterPredicateResolver;
 import dev.hardwood.internal.predicate.ResolvedPredicate;
+import dev.hardwood.internal.reader.batch.DecodedBatch;
 import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.engine.PreparedRead;
 import dev.hardwood.internal.reader.engine.ReadEngine;
@@ -41,7 +42,7 @@ public final class ReadEngines {
                                        boolean metadataFiltering, long limit, long skip) throws IOException {
         try {
             return PreparedRead.prepare(metadata, context, closing(metadata), schema, rowGroups, projection, filter,
-                    metadataFiltering, limit, skip);
+                    metadataFiltering, limit, skip, false);
         }
         catch (IOException | RuntimeException | Error e) {
             close(metadata);
@@ -70,7 +71,7 @@ public final class ReadEngines {
             FileSchema schema = first.schema();
             return PreparedRead.prepare(metadata, context, closing(metadata), schema, first.rowGroups(),
                     projection.apply(schema), filter == null ? null : FilterPredicateResolver.resolve(filter, schema),
-                    true, maxRows, 0);
+                    true, maxRows, 0, false);
         }
         catch (IOException | RuntimeException | Error e) {
             close(metadata);
@@ -100,8 +101,8 @@ public final class ReadEngines {
     /// The column batch of the next batch of `engine`, a read of one column; `null` once it has
     /// ended.
     public static DecodedColumnBatch nextColumnBatch(ReadEngine engine) throws IOException, InterruptedException {
-        DecodedColumnBatch[] batch = engine.exchange().poll();
-        return batch == null ? null : batch[0];
+        DecodedBatch batch = engine.exchange().poll();
+        return batch == null ? null : batch.columns()[0];
     }
 
     /// Tracks nothing, and closes `metadata` and its files as the engine closes.

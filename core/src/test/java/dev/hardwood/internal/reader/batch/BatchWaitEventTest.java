@@ -34,7 +34,7 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
     @Test
     void stalledConsumerEmitsBatchWaitEventForItsColumn() throws Exception {
         BatchExchange exchange = new StubRead().exchange();
-        AtomicReference<DecodedColumnBatch[]> polled = new AtomicReference<>();
+        AtomicReference<DecodedBatch> polled = new AtomicReference<>();
         Thread consumer = Thread.ofPlatform().start(() -> {
             try {
                 polled.set(exchange.poll());
@@ -51,7 +51,7 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
             assertThat(System.nanoTime() - deadline).as("the consumer waits for a batch").isNegative();
             Thread.sleep(1);
         }
-        DecodedColumnBatch[] published = { new FlatColumnBatch() };
+        DecodedBatch published = new DecodedBatch(new DecodedColumnBatch[]{ new FlatColumnBatch() }, 0, null);
         exchange.publish(published);
         consumer.join();
         assertThat(polled.get()).isSameAs(published);
@@ -70,7 +70,7 @@ class BatchWaitEventTest extends AbstractJfrRecorderTest {
     @Test
     void consumerServedWithoutWaitingEmitsNoEvent() throws Exception {
         BatchExchange exchange = new StubRead().exchange();
-        DecodedColumnBatch[] published = { new FlatColumnBatch() };
+        DecodedBatch published = new DecodedBatch(new DecodedColumnBatch[]{ new FlatColumnBatch() }, 0, null);
         exchange.publish(published);
 
         assertThat(exchange.poll()).isSameAs(published);

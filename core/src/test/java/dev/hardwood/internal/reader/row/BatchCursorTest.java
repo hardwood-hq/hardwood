@@ -19,6 +19,7 @@ import dev.hardwood.internal.predicate.ResolvedPredicate;
 import dev.hardwood.internal.reader.batch.BatchExchange;
 import dev.hardwood.internal.reader.batch.BatchHolders;
 import dev.hardwood.internal.reader.batch.ColumnCursor;
+import dev.hardwood.internal.reader.batch.DecodedBatch;
 import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
 import dev.hardwood.internal.reader.batch.FlatColumnBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
@@ -51,8 +52,8 @@ class BatchCursorTest extends AbstractJfrRecorderTest {
         StubRead read = new StubRead();
         BatchExchange exchange = read.exchange();
         BatchCursor cursor = filteredCursor(exchange, reader);
-        exchange.publish(new DecodedColumnBatch[]{ matchingBatch() });
-        exchange.publish(new DecodedColumnBatch[]{ matchingBatch() });
+        exchange.publish(new DecodedBatch(new DecodedColumnBatch[]{ matchingBatch() }, 0, null));
+        exchange.publish(new DecodedBatch(new DecodedColumnBatch[]{ matchingBatch() }, 0, null));
 
         assertThat(cursor.advance()).isTrue();
         read.onRoom(() -> closeOnAnotherThread(cursor));
@@ -80,7 +81,7 @@ class BatchCursorTest extends AbstractJfrRecorderTest {
         SelectionEngine selection = SelectionEngine.create(schema, NestedLevelComputer.computeLayers(schema), decoded,
                 filter, SelectionEngine.compile(schema, decoded, filter), column -> false, BATCH_SIZE);
         ColumnCursor[] cursors = { ColumnCursor.of(BatchHolders.flat("id", BATCH_SIZE), false) };
-        return new BatchCursor(exchange, cursors, 1, selection, exchange::stop, "a.parquet", reader, 0, Long.MAX_VALUE);
+        return new BatchCursor(exchange, cursors, 1, selection, exchange::stop, "a.parquet", reader, 0, Long.MAX_VALUE, false);
     }
 
     private static FlatColumnBatch matchingBatch() {

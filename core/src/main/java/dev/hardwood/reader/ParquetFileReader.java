@@ -663,12 +663,15 @@ public class ParquetFileReader implements Closeable {
     // ============================================================
 
     RowReader buildRowReader(ColumnProjection projection, FilterPredicate filter,
-                             RowGroupPredicate rowGroupFilter, long maxRows, long skip) throws IOException {
-        return buildChild(() -> buildRowReaderUnderLock(projection, filter, rowGroupFilter, maxRows, skip));
+                             RowGroupPredicate rowGroupFilter, long maxRows, long skip,
+                             boolean rowIndexes) throws IOException {
+        return buildChild(() -> buildRowReaderUnderLock(projection, filter, rowGroupFilter, maxRows, skip,
+                rowIndexes));
     }
 
     private RowReader buildRowReaderUnderLock(ColumnProjection projection, FilterPredicate filter,
-                                              RowGroupPredicate rowGroupFilter, long maxRows, long skip)
+                                              RowGroupPredicate rowGroupFilter, long maxRows, long skip,
+                                              boolean rowIndexes)
             throws IOException {
         // Apply the row-group predicate (e.g. byte-range) up front so `skip` indexes
         // into the kept sequence — a caller doing split-aware reading can seek inside *its*
@@ -688,7 +691,7 @@ public class ParquetFileReader implements Closeable {
                         PredicateView.predicateColumns(resolved), containerGroups.get());
 
         PreparedRead read = prepare(filteredRowGroups, readProjection, resolved, metadataFilteringEnabled,
-                bounds.limit(), bounds.skip());
+                bounds.limit(), bounds.skip(), rowIndexes);
         // The reader's cursor drops the rows before a physical skip that the read cannot mask out,
         // which the read returns and counts against its limit, and the leading matches a filtered
         // read's offset covers.
@@ -717,12 +720,12 @@ public class ParquetFileReader implements Closeable {
         }
     }
 
-    RowReader buildTailRowReader(ColumnProjection projection, long tailRows)
+    RowReader buildTailRowReader(ColumnProjection projection, long tailRows, boolean rowIndexes)
             throws IOException {
-        return buildChild(() -> buildTailRowReaderUnderLock(projection, tailRows));
+        return buildChild(() -> buildTailRowReaderUnderLock(projection, tailRows, rowIndexes));
     }
 
-    private RowReader buildTailRowReaderUnderLock(ColumnProjection projection, long tailRows)
+    private RowReader buildTailRowReaderUnderLock(ColumnProjection projection, long tailRows, boolean rowIndexes)
             throws IOException {
         if (isMultiFile()) {
             throw new UnsupportedOperationException(
@@ -737,7 +740,7 @@ public class ParquetFileReader implements Closeable {
 
         ProjectedSchema projectedSchema = ProjectedSchema.create(paths, ColumnRequests.of(projection),
                 containerGroups.get());
-        PreparedRead read = prepare(subset, ReadProjection.of(projectedSchema), null, true, 0, skip);
+        PreparedRead read = prepare(subset, ReadProjection.of(projectedSchema), null, true, 0, skip, rowIndexes);
         return createRowReader(read, schema, ReadProjection.of(projectedSchema), null, read.leadingRows(),
                 Long.MAX_VALUE);
     }
@@ -790,28 +793,29 @@ public class ParquetFileReader implements Closeable {
 
     ColumnReader buildColumnReader(
             String columnName, FilterPredicate filter, RowGroupPredicate rowGroupFilter, int batchSize,
-            long head, long skip, BatchCursor.Reader mode) throws IOException {
+            long head, long skip, BatchCursor.Reader mode, boolean rowIndexes) throws IOException {
         ensureSingleFile("columnReader(String)");
         // Rejects a name that is not a leaf column's path, such as a group's, which the
         // projection below would otherwise expand to every leaf under it.
         schema.getColumn(columnName);
         return buildSingleColumnReader(ColumnRequests.of(ColumnProjection.columns(columnName)), filter,
-                rowGroupFilter, batchSize, head, skip, mode);
+                rowGroupFilter, batchSize, head, skip, mode, rowIndexes);
     }
 
     ColumnReader buildColumnReader(
             int columnIndex, FilterPredicate filter, RowGroupPredicate rowGroupFilter, int batchSize,
-            long head, long skip, BatchCursor.Reader mode) throws IOException {
+            long head, long skip, BatchCursor.Reader mode, boolean rowIndexes) throws IOException {
         ensureSingleFile("columnReader(int)");
         return buildSingleColumnReader(ColumnRequests.ofColumns(columnIndex), filter, rowGroupFilter, batchSize,
-                head, skip, mode);
+                head, skip, mode, rowIndexes);
     }
 
     /// A single-column read is the one view of a one-column cursor, and advances that cursor itself.
     private ColumnReader buildSingleColumnReader(
             ColumnRequests requests, FilterPredicate filter, RowGroupPredicate rowGroupFilter, int batchSize,
-            long head, long skip, BatchCursor.Reader mode) throws IOException {
-        ColumnRead read = openColumnRead(requests, filter, rowGroupFilter, batchSize, head, skip, mode);
+            long head, long skip, BatchCursor.Reader mode, boolean rowIndexes) throws IOException {
+        ColumnRead read = openColumnRead(requests, filter, rowGroupFilter, batchSize, head, skip, mode,
+                rowIndexes);
         int payloadIndex = read.payload().requestedColumn(0);
         ColumnSchema column = schema.getColumn(read.payload().toOriginalIndex(payloadIndex));
         return new ColumnReader(read.cursor(), payloadIndex, read.layers()[column.columnIndex()], column, false);
@@ -823,9 +827,9 @@ public class ParquetFileReader implements Closeable {
             RowGroupPredicate rowGroupFilter,
             int batchSize,
             long head,
-            long skip, BatchCursor.Reader mode) throws IOException {
+            long skip, BatchCursor.Reader mode, boolean rowIndexes) throws IOException {
         ColumnRead read = openColumnRead(ColumnRequests.of(projection), filter, rowGroupFilter, batchSize, head,
-                skip, mode);
+                skip, mode, rowIndexes);
         return new ColumnReaders(read.cursor(), schema, read.payload(), read.layers());
     }
 
@@ -840,8 +844,9 @@ public class ParquetFileReader implements Closeable {
             RowGroupPredicate rowGroupFilter,
             int batchSize,
             long head,
-            long skip, BatchCursor.Reader mode) throws IOException {
-        return buildChild(() -> openColumnReadUnderLock(requests, filter, rowGroupFilter, batchSize, head, skip, mode));
+            long skip, BatchCursor.Reader mode, boolean rowIndexes) throws IOException {
+        return buildChild(() -> openColumnReadUnderLock(requests, filter, rowGroupFilter, batchSize, head, skip, mode,
+                rowIndexes));
     }
 
     private ColumnRead openColumnReadUnderLock(
@@ -850,14 +855,14 @@ public class ParquetFileReader implements Closeable {
             RowGroupPredicate rowGroupFilter,
             int batchSize,
             long head,
-            long skip, BatchCursor.Reader mode) throws IOException {
+            long skip, BatchCursor.Reader mode, boolean rowIndexes) throws IOException {
         ResolvedPredicate resolved = resolveFilter(filter);
         List<RowGroup> rowGroups = filterRowGroups(rowGroupFilter);
         RowBounds bounds = RowBounds.of(head, skip, resolved != null);
 
         if (resolved == null) {
             return openRead(ReadProjection.of(ProjectedSchema.create(paths, requests, ContainerGroups.NONE)), null,
-                    rowGroups, batchSize, bounds, mode);
+                    rowGroups, batchSize, bounds, mode, rowIndexes);
         }
 
         // Exact filtering (#624): decode the payload columns *and* the predicate
@@ -867,7 +872,7 @@ public class ParquetFileReader implements Closeable {
         // The columnar paths read individual leaves, so the projection stays literal.
         ReadProjection readProjection = ReadProjection.withPredicateColumns(paths, requests,
                 PredicateView.predicateColumns(resolved), ContainerGroups.NONE);
-        return openRead(readProjection, resolved, rowGroups, batchSize, bounds, mode);
+        return openRead(readProjection, resolved, rowGroups, batchSize, bounds, mode, rowIndexes);
     }
 
     /// A column read of `projection` driven by the [ReadEngine], filtered by `resolved` unless it
@@ -877,10 +882,11 @@ public class ParquetFileReader implements Closeable {
     /// first batch finds it. The cursor drops the rows before a physical skip that the read cannot
     /// mask out, and the matching rows a filtered read's offset covers.
     private ColumnRead openRead(ReadProjection projection, ResolvedPredicate resolved,
-                                      List<RowGroup> rowGroups, int batchSize, RowBounds bounds, BatchCursor.Reader mode)
+                                      List<RowGroup> rowGroups, int batchSize, RowBounds bounds, BatchCursor.Reader mode,
+                                      boolean rowIndexes)
             throws IOException {
         PreparedRead read = prepare(rowGroups, projection, resolved, resolved == null || metadataFilteringEnabled,
-                bounds.limit(), bounds.skip());
+                bounds.limit(), bounds.skip(), rowIndexes);
         ProjectedSchema decoded = projection.decoded();
         NestedLevelComputer.Layers[] layers = this.layers.get();
         BatchCursor cursor = trackedChild(read, BatchCursor.open(read, mode,
@@ -904,9 +910,10 @@ public class ParquetFileReader implements Closeable {
     /// Prepares a read over this reader's files, whose engine is tracked from its start until it
     /// closes. See [#openChildren] and [PreparedRead#prepare] for the parameters.
     private PreparedRead prepare(List<RowGroup> rowGroups, ReadProjection projection, ResolvedPredicate filter,
-                                 boolean metadataFiltering, long limit, long skip) throws IOException {
+                                 boolean metadataFiltering, long limit, long skip,
+                                 boolean rowIndexes) throws IOException {
         return PreparedRead.prepare(fileMetadataCache, context, tracking, schema, rowGroups, projection, filter,
-                metadataFiltering, limit, skip);
+                metadataFiltering, limit, skip, rowIndexes);
     }
 
     /// Records `child` as what [#close()] closes in place of the engine of `read`, whose reader it
@@ -1145,6 +1152,7 @@ public class ParquetFileReader implements Closeable {
         /// absolute row index without a filter, or a logical offset over matched
         /// rows with one. Mutually exclusive with `tailRows`.
         private long skip;
+        private boolean rowIndexes;
 
         private RowReaderBuilder(ParquetFileReader fileReader) {
             this.fileReader = fileReader;
@@ -1228,6 +1236,14 @@ public class ParquetFileReader implements Closeable {
             return this;
         }
 
+        /// Report the index of every row in its file, through [RowReader#getRowIndex()].
+        /// Default: off, and that accessor throws.
+        @Experimental
+        public RowReaderBuilder rowIndexes() {
+            this.rowIndexes = true;
+            return this;
+        }
+
         public RowReader build() throws IOException {
             if (headRows > 0 && tailRows > 0) {
                 throw new IllegalArgumentException("head and tail are mutually exclusive");
@@ -1246,10 +1262,10 @@ public class ParquetFileReader implements Closeable {
                 throw new IllegalArgumentException("tail and skip are mutually exclusive");
             }
             if (tailRows > 0) {
-                return fileReader.buildTailRowReader(projection, tailRows);
+                return fileReader.buildTailRowReader(projection, tailRows, rowIndexes);
             }
             return fileReader.buildRowReader(
-                    projection, filter, rowGroupFilter, headRows, skip);
+                    projection, filter, rowGroupFilter, headRows, skip, rowIndexes);
         }
     }
 
@@ -1296,6 +1312,7 @@ public class ParquetFileReader implements Closeable {
         private long head;
         private long skip;
         private BatchCursor.Reader mode = BatchCursor.Reader.COLUMNS;
+        private boolean rowIndexes;
 
         private ColumnReaderBuilder(ParquetFileReader fileReader, String columnName) {
             this.fileReader = fileReader;
@@ -1374,18 +1391,27 @@ public class ParquetFileReader implements Closeable {
         /// next [ColumnReader#nextBatch()] or close. The reader can then overwrite them with values
         /// of later batches, from other threads and at any time. Code that still reads them can get
         /// wrong values, **without an exception**. Copy what you need before advancing. A
-        /// [BinaryDictionary] is never overwritten and may be kept. Look up a batch's ids in the
-        /// dictionary of the same batch, as a later batch can have a different one.
+        /// [BinaryDictionary] and the row indexes are never overwritten and may be kept. Look up a
+        /// batch's ids in the dictionary of the same batch, as a later batch can have a different one.
         public ColumnReaderBuilder reuseArrays() {
             mode = BatchCursor.Reader.REUSING_COLUMNS;
             return this;
         }
 
+        /// Report the index of every row in its file, through [ColumnReader#getRowIndexes()].
+        /// Default: off, and that accessor throws.
+        public ColumnReaderBuilder rowIndexes() {
+            this.rowIndexes = true;
+            return this;
+        }
+
         public ColumnReader build() throws IOException {
             if (byName) {
-                return fileReader.buildColumnReader(columnName, filter, rowGroupFilter, batchSize, head, skip, mode);
+                return fileReader.buildColumnReader(columnName, filter, rowGroupFilter, batchSize, head, skip, mode,
+                        rowIndexes);
             }
-            return fileReader.buildColumnReader(columnIndex, filter, rowGroupFilter, batchSize, head, skip, mode);
+            return fileReader.buildColumnReader(columnIndex, filter, rowGroupFilter, batchSize, head, skip, mode,
+                    rowIndexes);
         }
     }
 
@@ -1416,6 +1442,7 @@ public class ParquetFileReader implements Closeable {
         private long head;
         private long skip;
         private BatchCursor.Reader mode = BatchCursor.Reader.COLUMNS;
+        private boolean rowIndexes;
 
         private ColumnReadersBuilder(ParquetFileReader fileReader, ColumnProjection projection) {
             if (projection == null) {
@@ -1490,15 +1517,23 @@ public class ParquetFileReader implements Closeable {
         /// next [ColumnReaders#nextBatch()] or close. The reader can then overwrite them with values
         /// of later batches, from other threads and at any time. Code that still reads them can get
         /// wrong values, **without an exception**. Copy what you need before advancing. A
-        /// [BinaryDictionary] is never overwritten and may be kept. Look up a batch's ids in the
-        /// dictionary of the same batch, as a later batch can have a different one.
+        /// [BinaryDictionary] and the row indexes are never overwritten and may be kept. Look up a
+        /// batch's ids in the dictionary of the same batch, as a later batch can have a different one.
         public ColumnReadersBuilder reuseArrays() {
             mode = BatchCursor.Reader.REUSING_COLUMNS;
             return this;
         }
 
+        /// Report the index of every row in its file, through [ColumnReaders#getRowIndexes()].
+        /// Default: off, and that accessor throws.
+        public ColumnReadersBuilder rowIndexes() {
+            this.rowIndexes = true;
+            return this;
+        }
+
         public ColumnReaders build() throws IOException {
-            return fileReader.buildColumnReaders(projection, filter, rowGroupFilter, batchSize, head, skip, mode);
+            return fileReader.buildColumnReaders(projection, filter, rowGroupFilter, batchSize, head, skip, mode,
+                    rowIndexes);
         }
     }
 

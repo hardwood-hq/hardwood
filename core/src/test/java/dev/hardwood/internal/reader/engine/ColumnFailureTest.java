@@ -29,7 +29,7 @@ import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
 import dev.hardwood.internal.HardwoodContextImpl;
 import dev.hardwood.internal.reader.batch.BatchHolders;
-import dev.hardwood.internal.reader.batch.DecodedColumnBatch;
+import dev.hardwood.internal.reader.batch.DecodedBatch;
 import dev.hardwood.internal.reader.batch.NestedLevelComputer;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.plan.ReadEngines;
@@ -349,9 +349,9 @@ class ColumnFailureTest {
     /// Takes the batches of `engine`, as a column read does; adds the rows of each to `rows`, and
     /// raises the failure it meets.
     private static void drain(ReadEngine engine, AtomicLong rows) throws Exception {
-        for (DecodedColumnBatch[] batch = engine.exchange().poll(); batch != null; batch = engine.exchange().poll()) {
-            assertThat(batch).extracting(column -> column.recordCount).containsOnly(batch[0].recordCount);
-            rows.addAndGet(batch[0].recordCount);
+        for (DecodedBatch batch = engine.exchange().poll(); batch != null; batch = engine.exchange().poll()) {
+            assertThat(batch.columns()).extracting(column -> column.recordCount).containsOnly(batch.recordCount());
+            rows.addAndGet(batch.recordCount());
         }
     }
 

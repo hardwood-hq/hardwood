@@ -138,7 +138,8 @@ public final class RowReaderImpl implements FileAwareRowReader {
     private final boolean[] heldFlat;
     private final ColumnSchema[] payloadSchemas;
     private final DecodedColumnBatch[] payloadBatches;
-    /// The current row, `-1` while there is none: before the first `next()`, from the moment
+    /// The current row's place in the batch, not its index in the file ([#getRowIndex]); `-1` while
+    /// there is no current row: before the first `next()`, from the moment
     /// `hasNext()` moves to another batch, and once the read is exhausted. A batch the plain loop
     /// serves from its first row starts at `-1` anyway; one whose first row is past it (a skip, a
     /// filter's selection) parks that row for [#nextSlow]. The primitive accessors test it against
@@ -882,6 +883,23 @@ public final class RowReaderImpl implements FileAwareRowReader {
     @Override
     public String getFieldName(int index) {
         return fieldNames[checkedField(index)];
+    }
+
+    @Override
+    public long getRowIndex() {
+        long[] indexes = cursor.rowIndexes();
+        if (rowIndex < 0) {
+            throw RowMistakes.noCurrentRowFor(currentFileName, "getRowIndex()");
+        }
+        return indexes[rowIndex];
+    }
+
+    @Override
+    public int getFileIndex() {
+        if (rowIndex < 0) {
+            throw RowMistakes.noCurrentRowFor(currentFileName, "getFileIndex()");
+        }
+        return cursor.fileIndex();
     }
 
     /// The failure of an accessor of the field at `fieldIndex` with no current row.

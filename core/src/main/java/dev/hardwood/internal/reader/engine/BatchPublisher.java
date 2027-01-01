@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.function.LongUnaryOperator;
 
 import dev.hardwood.internal.reader.batch.BatchExchange;
+import dev.hardwood.internal.reader.batch.RowIndexes;
 import dev.hardwood.internal.reader.pipeline.BatchCell;
 import dev.hardwood.internal.reader.plan.BatchPlan;
 
@@ -36,6 +37,8 @@ final class BatchPublisher {
     private static final class Span {
         private final BatchPlan.RowGroupParts parts;
         private final BitSet skipped;
+        /// the rows of the unit its parts cut; `null` in a read that reports no row indexes
+        private final RowIndexes.UnitRows rows;
         /// the index of the first batch it starts
         private final long firstIndex;
         /// the part its first batch starts at: `1` where its first part continues the batch
@@ -49,9 +52,10 @@ final class BatchPublisher {
         /// whether its first part has extended the batch it continues
         private boolean continued;
 
-        Span(BatchPlan.RowGroupParts parts, BitSet skipped, long firstIndex) {
+        Span(BatchPlan.RowGroupParts parts, BitSet skipped, RowIndexes.UnitRows rows, long firstIndex) {
             this.parts = parts;
             this.skipped = skipped;
+            this.rows = rows;
             this.firstIndex = firstIndex;
             this.firstPart = parts.continuedRows() != 0 ? 1 : 0;
         }
@@ -82,7 +86,7 @@ final class BatchPublisher {
         /// Makes its next batch, of `columns` columns.
         Batch makeNext(int columns) {
             int part = firstPart + made.size();
-            Batch b = new Batch(sequence(part), parts.readRow(parts.rowsBefore(part)), columns);
+            Batch b = new Batch(parts.fileIndex(), sequence(part), parts.readRow(parts.rowsBefore(part)), columns);
             take(b, part);
             made.add(b);
             return b;
@@ -92,6 +96,9 @@ final class BatchPublisher {
         /// columns that skip it.
         void take(Batch b, int part) {
             b.extendTo(sequence(part) + parts.partRows(part));
+            if (rows != null) {
+                b.takeRows(rows, parts.rowsBefore(part), parts.partRows(part));
+            }
             for (int c = skipped.nextSetBit(0); c >= 0; c = skipped.nextSetBit(c + 1)) {
                 b.completed(c);
             }
@@ -146,11 +153,13 @@ final class BatchPublisher {
     /// A unit is batched: its parts are `parts`, its first row at sequence number `parts.base()`,
     /// and the columns in `skipped` are not read in it. A first part that continues the batch the
     /// unit before left open extends it as soon as that batch is made.
-    void add(BatchPlan.RowGroupParts parts, BitSet skipped) {
+    ///
+    /// @param rows the unit's rows as indexes in the file; `null` in a read that reports none
+    void add(BatchPlan.RowGroupParts parts, BitSet skipped, RowIndexes.UnitRows rows) {
         if (parts.partCount() == 0) {
             return;
         }
-        Span span = new Span(parts, skipped, planned);
+        Span span = new Span(parts, skipped, rows, planned);
         keptBatched = parts.readRow(parts.plannedRows());
         if (span.continues()) {
             if (lastStarting == null) {

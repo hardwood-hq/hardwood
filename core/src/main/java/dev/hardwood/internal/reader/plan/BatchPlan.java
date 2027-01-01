@@ -132,7 +132,7 @@ public final class BatchPlan {
         boolean flag = filtered && alwaysMatches;
         // a row group past the row cap that ended the read takes no row, as one whose filter keeps none
         if (ended || keptRows == 0) {
-            return new RowGroupParts(fileName, flag, false, 0, 0, capacity, 0, 0, false,
+            return new RowGroupParts(fileIndex, fileName, flag, false, 0, 0, capacity, 0, 0, false,
                     plannedRows, base, 0);
         }
         if (filtered && !alwaysMatches) {
@@ -172,7 +172,7 @@ public final class BatchPlan {
         openAlwaysMatches = flag;
         long rowsBefore = plannedRows;
         plannedRows += rows;
-        return new RowGroupParts(fileName, flag, closesOpenBatch, keptRows,
+        return new RowGroupParts(fileIndex, fileName, flag, closesOpenBatch, keptRows,
                 firstRows, capacity, partCount, lastOpen ? -lastRows : lastRows, endsRead, rowsBefore, base,
                 continuedRows);
     }
@@ -184,7 +184,9 @@ public final class BatchPlan {
     /// row group's share of one batch, the same in every column; a column's share of a batch from
     /// one page is a segment (`FlatSegment`, `NestedSegment`).
     ///
-    /// @param fileName the file every batch holding rows of the row group is attributed to
+    /// @param fileIndex the index in the read of the file every batch holding rows of the row group is
+    ///        attributed to
+    /// @param fileName that file's name
     /// @param alwaysMatches the always-match flag of every batch holding rows of the row group
     /// @param closesOpenBatch whether the batch the previous row group left open closes before this
     ///        row group's first row
@@ -200,7 +202,7 @@ public final class BatchPlan {
     ///        listed before it
     /// @param continuedRows rows the batch the first part continues holds from earlier row groups,
     ///        `0` when the first part starts a batch
-    public record RowGroupParts(String fileName, boolean alwaysMatches,
+    public record RowGroupParts(int fileIndex, String fileName, boolean alwaysMatches,
                            boolean closesOpenBatch, long keptRows, int firstRows, int capacity,
                            int partCount, int signedLastRows, boolean endsRead, long readRowsBefore,
                            long base, int continuedRows) {
