@@ -215,7 +215,7 @@ class WriterParallelEncodingTest {
                 }
                 compressing.incrementAndGet();
                 try {
-                    sleep();
+                    sleep(10);
                     return Arrays.copyOfRange(data, offset, offset + length);
                 }
                 finally {
@@ -349,7 +349,7 @@ class WriterParallelEncodingTest {
                 try {
                     poolEntered.countDown();
                     await(callerFailed);
-                    sleep();
+                    sleep(50);
                     return Arrays.copyOfRange(data, offset, offset + length);
                 }
                 finally {
@@ -607,9 +607,9 @@ class WriterParallelEncodingTest {
             }
         }
 
-        static void sleep() {
+        static void sleep(long millis) {
             try {
-                Thread.sleep(50);
+                Thread.sleep(millis);
             }
             catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
