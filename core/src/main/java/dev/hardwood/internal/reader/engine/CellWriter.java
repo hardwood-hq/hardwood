@@ -356,7 +356,8 @@ final class CellWriter {
                     BinaryFill.fill(segment, runs, bytes, (BinaryBatchValues) batch.values, maxDefinitionLevel);
                 }
                 else {
-                    FlatFill.fill(segment, runs, fixed, batch.values, maxDefinitionLevel);
+                    FlatFill.fill(segment, runs, fixed, batch.values, maxDefinitionLevel,
+                            columns.form(column), buffers);
                 }
                 FlatFill.copyDefinitionLevels(segment, runs, binary ? bytes.definitionLevels() : fixed.definitionLevels(),
                         batch.definitionLevels, maxDefinitionLevel);

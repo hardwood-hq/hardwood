@@ -9,8 +9,10 @@ package dev.hardwood.internal.reader.select;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.LongConsumer;
 
 import dev.hardwood.metadata.PageLocation;
+import dev.hardwood.reader.RowIndexSet;
 
 /// A sorted, non-overlapping set of `[startRow, endRow)` intervals representing
 /// rows that might match a filter predicate.
@@ -26,10 +28,16 @@ public class RowRanges {
     public static final RowRanges NONE = new RowRanges(new long[0], false);
 
     private final long[] ranges; // [start0, end0, start1, end1, ...]
+    /// per interval, the rows of the intervals before it
+    private final long[] before;
     private final boolean all;
 
     private RowRanges(long[] ranges, boolean all) {
         this.ranges = ranges;
+        this.before = new long[ranges.length / 2];
+        for (int i = 1; i < before.length; i++) {
+            before[i] = before[i - 1] + ranges[2 * i - 1] - ranges[2 * i - 2];
+        }
         this.all = all;
     }
 
@@ -45,6 +53,60 @@ public class RowRanges {
                     + start + ", " + end + ")");
         }
         return new RowRanges(new long[]{ start, end }, false);
+    }
+
+    /// The rows of a row group of `rowCount` rows, the first at index `firstRow` of its file, that are
+    /// not in `excluded`.
+    public static RowRanges without(RowIndexSet excluded, long firstRow, long rowCount) {
+        Gaps gaps = new Gaps(firstRow, rowCount);
+        excluded.forEachInRange(firstRow, firstRow + rowCount, gaps);
+        return gaps.ranges();
+    }
+
+    /// Collects the rows between the ones it is given.
+    private static final class Gaps implements LongConsumer {
+
+        private final long firstRow;
+        private final long rowCount;
+        private long[] ranges = new long[16];
+        private int length;
+        /// the first row after the last one given
+        private long next;
+
+        private Gaps(long firstRow, long rowCount) {
+            this.firstRow = firstRow;
+            this.rowCount = rowCount;
+        }
+
+        @Override
+        public void accept(long index) {
+            long row = index - firstRow;
+            if (row < next || row >= rowCount) {
+                throw new IllegalArgumentException("The set of excluded rows passed index " + index
+                        + " out of order or outside [" + firstRow + ", " + (firstRow + rowCount) + ")");
+            }
+            add(row);
+            next = row + 1;
+        }
+
+        private void add(long end) {
+            if (end == next) {
+                return;
+            }
+            if (length == ranges.length) {
+                ranges = Arrays.copyOf(ranges, Math.multiplyExact(length, 2));
+            }
+            ranges[length++] = next;
+            ranges[length++] = end;
+        }
+
+        private RowRanges ranges() {
+            if (next == 0) {
+                return ALL;
+            }
+            add(rowCount);
+            return new RowRanges(Arrays.copyOf(ranges, length), false);
+        }
     }
 
     /// Returns `true` if this instance represents all rows (no filtering).
@@ -192,13 +254,30 @@ public class RowRanges {
         if (all) {
             return row;
         }
-        long count = 0;
-        for (int i = 0; i < ranges.length && ranges[i] < row; i += 2) {
-            // the loop stops at the first interval starting at `row` or later, so every one it
-            // visits keeps at least one row below `row`
-            count += Math.min(ranges[i + 1], row) - ranges[i];
+        // the last interval that starts below `row`, by the first that does not
+        int low = 0;
+        int high = before.length;
+        while (low < high) {
+            int middle = (low + high) >>> 1;
+            if (intervalStart(middle) < row) {
+                low = middle + 1;
+            }
+            else {
+                high = middle;
+            }
         }
-        return count;
+        return low == 0 ? 0 : before[low - 1] + Math.min(intervalEnd(low - 1), row) - intervalStart(low - 1);
+    }
+
+    /// The interval that holds the row the set keeps `count` rows before, one of those it keeps.
+    public int intervalOf(long count) {
+        int interval = Arrays.binarySearch(before, count);
+        return interval < 0 ? -interval - 2 : interval;
+    }
+
+    /// The rows the set keeps before interval `i`.
+    public long rowsBefore(int i) {
+        return before[i];
     }
 
     /// Returns the number of intervals in this set.

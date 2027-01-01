@@ -79,6 +79,18 @@ public final class KeptRuns {
         return keptStarts[run] + lengths[run] - kept;
     }
 
+    /// The end of the page rows from kept position `kept` of run `run` on that are worth reading in one
+    /// go, at most `maxRows` and none past kept position `to`: the runs up to the first that begins more
+    /// than `maxGap` rows after the one before it.
+    public int spanEnd(int run, int kept, int to, int maxGap, int maxRows) {
+        int limit = pagePosition(run, kept) + maxRows;
+        int end = pagePosition(run, Math.min(to, keptStarts[run] + lengths[run]));
+        for (int r = run + 1; r < count && keptStarts[r] < to && end < limit && pageStarts[r] - end <= maxGap; r++) {
+            end = pageStarts[r] + Math.min(lengths[r], to - keptStarts[r]);
+        }
+        return Math.min(end, limit);
+    }
+
     /// The plain bytes of kept positions `[from, to)`.
     public int bytes(BinaryPageValues values, int from, int to) {
         return walk(this, from, to, 0, (page, bytes, length) -> bytes + values.bytes(page, page + length));

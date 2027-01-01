@@ -42,7 +42,7 @@ public final class ReadEngines {
                                        boolean metadataFiltering, long limit, long skip) throws IOException {
         try {
             return PreparedRead.prepare(metadata, context, closing(metadata), schema, rowGroups, projection, filter,
-                    metadataFiltering, limit, skip, false);
+                    metadataFiltering, limit, skip, new RowOptions(false, null));
         }
         catch (IOException | RuntimeException | Error e) {
             close(metadata);
@@ -71,7 +71,7 @@ public final class ReadEngines {
             FileSchema schema = first.schema();
             return PreparedRead.prepare(metadata, context, closing(metadata), schema, first.rowGroups(),
                     projection.apply(schema), filter == null ? null : FilterPredicateResolver.resolve(filter, schema),
-                    true, maxRows, 0, false);
+                    true, maxRows, 0, new RowOptions(false, null));
         }
         catch (IOException | RuntimeException | Error e) {
             close(metadata);

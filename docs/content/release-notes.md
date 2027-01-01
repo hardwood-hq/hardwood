@@ -22,6 +22,7 @@ Highlights of this release:
 - New API
     - The experimental `hardwood-iceberg-java` module scans Apache Iceberg tables, reading their Parquet data files with Hardwood ([#2452](https://github.com/hardwood-hq/hardwood/issues/2452))
     - Row and column readers report the index in the file of each row they return, and which file of several it is in ([#2452](https://github.com/hardwood-hq/hardwood/issues/2452))
+    - Row and column readers leave out rows given by their index in the file, such as the deleted rows of a table format ([#3](https://github.com/hardwood-hq/hardwood/issues/3))
     - Flink jobs read Parquet through the experimental `hardwood-flink` module: the table format `hardwood-parquet` and a `BulkFormat` for `FileSource`, with filter pushdown and nesting to any depth ([Flink](how-to/flink.md), [#2237](https://github.com/hardwood-hq/hardwood/issues/2237), [#2464](https://github.com/hardwood-hq/hardwood/issues/2464))
     - `FilterPredicate` and `PqInterval` are `Serializable` ([#2464](https://github.com/hardwood-hq/hardwood/issues/2464))
 - Faster reads

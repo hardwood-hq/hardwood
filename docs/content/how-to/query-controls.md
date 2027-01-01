@@ -259,7 +259,7 @@ try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
 
 ## Getting Each Row's Index
 
-Request row indexes with `rowIndexes()` to learn where in the file each returned row lies, for example to look a row up again or to apply a list of deleted rows:
+Request row indexes with `rowIndexes()` to learn where in the file each returned row lies, for example to look a row up again:
 
 ```java
 try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
@@ -291,5 +291,27 @@ try (ColumnReaders columns = fileReader.buildColumnReaders(ColumnProjection.colu
 ```
 
 [Row indexes](../reference/query-controls.md#row-indexes) states what an index counts.
+
+## Leaving Out Rows by Index
+
+Pass the indexes of rows to leave out to `excludeRows`, for example the deleted rows a table format lists beside a data file. The argument is a `RowIndexSet`, which passes the indexes it holds in a range to an action, in ascending order:
+
+```java
+NavigableSet<Long> deleted = new TreeSet<>(List.of(3L, 17L, 18L));
+
+try (ParquetFileReader fileReader = ParquetFileReader.open(InputFile.of(path));
+     RowReader rowReader = fileReader.buildRowReader()
+             .filter(FilterPredicate.gt("age", 21))
+             .excludeRows((from, to, action) -> deleted.subSet(from, to).forEach(action::accept))
+             .build()) {
+
+    while (rowReader.hasNext()) {
+        rowReader.next();
+        // ...
+    }
+}
+```
+
+The builders of the column readers take the same option. Load the set before you build the reader, and do not change it while the reader is open: the read asks for indexes as it goes, from its own threads. [Excluded rows](../reference/query-controls.md#excluded-rows) states what the option combines with.
 
 [Row Selection](../concepts/row-selection.md) explains how the controls relate, and [the reference](../reference/query-controls.md#row-selection) states what each one combines with.

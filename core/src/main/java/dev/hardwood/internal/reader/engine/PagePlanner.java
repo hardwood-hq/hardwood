@@ -31,6 +31,7 @@ import dev.hardwood.jfr.PageFilterEvent;
 import dev.hardwood.metadata.ColumnChunk;
 import dev.hardwood.metadata.PageLocation;
 import dev.hardwood.reader.ParquetReadException;
+import dev.hardwood.reader.RowIndexSet;
 import jdk.jfr.Event;
 
 /// Plans a unit's pages and ranges on its plan job, once its page index has arrived: each decoded
@@ -43,11 +44,14 @@ final class PagePlanner {
     private final ColumnContext columns;
     /// per decoded column, whether only the filter reads it
     private final boolean[] filterOnly;
+    /// the rows of each file the read leaves out, `null` for none
+    private final RowIndexSet excluded;
     private final int maxSpan = CoalescingPolicy.maxSpanBytes();
 
-    PagePlanner(ColumnContext columns, boolean[] filterOnly) {
+    PagePlanner(ColumnContext columns, boolean[] filterOnly, RowIndexSet excluded) {
         this.columns = columns;
         this.filterOnly = filterOnly;
+        this.excluded = excluded;
     }
 
     /// Whether only the filter reads `column`.
@@ -90,6 +94,37 @@ final class PagePlanner {
                 ? matching : RowRanges.ALL;
     }
 
+    /// The rows of `u` the read does not leave out. A read that leaves rows out was refused where a
+    /// column cannot take a page mask ([PreparedRead#prepare]).
+    private RowRanges notExcluded(UnitListing u) {
+        if (excluded == null) {
+            return RowRanges.ALL;
+        }
+        try {
+            return RowRanges.without(excluded, u.firstRow(), u.metaData().numRows());
+        }
+        catch (RuntimeException e) {
+            throw new ExcludedRowsException(e);
+        }
+    }
+
+    /// A failure of the caller's set of excluded rows, its cause, which is not one of the file.
+    static final class ExcludedRowsException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+        private final RuntimeException failure;
+
+        private ExcludedRowsException(RuntimeException failure) {
+            super(failure);
+            this.failure = failure;
+        }
+
+        /// The failure, naming the file and the row group it was asked for.
+        RuntimeException withContext(UnitListing u) {
+            return ExceptionContext.addReadContext(u.file().name(), u.rowGroup(), null, failure);
+        }
+    }
+
     /// Plans the rows the unit reads, each decoded column's pages and dictionary page from its
     /// OffsetIndex, kept by those rows, and the unit's ranges: its chunks' extents, or where it
     /// reads fewer than all its rows the pages kept, adding to `events` what page filtering
@@ -104,7 +139,8 @@ final class PagePlanner {
         RowRanges matching = matching(p, indexes);
         // whether a predicate narrowed the pages, which is what a page filter event reports
         boolean pageFiltered = !matching.isAll();
-        RowRanges rows = matching.intersect(u.rows());
+        RowRanges selected = matching.intersect(u.rows());
+        RowRanges rows = selected.isEmpty() ? selected : selected.intersect(notExcluded(u));
         int n = columns.count();
         List<NeededPage>[] pages = new List[n];
         DictionaryPlan[] dictionaries = new DictionaryPlan[n];
@@ -140,7 +176,10 @@ final class PagePlanner {
                 List<PageLocation> all = indexes.offsetIndex(ordinal).pageLocations();
                 pages[c] = indexes.neededPages(ordinal, rows);
                 if (pageFiltered) {
-                    events.add(pageFilterEvent(u, columns.schema(c).name(), all.size(), pages[c].size()));
+                    // the event tells what the filter did, so pages it kept count where excluded rows
+                    // drop them
+                    int kept = excluded == null ? pages[c].size() : indexes.neededPages(ordinal, selected).size();
+                    events.add(pageFilterEvent(u, columns.schema(c).name(), all.size(), kept));
                 }
                 if (!all.isEmpty() && dictionaries[c] == null) {
                     long firstDataPage = all.getFirst().offset();
