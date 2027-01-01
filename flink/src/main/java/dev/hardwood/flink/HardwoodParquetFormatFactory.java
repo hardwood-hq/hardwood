@@ -9,6 +9,7 @@ package dev.hardwood.flink;
 
 import java.util.List;
 import java.util.Set;
+import java.util.TimeZone;
 
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.ConfigOptions;
@@ -17,19 +18,23 @@ import org.apache.flink.connector.file.src.FileSourceSplit;
 import org.apache.flink.connector.file.src.reader.BulkFormat;
 import org.apache.flink.connector.file.table.factories.BulkReaderFormatFactory;
 import org.apache.flink.connector.file.table.format.BulkDecodingFormat;
+import org.apache.flink.core.fs.Path;
 import org.apache.flink.table.connector.ChangelogMode;
 import org.apache.flink.table.connector.Projection;
+import org.apache.flink.table.connector.format.FileBasedStatisticsReportableInputFormat;
 import org.apache.flink.table.connector.format.ProjectableDecodingFormat;
 import org.apache.flink.table.connector.source.DynamicTableSource;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.expressions.ResolvedExpression;
 import org.apache.flink.table.factories.DynamicTableFactory;
+import org.apache.flink.table.plan.stats.TableStats;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.RowType;
 
 import dev.hardwood.Experimental;
 import dev.hardwood.flink.internal.Filter;
 import dev.hardwood.flink.internal.FilterExpressions;
+import dev.hardwood.flink.internal.TableStatistics;
 
 /// The Flink table format `hardwood-parquet`: reads Parquet files with Hardwood in the
 /// filesystem connector.
@@ -83,7 +88,8 @@ public final class HardwoodParquetFormatFactory implements BulkReaderFormatFacto
     /// creating one decoder per scan, and hands it a scan's filters right before it creates that
     /// scan's decoder, or nothing if the scan has none. The filters therefore serve one decoder.
     private static final class DecodingFormat
-            implements BulkDecodingFormat<RowData>, ProjectableDecodingFormat<BulkFormat<RowData, FileSourceSplit>> {
+            implements BulkDecodingFormat<RowData>, ProjectableDecodingFormat<BulkFormat<RowData, FileSourceSplit>>,
+            FileBasedStatisticsReportableInputFormat {
 
         private final int batchSize;
         private final boolean utcTimezone;
@@ -110,6 +116,12 @@ public final class HardwoodParquetFormatFactory implements BulkReaderFormatFacto
                     .utcTimezone(utcTimezone)
                     .filters(scanFilters)
                     .build();
+        }
+
+        @Override
+        public TableStats reportStatistics(List<Path> files, DataType producedDataType) {
+            return TableStatistics.of(files, (RowType) producedDataType.getLogicalType(),
+                    utcTimezone ? TimeZone.getTimeZone("UTC") : TimeZone.getDefault());
         }
 
         @Override

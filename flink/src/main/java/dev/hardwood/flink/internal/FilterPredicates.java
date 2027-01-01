@@ -234,11 +234,12 @@ public final class FilterPredicates {
     }
 
     /// Whether the column holds signed integers, as Flink reads them: not annotated, or annotated `INT(…, isSigned = true)`.
-    private static boolean isSigned(ColumnSchema column) {
+    static boolean isSigned(ColumnSchema column) {
         return column.logicalType() == null || (column.logicalType() instanceof IntType intType && intType.isSigned());
     }
 
-    private static boolean isString(LogicalType flinkType, ColumnSchema column) {
+    /// Whether `flinkType` is a `VARCHAR` and the column holds text in UTF-8.
+    static boolean isString(LogicalType flinkType, ColumnSchema column) {
         return flinkType.getTypeRoot() == LogicalTypeRoot.VARCHAR
                 && column.type() == PhysicalType.BYTE_ARRAY
                 && (column.logicalType() == null || column.logicalType() instanceof StringType
