@@ -36,6 +36,7 @@ import dev.hardwood.schema.SchemaNode;
 final class FileProjection {
 
     private final FileSchema file;
+    private final FieldIds ids;
     private final Map<Integer, ?> constants;
     private final StructValues.Layout layout;
     private final List<FieldValues> fields;
@@ -44,17 +45,19 @@ final class FileProjection {
     private final Set<Integer> absentIds = new HashSet<>();
     private boolean rowIndex;
 
-    private FileProjection(Schema readSchema, Map<Integer, ?> constants, FileSchema file)
+    private FileProjection(Schema readSchema, Map<Integer, ?> constants, FileSchema file, FieldIds ids)
             throws UnsupportedFileException {
         this.file = file;
+        this.ids = ids;
         this.constants = constants;
         this.layout = StructValues.Layout.of(readSchema.asStruct(), false);
         this.fields = fields(readSchema.columns(), file.getRootNode(), 0);
     }
 
-    static FileProjection of(Schema readSchema, Map<Integer, ?> constants, FileSchema file)
+    /// @param ids the field ids of `file`
+    static FileProjection of(Schema readSchema, Map<Integer, ?> constants, FileSchema file, FieldIds ids)
             throws UnsupportedFileException {
-        return new FileProjection(readSchema, constants, file);
+        return new FileProjection(readSchema, constants, file, ids);
     }
 
     /// The values of `expected`, the fields of `group`, which has `layer` layers above its fields.
@@ -62,18 +65,19 @@ final class FileProjection {
             throws UnsupportedFileException {
         Map<Integer, SchemaNode> nodes = new HashMap<>();
         for (SchemaNode node : group.children()) {
-            if (node.fieldId() != null && nodes.put(node.fieldId(), node) != null) {
-                throw new UnsupportedFileException("two columns have the field id " + node.fieldId());
+            Integer id = ids.of(node);
+            if (id != null && nodes.put(id, node) != null) {
+                throw new UnsupportedFileException("two columns have the field id " + id);
             }
         }
         List<FieldValues> values = new ArrayList<>(expected.size());
         for (Types.NestedField field : expected) {
-            values.add(field(field, group, nodes.get(field.fieldId()), layer));
+            values.add(field(field, nodes.get(field.fieldId()), layer));
         }
         return values;
     }
 
-    private FieldValues field(Types.NestedField field, SchemaNode.GroupNode group, SchemaNode node, int layer)
+    private FieldValues field(Types.NestedField field, SchemaNode node, int layer)
             throws UnsupportedFileException {
         int id = field.fieldId();
         // Iceberg's constants hold the values these two are derived from, not their values.
@@ -90,15 +94,10 @@ final class FileProjection {
         if (MetadataColumns.isMetadataColumn(id)) {
             throw new UnsupportedFileException("metadata column '" + field.name() + "' is read");
         }
-        return node == null ? absent(field, group) : values(field, node, layer);
+        return node == null ? absent(field) : values(field, node, layer);
     }
 
-    private FieldValues absent(Types.NestedField field, SchemaNode.GroupNode group) throws UnsupportedFileException {
-        for (SchemaNode node : group.children()) {
-            if (node.fieldId() == null) {
-                throw new UnsupportedFileException("its column '" + node.name() + "' has no field id");
-            }
-        }
+    private FieldValues absent(Types.NestedField field) throws UnsupportedFileException {
         if (field.initialDefault() != null) {
             throw new UnsupportedFileException("column '" + field.name() + "' takes its default value");
         }
@@ -188,11 +187,13 @@ final class FileProjection {
         throw storedOtherwise(field, group);
     }
 
-    /// The values of `field`, the element of a list or the key or value of a map.
+    /// The values of `field`, the element of a list or the key or value of a map. Its place identifies
+    /// it, so it needs no field id.
     private FieldValues entryValues(Types.NestedField field, SchemaNode node, int layer)
             throws UnsupportedFileException {
-        if (node.fieldId() == null || node.fieldId() != field.fieldId()) {
-            throw new UnsupportedFileException("its column '" + node.name() + "' has the field id " + node.fieldId()
+        Integer id = ids.of(node);
+        if (id != null && id != field.fieldId()) {
+            throw new UnsupportedFileException("its column '" + node.name() + "' has the field id " + id
                     + " in place of " + field.fieldId());
         }
         return values(field, node, layer);

@@ -9,15 +9,20 @@ package dev.hardwood.iceberg.generics;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
+import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.PartitionSpec;
@@ -40,6 +45,14 @@ import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.io.OutputFileFactory;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
+import org.apache.parquet.example.data.Group;
+import org.apache.parquet.example.data.simple.SimpleGroupFactory;
+import org.apache.parquet.hadoop.ParquetFileWriter;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.example.ExampleParquetWriter;
+import org.apache.parquet.io.LocalOutputFile;
+import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.MessageTypeParser;
 
 /// Iceberg tables in memory, written by Iceberg.
 final class Tables implements Closeable {
@@ -93,6 +106,33 @@ final class Tables implements Closeable {
         AppendFiles append = table.newAppend().appendFile(file);
         append.commit();
         return file;
+    }
+
+    /// Appends a file of the Parquet schema `schema` that was not written by Iceberg, with a row for
+    /// each of `rows`, which fills it.
+    void appendForeign(Table table, String schema, List<Consumer<Group>> rows) throws IOException {
+        MessageType type = MessageTypeParser.parseMessageType(schema);
+        Path file = Files.createTempFile("foreign", ".parquet");
+        try {
+            try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(new LocalOutputFile(file))
+                    .withType(type).withWriteMode(ParquetFileWriter.Mode.OVERWRITE).build()) {
+                SimpleGroupFactory groups = new SimpleGroupFactory(type);
+                for (Consumer<Group> row : rows) {
+                    Group group = groups.newGroup();
+                    row.accept(group);
+                    writer.write(group);
+                }
+            }
+            String location = table.location() + "/" + file.getFileName();
+            try (OutputStream out = table.io().newOutputFile(location).create()) {
+                Files.copy(file, out);
+            }
+            table.newAppend().appendFile(DataFiles.builder(table.spec()).withPath(location)
+                    .withFileSizeInBytes(Files.size(file)).withRecordCount(rows.size()).build()).commit();
+        }
+        finally {
+            Files.delete(file);
+        }
     }
 
     void deletePositions(Table table, DataFile file, long... positions) throws IOException {

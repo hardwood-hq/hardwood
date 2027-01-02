@@ -14,6 +14,7 @@ import java.util.Map;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.data.GenericDeleteFilter;
 import org.apache.iceberg.data.IdentityPartitionConverters;
@@ -27,6 +28,8 @@ import org.apache.iceberg.io.CloseableGroup;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.mapping.NameMapping;
+import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.util.PartitionUtil;
 
 import dev.hardwood.HardwoodContext;
@@ -39,6 +42,8 @@ public final class ScanRecords extends CloseableGroup implements CloseableIterab
     private final FileIO io;
     private final Schema tableSchema;
     private final Schema projection;
+    /// The field ids of files that store none, by name, `null` if the table has no mapping.
+    private final NameMapping mapping;
     private final boolean caseSensitive;
     private final Expression filter;
     private final CloseableIterable<CombinedScanTask> tasks;
@@ -53,6 +58,8 @@ public final class ScanRecords extends CloseableGroup implements CloseableIterab
         this.tableSchema = scan.table().schema();
         // planning may drop a condition on a column, which the rows are checked with all the same
         this.projection = unfiltered.filter(filter.rows()).schema();
+        String json = scan.table().properties().get(TableProperties.DEFAULT_NAME_MAPPING);
+        this.mapping = json == null ? null : NameMappingParser.fromJson(json);
         this.caseSensitive = scan.isCaseSensitive();
         this.tasks = scan.planTasks();
         this.context = HardwoodContext.create(0);
@@ -76,7 +83,7 @@ public final class ScanRecords extends CloseableGroup implements CloseableIterab
         Expression residual = ResidualEvaluator.of(task.spec(), filter, caseSensitive)
                 .residualFor(task.file().partition());
         CloseableIterable<Record> rows = new FileRecords(io.newInputFile(task.file()), task, residual, deletes,
-                constants, caseSensitive, context);
+                constants, mapping, caseSensitive, context);
         return matching(rows, readSchema, residual);
     }
 

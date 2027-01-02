@@ -29,6 +29,7 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FilterIterator;
 import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.mapping.NameMapping;
 
 import dev.hardwood.HardwoodContext;
 import dev.hardwood.internal.ExceptionContext;
@@ -52,19 +53,22 @@ final class FileRecords extends CloseableGroup implements CloseableIterable<Reco
     private final Expression residual;
     private final GenericDeleteFilter deletes;
     private final Map<Integer, ?> constants;
+    private final NameMapping mapping;
     private final boolean caseSensitive;
     private final HardwoodContext context;
 
     /// @param residual the part of the filter the file's partition does not decide
     /// @param deletes the deletes of the file
     /// @param constants the values of the fields that have one value in the whole file, by field id
+    /// @param mapping the field ids of files that store none, by name, `null` if the table has no mapping
     FileRecords(InputFile file, FileScanTask task, Expression residual, GenericDeleteFilter deletes,
-            Map<Integer, ?> constants, boolean caseSensitive, HardwoodContext context) {
+            Map<Integer, ?> constants, NameMapping mapping, boolean caseSensitive, HardwoodContext context) {
         this.file = file;
         this.task = task;
         this.residual = residual;
         this.deletes = deletes;
         this.constants = constants;
+        this.mapping = mapping;
         this.caseSensitive = caseSensitive;
         this.context = context;
     }
@@ -91,6 +95,9 @@ final class FileRecords extends CloseableGroup implements CloseableIterable<Reco
 
     private CloseableIterable<Record> readByIceberg() {
         ReadBuilder<Record, Object> builder = FormatModelRegistry.readBuilder(task.file().format(), Record.class, file);
+        if (mapping != null) {
+            builder.withNameMapping(mapping);
+        }
         return builder.project(deletes.requiredSchema())
                 .idToConstant(constants)
                 .split(task.start(), task.length())
@@ -143,7 +150,8 @@ final class FileRecords extends CloseableGroup implements CloseableIterable<Reco
         Schema readSchema = readSchema();
         PositionDeleteIndex positions = deletes.deletedRowPositions();
         RowIndexSet deleted = positions == null ? null : positions::forEachInRange;
-        FileProjection fields = FileProjection.of(readSchema, constants, reader.getFileSchema());
+        FieldIds ids = FieldIds.of(reader.getFileSchema(), mapping, readSchema, constants, file.location());
+        FileProjection fields = FileProjection.of(readSchema, constants, reader.getFileSchema(), ids);
         RowFilter filter = RowFilter.of(residual, readSchema, fields, caseSensitive);
         if (filter.matchesNothing()) {
             return () -> null;

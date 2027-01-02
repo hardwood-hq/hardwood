@@ -105,12 +105,28 @@ Compare a `uuid` column with `equal`, `notEqual`, `in` or `notIn`. A filter that
 
 `IcebergGenerics` can miss rows when a filter compares a `uuid` column, because Iceberg skips files that hold the value. `HardwoodGenerics` finds them, but does not skip files by the values of a `uuid` column. Filter on another column as well, if there is one, to read fewer files.
 
+## Read files without field ids
+
+Iceberg finds the columns of a data file by field id, which files added from a Hive or Spark table usually lack. Set the table property `schema.name-mapping.default` to have them found by name:
+
+```java
+import org.apache.iceberg.mapping.MappingUtil;
+import org.apache.iceberg.mapping.NameMappingParser;
+
+table.updateProperties()
+        .set("schema.name-mapping.default", NameMappingParser.toJson(MappingUtil.create(table.schema())))
+        .commit();
+```
+
+The mapping above has the current names only. Iceberg adds the new name when you rename a column later; add the names of earlier files yourself. A column of the table that the mapping does not find in such a file is null. `IcebergGenerics` ignores the property and always takes the columns by position, so it can return the values of another column.
+
+If the table does not have the property, the columns are taken by position: the first column of the file is the one with field id 1. A scan that reads a struct from such a file, also one in a list or map, fails with an error.
+
 ## Files read by Iceberg
 
 Iceberg's own reader reads a data file, and the scan returns the same rows, if:
 
 - it is not a Parquet file, or is encrypted
-- its columns have no field ids
 - the scan reads a Variant, geometry or geography
 - the scan reads a column stored in another form than Iceberg writes, such as a timestamp in milliseconds or as `INT96`, or a list without a group around each element
 - the scan reads a column, or a field of a struct, that the file lacks and that has a default value
