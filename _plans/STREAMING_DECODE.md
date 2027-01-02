@@ -88,7 +88,17 @@ On this machine rule 3 and a fixed limit of 64 KB perform alike. The case for ru
 | 16 | 27.8 / 27.7 → 24.9 / 24.7 ms | 223 / 223 → 175 / 170 ms | 1.51 / 1.47 → 1.81 / 1.84 | 4.4 → 3.3 | 541,000 → 295,000 |
 | 1 | 98 → 101 ms | 108 → 113 ms | 3.07 → 3.05 | 2.4 → 2.4 | level |
 
-Larger jobs do not make the decoding itself cheaper: on one core there is no difference. The cost arises only between cores. Open is which part is cores working on neighbouring pages of one batch array, and which is threads put to sleep and woken more often.
+Larger jobs do not make the decoding itself cheaper: on one core there is no difference. The cost arises only between cores.
+
+The Ryzen 9950X has two groups of eight cores, each with an L3 cache of its own. The same read, one JVM each, a job per page → collecting:
+
+| Cores | Time | CPU time | Cache lines from the other group per 1,000 instructions | Context switches per 10⁹ instructions |
+|---|---|---|---|---|
+| 8, one group | 23.4 → 24.0 ms | 134 → 136 ms | 0 | 246 → 176 |
+| 8, across both groups | 26.0 → 24.4 ms | 154 → 139 ms | 1.19 → 0.65 | 212 → 154 |
+| 16 | 28.3 → 24.8 ms | 226 → 166 ms | 1.48 → 0.83 | 1031 → 556 |
+
+Within one group larger jobs gain nothing. Across the groups a job per page moves about twice as many cache lines between them, which costs 1.6 ms on 8 cores. On 16 cores the read takes longer than on 8 of one group, in both variants, and the threads sleep and wake far more often: it cannot keep 16 threads in work. So two things would bring the gain without larger jobs: neighbouring pages decoded in one cache group, and no more threads woken than the read can use. Neither has been tried.
 
 ## Pull requests
 
