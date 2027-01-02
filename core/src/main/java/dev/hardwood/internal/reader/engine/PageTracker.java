@@ -11,9 +11,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Supplier;
 
 import dev.hardwood.internal.DecodeBuffers;
@@ -24,9 +22,7 @@ import dev.hardwood.internal.reader.batch.Dictionary;
 import dev.hardwood.internal.reader.decode.DataPage;
 import dev.hardwood.internal.reader.decode.DictionaryParser;
 import dev.hardwood.internal.reader.decode.PageFormatProbe;
-import dev.hardwood.internal.reader.decode.PageHold;
 import dev.hardwood.internal.reader.fetch.FileRange;
-import dev.hardwood.internal.reader.memory.InternalProperty;
 import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.reader.memory.WorkingSet;
 import dev.hardwood.internal.reader.pipeline.FlatCell;
@@ -51,10 +47,6 @@ import dev.hardwood.schema.ColumnSchema;
 /// jobs' work.
 final class PageTracker {
 
-    /// The bytes of values the decodes of a column's consecutive small pages are collected up to, into one job;
-    /// `0` gives each page a job of its own. Overrides [CellWriter#STEP_BYTES].
-    static final String STEP_MIN_BYTES_PROPERTY = "hardwood.internal.decodeStepMinBytes";
-
     private final JobScheduler scheduler;
     private final RangeFetcher fetcher;
     private final BatchPublisher publisher;
@@ -64,11 +56,6 @@ final class PageTracker {
     private final HardwoodContextImpl context;
     /// the rows of a unit whose planned pages are tracked at once: a batch byte budget's
     private final long sliceRows;
-    private final long stepMinBytes;
-    /// per column, its flat pages ready to decode and not yet in a job, `null` for none
-    private final Run[] runs;
-    /// the columns with a run
-    private final BitSet openRuns = new BitSet();
 
     PageTracker(JobScheduler scheduler, RangeFetcher fetcher, BatchPublisher publisher, ReadFailure readFailure,
                 CellWriter cells, ColumnContext columns, HardwoodContextImpl context, long sliceRows) {
@@ -80,9 +67,6 @@ final class PageTracker {
         this.columns = columns;
         this.context = context;
         this.sliceRows = Math.max(1, sliceRows);
-        this.stepMinBytes = InternalProperty.longValue(STEP_MIN_BYTES_PROPERTY, CellWriter.STEP_BYTES, 0,
-                "a non-negative byte count");
-        this.runs = new Run[columns.count()];
     }
 
     /// What the scans of a batched unit's chunks without an OffsetIndex read: its ranges and
@@ -387,150 +371,24 @@ final class PageTracker {
             addNestedDecode(tracked);
             return;
         }
-        if (pageBytes(tracked) < stepMinBytes) {
-            collect(tracked);
-        }
-        else {
-            addFlatDecode(tracked);
-        }
-    }
-
-    /// The decode of one flat page, its first step where it is decoded in several.
-    private void addFlatDecode(TrackedPage tracked) {
         // its values are the read's working set's, which the decode charges; R holds its task's
         // buffers beside the decode need forces
-        scheduler.add(decodeJob(tracked, 0, page -> flatSize(tracked, page), (page, buffers) -> decode(tracked, page, buffers),
-                (step, charge) -> stepped(tracked, step, charge), t -> failed(tracked, t)));
-    }
-
-    private CellWriter.Step decode(TrackedPage tracked, PageSource page, DecodeBuffers buffers) throws Exception {
-        return cells.decode(tracked.column(), tracked.unit(), tracked.task(), page, dictionary(tracked), buffers);
-    }
-
-    private static Dictionary dictionary(TrackedPage tracked) {
-        return tracked.dictionary() == null ? null : tracked.dictionary().output().value();
-    }
-
-    /// Takes up a step of `tracked`'s decode: publishes the cells it completed, and adds the next step at
-    /// the batch it starts in, or, after the last, is done with the page.
-    ///
-    /// @param charge what R holds for the page's buffers, kept until its last step
-    private void stepped(TrackedPage tracked, CellWriter.Step step, Charge charge) {
-        int column = tracked.column();
-        CellWriter.OpenPage open = step.open();
-        if (open == null) {
+        scheduler.add(decodeJob(tracked, 0, (page, buffers) -> {
+            Dictionary dictionary = tracked.dictionary() == null ? null : tracked.dictionary().output().value();
+            return cells.decode(tracked.column(), tracked.task(), page, dictionary, buffers);
+        }, completed -> {
             // its ranges are held by the batch of its last row until it is published,
             // as R holds the bytes fetched ahead of the consumer
-            publisher.hold(column, tracked.task().segments().getLast().cell(), tracked.ranges());
-            scheduler.release(charge);
-        }
-        for (FlatCell cell : step.completed()) {
-            publisher.completed(column, cell);
-        }
-        if (open != null) {
-            long sequence = publisher.of(column, open.nextCell()).sequence();
-            Charge held = charge.move();
-            // a failure of a later step is at its first row: the batches before it are complete
-            scheduler.add(new JobScheduler.Job<>(sequence, 0, JobScheduler.Kind.DECODE, null,
-                    buffers -> cells.resume(open, buffers), next -> stepped(tracked, next, held), t -> {
-                        scheduler.release(held);
-                        readFailure.failAt(sequence, column, t);
-                        done(tracked);
-                    }));
-        }
-    }
-
-    /// The bytes the values of `tracked`, a flat page, would take in the read's batches if it kept every row: it
-    /// decompresses and passes over the rows a mask drops too.
-    private long pageBytes(TrackedPage tracked) {
-        return tracked.page().rows() * cells.rowBytes(tracked.unit(), tracked.column());
-    }
-
-    /// Small flat pages of one column, in page order, to be decoded by one job.
-    private static final class Run {
-        private final List<TrackedPage> pages = new ArrayList<>();
-        private long bytes;
-    }
-
-    /// What the job of a [Run] did: each page decoded, up to the first that failed with `failure`
-    /// (`null` for none) or that needs a job of its own for the size of its buffers.
-    private record RunResult(List<CellWriter.Step> steps, Throwable failure) {
-    }
-
-    /// Adds `tracked`, ready to decode, to its column's run, which becomes a job once it holds a
-    /// step's bytes, or as the read is reconciled ([#flush]).
-    private void collect(TrackedPage tracked) {
-        int column = tracked.column();
-        Run run = runs[column];
-        if (run != null && run.pages.getLast().sequence() > tracked.sequence()) {
-            flush(column);
-            run = null;
-        }
-        if (run == null) {
-            run = new Run();
-            runs[column] = run;
-            openRuns.set(column);
-        }
-        run.pages.add(tracked);
-        run.bytes += pageBytes(tracked);
-        if (run.bytes >= stepMinBytes) {
-            flush(column);
-        }
-    }
-
-    /// Makes a job of every column's run.
-    void flush() {
-        for (int c = openRuns.nextSetBit(0); c >= 0; c = openRuns.nextSetBit(c + 1)) {
-            flush(c);
-        }
-    }
-
-    private void flush(int column) {
-        List<TrackedPage> pages = runs[column].pages;
-        runs[column] = null;
-        openRuns.clear(column);
-        if (pages.size() == 1) {
-            addFlatDecode(pages.getFirst());
-            return;
-        }
-        scheduler.add(new JobScheduler.Job<>(pages.getFirst().sequence(), 0, JobScheduler.Kind.DECODE, null,
-                buffers -> decodeRun(pages, buffers), result -> decoded(pages, result), t -> failed(pages.getFirst(), t)));
-    }
-
-    private RunResult decodeRun(List<TrackedPage> pages, DecodeBuffers buffers) {
-        List<CellWriter.Step> steps = new ArrayList<>(pages.size());
-        for (TrackedPage tracked : pages) {
-            PageSource page = new PageSource(tracked);
-            try {
-                if (flatSize(tracked, page).bytes() > DecodeBuffers.RETAINED_BYTES) {
-                    return new RunResult(steps, null);
-                }
-                steps.add(decode(tracked, page, buffers));
+            publisher.hold(tracked.column(), tracked.task().segments().getLast().cell(), tracked.ranges());
+            for (FlatCell cell : completed) {
+                publisher.completed(tracked.column(), cell);
             }
-            catch (Throwable t) {
-                return new RunResult(steps, t);
-            }
-        }
-        return new RunResult(steps, null);
-    }
-
-    private void decoded(List<TrackedPage> pages, RunResult result) {
-        int n = result.steps().size();
-        for (int i = 0; i < n; i++) {
-            stepped(pages.get(i), result.steps().get(i), new Charge());
-        }
-        int rest = n;
-        if (result.failure() != null) {
-            failed(pages.get(rest++), result.failure());
-        }
-        for (; rest < pages.size(); rest++) {
-            addFlatDecode(pages.get(rest));
-        }
+        }, t -> failed(tracked, t)));
     }
 
     /// Decodes a page decoded through levels and counts its records, which can then be placed.
     private void addNestedDecode(TrackedPage tracked) {
-        scheduler.add(decodeJob(tracked, 0, page -> taskSize(tracked, page), (page, buffers) -> {
+        scheduler.add(decodeJob(tracked, 0, (page, buffers) -> {
             DataPage dataPage;
             try {
                 dataPage = tracked.placeholder() > 0 ? null : page.get();
@@ -548,7 +406,7 @@ final class PageTracker {
                 throw columns.withContext(tracked.column(), e, task);
             }
             return task;
-        }, (task, charge) -> {
+        }, task -> {
             tracked.ready(task);
             done(tracked);
             place(tracked.column());
@@ -559,11 +417,7 @@ final class PageTracker {
     /// and the job's buffers.
     @FunctionalInterface
     private interface PageWork<T> {
-        T run(PageSource page, DecodeBuffers buffers) throws Exception;
-    }
-
-    /// The buffers a page's decode holds, and whether it holds them past the job that opens it.
-    private record TaskSize(long bytes, boolean staysOpen) {
+        T run(Supplier<DataPage> page, DecodeBuffers buffers) throws Exception;
     }
 
     /// What a decode job's work ended with: its value, or, where its task's buffers did not fit
@@ -583,22 +437,19 @@ final class PageTracker {
     /// own thread and outside the read's lock, whatever becomes of the read; where they do not
     /// fit it ends without decoding and is added again, charged the bytes it needs and keeping the
     /// header it parsed, so that the scheduler starts it as room is released, or uncharged where
-    /// need forces it. So does one whose page stays open past the job: only a charge the scheduler
-    /// took can be handed from step to step, and is returned with the read whatever becomes of it. A header
-    /// that does not parse charges nothing, and the decode fails on it.
-    private <T> JobScheduler.Job<Attempt<T>> decodeJob(TrackedPage tracked, long charged,
-                                                       Function<PageSource, TaskSize> size, PageWork<T> work,
-                                                       BiConsumer<T, Charge> onValue, Consumer<Throwable> onFailure) {
+    /// need forces it. A header that does not parse charges nothing, and the decode fails on it.
+    private <T> JobScheduler.Job<Attempt<T>> decodeJob(TrackedPage tracked, long charged, PageWork<T> work,
+                                                       Consumer<T> onValue, Consumer<Throwable> onFailure) {
         ReadAheadBuffer readAhead = context.readAheadBuffer();
-        Charge charge = new Charge();
-        return new JobScheduler.Job<>(tracked.sequence(), charged, JobScheduler.Kind.DECODE, charge, buffers -> {
+        ColumnSchema schema = columns.schema(tracked.column());
+        BatchValueForm form = columns.form(tracked.column());
+        return new JobScheduler.Job<>(tracked.sequence(), charged, JobScheduler.Kind.DECODE, new Charge(), buffers -> {
                     PageSource page = new PageSource(tracked);
-                    TaskSize task = charged > 0 ? null : size.apply(page);
-                    long own = task == null ? 0 : task.bytes();
+                    long own = charged > 0 ? 0 : taskBytes(tracked, schema, form, page);
                     if (own <= DecodeBuffers.RETAINED_BYTES) {
                         return new Attempt<>(work.run(page, buffers), 0, null);
                     }
-                    if (task.staysOpen() || !readAhead.tryCharge(own)) {
+                    if (!readAhead.tryCharge(own)) {
                         return new Attempt<>(null, own, page.header());
                     }
                     try {
@@ -610,10 +461,10 @@ final class PageTracker {
                 }, attempt -> {
                     if (attempt.needs() > 0) {
                         tracked.headerRead(attempt.header());
-                        scheduler.add(decodeJob(tracked, attempt.needs(), size, work, onValue, onFailure));
+                        scheduler.add(decodeJob(tracked, attempt.needs(), work, onValue, onFailure));
                     }
                     else {
-                        onValue.accept(attempt.value(), charge);
+                        onValue.accept(attempt.value());
                     }
                 }, onFailure);
     }
@@ -655,40 +506,16 @@ final class PageTracker {
 
     /// The buffers the task decoding `tracked` holds, from its header ([DataPage#taskBytes]), or a
     /// null placeholder's levels; `0` for a page whose header does not parse: its decode fails on it.
-    private TaskSize taskSize(TrackedPage tracked, PageSource page) {
-        ColumnSchema schema = columns.schema(tracked.column());
-        BatchValueForm form = columns.form(tracked.column());
+    private static long taskBytes(TrackedPage tracked, ColumnSchema schema, BatchValueForm form, PageSource page) {
         if (tracked.placeholder() > 0) {
-            return new TaskSize(WorkingSet.Column.pageBuffers(schema, form, tracked.placeholder(), 0, Encoding.PLAIN), false);
+            return WorkingSet.Column.pageBuffers(schema, form, tracked.placeholder(), 0, Encoding.PLAIN);
         }
         try {
-            return new TaskSize(DataPage.taskBytes(page.get().header(), schema, form), false);
+            return DataPage.taskBytes(page.get().header(), schema, form);
         }
         catch (RuntimeException e) {
-            return new TaskSize(0, false);
+            return 0;
         }
-    }
-
-    /// The buffers of `tracked`, a flat page: those its task holds ([#taskSize]), or those it holds from
-    /// its opening to its last step where it is decoded in several.
-    private TaskSize flatSize(TrackedPage tracked, PageSource page) {
-        TaskSize task = taskSize(tracked, page);
-        PageHold hold;
-        try {
-            hold = cells.hold(tracked.column(), tracked.unit(), tracked.task(), page);
-        }
-        catch (RuntimeException e) {
-            return task;
-        }
-        if (hold.stepValues() == 0) {
-            return task;
-        }
-        ColumnSchema schema = columns.schema(tracked.column());
-        BatchValueForm form = columns.form(tracked.column());
-        long open = tracked.placeholder() > 0
-                ? WorkingSet.Column.openBuffers(schema, form, tracked.placeholder(), 0, Encoding.PLAIN, hold.windowsLevels())
-                : DataPage.openBytes(page.get().header(), schema, form, hold.windowsLevels());
-        return new TaskSize(open, true);
     }
 
     /// `tracked` failed with `t`, in its decode or in what it waited for: the read fails at the page,
@@ -702,7 +529,7 @@ final class PageTracker {
     /// pages wait on.
     private void addDictionaryDecode(TrackedPage tracked) {
         Output<Dictionary> output = tracked.dictionary().output();
-        scheduler.add(decodeJob(tracked, 0, page -> taskSize(tracked, page), (page, buffers) -> {
+        scheduler.add(decodeJob(tracked, 0, (page, buffers) -> {
             try {
                 return parseDictionary(tracked, page.get(), buffers);
             }
@@ -710,7 +537,7 @@ final class PageTracker {
                 throw columns.withContext(tracked.column(), e, tracked.unit().listing().file().name(),
                         tracked.unit().listing().rowGroup(), ExceptionContext.DICTIONARY_PAGE);
             }
-        }, (values, charge) -> {
+        }, values -> {
             done(tracked);
             output.arrived(values);
         }, t -> {

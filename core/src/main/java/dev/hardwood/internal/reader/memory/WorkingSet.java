@@ -330,33 +330,6 @@ public final class WorkingSet {
             }
         }
 
-        /// Charges a flat page decoded in steps before it is decompressed: the buffers it holds from its
-        /// opening to its last step ([#openBuffers]) and, for a binary column, the `valueBytes` it
-        /// reconstructs; the batches of one step, `stepValues` values, a binary column's bytes in
-        /// proportion; and the levels a step decodes, where they are decoded with it.
-        ///
-        /// @param windowValues the most levels a step decodes, `0` where the page's are decoded whole
-        /// @throws ParquetReadException if the read's working set would exceed its limit
-        public void openPage(int numValues, int stepValues, int uncompressedSize, long decodedBytes, Encoding encoding,
-                             int windowValues, long valueBytes) {
-            long batches = (long) stepValues * form.bytesPerValue();
-            if (form.isBinary()) {
-                batches += Math.ceilDiv((uncompressedSize + valueBytes) * stepValues, numValues);
-            }
-            long held = openBuffers(schema, form, numValues, decodedBytes, encoding, windowValues > 0)
-                    + valueBytes + batches;
-            long levels = (long) windowValues * Integer.BYTES;
-            set.charge(set.pages, index, held, levels, held + levels, "Data page");
-        }
-
-        /// The buffers a page decoded in steps holds while it is open: a task's ([#pageBuffers]), less
-        /// its levels where each step decodes its own.
-        public static long openBuffers(ColumnSchema schema, BatchValueForm form, int numValues, long decodedBytes,
-                                       Encoding encoding, boolean windowsLevels) {
-            return pageBuffers(schema, form, numValues, decodedBytes, encoding)
-                    - (windowsLevels ? (long) numValues * Integer.BYTES : 0);
-        }
-
         /// What a page of a column that keeps its pages' bytes and levels takes while the column
         /// keeps it, as [#page(int, int, long, Encoding, boolean)] charges it with every byte of the
         /// page decompressed: its batches with their levels and offsets, and its buffers.

@@ -26,7 +26,6 @@ import dev.hardwood.HardwoodContext;
 import dev.hardwood.InMemoryOutputFile;
 import dev.hardwood.InputFile;
 import dev.hardwood.OutputFile;
-import dev.hardwood.internal.reader.engine.DecodeStepSizes;
 import dev.hardwood.internal.reader.fetch.CoalescingPolicy;
 import dev.hardwood.internal.reader.memory.ReadAheadBuffer;
 import dev.hardwood.internal.thrift.FooterRewriter;
@@ -189,12 +188,9 @@ class WorkingSetLimitTest {
     void everyPathChargesBeforeDecompressing(String file, long limit, String message) {
         System.setProperty(MAX_WORKING_SET_BYTES_PROPERTY, Long.toString(limit));
 
-        // small pages decoded together are charged after the other columns', which changes the page at the limit
-        try (DecodeStepSizes wholePages = DecodeStepSizes.wholePages()) {
-            assertThatThrownBy(() -> readAll(Path.of("src/test/resources", file)))
-                    .isInstanceOf(ParquetReadException.class)
-                    .hasMessage(message);
-        }
+        assertThatThrownBy(() -> readAll(Path.of("src/test/resources", file)))
+                .isInstanceOf(ParquetReadException.class)
+                .hasMessage(message);
     }
 
     /// A page whose stored bytes alone exceed the limit fails before any of its bytes are

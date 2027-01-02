@@ -68,15 +68,6 @@ public record DataPage(PageHeader header, int headerSize, ByteBuffer bytes) {
         };
     }
 
-    /// The buffers the data page `header` heads holds while it is open between the steps of its decode
-    /// ([WorkingSet.Column#openBuffers]), from the header alone.
-    ///
-    /// @param windowsLevels whether the page's levels are decoded step by step
-    public static long openBytes(PageHeader header, ColumnSchema schema, BatchValueForm form, boolean windowsLevels) {
-        return WorkingSet.Column.openBuffers(schema, form, valuesOf(header), header.uncompressedPageSize(),
-                encoding(header), windowsLevels);
-    }
-
     /// The values the page `header` heads declares: a data page's values, `0` for a page of
     /// another type.
     public static int valuesOf(PageHeader header) {

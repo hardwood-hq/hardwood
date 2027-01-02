@@ -133,29 +133,7 @@ class PageReaderOracleTest {
             assertThat(read).as("runs of %d, %d passed over", runs[0], runs[1])
                     .isEqualTo(kept(expected, runs[0], runs[1]));
         }
-        if (shape == Shape.OPTIONAL) {
-            readsInWindows(decoder, column, page, dictionary, expected);
-        }
     }
-
-    /// A page that stays open between steps decodes its levels a window at a time: windows of one run,
-    /// with and without rows between them, as an unmasked page's and a masked page's segments are,
-    /// and of three runs, as a segment of a page its mask cuts up is.
-    private static void readsInWindows(PageDecoder decoder, ColumnSchema column, ByteBuffer page,
-                                       Dictionary dictionary, Object expected) {
-        for (int[] runs : WINDOWED_RUNS) {
-            for (int perWindow : new int[]{ 1, 3 }) {
-                PageDecoder.DecodedPage open = decoder.decode(DataPage.parse(page.duplicate(), 0), dictionary,
-                        new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), PageHold.open(70, 70));
-                assertThat(open.definitionLevels()).as("levels decoded with the page").isNull();
-                assertThat(DataPages.valuesInWindows(open, column, runs[0], runs[1], perWindow))
-                        .as("windows of %d runs of %d, %d passed over", perWindow, runs[0], runs[1])
-                        .isEqualTo(kept(expected, runs[0], runs[1]));
-            }
-        }
-    }
-
-    private static final int[][] WINDOWED_RUNS = { { 1, 0 }, { 2, 0 }, { 7, 0 }, { 70, 0 }, { 3, 2 }, { 1, 5 }, { 2, 9 } };
 
     /// Runs of kept entries and of entries passed over after each, for one cursor to read.
     private static final int[][] RUNS = { { 3, 2 }, { 1, 5 }, { 7, 1 }, { 2, 9 } };
