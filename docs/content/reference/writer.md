@@ -72,7 +72,7 @@ FileSchema schema = FileSchema.builder("event")
 - A schema has at least one column.
 - A field is `REQUIRED` or `OPTIONAL`; `list` and `map` express repetition. A map key is always `REQUIRED`.
 - An annotation on a physical type the format does not define it for is rejected when the schema is built.
-- The builder has no method for a `VARIANT` group.
+- A `VARIANT` group is declared with `variant(name, repetition)`, which adds its required `metadata` and `value` children.
 
 ### Field ids
 
@@ -97,7 +97,37 @@ FileSchema schema = FileSchema.builder("event")
 
 The synthetic `list` and `key_value` groups, the root and the children of a `FILE` group carry no field id. The builder does not check that field ids are unique.
 
+
 A schema read from a file keeps its field ids, which `SchemaNode.fieldId()` and `ColumnSchema.fieldId()` return (`null` for a field without one). A file written with that schema carries the same ids.
+
+### Logical Type Factories
+
+An annotation is built with the `LogicalType` static factory of the same name. The parameterless factories return a shared instance.
+
+| Factory | Annotation |
+|---|---|
+| `LogicalType.string()` | `STRING` — UTF-8 encoded string |
+| `LogicalType.enumType()` | `ENUM` — enum stored as a UTF-8 string |
+| `LogicalType.uuid()` | `UUID` — 16-byte fixed-length byte array |
+| `LogicalType.date()` | `DATE` — days since the Unix epoch |
+| `LogicalType.json()` | `JSON` — JSON document stored as a UTF-8 string |
+| `LogicalType.bson()` | `BSON` — BSON document stored as a byte array |
+| `LogicalType.interval()` | `INTERVAL` — 12-byte fixed-length byte array (months, days, millis) |
+| `LogicalType.float16()` | `FLOAT16` — IEEE 754 half-precision, 2-byte fixed-length byte array |
+| `LogicalType.unknown()` | `UNKNOWN` — every value in the column is null |
+| `LogicalType.list()` | `LIST` |
+| `LogicalType.map()` | `MAP` |
+| `LogicalType.intType(bitWidth, isSigned)` | `INT_8` … `UINT_64` — `bitWidth` is 8, 16, 32 or 64 |
+| `LogicalType.decimal(precision, scale)` | `DECIMAL(precision, scale)` — `precision` is positive and `scale` lies in `[0, precision]`; other values throw `IllegalArgumentException` |
+| `LogicalType.time(isAdjustedToUTC, unit)` | `TIME` — `unit` is `TimeUnit.MILLIS`, `MICROS` or `NANOS` |
+| `LogicalType.timestamp(isAdjustedToUTC, unit)` | `TIMESTAMP` — same units, over an `INT64` or a `FIXED_LEN_BYTE_ARRAY(12)` |
+| `LogicalType.variant(specVersion)` | `VARIANT` — annotates a group; `specVersion` is `1`; declared with `variant(name, repetition)`, and the writer produces unshredded Variants only |
+| `LogicalType.geometry(crs)` | `GEOMETRY` — `crs` defaults to `OGC:CRS84` when `null` |
+| `LogicalType.geography(crs, edgeInterpolation)` | `GEOGRAPHY` — `edgeInterpolation` is an `EdgeInterpolationAlgorithm` |
+| `LogicalType.file()` | `FILE` — annotates a group; declared with `file(name, repetition)`, and rejected on a column |
+| `LogicalType.finiteVector(numElements)` | `FINITE_VECTOR(numElements)` — annotates a group; declared with `finiteVector(...)`, and rejected on a column; a `numElements` that is not positive throws `IllegalArgumentException` |
+
+Which Java value each annotation accepts is listed under [Logical Types and Row Setters](#logical-types-and-row-setters); a pairing of annotation and physical type the format does not define is rejected when the schema is built.
 
 ## Writer Options
 
@@ -233,17 +263,20 @@ The row-oriented layer converts logical-type values to the column's physical rep
 | any | any primitive | `setNull` | — |
 | none / `LIST` or `FINITE_VECTOR` / `MAP` | group | `setStruct` / `setList` / `setMap` | a filler over `StructBuilder` / `ListBuilder` / `MapBuilder` |
 | `FILE` | group | `setFile` | `PqFile` |
+| `VARIANT` | group | `setVariant` | `PqVariant` |
 | any | any | `setValue` | the form `getValue` returns for the field's type |
 
 Every setter also takes a field index in place of the name. The setter must fit the column: for a `TIMESTAMP`, `isAdjustedToUTC` decides between `setTimestamp` and `setLocalTimestamp`, as it does on the reader.
 
 - [`ListBuilder`](/api/latest/dev/hardwood/writer/ListBuilder.html) has the same set as `addInt`, `addString`, `addStruct`, …, `addValue`. `addInts`, `addLongs`, `addFloats`, `addDoubles` and `addBooleans` append a whole primitive array, which holds no nulls.
 - [`MapBuilder`](/api/latest/dev/hardwood/writer/MapBuilder.html) writes an entry as an `addXKey` call followed by one `setXValue` call, for the same types. A `null` key fails the record.
-- [`setValue`](/api/latest/dev/hardwood/writer/StructBuilder.html) converts nothing: a value in another form than `getValue` returns for the type is rejected. It copies a `PqStruct` by field name, and a `PqList` or `PqMap` in order. A `PqVariant` is rejected.
+- [`setValue`](/api/latest/dev/hardwood/writer/StructBuilder.html) converts nothing: a value in another form than `getValue` returns for the type is rejected. It copies a `PqStruct` by field name, and a `PqList` or `PqMap` in order. A `PqVariant` is written as it is.
 
 A `byte[]` handed to the row writer is referenced, not copied: do not modify it until `endRowGroup()` or `close()` returns. The bulk list appends copy their arrays.
 
 A `FILE` group is set only through `setFile` / `addFile`. The columnar API writes its children as ordinary columns, addressed as `photo.uri`, `photo.offset` and so on. Both reject a value that is not valid under the rules in [FILE groups](accessors.md#file-groups).
+
+`setVariant` / `addVariant` write a `PqVariant`; the struct methods can also fill the two children directly, and the writer does not check those bytes. The writer writes a Variant's `metadata` and `value` bytes as they are, so the output is unshredded: it never writes a `typed_value` column. The columnar API writes its children as ordinary columns, addressed as `payload.metadata` and `payload.value`.
 
 A `FINITE_VECTOR(n)` is set like any `LIST`. A non-null vector must hold exactly `n` elements. The columnar API also takes it through `vector(...)` without offsets: every vector, a null one included, then takes `n` consecutive values of the element column, and the values of a null vector must be ones the column accepts, such as zeros.
 
@@ -278,7 +311,7 @@ A value the column cannot represent at all, such as a decimal wider than the dec
 
 Every column chunk carries:
 
-- **`null_count`**, and **`min_value` / `max_value`** under the column's `ColumnOrder`. The bounds are omitted for an all-null chunk and for a type without a defined order: `INTERVAL`, `UNKNOWN`, `VARIANT`, `GEOMETRY`, `GEOGRAPHY`, `LIST` and `MAP`. A `BYTE_ARRAY` bound longer than `statisticsTruncationLength` is truncated, for text at a character boundary, and flagged inexact.
+- **`null_count`**, and **`min_value` / `max_value`** under the column's `ColumnOrder`. The bounds are omitted for an all-null chunk and for a type without a defined order: `INTERVAL`, `UNKNOWN`, `GEOMETRY`, `GEOGRAPHY`, `LIST` and `MAP`. The `metadata` and `value` children of a `VARIANT` group are unannotated binary columns and get byte-order bounds like any other. A `BYTE_ARRAY` bound longer than `statisticsTruncationLength` is truncated, for text at a character boundary, and flagged inexact.
 - **`nan_count`**, on `FLOAT`, `DOUBLE` and `FLOAT16` columns.
 - **`distinct_count`**, where the writer knows it exactly: for most chunks under `AUTO` and every `BOOLEAN` chunk.
 - **`encoding_stats`**, the page count per page type and encoding. With it a reader can prune a row group on a chunk's dictionary.
