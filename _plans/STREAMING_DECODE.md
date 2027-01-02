@@ -98,7 +98,19 @@ The Ryzen 9950X has two groups of eight cores, each with an L3 cache of its own.
 | 8, across both groups | 26.0 → 24.4 ms | 154 → 139 ms | 1.19 → 0.65 | 212 → 154 |
 | 16 | 28.3 → 24.8 ms | 226 → 166 ms | 1.48 → 0.83 | 1031 → 556 |
 
-Within one group larger jobs gain nothing. Across the groups a job per page moves about twice as many cache lines between them, which costs 1.6 ms on 8 cores. On 16 cores the read takes longer than on 8 of one group, in both variants, and the threads sleep and wake far more often: it cannot keep 16 threads in work. So two things would bring the gain without larger jobs: neighbouring pages decoded in one cache group, and no more threads woken than the read can use. Neither has been tried.
+Within one group larger jobs gain nothing. Across the groups a job per page moves about twice as many cache lines between them, which costs 1.6 ms on 8 cores. On 16 cores the read takes longer than on 8 of one group, in both variants, and the threads sleep and wake far more often: it cannot keep 16 threads in work. So the gain may be had without larger jobs, by less traffic between the groups or by fewer threads.
+
+**Fewer threads**, a job per page, one JVM each, ms (CPU ms):
+
+| Read | Ryzen, 16 | Ryzen, 8 | N300, 8 | N300, 4 |
+|---|---|---|---|---|
+| 20,000-row pages, all columns | 8.23 (76) | 7.19 (56) | 33.8 (226) | 42.5 (191) |
+| `MixedRead.hardwoodColumnIdCity` | 3.31 (25) | 3.02 (18) | 13.3 (72) | 13.3 (57) |
+| Eight reads at once on one pool | 16.8 (226) | 22.7 (197) | 111 (854) | 186 (816) |
+| Taxi, all columns (`columnarDrain`) | 32.4 (350) | 32.4 (227) | 137 (902) | 190 (766) |
+| 10,000 columns | 58.6 (193) | 58.5 (161) | 206 (565) | 214 (445) |
+
+On the Ryzen 9950X a single read gains nothing from the second eight threads, not even the taxi scan, and pays for them in CPU time. On the N300 the scans need all eight. A limit on a read's threads would therefore have to follow the machine. Adding threads only while the consumer waits does not do that: the consumer of a scan bound by decoding waits with 8 threads as with 16. The rules above stay as they are; a limit on threads is a question of its own, outside this plan.
 
 ## Pull requests
 
