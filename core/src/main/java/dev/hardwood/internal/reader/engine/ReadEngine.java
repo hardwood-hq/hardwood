@@ -82,7 +82,6 @@ public final class ReadEngine implements Closeable {
     private final CellWriter cells;
     /// each decoded column's schema, working set and failure context
     private final ColumnContext columns;
-    private final PageTracker tracker;
     private final ReadFailure readFailure = new ReadFailure();
     private final BatchExchange exchange;
     private final Runnable closeListener;
@@ -126,8 +125,8 @@ public final class ReadEngine implements Closeable {
         columns = new ColumnContext(schemas, forms, layers, new WorkingSet(outcomeTables(filters, n)),
                 read.files().footersSupplied());
         cells = new CellWriter(scheduler, publisher, readFailure, columns, started, fixedListFastPathEnabled,
-                batchSize, context.decompressorFactory(), context.openPageScratch(), filters);
-        tracker = new PageTracker(scheduler, fetcher, publisher, readFailure, cells, columns, context,
+                batchSize, context.decompressorFactory(), filters);
+        PageTracker tracker = new PageTracker(scheduler, fetcher, publisher, readFailure, cells, columns, context,
                 budgetRows);
         HeaderScanner scanner = new HeaderScanner(scheduler, fetcher, tracker, cells, columns, readFailure,
                 read.pruning().prunesByMetadata() ? PageDropPredicates.byColumn(filter) : Map.of());
@@ -202,8 +201,6 @@ public final class ReadEngine implements Closeable {
     /// Ends or seals the columns' placement where the read has reached its end or a failure
     /// between units, publishes what can be, and says where the consumer stands; under the lock.
     private JobScheduler.Position reconcile() {
-        // first, so that the pages made ready count among the pending work below
-        tracker.flush();
         long batchedTo = planner.batchedSequence();
         if (planner.allBatched() && !readFailure.failed()) {
             cells.end();

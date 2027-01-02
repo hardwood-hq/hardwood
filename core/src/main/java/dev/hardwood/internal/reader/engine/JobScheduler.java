@@ -356,8 +356,8 @@ final class JobScheduler {
 
     /// Runs a started job's work outside the lock; returns what to apply under it once the job has
     /// ended: its `onValue` takes the value its work produced, or its `onFailure` the failure. A CPU
-    /// job's charge, the buffers its work holds, is returned as it ends, unless `onValue` moves it; a
-    /// fetch's stays with what it fetched. A fetch that fails with an exception is run once more where `retries` still holds: the one
+    /// job's charge, the buffers its work holds, is returned as it ends; a fetch's stays with what it
+    /// fetched. A fetch that fails with an exception is run once more where `retries` still holds: the one
     /// place a transient fault is retried.
     <T> Runnable run(Job<T> job, DecodeBuffers buffers, BooleanSupplier retries) {
         T value;
@@ -369,11 +369,10 @@ final class JobScheduler {
         }
         return () -> {
             ended(job);
-            job.onValue().accept(value);
-            // what is left of it: a page that stays open has moved it to its next step
             if (job.cpu() && job.charge() != null) {
                 release(job.charge());
             }
+            job.onValue().accept(value);
         };
     }
 

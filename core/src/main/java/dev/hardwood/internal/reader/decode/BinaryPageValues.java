@@ -33,20 +33,8 @@ public final class BinaryPageValues {
 
     /// The page's values, nulls included.
     private final int numValues;
-    /// The page's definition levels from row [#firstLevelRow] on, `null` when every value is present:
-    /// all of them, or those of the rows [#window] decoded last.
-    private int[] definitionLevels;
-    private int firstLevelRow;
-    /// The page's encoded levels, which [#window] decodes the next rows of; `null` for a page whose
-    /// levels are decoded whole. The decoder of a page that has them has measured its present values
-    /// rather than its rows.
-    private final EncodedLevels encodedLevels;
-    /// The page row after the last [#window], and the non-null values in it.
-    private int windowEnd;
-    private int windowPresent;
-    /// The page row [#bytes] has measured the window up to, and the non-null values before it.
-    private int measuredRow;
-    private int measuredNonNull;
+    /// The page's definition levels, `null` when the page has none.
+    private final int[] definitionLevels;
     private final int maxDefinitionLevel;
     /// How many of the page's values are non-null.
     private final int pageNonNull;
@@ -58,8 +46,7 @@ public final class BinaryPageValues {
     private int nonNull;
 
     private BinaryPageValues(int numValues, int[] definitionLevels, int maxDefinitionLevel, int pageNonNull,
-                             BinaryDecoder decoder, EncodedLevels encodedLevels) {
-        this.encodedLevels = encodedLevels;
+                             BinaryDecoder decoder) {
         this.numValues = numValues;
         this.definitionLevels = definitionLevels;
         this.maxDefinitionLevel = maxDefinitionLevel;
@@ -73,45 +60,13 @@ public final class BinaryPageValues {
     /// @param definitionLevels the page's definition levels, `null` when every value is present
     public static BinaryPageValues of(int[] definitionLevels, int maxDefinitionLevel, int numValues, int nonNull,
                                       BinaryDecoder decoder) {
-        return new BinaryPageValues(numValues, definitionLevels, maxDefinitionLevel, nonNull, decoder, null);
-    }
-
-    /// The page's values as [#of] gives them, with the levels decoded by [#window], before the rows
-    /// they belong to are read.
-    ///
-    /// @param encodedLevels the page's definition levels, at their start
-    /// @param decoder made for the page's `nonNull` values as for a page of no others
-    static BinaryPageValues windowed(EncodedLevels encodedLevels, int maxDefinitionLevel, int numValues, int nonNull,
-                                     BinaryDecoder decoder) {
-        return new BinaryPageValues(numValues, null, maxDefinitionLevel, nonNull, decoder, encodedLevels);
-    }
-
-    /// Makes the levels of page rows `[from, to)` the ones the reads, [#bytes] and [#definitionLevels]
-    /// see, as [NumericPageValues#window] does.
-    ///
-    /// @param scratch holds the window's levels until the next one
-    public void window(int from, int to, PageDecoder.LevelScratch scratch) {
-        if (encodedLevels == null) {
-            return;
-        }
-        int[] levels = scratch.definitionLevels(Math.max(to - from, EncodedLevels.CHUNK));
-        passOver(encodedLevels.pass(from - row, levels), from);
-        firstLevelRow = from;
-        windowEnd = to;
-        measuredRow = from;
-        measuredNonNull = nonNull;
-        // a window without a null is one of a page without levels
-        windowPresent = encodedLevels.read(levels, to - from);
-        definitionLevels = windowPresent == to - from ? null : levels;
+        return new BinaryPageValues(numValues, definitionLevels, maxDefinitionLevel, nonNull, decoder);
     }
 
     /// A reader of the same values with a cursor of its own at the page's first row, so that two
     /// fills can read one page at once.
     public BinaryPageValues cursor() {
-        if (encodedLevels != null) {
-            throw new IllegalStateException("A page whose levels are decoded in windows has one cursor");
-        }
-        return new BinaryPageValues(numValues, definitionLevels, maxDefinitionLevel, pageNonNull, decoder.copy(), null);
+        return new BinaryPageValues(numValues, definitionLevels, maxDefinitionLevel, pageNonNull, decoder.copy());
     }
 
     /// The page row the cursor is at: the next read starts here or further on.
@@ -124,14 +79,8 @@ public final class BinaryPageValues {
         return numValues;
     }
 
-    /// The page's definition levels from row [#firstLevelRow] on, `null` when every value is present.
     public int[] definitionLevels() {
         return definitionLevels;
-    }
-
-    /// The page row of the first of [#definitionLevels].
-    public int firstLevelRow() {
-        return firstLevelRow;
     }
 
     /// Whether the page holds no null.
@@ -144,28 +93,9 @@ public final class BinaryPageValues {
         return decoder.dictionary();
     }
 
-    /// The bytes of page rows `[from, to)`: `0` for ids. In a page whose levels are decoded in windows,
-    /// the rows lie in the last one, and are asked for in increasing order.
+    /// The bytes of page rows `[from, to)`: `0` for ids.
     public int bytes(int from, int to) {
-        if (encodedLevels == null) {
-            return decoder.bytes(from, to);
-        }
-        if (from < measuredRow || to > windowEnd) {
-            throw new IllegalStateException("Page rows [" + from + ", " + to + ") measured outside [" + measuredRow
-                    + ", " + windowEnd + ")");
-        }
-        int first = measuredNonNull + present(measuredRow, from);
-        measuredNonNull = first + present(from, to);
-        measuredRow = to;
-        return decoder.bytes(first, measuredNonNull);
-    }
-
-    /// The non-null values of page rows `[from, to)`, whose levels are decoded.
-    private int present(int from, int to) {
-        return encodedLevels != null && from == firstLevelRow && to == windowEnd
-                ? windowPresent
-                : NumericPageValues.countNonNull(definitionLevels, maxDefinitionLevel, from - firstLevelRow,
-                        to - firstLevelRow);
+        return decoder.bytes(from, to);
     }
 
     /// Writes the plain values of page rows `[pageRow, pageRow + length)` as values `[destPos,
@@ -186,19 +116,18 @@ public final class BinaryPageValues {
     public int copyPlain(int pageRow, int length, int[] starts, int[] ends, int[] bufferIds, int destPos,
                   PlainBytes dest, int slotLevel) {
         skipTo(pageRow);
-        int first = pageRow - firstLevelRow;
         int present = length;
         int slots = length;
         if (definitionLevels != null) {
             present = pageRow + length == numValues
                     ? pageNonNull - nonNull
-                    : present(pageRow, pageRow + length);
-            slots = slotLevel == 0 ? length : NumericPageValues.countSlots(definitionLevels, first, first + length, slotLevel);
+                    : NumericPageValues.countNonNull(definitionLevels, maxDefinitionLevel, pageRow, pageRow + length);
+            slots = slotLevel == 0 ? length : NumericPageValues.countSlots(definitionLevels, pageRow, pageRow + length, slotLevel);
         }
         decoder.readBytes(present, starts, ends, bufferIds, destPos, dest);
         nonNull += present;
         if (present < slots) {
-            spreadViews(starts, ends, bufferIds, first, length, destPos, present, slots, slotLevel);
+            spreadViews(starts, ends, bufferIds, pageRow, length, destPos, present, slots, slotLevel);
         }
         row = pageRow + length;
         return slots;
@@ -209,10 +138,10 @@ public final class BinaryPageValues {
     /// as `NumericPageValues` spreads its values: a slot is never before its view, and a row without a
     /// slot stores a slot of the range back onto itself, so the loop has no branch and no store
     /// leaves the range.
-    private void spreadViews(int[] starts, int[] ends, int[] bufferIds, int first, int length, int destPos,
+    private void spreadViews(int[] starts, int[] ends, int[] bufferIds, int pageRow, int length, int destPos,
                              int present, int slots, int slotLevel) {
         if (slotLevel == 0) {
-            spreadFlatViews(starts, ends, bufferIds, first, length, destPos, present);
+            spreadFlatViews(starts, ends, bufferIds, pageRow, length, destPos, present);
             return;
         }
         int[] levels = definitionLevels;
@@ -220,7 +149,7 @@ public final class BinaryPageValues {
         int last = destPos + slots - 1;
         int src = destPos + present;
         int dest = destPos + slots;
-        for (int r = first + length - 1; r >= first; r--) {
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
             int level = levels[r];
             int isPresent = NumericPageValues.equal(level, maxLevel);
             int hasSlot = NumericPageValues.atLeast(level, slotLevel);
@@ -236,15 +165,15 @@ public final class BinaryPageValues {
     }
 
     /// [#spreadViews] where every row takes a slot, as `NumericPageValues` spreads such rows: row `r`'s
-    /// slot is `destPos + r - first`, and each row stores the view at the cursor, masked to an
+    /// slot is `destPos + r - pageRow`, and each row stores the view at the cursor, masked to an
     /// empty one for a null.
-    private void spreadFlatViews(int[] starts, int[] ends, int[] bufferIds, int first, int length, int destPos,
+    private void spreadFlatViews(int[] starts, int[] ends, int[] bufferIds, int pageRow, int length, int destPos,
                                  int present) {
         int[] levels = definitionLevels;
         int maxLevel = maxDefinitionLevel;
         int src = destPos + present;
-        int shift = destPos - first;
-        for (int r = first + length - 1; r >= first; r--) {
+        int shift = destPos - pageRow;
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
             int mask = NumericPageValues.equalMask(levels[r], maxLevel);
             src += mask;
             int to = r + shift;
@@ -277,10 +206,9 @@ public final class BinaryPageValues {
             row = pageRow + length;
             return length;
         }
-        int first = pageRow - firstLevelRow;
         int present = 0;
         int slots = 0;
-        for (int r = first; r < first + length; r++) {
+        for (int r = pageRow; r < pageRow + length; r++) {
             int level = definitionLevels[r];
             present += level == maxDefinitionLevel ? 1 : 0;
             slots += level >= slotLevel ? 1 : 0;
@@ -290,7 +218,7 @@ public final class BinaryPageValues {
         decoder.readIds(dictIndices, destPos, present);
         int id = destPos + present;
         int dest = destPos + slots;
-        for (int r = first + length - 1; r >= first; r--) {
+        for (int r = pageRow + length - 1; r >= pageRow; r--) {
             int level = definitionLevels[r];
             if (level == maxDefinitionLevel) {
                 dictIndices[--dest] = dictIndices[--id];
@@ -312,20 +240,11 @@ public final class BinaryPageValues {
         if (pageRow < row) {
             throw new IllegalStateException("Page rows read out of order: row " + pageRow + " after " + row);
         }
-        passOver(present(row, pageRow), pageRow);
-    }
-
-    /// Moves the cursor to `pageRow`, past `values` non-null values.
-    private void passOver(int values, int pageRow) {
-        if (values > 0) {
-            if (encodedLevels == null) {
-                decoder.skip(values, row, pageRow);
-            }
-            else {
-                decoder.skip(values, nonNull, nonNull + values);
-            }
+        int skipped = NumericPageValues.countNonNull(definitionLevels, maxDefinitionLevel, row, pageRow);
+        if (skipped > 0) {
+            decoder.skip(skipped, row, pageRow);
         }
-        nonNull += values;
+        nonNull += skipped;
         row = pageRow;
     }
 }

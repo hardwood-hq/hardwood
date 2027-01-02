@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import dev.hardwood.InputFile;
-import dev.hardwood.internal.reader.engine.DecodeStepSizes;
 import dev.hardwood.internal.thrift.RleExpansionFile;
 import dev.hardwood.internal.thrift.RleExpansionFile.Chunk;
 
@@ -69,7 +68,7 @@ class DeclaredValueCountTest {
         // Its header is accepted; the working set then holds the page
         System.setProperty(MAX_WORKING_SET_BYTES_PROPERTY, Integer.toString(1024 * 1024));
         int values = Integer.MAX_VALUE - 9;
-        try (DecodeStepSizes wholePages = DecodeStepSizes.wholePages()) {
+        try {
             assertThatThrownBy(() -> countRows(RleExpansionFile.build(values, 1, values)))
                     .isInstanceOf(ParquetReadException.class)
                     .hasMessage("[<memory>: row group 0, column 'b', page 0] Data page needs 17179869111 bytes "
@@ -87,7 +86,7 @@ class DeclaredValueCountTest {
         // the page would hold, before allocating it
         System.setProperty(MAX_WORKING_SET_BYTES_PROPERTY, Integer.toString(1024 * 1024));
         int values = 64 * 1024 * 1024 + 1;
-        try (DecodeStepSizes wholePages = DecodeStepSizes.wholePages()) {
+        try {
             assertThatThrownBy(() -> countRows(RleExpansionFile.build(values, 1, values)))
                     .isInstanceOf(ParquetReadException.class)
                     .hasMessage("[<memory>: row group 0, column 'b', page 0] Data page needs 536870926 bytes to "

@@ -25,14 +25,6 @@ final class Charge {
         }
     }
 
-    /// Moves the bytes it holds to a charge of their own, which outlives what took this one.
-    Charge move() {
-        Charge moved = new Charge();
-        moved.bytes = takeBack();
-        moved.ahead = takeBackAhead();
-        return moved;
-    }
-
     /// One more reader, before the charge can be returned.
     void reader() {
         readers++;

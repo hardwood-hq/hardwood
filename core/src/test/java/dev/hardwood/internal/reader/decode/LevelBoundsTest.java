@@ -12,7 +12,6 @@ import java.nio.ByteOrder;
 
 import org.junit.jupiter.api.Test;
 
-import dev.hardwood.internal.TestDecodeBuffers;
 import dev.hardwood.metadata.CompressionCodec;
 import dev.hardwood.metadata.Encoding;
 import dev.hardwood.metadata.FieldPath;
@@ -61,17 +60,6 @@ class LevelBoundsTest {
         byte[] body = DataPages.levelSection(3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3);
 
         assertThatThrownBy(() -> read(FLAT, DataPages.page(Encoding.PLAIN, 10, body)))
-                .isInstanceOf(ParquetReadException.class)
-                .hasMessage("Invalid column chunk: definition level 3 exceeds the column's maximum of 2");
-    }
-
-    @Test
-    void rejectsADefinitionLevelAboveItsMaximumInAPageDecodedInSteps() {
-        byte[] body = DataPages.concat(DataPages.levelSection(3, 2, 3, 2, 1), plainInts(10, 20));
-        PageDecoder decoder = DataPages.decoder(FLAT, CompressionCodec.UNCOMPRESSED);
-
-        assertThatThrownBy(() -> decoder.decode(DataPage.parse(DataPages.page(Encoding.PLAIN, 4, body), 0), null,
-                new PageDecoder.LevelScratch(), TestDecodeBuffers.create(), PageHold.open(2, 2)))
                 .isInstanceOf(ParquetReadException.class)
                 .hasMessage("Invalid column chunk: definition level 3 exceeds the column's maximum of 2");
     }
