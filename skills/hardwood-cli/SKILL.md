@@ -54,7 +54,7 @@ output, and how to chain a few commands into a diagnosis.
 | The schema: fields, physical types, logical-type annotations         | `hardwood schema -f FILE`                       |
 | The same schema as Avro or Protobuf                                  | `hardwood schema -f FILE -F AVRO` / `-F PROTO`  |
 | A few actual rows, formatted                                         | `hardwood print -n 20 -f FILE`                  |
-| The raw file layout: size, footer offset/length, PAR1 magic          | `hardwood footer -f FILE`                       |
+| File layout, encodings, codecs, indexes, bloom filters               | `hardwood footer -f FILE`                       |
 | Per-column size, ranked: share, compression, encoding + dictionary cardinality | `hardwood inspect columns -f FILE`    |
 | Level histograms for one column: nulls vs empty lists                | `hardwood inspect columns -f FILE --column PATH` |
 | Per-row-group column chunks: type, codec, sizes                      | `hardwood inspect rowgroups -f FILE`            |
@@ -298,21 +298,55 @@ hardwood footer -f FILE
 ```
 
 ```
-File Size:      722 bytes
-Footer Offset:  178 bytes
-Footer Length:  536 bytes
-Leading Magic:  PAR1
-Trailing Magic: PAR1
+File layout
+  File size           722 B
+  Footer offset       178
+  Footer length       536 B
+  Leading magic       PAR1
+  Trailing magic      PAR1
+  Format version      2
+  Created by          parquet-cpp-arrow version 26.0.1
+  Data region         4 .. 178  (174 B)
+  Footer + indexes    544 B
+
+Encodings
+  PLAIN               2 chunks
+  RLE                 2 chunks
+
+Codecs
+  UNCOMPRESSED        2 chunks  (100%)
+
+Page indexes
+  Column indexes      0 B  (0/2 chunks  (0%))
+  Offset indexes      0 B  (0/2 chunks  (0%))
+
+Bloom filters
+  Bloom filters       0 B  (0/2 chunks  (0%))
+
+Dictionary
+  With dictionary     0/2 chunks  (0%)
+
+Aggregate
+  Compressed data     174 B
+  Uncompressed data   174 B
+  Compression         100.0%
 ```
+
+The sections, labels and values match dive's Footer & indexes screen. The
+magic markers are specific to `footer`. Bloom-filter coverage counts column
+chunks that record a `bloom_filter_offset`.
 
 - `PAR1` at both ends = a normal file. If the footer is encrypted (**Parquet
   Modular Encryption**), `footer` prints no magic line at all — it exits
   non-zero with `Encrypted Parquet files are not supported (Parquet Modular
   Encryption).` on stderr. Report that the reader needs decryption keys; this is
   why the file "won't open".
-- A `Footer Length` that is implausibly large or a missing trailing magic (the
+- A `Footer length` that is implausibly large or a missing trailing magic (the
   command reports `Invalid Parquet file: trailing magic bytes not found.`) means
   the file is truncated/corrupt.
+- When the trailer is intact and the footer metadata is corrupt, `footer` still
+  prints file size, footer offset, footer length and the magic markers, then
+  exits non-zero with an error.
 
 ## Flags at a glance
 

@@ -24,11 +24,38 @@ interface FooterCommandContract {
 
         assertThat(result.exitCode()).isZero();
         assertThat(result.output()).isEqualTo("""
-                File Size:      722 bytes
-                Footer Offset:  178 bytes
-                Footer Length:  536 bytes
-                Leading Magic:  PAR1
-                Trailing Magic: PAR1""");
+                File layout
+                  File size           722 B
+                  Footer offset       178
+                  Footer length       536 B
+                  Leading magic       PAR1
+                  Trailing magic      PAR1
+                  Format version      2
+                  Created by          parquet-cpp-arrow version 26.0.1
+                  Data region         4 .. 178  (174 B)
+                  Footer + indexes    544 B
+
+                Encodings
+                  PLAIN               2 chunks
+                  RLE                 2 chunks
+
+                Codecs
+                  UNCOMPRESSED        2 chunks  (100%)
+
+                Page indexes
+                  Column indexes      0 B  (0/2 chunks  (0%))
+                  Offset indexes      0 B  (0/2 chunks  (0%))
+
+                Bloom filters
+                  Bloom filters       0 B  (0/2 chunks  (0%))
+
+                Dictionary
+                  With dictionary     0/2 chunks  (0%)
+
+                Aggregate
+                  Compressed data     174 B
+                  Uncompressed data   174 B
+                  Compression         100.0%""");
     }
 
     @Test

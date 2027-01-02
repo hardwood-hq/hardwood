@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import org.aesh.command.Command;
 import org.aesh.command.CommandDefinition;
@@ -19,9 +20,13 @@ import org.aesh.command.invocation.CommandInvocation;
 import org.aesh.command.option.Mixin;
 
 import dev.hardwood.InputFile;
-import dev.hardwood.cli.internal.Fmt;
+import dev.hardwood.cli.internal.FooterSummary;
+import dev.hardwood.cli.internal.Strings;
+import dev.hardwood.metadata.FileMetaData;
+import dev.hardwood.reader.ParquetFileReader;
+import dev.hardwood.reader.ParquetReadException;
 
-@CommandDefinition(name = "footer", description = "Print decoded footer length, offset, and file structure.", generateHelp = true)
+@CommandDefinition(name = "footer", description = "Print file layout, footer location, encodings, codecs, and index coverage.", generateHelp = true)
 public class FooterCommand implements Command<CommandInvocation> {
 
     private static final byte[] PARQUET_MAGIC = { 'P', 'A', 'R', '1' };
@@ -29,10 +34,9 @@ public class FooterCommand implements Command<CommandInvocation> {
     private static final int TRAILER_SIZE = 8;
     private static final int MAGIC_SIZE = 4;
 
-    /// Labels are padded to this width before their value so all five values line
-    /// up in one column; `Trailing Magic:` is the longest label, so it sets it.
-    private static final int LABEL_WIDTH = 15;
-    private static final String LABEL = "%-" + LABEL_WIDTH + "s ";
+    /// Longest shared label is `Uncompressed data`; two spaces separate the
+    /// value column from the padded label, matching the other fact printers.
+    private static final int LABEL_WIDTH = 20;
 
     @Mixin
     FileMixin fileMixin;
@@ -50,9 +54,14 @@ public class FooterCommand implements Command<CommandInvocation> {
         if (inputFile == null) {
             return CommandResult.FAILURE;
         }
+        long fileSize;
+        long footerOffset;
+        int footerLength;
+        String leadingMagicText;
+        String trailingMagicText;
         try (inputFile) {
             inputFile.open();
-            long fileSize = inputFile.length();
+            fileSize = inputFile.length();
 
             if (fileSize < TRAILER_SIZE + MAGIC_SIZE) {
                 System.err.println("File is too small to be a valid Parquet file.");
@@ -62,7 +71,7 @@ public class FooterCommand implements Command<CommandInvocation> {
             ByteBuffer trailer = inputFile.readRange(fileSize - TRAILER_SIZE, TRAILER_SIZE)
                     .order(ByteOrder.LITTLE_ENDIAN);
 
-            int footerLength = trailer.getInt();
+            footerLength = trailer.getInt();
             byte[] trailingMagic = new byte[MAGIC_SIZE];
             trailer.get(trailingMagic);
 
@@ -80,23 +89,66 @@ public class FooterCommand implements Command<CommandInvocation> {
             byte[] leadingMagic = new byte[MAGIC_SIZE];
             inputFile.readRange(0, MAGIC_SIZE).get(leadingMagic);
 
-            long footerOffset = fileSize - TRAILER_SIZE - footerLength;
-
-            String leadingMagicText = new String(leadingMagic, StandardCharsets.US_ASCII);
-            String trailingMagicText = new String(trailingMagic, StandardCharsets.US_ASCII);
-
-            System.out.println(Fmt.fmt(LABEL + "%d bytes", "File Size:", fileSize));
-            System.out.println(Fmt.fmt(LABEL + "%d bytes", "Footer Offset:", footerOffset));
-            System.out.println(Fmt.fmt(LABEL + "%d bytes", "Footer Length:", footerLength));
-            System.out.println(Fmt.fmt(LABEL + "%s", "Leading Magic:", leadingMagicText));
-            System.out.println(Fmt.fmt(LABEL + "%s", "Trailing Magic:", trailingMagicText));
+            footerOffset = fileSize - TRAILER_SIZE - footerLength;
+            leadingMagicText = new String(leadingMagic, StandardCharsets.US_ASCII);
+            trailingMagicText = new String(trailingMagic, StandardCharsets.US_ASCII);
         }
         catch (IOException e) {
             System.err.println("Error reading file: " + e.getMessage());
             return CommandResult.FAILURE;
         }
 
+        // Trailer facts do not need the footer metadata, so they print even
+        // when that metadata is corrupt. Magic markers belong only to this
+        // command; dive's Footer screen omits them.
+        System.out.println("File layout");
+        printFacts(FooterSummary.trailerFacts(fileSize, footerOffset, footerLength));
+        printFact(new FooterSummary.Fact("Leading magic", leadingMagicText));
+        printFact(new FooterSummary.Fact("Trailing magic", trailingMagicText));
+
+        InputFile metadataFile = fileMixin.toInputFile();
+        if (metadataFile == null) {
+            return CommandResult.FAILURE;
+        }
+        try (ParquetFileReader reader = ParquetFileReader.open(metadataFile)) {
+            FileMetaData metadata = reader.getFileMetaData();
+            printReport(FooterSummary.of(metadata, fileSize, footerOffset, footerLength));
+        }
+        catch (IOException | ParquetReadException e) {
+            System.err.println("Error reading file: " + e.getMessage());
+            return CommandResult.FAILURE;
+        }
+
         return CommandResult.SUCCESS;
+    }
+
+    /// Prints the File layout facts that follow the trailer lines, then every
+    /// later section. The trailer lines and the magic markers are already on
+    /// stdout.
+    private static void printReport(FooterSummary.Report report) {
+        List<FooterSummary.Section> sections = report.sections();
+        FooterSummary.Section layout = sections.getFirst();
+        List<FooterSummary.Fact> layoutFacts = layout.facts();
+        // The first three File layout facts are the trailer lines already printed.
+        for (int i = 3; i < layoutFacts.size(); i++) {
+            printFact(layoutFacts.get(i));
+        }
+        for (int i = 1; i < sections.size(); i++) {
+            FooterSummary.Section section = sections.get(i);
+            System.out.println();
+            System.out.println(section.title());
+            printFacts(section.facts());
+        }
+    }
+
+    private static void printFacts(List<FooterSummary.Fact> facts) {
+        for (FooterSummary.Fact fact : facts) {
+            printFact(fact);
+        }
+    }
+
+    private static void printFact(FooterSummary.Fact fact) {
+        System.out.println("  " + Strings.padRight(fact.label(), LABEL_WIDTH) + fact.value());
     }
 
     private static boolean isMagic(byte[] bytes, byte[] magic) {

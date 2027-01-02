@@ -25,6 +25,7 @@ The rule holds because every surface draws its text from a small set of helpers 
 | `Sizes` | byte sizes and compression |
 | `Encodings` | the data-page encoding label and dictionary cardinality |
 | `LevelSummary` | everything derived from `SizeStatistics` |
+| `FooterSummary` | the footer sections, labels and formatted values shared by `footer` and dive's Footer screen |
 | `Fmt` | `String.format` pinned to `Locale.ROOT` |
 
 `RowTable` and `StreamedTable` hold table layout only; cell text comes from the helpers above.

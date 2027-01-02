@@ -38,6 +38,7 @@ class LogFileOptionTest {
             "schema",
             "print",
             "convert --format csv",
+            "footer",
             "inspect columns",
             "inspect rowgroups",
             "inspect pages",
@@ -58,19 +59,6 @@ class LogFileOptionTest {
         assertThat(with.errorOutput()).isEqualTo(without.errorOutput()).isEqualTo("WARNING: " + BARE_GROUPS_WARNING);
         assertThat(Files.readAllLines(logFile)).anySatisfy(line -> assertThat(line).endsWith(
                 " WARNING [dev.hardwood.internal.schema.BareRepeatedGroups] " + BARE_GROUPS_WARNING));
-    }
-
-    /// `footer` reads the trailer without parsing the schema, so a local file logs nothing; the
-    /// file is still created, empty.
-    @Test
-    void footerCreatesTheLogFile(@TempDir Path tempDir) throws IOException {
-        Path logFile = tempDir.resolve("hardwood.log");
-
-        Cli.Result result = Cli.launch(args("footer", FIXTURE, "--log-file", logFile.toString()));
-
-        assertThat(result.exitCode()).isZero();
-        assertThat(result.output()).contains("Trailing Magic:");
-        assertThat(logFile).exists().isEmptyFile();
     }
 
     /// Each invocation starts the file afresh rather than appending to the previous one.

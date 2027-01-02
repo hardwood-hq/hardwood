@@ -2,10 +2,10 @@
  Overview › Footer & indexes                                                    |
 ╭ Footer & indexes ────────────────────────────────────────────────────────────╮|
 │   File size               36.4 KiB  (37,313 B)                               │|
+│   Footer offset           34,284                                             │|
+│   Footer length           3.0 KiB  (3,021 B)                                 │|
 │   Format version          2                                                  │|
 │   Created by              parquet-cpp-arrow version 26.0.1                   │|
-│   Footer trailer offset   37,305                                             │|
-│   Trailer bytes           8                                                  │|
 │   Data region             4 .. 31,199  (30.5 KiB)                            │|
 │   Footer + indexes        6.0 KiB  (6,114 B)                                 │|
 │                                                                              │|
